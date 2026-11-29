@@ -1,6 +1,17 @@
+## 0. Expose the existing rotation switch in the heater dialog
+
+Deliver this UI-only convenience before slot selection, so users can change existing rotation behavior without opening Box settings.
+
+- [ ] 0.1 Add the existing rotation enable/disable control directly to `HeaterDialog`, accessible before starting Heat and while Heat is running. Reuse `box.spoolRoll.enabled`, `boxCommands.setting`, and the existing `vo_box_spool_roll` preference; do not add a separate setting or motor path.
+- [ ] 0.2 Keep the heater dialog and Box settings synchronized through printer-reported state, including reconnects and command errors. Preserve the current printer-wide scope across Boxes; do not imply a per-Box preference. Hide the control when the module is unavailable and disable writes when Klipper is not ready.
+- [ ] 0.3 Make clear that this switch controls rotation during Heat, not QIDI timed Dry. Do not present it as a way to stop timed Dry's own rotation. Changing the preference must not start heating or drying, change temperature/duration, or reset an active run.
+- [ ] 0.4 Add UI coverage for both entry points, idle/running Heat, timed Dry semantics, unavailable modules, reconnect/error handling, and multiple Boxes. Reuse existing localized strings where accurate; limit necessary additions to en/es/ru. Run applicable UI checks, identifier and OpenSpec checks.
+
+Acceptance boundary: users can toggle the existing rotation preference from the heater dialog without visiting another window. Existing scheduling, motor safety, timed Dry, and print/dry guards remain unchanged. Slot selection is not part of this stage.
+
 ## 1. Select rotation slots independently of the drying redesign
 
-This is the first independently deliverable stage. It extends existing manual Box heating and safe spool rotation; it does not require the new drying job, temperature policy, or feed-cooling controller.
+This is the next independently deliverable stage after the existing-switch UI convenience. It extends existing manual Box heating and safe spool rotation; it does not require the new drying job, temperature policy, or feed-cooling controller.
 
 - [ ] 1.1 Trace the existing spool scheduler, motor handoff, slot eligibility, settings writers, and status consumers; retain all existing sensor and busy-state protections.
 - [ ] 1.2 Add printer-owned rotation-slot selection per Box to the existing scheduler, with no second motor loop. Deselecting or inserting filament withdraws pending turns before the motor is handed to feeding.

@@ -6,7 +6,9 @@ The central scenario is: a drying job is running; the operator starts printing f
 
 ## Delivery order
 
-First deliver rotation-slot selection as an independently usable extension of existing Heat and `box_spool_roll.py`, with its own UI, persistence, safety tests, and acceptance. This stage must not wait for a new timed drying owner or change QIDI's timed Dry, material-temperature policy, or print/dry guard. It only narrows which otherwise eligible motors the existing safe scheduler may turn. Preserve legacy enable/disable controls without allowing them to overwrite the slot selection.
+Stage 0 exposes the existing `vo_box_spool_roll` switch directly in `HeaterDialog` before and during Heat. Reuse the command and printer-reported state used by `BoxSettingsDialog`; both entry points remain synchronized, including across Boxes because the current preference is printer-wide. This is a UI-only convenience: no new setting, scheduler, heater action, or timer behavior. Preserve module availability and Klipper readiness checks, report write errors, and do not imply that the switch controls QIDI timed Dry rotation.
+
+Next deliver rotation-slot selection as an independently usable extension of existing Heat and `box_spool_roll.py`, with its own UI, persistence, safety tests, and acceptance. This stage must not wait for a new timed drying owner or change QIDI's timed Dry, material-temperature policy, or print/dry guard. It only narrows which otherwise eligible motors the existing safe scheduler may turn. Preserve legacy enable/disable controls without allowing them to overwrite the slot selection.
 
 Then implement the print-aware drying job and feed-temperature transitions on top of that same selection policy and scheduler. Stage 1 settings and controls carry forward unchanged; there is no second slot-selection implementation or migration. The remaining sections describe the full target, not additional prerequisites for stage 1.
 

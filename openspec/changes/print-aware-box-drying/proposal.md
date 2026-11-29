@@ -15,7 +15,8 @@ The product reference is Bambu's documented AMS 2 Pro / AMS HT workflow: timed d
 
 ## Delivery order
 
-1. **Rotation-slot selection first:** independently usable with existing Heat, the current safe spool scheduler, its own Valve Oil UI controls and acceptance tests. Keep QIDI timed Dry and the print/dry guard unchanged in this stage.
+0. **Existing rotation switch in the heater dialog:** expose the current preference directly, before and during Heat, without opening Box settings or changing motor behavior. Keep its current scope and distinguish it from timed Dry rotation.
+1. **Rotation-slot selection next:** independently usable with existing Heat, the current safe spool scheduler, its own Valve Oil UI controls and acceptance tests. Keep QIDI timed Dry and the print/dry guard unchanged in this stage.
 2. **Print-aware drying afterwards:** reuse stage 1 selection while adding the single drying job, material-aware targets, and measured-temperature feed admission.
 
 ## Capabilities
