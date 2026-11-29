@@ -13,12 +13,12 @@ Valve Oil SHALL own one timed drying job per supported USB Box across all suppor
 - **AND** repeating stop does not restart or alter any other operation
 
 ### Requirement: Drying adapts to printing and feeding
-Valve Oil SHALL admit printing and drying together only when it owns the applicable drying and feed paths. It SHALL preserve the drying job while applying a safe common-chamber temperature and SHALL prevent filament feeding until a valid measured temperature is safe.
+Valve Oil SHALL admit printing and drying together only when it owns the applicable drying and feed paths. It SHALL preserve the drying job under one common material/feed-safe ceiling independent of printing state and SHALL prevent filament feeding until a valid measured temperature is safe.
 
 #### Scenario: Start a print during drying
 - **WHEN** a print requests a slot in a Box with an active managed drying job
 - **THEN** the requested temperature, rotation selection, and countdown are retained
-- **AND** the effective target is reduced when required and filament feed waits for measured safe temperature without blocking cancellation
+- **AND** with unchanged inventory and measured temperature within the common ceiling, print start neither reduces the target nor introduces a cooling phase
 - **AND** an eligible selected unthreaded spool can turn without stalling or reordering print motion
 
 #### Scenario: Start drying during printing or change the next filament
@@ -29,19 +29,30 @@ Valve Oil SHALL admit printing and drying together only when it owns the applica
 #### Scenario: Print finishes with filament still threaded
 - **WHEN** a print ends or is cancelled while its drying job still has time remaining
 - **THEN** the drying job continues without resetting its deadline
-- **AND** its effective target rises only if every current chamber material and filament-path restriction permits it
+- **AND** finishing or cancelling the print does not raise its target or change the ceiling for unchanged contents
 
 ### Requirement: Material policy covers the whole chamber
-The safe target SHALL account for all declared materials in a Box, not only the selected rotation slots or the active print slot. The same limits SHALL apply to untimed manual heating and direct heater commands. The operator SHALL be able to declare unthreaded spools. Unknown material limits and incompatible contents SHALL be resolved before admitting a high-temperature job, rather than silently treated as safe.
+The Box SHALL use the lowest verified thermal-exposure/feed-safe ceiling across all declared spools, including unthreaded ones, bounded by hardware limits and validated thermal/sensor margins. Drying, manual heating, and direct commands SHALL reject above-ceiling targets even while idle; no hotter drying-only mode SHALL be offered. Operators SHALL be able to declare unthreaded spools, and unknown limits or incompatible contents SHALL prevent heating until resolved.
 
 #### Scenario: A low-temperature spool shares the Box
 - **WHEN** a requested drying temperature is unsafe for another declared spool in the same Box
 - **THEN** the interface identifies the conflicting material and requires a compatible target or a declared inventory updated after removal before starting
 - **AND** removal confirmation recomputes the limit and never overrides an incompatible or unknown material limit
 
+#### Scenario: Reject a hotter drying-only request
+- **WHEN** any client requests a target above the shared ceiling while the printer is idle
+- **THEN** the request is refused without changing the existing job or heater target
+- **AND** selecting Dry rather than Heat, a different active slot, or different rotation slots does not bypass the ceiling
+
+#### Scenario: Actual temperature exceeds the shared ceiling
+- **WHEN** overshoot, residual heat, or an inventory change leaves measured temperature above the shared ceiling
+- **THEN** the target is reduced as needed and feed waits for valid measured safe temperature without blocking cancellation
+- **AND** missing or stale temperature data or a cooling timeout prevents feed and reports a reason
+
 #### Scenario: Reduced-temperature completion
-- **WHEN** a print limits the drying target below the requested temperature
-- **THEN** clients show the effective target and reason while retaining the same countdown
+- **WHEN** a newly declared material lowers the shared ceiling below an active drying target
+- **THEN** the target is reduced and clients show the effective target and limiting material while retaining the same countdown
+- **AND** a subsequent print completion or inventory change does not automatically restore the earlier hotter request
 - **AND** expiry reports the end of the timed session, not measured dryness or an equivalent full-temperature drying result
 
 ### Requirement: Hardware interruptions never resume heat silently

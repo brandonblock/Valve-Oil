@@ -5,13 +5,13 @@ A user drying a spool should be able to start a print from another slot without 
 ## What Changes
 
 - Give each supported USB Box one printer-owned drying job: requested temperature and duration, effective temperature, remaining time, and selected rotation slots.
-- Allow drying before and during a print. Lower the effective temperature when feeding requires it, and wait for measured safe temperature before feeding; do not discard the drying job or its timer.
+- Allow drying before and during a print under one material ceiling that is already safe for feeding. Reject targets above that ceiling from the outset; starting a print does not introduce a lower target or a routine cooling phase, and does not discard the drying job or its timer.
 - Offer static drying or rotation of selected eligible slots. A slot with filament in its feeder or filament path never receives a drying turn, even when selected.
-- Apply one material-aware temperature policy to the whole Box, including the materials not used by the print. Show why the effective target is lower or why an operation cannot start.
+- Apply the lowest verified material/feed-safe ceiling across all declared spools in the Box, also bounded by hardware limits, to both drying and manual heating. Retain measured-temperature feed protection for overheating or inventory changes and show the limiting material.
 - Route the supported touchscreen, Fluidd, Valve Oil UI, and console drying commands to that same owner. Replace QIDI's conflicting timed rotation rather than adding another independent drying path.
 - Retain safe manual Box heating without starting a timed job. Keep installation and firmware-operation locks intact.
 
-The product reference is Bambu's documented AMS 2 Pro / AMS HT workflow: timed drying, optional rotation of unthreaded spools, print-aware temperature reduction, and cooling before feed. QIDI temperatures, motor timing, and fan behavior must come from QIDI hardware and material evidence, not Bambu constants. Explicit slot selection is an additional Valve Oil requirement, not a claimed Bambu feature.
+The product reference is Bambu's documented AMS 2 Pro / AMS HT workflow: timed drying, optional rotation of unthreaded spools, print-aware temperature reduction, and cooling before feed. QIDI temperatures, motor timing, and fan behavior must come from QIDI hardware and material evidence, not Bambu constants. Valve Oil deliberately differs by always applying a feed-safe ceiling, rather than offering hotter drying followed by routine pre-print cooling. Explicit slot selection is also a Valve Oil requirement, not a claimed Bambu feature.
 
 ## Delivery order
 
