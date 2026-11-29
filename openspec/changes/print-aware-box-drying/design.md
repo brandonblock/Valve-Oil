@@ -4,6 +4,12 @@ Implement for reviewed USB QIDI Box stacks on Max 4, Plus 5, and Smart 5. Gate s
 
 The central scenario is: a drying job is running; the operator starts printing from slot 1; an unthreaded spool in selected slot 4 keeps drying and can turn without interfering with the print. The Box remains one thermal chamber. Selecting rotation slots does not select which materials are exposed to heat.
 
+## Delivery order
+
+First deliver rotation-slot selection as an independently usable extension of existing Heat and `box_spool_roll.py`, with its own UI, persistence, safety tests, and acceptance. This stage must not wait for a new timed drying owner or change QIDI's timed Dry, material-temperature policy, or print/dry guard. It only narrows which otherwise eligible motors the existing safe scheduler may turn. Preserve legacy enable/disable controls without allowing them to overwrite the slot selection.
+
+Then implement the print-aware drying job and feed-temperature transitions on top of that same selection policy and scheduler. Stage 1 settings and controls carry forward unchanged; there is no second slot-selection implementation or migration. The remaining sections describe the full target, not additional prerequisites for stage 1.
+
 ## Current owners and callers
 
 - `installer/klipper/extras/box_dry_guard.py` wraps print and drying starts and currently rejects concurrency. Keep this protection until the replacement owns the applicable vendor timer and feeding gates.
@@ -44,7 +50,7 @@ Proposed Valve Oil behavior, not an assertion about Bambu firmware:
 
 Offer no rotation or an explicit set of slots in the selected Box. Selection expresses user intent, never permission to bypass a sensor or filament-path check. Display selected-but-ineligible slots with a concrete reason. A newly detected inlet filament cancels pending drying turns for that slot before automatic feeding takes the motor. Loading, unloading, RFID motion, tool changes, homing/probing, and pause transitions need an audited ownership handoff and concurrency tests.
 
-Preserve existing safe movement distances and timing until measured on the target hardware; Bambu's angular rotation is not a QIDI calibration. Migrate the existing `vo_box_spool_roll` preference once to an explicit compatible policy and remove the old competing control when the new controller is enabled. Keep manual-heat rotation usable through the same policy and scheduler.
+Preserve existing safe movement distances and timing until measured on the target hardware; Bambu's angular rotation is not a QIDI calibration. In stage 1, migrate the existing `vo_box_spool_roll` preference once to an explicit compatible selection policy; legacy enable/disable entry points must use that same policy without resetting selection. Keep manual-heat rotation usable through the same policy and scheduler.
 
 ## Surfaces and replacement boundaries
 
