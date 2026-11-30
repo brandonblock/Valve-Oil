@@ -21,17 +21,17 @@ This is the next independently deliverable stage after the existing-switch UI co
 
 Acceptance boundary: selected-slot rotation works with existing Heat before the later drying stages. QIDI timed Dry, its timer, temperature behavior, and the existing print/dry guard remain unchanged. Rich Fluidd selection controls are a separately coordinated fork change, not a prerequisite for the Valve Oil UI/backend stage.
 
-## 2. Verify drying ownership and material evidence
+## 2. Verify drying ownership and existing profile integration
 
 - [ ] 2.1 Inventory drying start/stop aliases, callbacks, status, saved state, and all heater writers on each claimed USB Box firmware; include stock screen, Fluidd, console, and Valve Oil UI callers.
 - [ ] 2.2 Trace the shared feed admission boundary for print start, manual load, tool change, runout replacement, resume, and automatic insertion; prove cancellable cooling and motor handoff.
-- [ ] 2.3 Establish one operational ceiling per material satisfying thermal exposure and reliable feeding, with verified margins for sensor uncertainty, gradients, and overshoot. Define unknown-material handling, temperature freshness, and protective cooling timeouts. Do not copy Bambu temperatures.
+- [ ] 2.3 Trace the existing filament catalog `box_max_temp` through slot state and `boxHeaterMax`/`boxHeatLimiters`. Reuse that minimum rule and heater cap for all declared spools, including unthreaded ones. Preserve zero as heating-disabled; add no second catalog, threshold calculation, or margin.
 
 ## 3. Replace drying ownership
 
 - [ ] 3.1 Implement a printer-owned per-Box job with atomic start, idempotent stop, requested/effective targets, wall-clock countdown, and a durable active-job recovery record written before outputs start.
 - [ ] 3.2 Route supported legacy commands and status through the owner; retire the vendor timed roller and superseded UI timer record for managed jobs.
-- [ ] 3.3 Replace blanket print/dry refusal with a shared material/feed-safe ceiling for drying and Heat. Reject above-ceiling targets through UI and direct commands; retain measured-temperature admission as a protective backstop and preserve unsupported-path and installer/firmware protections.
+- [ ] 3.3 Replace blanket print/dry refusal with the existing QIDI profile-limit rule shared by drying and Heat. Reject above-ceiling targets through UI and direct commands; retain measured-temperature admission as a protective backstop and preserve unsupported-path and installer/firmware protections.
 - [ ] 3.4 Reuse the existing heater/circulation owners and the selection policy and spool scheduler delivered in stage 1. Preserve saved slot selection rather than migrating or implementing it again.
 - [ ] 3.5 Cover print end/cancel/pause/resume, manual heater writes, material changes, disconnects, and restart. Print lifecycle and active-slot changes must not change the ceiling for unchanged contents or restore a hotter target.
 
@@ -47,4 +47,4 @@ Acceptance boundary: selected-slot rotation works with existing Heat before the 
 - [ ] 5.1 Add automated transition and concurrency tests for dry-to-print, print-to-dry, tool changes, runout, resume, cancellation, the same ceiling before/during/after printing, rejection of above-ceiling requests, protective hot-chamber feed waiting after overshoot or inventory changes, invalid sensors/materials, and selected-slot eligibility changes.
 - [ ] 5.2 Test multiple Boxes, cross-client starts/stops, restart/disconnect/fault recovery, legacy firmware routing, and installation locks; add G-code contract coverage for changed feed paths.
 - [ ] 5.3 Run identifier and OpenSpec checks, installer core/G-code tests, UI typecheck/tests/build, and bundle smoke for the final implementation.
-- [ ] 5.4 On separately authorized hardware, verify the feed-safe ceiling and margins, normal dry-to-print without target reduction or a cooling phase, protective cooling before feed when actual temperature exceeds the limit, uninterrupted printing, selected-slot rotation, and safe interruption on each claimed printer/firmware. Record measured evidence before leaving draft.
+- [ ] 5.4 On separately authorized hardware, verify existing profile limits are applied unchanged, normal dry-to-print without target reduction or a cooling phase, protective cooling before feed when actual temperature exceeds the limit, uninterrupted printing, selected-slot rotation, and safe interruption on each claimed printer/firmware. Record measured evidence before leaving draft.

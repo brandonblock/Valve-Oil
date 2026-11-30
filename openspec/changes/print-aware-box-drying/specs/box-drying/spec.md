@@ -32,7 +32,17 @@ Valve Oil SHALL admit printing and drying together only when it owns the applica
 - **AND** finishing or cancelling the print does not raise its target or change the ceiling for unchanged contents
 
 ### Requirement: Material policy covers the whole chamber
-The Box SHALL use the lowest verified thermal-exposure/feed-safe ceiling across all declared spools, including unthreaded ones, bounded by hardware limits and validated thermal/sensor margins. Drying, manual heating, and direct commands SHALL reject above-ceiling targets even while idle; no hotter drying-only mode SHALL be offered. Operators SHALL be able to declare unthreaded spools, and unknown limits or incompatible contents SHALL prevent heating until resolved.
+The Box SHALL reuse `box_max_temp` from existing QIDI filament profiles and the existing minimum-across-materials rule, capped by heater configuration, for all declared spools including unthreaded ones. Drying, Heat, and direct commands SHALL enforce that same limit. No second material table, derived threshold, extra margin, or hotter drying-only mode SHALL be added. Unresolved profiles SHALL prevent heating until selected.
+
+#### Scenario: Reuse a profile limit without alteration
+- **WHEN** a declared spool uses a profile from the existing filament catalog
+- **THEN** its material limit is that profile's `box_max_temp`, without a new type-name lookup or added offset
+- **AND** changing the profile recomputes the Box limit through the same aggregation rule
+
+#### Scenario: A profile disables heating
+- **WHEN** any declared spool has `box_max_temp` equal to zero
+- **THEN** heating is disabled for the Box
+- **AND** zero is not used as a measured-temperature requirement for feeding; existing unheated feeding protections remain in effect
 
 #### Scenario: A low-temperature spool shares the Box
 - **WHEN** a requested drying temperature is unsafe for another declared spool in the same Box
@@ -45,7 +55,7 @@ The Box SHALL use the lowest verified thermal-exposure/feed-safe ceiling across 
 - **AND** selecting Dry rather than Heat, a different active slot, or different rotation slots does not bypass the ceiling
 
 #### Scenario: Actual temperature exceeds the shared ceiling
-- **WHEN** overshoot, residual heat, or an inventory change leaves measured temperature above the shared ceiling
+- **WHEN** overshoot, residual heat, or an inventory change leaves measured temperature above the shared positive profile limit
 - **THEN** the target is reduced as needed and feed waits for valid measured safe temperature without blocking cancellation
 - **AND** missing or stale temperature data or a cooling timeout prevents feed and reports a reason
 
