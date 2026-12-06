@@ -19,7 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from installer.runtime import static_build
+from installer.runtime import static_build, vo_screen_service
 from installer.runtime import moonraker_speedups
 from installer.runtime.compatibility import load_supported_upgrade_sources, validate_manifest_compatibility
 from installer.runtime.manifest import load_manifest
@@ -142,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         source = REPO_ROOT / directory
         destination = bundle_root / directory
         shutil.copytree(source, destination, ignore=ignore)
+    copy_vo_screen(bundle_root)
     shutil.copy2(fluidd_archive, bundle_root / "installer" / manifest.system_optimizations.fluidd_build.archive)
     shutil.copy2(ui_archive, bundle_root / "installer" / manifest.system_optimizations.valve_oil_ui.archive)
     pin_valve_oil_ui(bundle_root / "installer/package.yaml", ui_sha256)
@@ -202,6 +203,22 @@ def main(argv: list[str] | None = None) -> int:
         print(usb_image)
     return 0
 
+
+
+def copy_vo_screen(bundle_root: Path) -> bool:
+    """Carry the VO screen's program, built beforehand for the printers (vo_screen_service.BUILD_OUTPUT), in the
+    bundle as vo_screen_service.BUNDLE_BINARY. Without a build the bundle has no VO screen, and installs keep QIDI's
+    app on the touchscreen. Whether it was copied."""
+    built = REPO_ROOT / vo_screen_service.BUILD_OUTPUT
+    if not built.is_file():
+        print(f"No VO screen build at {vo_screen_service.BUILD_OUTPUT}; the bundle has no VO screen.", file=sys.stderr)
+        return False
+    destination = bundle_root / vo_screen_service.BUNDLE_BINARY
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(built, destination)
+    destination.chmod(0o755)
+    vo_screen_service.app_files(bundle_root)  # refuses a program the printers can't run
+    return True
 
 
 def validate_source_payloads(manifest) -> None:
