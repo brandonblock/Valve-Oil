@@ -94,6 +94,12 @@ class FakeStreamer:
                 pass
 
     def close(self) -> None:
+        # On Linux a listener closed while a thread waits in accept() keeps listening until that accept returns, so
+        # the next test couldn't bind the port. shutdown() wakes the accept.
+        try:
+            self.listener.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.listener.close()
         self.drop()
 
