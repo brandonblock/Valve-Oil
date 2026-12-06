@@ -14,7 +14,12 @@ file in installer/system/ or a subcommand of the vo-services program.
 The program moves every absolute path under `VO_SERVICES_TEST_ROOT`. A Python file is run by `pylauncher.py`, which
 moves the absolute paths in the file's constants and defaults under the same root, so the file itself stays as the
 printer runs it. A device is a regular file under the root; its answer to an ioctl request is the file beside it named
-`<device>.ioctl-<request as 8 hex digits>`.
+`<device>.ioctl-<request as 8 hex digits>`. A network interface's address is the answer to `SIOCGIFADDR` from
+`/sys/class/net/<interface>.ioctl-00008915` (`Printer.set_ipv4`), and an interface without that file has none.
+
+`Printer(time_scale=0.05)` sets `VO_SERVICES_TEST_TIME_SCALE`, which multiplies every wait a service makes of its own
+(intervals, retries, settling times, not answers it waits for), so a test of a 40 s wait takes 2 s and still sees the
+order and proportion of what the service does.
 """
 from __future__ import annotations
 
@@ -23,6 +28,7 @@ import os
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -39,6 +45,8 @@ LAUNCHER = Path(__file__).resolve().parent / "pylauncher.py"
 FAKES = Path(__file__).resolve().parent / "fakes.py"
 PROGRAM_ENV = "VO_SERVICES_BIN"
 ROOT_ENV = "VO_SERVICES_TEST_ROOT"
+TIME_SCALE_ENV = "VO_SERVICES_TEST_TIME_SCALE"
+SIOCGIFADDR = 0x8915
 # Each service's Python file and its subcommand of vo-services.
 PYTHON_FILES = {
     "qidi-block": "vo_qidi_block.py",
@@ -88,7 +96,8 @@ def for_each_implementation(service: str, namespace: dict, base: type) -> None:
 class Printer:
     """A temporary printer root with fake commands on PATH."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, time_scale: float | None = None) -> None:
+        self.time_scale = time_scale
         # Short, so Unix socket paths under it stay within the 104-byte limit on macOS.
         self.root = Path(tempfile.mkdtemp(prefix="vo-if-", dir="/tmp"))
         self.fake_dir = self.root / ".fake"
@@ -115,6 +124,16 @@ class Printer:
 
     def read(self, printer_path: str) -> str:
         return self.path(printer_path).read_text(encoding="utf-8")
+
+    def set_ipv4(self, interface: str, address: str | None) -> None:
+        """Give a network interface an IPv4 address, or take it away with None: the `struct ifreq` SIOCGIFADDR fills."""
+        answer = self.path(f"/sys/class/net/{interface}.ioctl-{SIOCGIFADDR:08x}")
+        if address is None:
+            answer.unlink(missing_ok=True)
+            return
+        answer.parent.mkdir(parents=True, exist_ok=True)
+        ifreq = interface.encode().ljust(16, b"\0") + struct.pack("<HH", socket.AF_INET, 0) + socket.inet_aton(address)
+        answer.write_bytes(ifreq.ljust(40, b"\0"))
 
     # ---- The fakes' state and calls ----
 
@@ -144,6 +163,8 @@ class Printer:
     def environment(self) -> dict[str, str]:
         env = {key: value for key, value in os.environ.items() if key not in ("NOTIFY_SOCKET", "PYTHONPATH")}
         env[ROOT_ENV] = str(self.root)
+        if self.time_scale is not None:
+            env[TIME_SCALE_ENV] = repr(self.time_scale)
         env["PATH"] = f"{self.bin_dir}{os.pathsep}{env.get('PATH', '/usr/bin:/bin')}"
         return env
 
@@ -209,24 +230,43 @@ class Service:
         return result
 
 
+class RpcFailure(Exception):
+    """Raised by a `FakeMoonraker` method to answer with a JSON-RPC error."""
+
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(f"{code} {message}")
+        self.code, self.message = code, message
+
+
 class FakeMoonraker:
     """Moonraker's HTTP API on 127.0.0.1:7125 and its Unix socket under a `Printer`'s root.
 
     `objects` answers /printer/objects/query; `routes` maps "GET /path" or "POST /path" to a JSON answer or a
-    (status, JSON) pair; `methods` maps a JSON-RPC method on the socket to its result. Every request is recorded in
-    `requests` as (method, path or RPC method, body or params)."""
+    (status, JSON) pair; `methods` maps a JSON-RPC method on the socket to its result, or to a function of the params
+    that returns it or raises `RpcFailure`. Every request is recorded in `requests` as (method, path or RPC method,
+    body or params), and each RPC call also in `calls` as (time.monotonic(), method, params). With `http=False` only the
+    socket is served.
+
+    For a client that is an agent, as vo-qidi-agent is: `notify` sends it a notification, `request` calls one of its
+    methods and returns the answer and its bytes, `disconnect` closes the connection as a Moonraker restart does, and
+    `wait_for` waits for a call."""
 
     SOCKET = "/home/qidi/printer_data/comms/moonraker.sock"
 
     def __init__(self, printer: Printer, *, port: int = 7125, objects: dict | None = None,
-                 routes: dict | None = None, methods: dict | None = None) -> None:
+                 routes: dict | None = None, methods: dict | None = None, http: bool = True) -> None:
         self.printer = printer
         self.objects = objects if objects is not None else {"print_stats": {"state": "standby"},
                                                             "idle_timeout": {"state": "Idle"}}
         self.routes = routes or {}
-        self.methods = methods or {"server.info": {"klippy_state": "ready"}}
+        self.methods = methods if methods is not None else {"server.info": {"klippy_state": "ready"}}
         self.requests: list[tuple] = []
+        self.calls: list[tuple] = []
         self.clients: list[socket.socket] = []
+        self._replies: dict[int, tuple[dict, bytes]] = {}
+        self._changed = threading.Condition()
+        self._send_lock = threading.Lock()
+        self._next_id = 10000
         moonraker = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -260,11 +300,14 @@ class FakeMoonraker:
             def do_POST(self) -> None:
                 self._answer("POST")
 
-        self.http = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        self.http.daemon_threads = True
-        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        self.http = None
+        if http:
+            self.http = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            self.http.daemon_threads = True
+            threading.Thread(target=self.http.serve_forever, daemon=True).start()
         socket_path = printer.path(self.SOCKET)
         socket_path.parent.mkdir(parents=True, exist_ok=True)
+        socket_path.unlink(missing_ok=True)
         self.unix = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.unix.bind(str(socket_path))
         self.unix.listen()
@@ -276,8 +319,16 @@ class FakeMoonraker:
                 client, _ = self.unix.accept()
             except OSError:
                 return
-            self.clients.append(client)
+            with self._changed:
+                self.clients.append(client)
             threading.Thread(target=self._serve, args=(client,), daemon=True).start()
+
+    def _send(self, client: socket.socket, message: dict) -> None:
+        with self._send_lock:
+            try:
+                client.sendall(json.dumps(message).encode() + b"\x03")
+            except OSError:
+                pass
 
     def _serve(self, client: socket.socket) -> None:
         buffer = b""
@@ -285,25 +336,114 @@ class FakeMoonraker:
             try:
                 chunk = client.recv(65536)
             except OSError:
-                return
+                break
             if not chunk:
-                return
+                break
             buffer += chunk
             while b"\x03" in buffer:
                 raw, buffer = buffer.split(b"\x03", 1)
                 message = json.loads(raw)
+                if "method" not in message:
+                    with self._changed:
+                        self._replies[message.get("id")] = (message, raw)
+                        self._changed.notify_all()
+                    continue
+                # Answered before it is recorded, so a test that saw a call knows its answer is on its way.
+                if "id" in message:
+                    self._answer_call(client, message)
                 self.requests.append(("RPC", message.get("method"), message.get("params")))
-                if "id" in message and "method" in message:
-                    if message["method"] in self.methods:
-                        reply = {"jsonrpc": "2.0", "id": message["id"], "result": self.methods[message["method"]]}
-                    else:
-                        reply = {"jsonrpc": "2.0", "id": message["id"],
-                                 "error": {"code": -32601, "message": f"Method not found: {message['method']}"}}
-                    client.sendall(json.dumps(reply).encode() + b"\x03")
+                with self._changed:
+                    self.calls.append((time.monotonic(), message["method"], message.get("params")))
+                    self._changed.notify_all()
+        with self._changed:
+            if client in self.clients:
+                self.clients.remove(client)
+            self._changed.notify_all()
+        client.close()
+
+    def _answer_call(self, client: socket.socket, message: dict) -> None:
+        method = message["method"]
+        reply = {"jsonrpc": "2.0", "id": message["id"]}
+        if method not in self.methods:
+            reply["error"] = {"code": -32601, "message": f"Method not found: {method}"}
+        else:
+            answer = self.methods[method]
+            try:
+                reply["result"] = answer(message.get("params")) if callable(answer) else answer
+            except RpcFailure as failure:
+                reply.pop("result", None)
+                reply["error"] = {"code": failure.code, "message": failure.message}
+        self._send(client, reply)
+
+    # ---- A client that is an agent ----
+
+    def connected(self) -> list[socket.socket]:
+        with self._changed:
+            return list(self.clients)
+
+    def notify(self, method: str, params=None) -> None:
+        """A notification to every connected client, as Moonraker sends Klipper's status and events."""
+        message = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            message["params"] = params
+        for client in self.connected():
+            self._send(client, message)
+
+    def status_update(self, changes: dict) -> None:
+        self.notify("notify_status_update", [changes, 1.0])
+
+    def request(self, method: str, params=None, timeout: float = WAIT) -> tuple[dict, bytes]:
+        """Call one of the connected agent's methods; returns its answer, parsed and as the bytes it sent."""
+        [client] = self.connected()
+        with self._changed:
+            self._next_id += 1
+            request_id = self._next_id
+        message = {"jsonrpc": "2.0", "method": method, "id": request_id}
+        if params is not None:
+            message["params"] = params
+        self._send(client, message)
+        with self._changed:
+            if not self._changed.wait_for(lambda: request_id in self._replies, timeout):
+                raise AssertionError(f"no answer to {method} within {timeout} s")
+            return self._replies.pop(request_id)
+
+    def disconnect(self) -> None:
+        """Close every client's connection, as Moonraker does when it restarts."""
+        for client in self.connected():
+            try:
+                client.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            client.close()
+
+    def called(self, method: str) -> list:
+        """The params of each call of `method`, in order."""
+        with self._changed:
+            return [params for _, name, params in self.calls if name == method]
+
+    def wait_for(self, method: str, count: int = 1, timeout: float = WAIT, where=None) -> list:
+        """Wait until `method` has been called `count` times (those whose params pass `where`); returns their params."""
+        def matching():
+            return [params for params in self.called(method) if where is None or where(params)]
+        with self._changed:
+            if not self._changed.wait_for(lambda: len(matching()) >= count, timeout):
+                raise AssertionError(f"{method} called {len(matching())} times, not {count}, within {timeout} s: "
+                                     f"{[name for _, name, _ in self.calls]}")
+        return matching()
+
+    def wait_until(self, condition, timeout: float = WAIT, message: str = "condition") -> None:
+        deadline = time.monotonic() + timeout
+        with self._changed:
+            while not condition():
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise AssertionError(f"{message} not met within {timeout} s")
+                self._changed.wait(min(left, 0.05))
 
     def close(self) -> None:
-        self.http.shutdown()
-        self.http.server_close()
+        if self.http is not None:
+            self.http.shutdown()
+            self.http.server_close()
         self.unix.close()
-        for client in self.clients:
+        for client in self.connected():
             client.close()

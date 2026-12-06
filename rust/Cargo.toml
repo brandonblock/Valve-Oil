@@ -16,6 +16,9 @@ vo-common = { path = "crates/vo-common" }
 vo-http = { path = "crates/vo-http" }
 vo-moonraker = { path = "crates/vo-moonraker" }
 libc = "0.2"
+# Inflates the .gcode.3mf members the QIDI agent reads; pure Rust, as Python's zlib does it.
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+roxmltree = { version = "0.20", default-features = false, features = ["std"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha1_smol = "1"

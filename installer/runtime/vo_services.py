@@ -24,7 +24,7 @@ PAYLOAD = Path(__file__).resolve().parents[1] / "system/vo_services/vo-services"
 MARKER = b"vo:services-program"
 LABEL = "Valve Oil services program"
 # The units that run the program, which restart when it changes.
-UNITS = ("vo-qidi-block.service", "vo-remote-screen.service")
+UNITS = ("vo-qidi-block.service", "vo-remote-screen.service", "vo-qidi-agent.service")
 UNRECOGNIZED = f"Existing {PROGRAM_FILE} is not Valve Oil's program and was preserved."
 
 

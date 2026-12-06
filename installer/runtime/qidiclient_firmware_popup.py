@@ -122,7 +122,7 @@ EXTERNAL_ITERATOR, EXTERNAL_SCRATCH = 0x5D8, 0x5B8
 # nlohmann::json value types, and where a std::map node of an object keeps its value.
 JSON_OBJECT, JSON_STRING, MAP_NODE_VALUE = 1, 3, 0x40
 # Valve Oil does everything else the app does besides drawing the screen on the printer and its network
-# (vo_qidi_agent.py and its helpers, the Box monitor, and the USB mounter), and keeps the printer off QIDI's servers,
+# (vo-qidi-agent, the Box monitor, and the USB mounter), and keeps the printer off QIDI's servers,
 # so each of those duties is patched out of the app, and its cloud work and AI pause are done by nothing. That leaves
 # what an operator starts from its screen and its power-loss resume prompt; with QIDI's LAN-only mode kept on, its
 # account screen shows LAN Only Mode. Each site below names its duty; the analysis behind every site is in

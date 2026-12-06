@@ -61,6 +61,7 @@ The tests are written from the existing specs and the current tests in `installe
 - **JSON:** `serde_json`.
 - **HTTP client:** `ureq`. For HTTPS (the OctoEverywhere cloud API) it uses `rustls` with the printer's CA store from `/etc/ssl/certs`, as Python's `urllib` does. That avoids linking OpenSSL into a musl program.
 - **SQLite:** `rusqlite` with its bundled SQLite, opened read-only, for `vo-qidi-block`'s two rows.
+- **ZIP and XML for QIDI's file list:** the agent reads two small members of each .gcode.3mf file, `Metadata/slice_info.config` and each plate's JSON, and the sizes of its plate PNGs. It has its own ZIP reader for that (the central directory with ZIP64, stored and deflated members, each checked against its CRC-32, as Python's `zipfile` checks it), with `miniz_oxide` to inflate and `roxmltree` for the XML. Both are pure Rust with no dependencies of their own beyond `adler2`. The `zip` crate brings a dozen crates for what the agent doesn't use.
 - **JPEG for the remote screen:** `turbojpeg` with libjpeg-turbo built from source and linked statically, with its NEON code, as Pillow's libjpeg-turbo has. The pure-Rust `jpeg-encoder` crate was planned first, since it needs no C toolchain. A contributor's musl prototype of the remote screen on a Max 4, sending about 3 screen updates a second for 15 s, used 48.5% of a core with `jpeg-encoder` 0.7 against 23.4% for the Python service with Pillow, close to the unit's 60% `CPUQuota`. Its PSS was 0.6 to 0.7 MB against 18.3 MB. The build container therefore carries a musl C toolchain and CMake, pinned (see Source, build, and checks).
 - **Allocator:** musl's allocator is slow under contention, but these services allocate little. It is measured, not replaced up front.
 - **musl's string functions:** musl's `memcmp`, which `==` on byte slices calls, compares one byte at a time. The remote screen compares sampled framebuffer rows ten times a second and whole frames on each change, and its first build used 28.4% of a core watched on a Max 4 against the Python service's 26.0%. It compares 64 bytes at a time instead (`remote_screen::framebuffer::same`), and reuses one JPEG buffer, which brought it to about 20%. Other byte comparisons over large buffers should do the same.
@@ -79,7 +80,7 @@ The services move smallest and least connected first:
 
 1. `vo-qidi-block`. It has no listener and a narrow interface, and it proves root, `Type=notify`, the build, and install.
 2. `vo-remote-screen`. It proves the device access, the sandbox, JPEG, and WebSocket, and drops Moonraker's virtualenv.
-3. `vo-qidi-agent` with its helpers. It proves the Moonraker agent client.
+3. `vo-qidi-agent` with its helpers and the camera keeper. It proves the Moonraker agent client.
 4. `vo-addons`.
 5. `vo-status`, the largest, last.
 
@@ -98,7 +99,7 @@ Each move is its own release. A release can move more than one service if each h
 - Each release that moves a service installs the program if it isn't there yet, rewrites that service's unit `ExecStart`, restarts it once at the end of the host transaction, checks it answers, and removes its Python files.
 - If the check fails, the transaction rolls back that service's unit and files and reports it. The earlier release's files come back on an automatic-update rollback as for every guarded patch.
 - Uninstall removes the program with the units.
-- The camera keeper from `camera-idle-slowdown` moves after `vo-qidi-agent`, as `vo-services camera-keeper` or as a thread of the agent, whichever its interface tests favor.
+- The camera keeper from `camera-idle-slowdown` moves with `vo-qidi-agent`, as a thread of `vo-services qidi-agent`, as it was a coroutine of the Python agent. It needs the print state and the timelapse setting, which the agent's Moonraker connection and subscription already give it, so a subcommand of its own would add a process and a second connection for nothing. Its interface tests run it through the agent.
 
 ## Open Questions
 

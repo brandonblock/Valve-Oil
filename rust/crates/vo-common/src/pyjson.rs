@@ -18,6 +18,63 @@ pub fn dumps_compact(value: &Value) -> String {
     out
 }
 
+/// `json.dumps(value, separators=(",", ":"), ensure_ascii=False, sort_keys=True)`: compact, with keys sorted and
+/// text other than control characters written as it is.
+pub fn dumps_compact_sorted_unicode(value: &Value) -> String {
+    let mut out = String::new();
+    write_sorted_unicode(&mut out, value);
+    out
+}
+
+fn write_sorted_unicode(out: &mut String, value: &Value) {
+    match value {
+        Value::String(text) => unicode_string(out, text),
+        Value::Array(items) => {
+            out.push('[');
+            for (index, element) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_sorted_unicode(out, element);
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by(|left, right| left.0.cmp(right.0));
+            out.push('{');
+            for (index, (name, element)) in entries.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                unicode_string(out, name);
+                out.push(':');
+                write_sorted_unicode(out, element);
+            }
+            out.push('}');
+        }
+        _ => write(out, value, ",", ":"),
+    }
+}
+
+fn unicode_string(out: &mut String, text: &str) {
+    out.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\u{0}'..='\u{1f}' => out.push_str(&format!("\\u{:04x}", character as u32)),
+            _ => out.push(character),
+        }
+    }
+    out.push('"');
+}
+
 fn write(out: &mut String, value: &Value, item: &str, key: &str) {
     match value {
         Value::Null => out.push_str("null"),
@@ -118,6 +175,16 @@ mod tests {
             r#"{"error": "Missing X-Valve-Oil header.", "list": [1, 2.5, null, true], "z": {}, "a": "\u00e9"}"#
         );
         assert_eq!(dumps_compact(&json!({"id": 1, "x": [1, 2]})), r#"{"id":1,"x":[1,2]}"#);
+    }
+
+    #[test]
+    fn sorted_unicode_reads_as_pythons() {
+        // json.dumps(value, separators=(",", ":"), ensure_ascii=False, sort_keys=True)
+        let value = json!({"name": "é\u{7f}\u{1}", "center": [1.0, 2], "a": {"z": null, "b": -0.02}});
+        assert_eq!(
+            dumps_compact_sorted_unicode(&value),
+            "{\"a\":{\"b\":-0.02,\"z\":null},\"center\":[1.0,2],\"name\":\"é\u{7f}\\u0001\"}"
+        );
     }
 
     #[test]

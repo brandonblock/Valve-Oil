@@ -23,7 +23,7 @@ Together they used about 1% of one core.
 - Install, update, rollback, and uninstall manage the program like the other package-owned files, so an update that fails puts the earlier release's services back.
 - A memory and CPU budget for the five services together, checked on each printer before a service moves.
 - The Rust source lives in a top-level `rust/` Cargo workspace that the VO screen shares, built in a pinned container and checked by `scripts/check_changed.py`. This answers `add-vo-screen`'s open question on where the source lives and how it's built.
-- The camera keeper from `camera-idle-slowdown` ships in Python first, and moves into this program after it, as another subcommand.
+- The camera keeper from `camera-idle-slowdown` ships in Python first, inside `vo-qidi-agent`, and moves into this program with the agent.
 
 ## Capabilities
 

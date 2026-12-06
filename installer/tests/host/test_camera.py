@@ -1,10 +1,8 @@
 """The camera captures about a frame a second with nobody watching: viewers stream, so they get every frame, and a
-timelapse print keeps a stream open so its frames are current. Valve Oil changes QIDI's camera entry only while it is
-QIDI's, and puts back only what it changed."""
+timelapse print keeps a stream open so its frames are current (installer/tests/interface/test_camera_keeper.py). Valve
+Oil changes QIDI's camera entry only while it is QIDI's, and puts back only what it changed."""
 from __future__ import annotations
 
-import asyncio
-import importlib.util
 import io
 import json
 import unittest
@@ -14,7 +12,6 @@ from installer.runtime import camera
 from installer.runtime.reporter import PlainReporter
 from installer.tests.helpers import REPO_ROOT, temp_path
 
-SYSTEM = REPO_ROOT / "installer/system"
 STOCK_CONF = REPO_ROOT / "installer/stock/qidi-max4-defaults/firmwares/01.01.07.02/config/crowsnest.conf"
 UID = "eb58151f-a04c-4613-994a-7d7e770e137c"
 # QIDI's entry as the Max 4, Plus 5, and Smart 5 databases ship it.
@@ -25,16 +22,6 @@ QIDI_ENTRY = {
     "flip_vertical": False, "rotation": 0, "source": "database", "extra_data": {}, "uid": UID,
 }
 
-
-def _load(name):
-    spec = importlib.util.spec_from_file_location(f"{name}_under_test", SYSTEM / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-AGENT = _load("vo_qidi_agent")
-KEEPER = _load("vo_camera_keeper")
 
 
 class _Response(io.BytesIO):
@@ -149,94 +136,6 @@ class CrowsnestRestartTests(unittest.TestCase):
         self.assertEqual(self._restarts(flag=False, running=False), [])
         # crowsnest not streaming: it reads crowsnest.conf when it starts.
         self.assertEqual(self._restarts(flag=True, running=None), [])
-
-
-class _Stream:
-    """ustreamer's side of the keeper's connection: frame headers until it closes."""
-
-    def __init__(self):
-        self.sent = b""
-        self.closed = False
-        self.ended = asyncio.Event()
-
-    async def read(self, size):
-        await self.ended.wait()
-        return b""
-
-    def write(self, data):
-        self.sent += data
-
-    async def drain(self):
-        pass
-
-    def close(self):
-        self.closed = True
-
-
-class _Moonraker:
-    def __init__(self, enabled):
-        self.enabled = enabled
-
-    async def call(self, method, params=None, timeout=None):
-        if method == "machine.timelapse.get_settings":
-            if self.enabled is None:
-                raise AGENT.MoonrakerError("Method not found")
-            return {"enabled": self.enabled, "mode": "layermacro"}
-        raise AGENT.MoonrakerError(f"unexpected call {method}")
-
-
-class CameraKeeperTests(unittest.TestCase):
-    def _run(self, steps, *, timelapse=True):
-        """Run the keeper through `steps`, each a print state or "drop" (ustreamer closes the stream); returns the
-        streams opened and whether one was open after each step."""
-        streams, open_after = [], []
-        retries = []
-
-        async def open_connection(host, port):
-            self.assertEqual((host, port), ("127.0.0.1", 8080))
-            stream = _Stream()
-            streams.append(stream)
-            return stream, stream
-
-        async def sleep(seconds):
-            retries.append(seconds)
-
-        async def scenario():
-            context = AGENT.Context("QD_MAX4", version="01.01.07.02")
-            context.connection = _Moonraker(timelapse)
-            keeper = KEEPER.CameraKeeper(context, open_connection=open_connection, sleep=sleep)
-            for step in steps:
-                if step == "drop":
-                    streams[-1].ended.set()
-                else:
-                    context._status_update({"print_stats": {"state": step}})
-                for _ in range(5):
-                    await asyncio.sleep(0)
-                open_after.append(bool(streams) and not streams[-1].closed)
-            if keeper.holder is not None:
-                keeper.holder.cancel()
-                await asyncio.sleep(0)
-
-        asyncio.run(scenario())
-        return streams, open_after, retries
-
-    def test_a_timelapse_print_holds_a_headers_only_stream_until_it_ends(self):
-        streams, open_after, _ = self._run(["standby", "printing", "paused", "printing", "complete"])
-        self.assertEqual(open_after, [False, True, False, True, False])
-        self.assertEqual(len(streams), 2)
-        self.assertTrue(streams[0].sent.startswith(b"GET /stream?zero_data=1 HTTP/1.1\r\n"))
-
-    def test_the_stream_opens_again_after_crowsnest_restarts(self):
-        streams, open_after, retries = self._run(["printing", "drop"])
-        self.assertEqual(len(streams), 2)
-        self.assertEqual(open_after, [True, True])
-        self.assertEqual(retries, [KEEPER.RETRY_SECONDS])
-
-    def test_without_a_timelapse_nothing_is_held(self):
-        for timelapse in (False, None):
-            with self.subTest(timelapse=timelapse):
-                streams, _, _ = self._run(["printing"], timelapse=timelapse)
-                self.assertEqual(streams, [])
 
 
 if __name__ == "__main__":
