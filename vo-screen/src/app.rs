@@ -387,6 +387,8 @@ impl App {
                 self.view.tab = tab;
                 self.view.dialog = None;
                 if tab == Tab::Box {
+                    // The rail opens the Box tab on its slots, never on a page left open earlier.
+                    self.view.qbox.page = qbox::Page::Slots;
                     let effects = qbox::on_show(&self.state);
                     self.box_effects(effects);
                 }
