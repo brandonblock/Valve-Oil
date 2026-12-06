@@ -40,7 +40,7 @@ The spike that measured the numbers above used `serde_json` and `flate2` and pla
 
 ### Source, build, and checks
 
-The source is the library crate `rust/crates/vo-screen/` in the `rust/` workspace, and `vo-services` runs it for `vo-services screen`. The workspace's build, checks, and install apply to it as to every service (`rust/README.md`, and the archived change `2026-12-06-vo-services-in-rust`). `scripts/build_vo_services.py --install` builds the program in its pinned container, so the same source gives the same bytes, and the build is committed as `installer/system/vo_services/vo-services`, which the installer puts on the printer. The `rust` check in `scripts/check_changed.py` runs `cargo fmt --check`, `cargo clippy` with warnings as errors, `cargo test`, the interface tests in `installer/tests/interface/` (`test_screen.py` runs the screen against a framebuffer and backlight that are files), the crates' license notices from `scripts/rust_licenses.py`, and the reproducible build. The crate shares the workspace's Moonraker client (`vo_moonraker`) and its printer paths, device ioctls, readiness, and test-scaled waits (`vo_common`). The program's pages that only other subcommands use aren't read into the screen's process, so its memory is the screen's own.
+The source is the library crate `rust/crates/vo-screen/` in the `rust/` workspace, and `vo-services` runs it for `vo-services screen`. The workspace's build, checks, and install apply to it as to every service (`rust/README.md`, and the archived change `2026-12-06-vo-services-in-rust`). `scripts/build_vo_services.py --install` builds the program in its pinned container, so the same source gives the same bytes, and the build is committed as `installer/system/vo_services/vo-services`, which the installer puts on the printer. The `rust` check in `scripts/check_changed.py` runs `cargo fmt --check`, `cargo clippy` with warnings as errors, `cargo test`, the interface tests in `installer/tests/interface/` (`test_screen.py` runs the screen against a framebuffer and backlight that are files), the crates' license notices from `scripts/rust_licenses.py`, and the reproducible build. The crate shares the workspace's Moonraker client (`vo_moonraker`) and its printer paths, device ioctls, readiness, and test-scaled waits (`vo_common`). The screen's process reads little of the program the other subcommands use, so the budget below is measured on `vo-services screen` itself.
 
 The program uses `serde_json`, `libc`, `png`, `tiny-skia` and `resvg` (shapes, and SVG icons drawn without fetching anything in them), `rustybuzz` (Montserrat's kerning and tabular figures, each weight an instance of the variable font), and `ab_glyph_rasterizer`. It runs plain threads for Moonraker's socket, the touchscreen, and short jobs such as decoding a thumbnail, and no async runtime. Montserrat (`scripts/fonts/`) and the lucide icons the mockups use are built into it, as is VO UI's favicon, so the build reads those two files from outside `rust/`. `vo-services screen render STATE.json OUT.png` draws a screen from a state saved as JSON, without a printer, which is how screens are compared with their mockups.
 
@@ -60,15 +60,17 @@ A screen that needs something VO UI doesn't have yet waits for VO UI to get it i
 
 On every printer, with the service's `Nice=`, CPU quota, and CPU pinning: at most 1% of a core idle and 2% while printing, at most 10 MB resident, a tap shown on the panel within 20 ms, and the first frame within 1 s of starting. The spike meets each with room.
 
-The build met it on a Max 4 on 2026-12-06, measured with `bench/measure.sh` without the service's limits, idle and with a print's status stream from `bench/print_relay.py` (both now in `rust/crates/vo-screen/`) (Home and Printing, 60 seconds each, 40 scripted taps on the rail):
+The build met it on a Max 4 on 2026-12-06, measured with `rust/crates/vo-screen/bench/measure.sh` without the service's limits, idle and with a print's status stream from `bench/print_relay.py` beside it. Each run showed Home or Printing for 60 seconds and took 40 scripted taps on the rail. The first column of each pair is the VO screen as a program of its own, and the second is `vo-services screen` from the workspace:
 
-| Max 4 | Idle | Print status stream |
-|---|---|---|
-| CPU | 0.50% of a core | 1.50% |
-| Memory (RSS, peak) | 6.9 MB (7.0 MB) | 7.1 MB (7.1 MB) |
-| Start to the first frame | 52 ms | 52 ms |
-| Start to the first frame with Klipper's status | 871 ms | 730 ms |
-| Tap to the last byte on the panel, median and worst | 2.4 ms, 19.2 ms | 2.1 ms, 17.3 ms |
+| Max 4 | Idle, own program | Idle, `vo-services screen` | Print stream, own program | Print stream, `vo-services screen` |
+|---|---|---|---|---|
+| CPU | 0.50% of a core | 0.55% | 1.50% | 1.77% |
+| Memory (RSS, peak) | 6.9 MB (7.0 MB) | 7.8 MB (8.8 MB) | 7.1 MB (7.1 MB) | 8.2 MB (8.9 MB) |
+| Start to the first frame | 52 ms | 57 ms | 52 ms | 60 ms |
+| Start to the first frame with Klipper's status | 871 ms | 300 ms | 730 ms | 779 ms |
+| Tap to the last byte on the panel, median and worst | 2.4 ms, 19.2 ms | 2.5 ms, 18.4 ms | 2.1 ms, 17.3 ms | 1.9 ms, 14.9 ms |
+
+The shared program costs about 1 MB more resident. Of its RSS, about 3.5 MB is the program's code and data mapped from the file and 1.5 MB the framebuffer mapping, and the kernel maps file pages around each one read, so some of the other subcommands' pages count too. One earlier run right after copying the program to the printer peaked at 10.3 MB, so memory has the least room of the budget.
 
 The worst taps are a whole screen changing, about 12 to 17 ms to draw and 3 ms to copy to the panel, and earlier runs reached 21 ms when other processes held the core, so the tap and start budgets have little room. A Cortex-A35 draws about 40 times slower than a desktop core, so the program draws in bands that fit its cache, fills boxes a run of pixels at a time, keeps shaped text and drawn spools, and draws everything once after starting so a first tap doesn't wait for glyphs. The Plus 5 and Smart 5 turn each frame as they copy it, which wasn't measured here (task 6.1).
 
