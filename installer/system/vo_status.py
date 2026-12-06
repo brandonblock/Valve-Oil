@@ -1541,7 +1541,7 @@ SCREEN_SWITCH_BLOCKERS = {
     "installer_busy": UPDATE_NOW_BLOCKERS["installer_busy"],
     "check_running": CHECK_NOW_BLOCKERS["check_running"],
     "firmware_update_pending": "a QIDI firmware update hasn't finished",
-    "vo_screen_unavailable": "the VO screen isn't installed; run the Valve Oil installer",
+    "vo_screen_unavailable": "the VO screen isn't on this printer, and this Valve Oil package may not have it",
     "installer_missing": UPDATE_NOW_BLOCKERS["installer_missing"],
 }
 _screen_running = {"until": 0.0, "value": None}

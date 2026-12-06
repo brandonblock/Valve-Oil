@@ -25,7 +25,7 @@ VO_SCREEN_SWITCH_BLOCKERS = {
     "installer_busy": "another installer run is in progress",
     "firmware_update_pending": "a QIDI firmware update is pending",
     "recovery_required": "an unfinished installer or board operation needs recovery first",
-    "vo_screen_unavailable": "the VO screen isn't installed; this Valve Oil package may not have it",
+    "vo_screen_unavailable": "the VO screen isn't on this printer, and this Valve Oil package may not have it",
 }
 SYSTEM_CHANGES_APPLYING = "Applying system changes. This can take a few minutes."
 SYSTEM_CHANGES_RESTORING = "Restoring system changes. This can take a few minutes."
