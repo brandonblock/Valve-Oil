@@ -23,6 +23,10 @@ NOTICES = REPO_ROOT / "THIRD_PARTY_NOTICES.md"
 BEGIN = "<!-- rust-crates:begin (scripts/rust_licenses.py writes this section) -->"
 END = "<!-- rust-crates:end -->"
 LICENSE_FILE = re.compile(r"^(licen[cs]e|copying|notice|unlicense)", re.IGNORECASE)
+# A crate that ships no license file of its own, and the crate from the same repository and license whose files apply.
+LICENSE_FROM = {"turbojpeg-sys": "turbojpeg"}
+# A crate that builds a bundled C library into the program, and that library's license files, which apply too.
+BUNDLED_LICENSES = {"turbojpeg-sys": ("libjpeg-turbo/LICENSE.md", "libjpeg-turbo/README.ijg")}
 
 
 def crates() -> list[dict]:
@@ -40,9 +44,14 @@ def crates() -> list[dict]:
     return sorted(found, key=lambda package: (package["name"], package["version"]))
 
 
-def license_files(package: dict) -> list[Path]:
-    folder = Path(package["manifest_path"]).parent
-    return sorted(path for path in folder.iterdir() if path.is_file() and LICENSE_FILE.match(path.name))
+def license_files(package: dict, packages: list[dict]) -> list[Path]:
+    source = package
+    if package["name"] in LICENSE_FROM:
+        source = next(other for other in packages if other["name"] == LICENSE_FROM[package["name"]])
+    folder = Path(source["manifest_path"]).parent
+    files = sorted(path for path in folder.iterdir() if path.is_file() and LICENSE_FILE.match(path.name))
+    bundled = Path(package["manifest_path"]).parent
+    return files + [bundled / name for name in BUNDLED_LICENSES.get(package["name"], ())]
 
 
 def texts(packages: list[dict]) -> str:
@@ -51,12 +60,14 @@ def texts(packages: list[dict]) -> str:
         "ships them. Written by scripts/rust_licenses.py from rust/Cargo.lock.\n",
     ]
     for package in packages:
-        files = license_files(package)
+        files = license_files(package, packages)
         if not files:
             raise SystemExit(f"{package['name']} {package['version']} ships no license file")
         for path in files:
             body = path.read_text(encoding="utf-8", errors="replace").strip("\n")
-            parts.append(f"\n{'=' * 100}\n{package['name']} {package['version']} ({package['license']}): {path.name}\n"
+            name = path.relative_to(Path(package["manifest_path"]).parent).as_posix() if path.is_relative_to(
+                Path(package["manifest_path"]).parent) else f"{path.parent.name}/{path.name}"
+            parts.append(f"\n{'=' * 100}\n{package['name']} {package['version']} ({package['license']}): {name}\n"
                          f"{'=' * 100}\n\n{body}\n")
     return "".join(parts)
 

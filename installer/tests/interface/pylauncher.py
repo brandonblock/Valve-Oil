@@ -3,9 +3,16 @@
 
 The file is loaded as a module without its `if __name__ == "__main__":` block. Its upper-case constants that are
 absolute paths (strings, `Path`s, and the strings in tuples and lists of them) move under the root, as do function
-defaults that held those values, and then the block runs as it would have.
+defaults that held those values, and then the block runs as it would have. String literals naming a device or kernel
+path (`/dev/...`, `/sys/...`) move wherever they are in the file, f-strings included, since a service finds devices
+by paths it builds.
+
+A fake device is a regular file under the root, which answers no ioctl. Its answer to an ioctl request is the content
+of the file beside it named `<device>.ioctl-<request as 8 hex digits>`, as the program's `vo_common::paths` reads it.
 """
 import ast
+import errno
+import fcntl
 import os
 import sys
 import types
@@ -22,9 +29,49 @@ def moved(value):
     return value
 
 
+class DevicePaths(ast.NodeTransformer):
+    """Moves `/dev/...` and `/sys/...` string literals, and the leading literal part of f-strings, under the root."""
+
+    def visit_Constant(self, node):
+        if isinstance(node.value, str) and node.value.startswith(("/dev/", "/sys/")):
+            return ast.copy_location(ast.Constant(ROOT + node.value), node)
+        return node
+
+
+def fake_ioctls():
+    """Answer ioctls on fake devices under the root from the files beside them."""
+    opened = {}
+    real_open, real_close, real_ioctl = os.open, os.close, fcntl.ioctl
+
+    def open_(path, flags, mode=0o777, *, dir_fd=None):
+        fd = real_open(path, flags, mode, dir_fd=dir_fd)
+        if str(path).startswith(ROOT):
+            opened[fd] = str(path)
+        return fd
+
+    def close(fd):
+        opened.pop(fd, None)
+        real_close(fd)
+
+    def ioctl(fd, request, arg=0, mutate_flag=True):
+        try:
+            return real_ioctl(fd, request, arg, mutate_flag)
+        except OSError as exc:
+            if exc.errno != errno.ENOTTY or fd not in opened:
+                raise
+            try:
+                with open(f"{opened[fd]}.ioctl-{request:08x}", "rb") as answer:
+                    return answer.read()
+            except FileNotFoundError:
+                raise exc from None
+
+    os.open, os.close, fcntl.ioctl = open_, close, ioctl
+
+
 def main():
     path = Path(sys.argv[1]).resolve()
-    tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+    tree = ast.fix_missing_locations(DevicePaths().visit(ast.parse(path.read_text(encoding="utf-8"), str(path))))
+    fake_ioctls()
     main_blocks = [node for node in tree.body if isinstance(node, ast.If) and ast.unparse(node.test) in (
         "__name__ == '__main__'", '__name__ == "__main__"')]
     tree.body = [node for node in tree.body if node not in main_blocks]

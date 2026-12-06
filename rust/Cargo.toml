@@ -18,7 +18,10 @@ vo-moonraker = { path = "crates/vo-moonraker" }
 libc = "0.2"
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+sha1_smol = "1"
 tiny_http = "0.12"
+# libjpeg-turbo built from source with CMake and linked statically, with its SIMD code, never a system library.
+turbojpeg = { version = "1.5", default-features = false, features = ["cmake", "require-simd"] }
 ureq = { version = "3", default-features = false, features = ["json"] }
 
 [workspace.lints.rust]
@@ -36,3 +39,8 @@ panic = "abort"
 strip = true
 debug = false
 incremental = false
+
+# libjpeg-turbo, built by CMake, follows its crate's opt-level: "s" would make it MinSizeRel, and the remote screen
+# encodes every changed screen with it.
+[profile.release.package.turbojpeg-sys]
+opt-level = 3

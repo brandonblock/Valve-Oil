@@ -1,6 +1,7 @@
 """Install, update, rollback, and uninstall manage vo-services, the program Valve Oil's moved services run from, and the
 units and Python files of the services it replaces (openspec/specs/installer-lifecycle, "The services' program is
-installed and removed with the package"). vo-qidi-block is the first service it runs."""
+installed and removed with the package"). Each moved service gets the same tests: vo-qidi-block, a root Type=notify
+service, and vo-remote-screen, a sandboxed one that ran from Moonraker's virtualenv."""
 from __future__ import annotations
 
 import dataclasses
@@ -11,7 +12,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest import mock
 
-from installer.runtime import qidi_agent, system_optimizations, vo_services
+from installer.runtime import qidi_agent, remote_screen, system_optimizations, vo_services
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.manifest import load_manifest
 from installer.runtime.reporter import PlainReporter
@@ -31,31 +32,54 @@ from installer.tests.helpers import (
 )
 
 PROGRAM = vo_services.PROGRAM_FILE
-PYTHON = qidi_agent.BLOCK_PYTHON.file
-UNIT = qidi_agent.BLOCK_UNIT_FILE
-BLOCK = qidi_agent.BLOCK_UNIT
-OPERATIONS = (vo_services.OPERATION, qidi_agent.BLOCK_PYTHON.operation, qidi_agent.BLOCK_UNIT_OPERATION)
-# What a release before the move installed, the Python file and a unit that runs it.
-EARLIER_PYTHON = "# vo:qidi-block\n\"\"\"Keeps the printer from reaching QIDI.\"\"\"\nprint('blocking')\n"
-EARLIER_UNIT = qidi_agent.BLOCK_UNIT_CONTENT.replace(
-    f"ConditionPathExists={PROGRAM}", f"ConditionPathExists={PYTHON}").replace(
-    f"ExecStart={PROGRAM} qidi-block", f"ExecStart=/usr/bin/python3 -I -S {PYTHON}")
 EARLIER_BUILD = b"\x7fELF" + b"\0" * 60 + vo_services.MARKER + b"\0an earlier build\0"
 
 
-def earlier_release_patches() -> dict:
-    """The block's patches as a release before the move made them."""
-    def created(content):
-        return lambda current: content if current in ("", content) else (_ for _ in ()).throw(AssertionError(current))
-    return {
-        qidi_agent.BLOCK_PYTHON.operation: dataclasses.replace(
-            GUARDED_FILE_PATCHES[qidi_agent.BLOCK_PYTHON.operation], patch=created(EARLIER_PYTHON), removes=False),
-        qidi_agent.BLOCK_UNIT_OPERATION: dataclasses.replace(
-            GUARDED_FILE_PATCHES[qidi_agent.BLOCK_UNIT_OPERATION], patch=created(EARLIER_UNIT)),
-    }
+@dataclasses.dataclass(frozen=True)
+class Moved:
+    """A service that moved into vo-services: its old Python file, its unit, and what a release before the move
+    installed."""
+    python: str
+    python_operation: str
+    python_label: str
+    unit: str
+    unit_file: str
+    unit_operation: str
+    unit_content: str
+    subcommand: str
+    # The install order of the service's operations after the program's.
+    operations: tuple[str, ...]
+    earlier_python: str
+    earlier_exec_start: str
+
+    @property
+    def earlier_unit(self) -> str:
+        return self.unit_content.replace(f"ConditionPathExists={PROGRAM}", f"ConditionPathExists={self.python}").replace(
+            f"ExecStart={PROGRAM} {self.subcommand}", f"ExecStart={self.earlier_exec_start}")
 
 
-class VoServicesInstallTests(unittest.TestCase):
+QIDI_BLOCK = Moved(
+    python=qidi_agent.BLOCK_PYTHON.file, python_operation=qidi_agent.BLOCK_PYTHON.operation,
+    python_label=qidi_agent.LABELS[qidi_agent.BLOCK_PYTHON.operation], unit=qidi_agent.BLOCK_UNIT,
+    unit_file=qidi_agent.BLOCK_UNIT_FILE, unit_operation=qidi_agent.BLOCK_UNIT_OPERATION,
+    unit_content=qidi_agent.BLOCK_UNIT_CONTENT, subcommand="qidi-block",
+    operations=(qidi_agent.BLOCK_PYTHON.operation, qidi_agent.BLOCK_UNIT_OPERATION),
+    earlier_python="# vo:qidi-block\n\"\"\"Keeps the printer from reaching QIDI.\"\"\"\nprint('blocking')\n",
+    earlier_exec_start=f"/usr/bin/python3 -I -S {qidi_agent.BLOCK_PYTHON.file}",
+)
+REMOTE_SCREEN = Moved(
+    python=remote_screen.SERVER_FILE, python_operation=remote_screen.SERVER_OPERATION,
+    python_label=remote_screen.SERVER_LABEL, unit=remote_screen.UNIT, unit_file=remote_screen.UNIT_FILE,
+    unit_operation=remote_screen.UNIT_OPERATION, unit_content=remote_screen.UNIT_CONTENT, subcommand="remote-screen",
+    operations=(remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION),
+    earlier_python=remote_screen.SERVER_MARKER + "\"\"\"Serve the QIDI touchscreen.\"\"\"\nprint('serving')\n",
+    earlier_exec_start=f"/home/qidi/moonraker-env/bin/python3 {remote_screen.SERVER_FILE}",
+)
+
+
+class MovedServiceTests:
+    service: Moved
+
     def setUp(self) -> None:
         printer_root = copy_base_runtime(homing_patched=True)
         self.root = fake_system_root()
@@ -76,19 +100,32 @@ class VoServicesInstallTests(unittest.TestCase):
     def run_host(self, command, **kwargs):
         actual = list(command[4:] if list(command[:4]) == ["sudo", "-S", "-p", ""] else command)
         self.commands.append(actual)
-        if actual == ["systemctl", "restart", BLOCK] and self.fail_start and self.new_service_in_place():
-            # A Type=notify service that exits before READY=1 fails its start.
-            return CompletedProcess(command, 1, stdout="Job for vo-qidi-block.service failed.")
+        if actual == ["systemctl", "restart", self.service.unit] and self.fail_start and self.new_service_in_place():
+            # A service that exits at once, or a Type=notify one that exits before READY=1, fails its start.
+            return CompletedProcess(command, 1, stdout=f"Job for {self.service.unit} failed.")
         return fake_host_run(self.root)(command, **kwargs)
 
     def new_service_in_place(self) -> bool:
         """Whether the unit runs this release's program, the start that fails in the rollback tests."""
         program = self.host(PROGRAM)
-        return (f"ExecStart={PROGRAM}" in self.host(UNIT).read_text() and program.is_file()
+        return (f"ExecStart={PROGRAM}" in self.host(self.service.unit_file).read_text() and program.is_file()
                 and program.read_bytes() == vo_services.bundled())
 
-    def apply(self, *, patches: dict | None = None, operations=OPERATIONS) -> str:
+    def earlier_release_patches(self) -> dict:
+        """The service's patches as a release before the move made them."""
+        def created(content):
+            return lambda current: content if current in ("", content) else (_ for _ in ()).throw(AssertionError(current))
+        return {
+            self.service.python_operation: dataclasses.replace(
+                GUARDED_FILE_PATCHES[self.service.python_operation], patch=created(self.service.earlier_python),
+                removes=False),
+            self.service.unit_operation: dataclasses.replace(
+                GUARDED_FILE_PATCHES[self.service.unit_operation], patch=created(self.service.earlier_unit)),
+        }
+
+    def apply(self, *, patches: dict | None = None, operations=None) -> str:
         output = io.StringIO()
+        operations = operations or (vo_services.OPERATION, *self.service.operations)
         with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations), \
                 mock.patch.dict(GUARDED_FILE_PATCHES, patches or {}):
             self.ledger = apply_system_optimizations(
@@ -99,8 +136,8 @@ class VoServicesInstallTests(unittest.TestCase):
 
     def install_earlier_release(self) -> None:
         with mock.patch.object(system_optimizations, "_vo_services_current", return_value=True):
-            self.apply(patches=earlier_release_patches(), operations=OPERATIONS[1:])
-        self.assertEqual(self.host(PYTHON).read_text(), EARLIER_PYTHON)
+            self.apply(patches=self.earlier_release_patches(), operations=self.service.operations)
+        self.assertEqual(self.host(self.service.python).read_text(), self.service.earlier_python)
         self.commands.clear()
 
     def uninstall(self) -> None:
@@ -117,14 +154,14 @@ class VoServicesInstallTests(unittest.TestCase):
         program = self.host(PROGRAM)
         self.assertEqual(program.read_bytes(), vo_services.bundled())
         self.assertEqual(program.stat().st_mode & 0o777, 0o755)
-        self.assertEqual(self.host(UNIT).read_text(), qidi_agent.BLOCK_UNIT_CONTENT)
-        self.assertIn(f"ExecStart={PROGRAM} qidi-block\n", qidi_agent.BLOCK_UNIT_CONTENT)
+        self.assertEqual(self.host(self.service.unit_file).read_text(), self.service.unit_content)
+        self.assertIn(f"ExecStart={PROGRAM} {self.service.subcommand}\n", self.service.unit_content)
 
     def test_install_puts_the_program_in_place_and_uninstall_removes_it(self) -> None:
         self.apply()
         self.assert_runs_from_the_program()
-        self.assertFalse(self.host(PYTHON).exists())
-        self.assertEqual(self.restarts(), [BLOCK])
+        self.assertFalse(self.host(self.service.python).exists())
+        self.assertEqual(self.restarts(), [self.service.unit])
         self.assertEqual(self.ledger["restore_preimages"][vo_services.OPERATION], {"path": PROGRAM, "exists": False})
 
         # A second install finds everything current and changes and restarts nothing.
@@ -137,28 +174,28 @@ class VoServicesInstallTests(unittest.TestCase):
         self.uninstall()
         self.assertFalse(self.host(PROGRAM).exists())
         self.assertFalse(self.host(vo_services.DIRECTORY).exists())
-        self.assertFalse(self.host(UNIT).exists())
-        self.assertIn(["systemctl", "disable", "--now", "--no-reload", BLOCK], self.commands)
+        self.assertFalse(self.host(self.service.unit_file).exists())
+        self.assertIn(["systemctl", "disable", "--now", "--no-reload", self.service.unit], self.commands)
 
     def test_an_update_moves_the_service_and_removes_its_python_file(self) -> None:
         self.install_earlier_release()
         self.apply()
         self.assert_runs_from_the_program()
-        self.assertFalse(self.host(PYTHON).exists())
-        self.assertEqual(self.restarts(), [BLOCK])
+        self.assertFalse(self.host(self.service.python).exists())
+        self.assertEqual(self.restarts(), [self.service.unit])
         # The Python file was the package's from the start, so uninstall has nothing of it to put back.
-        self.assertEqual(self.ledger["restore_preimages"][qidi_agent.BLOCK_PYTHON.operation], {"path": PYTHON, "exists": False})
+        self.assertEqual(self.ledger["restore_preimages"][self.service.python_operation], {"path": self.service.python, "exists": False})
         self.uninstall()
-        for path in (PROGRAM, PYTHON, UNIT, vo_services.DIRECTORY):
+        for path in (PROGRAM, self.service.python, self.service.unit_file, vo_services.DIRECTORY):
             self.assertFalse(self.host(path).exists(), path)
 
     def test_a_python_file_an_operator_changed_is_kept_and_not_run(self) -> None:
         self.install_earlier_release()
-        changed = EARLIER_PYTHON + "# my change\n"
-        self.host(PYTHON).write_text(changed)
+        changed = self.service.earlier_python + "# my change\n"
+        self.host(self.service.python).write_text(changed)
         output = self.apply()
-        self.assertIn(f"{qidi_agent.LABELS[qidi_agent.BLOCK_PYTHON.operation]} was modified after install and was preserved.", output)
-        self.assertEqual(self.host(PYTHON).read_text(), changed)
+        self.assertIn(f"{self.service.python_label} was modified after install and was preserved.", output)
+        self.assertEqual(self.host(self.service.python).read_text(), changed)
         self.assert_runs_from_the_program()
 
     def test_a_service_that_doesnt_start_puts_the_earlier_release_back(self) -> None:
@@ -166,17 +203,17 @@ class VoServicesInstallTests(unittest.TestCase):
         self.fail_start = True
         with self.assertRaises(SystemOptimizationApplyError) as failed:
             self.apply()
-        self.assertIn("vo-qidi-block.service", str(failed.exception.message) + "\n".join(map(" ".join, self.commands)))
-        self.assertEqual(self.host(PYTHON).read_text(), EARLIER_PYTHON)
-        self.assertEqual(self.host(UNIT).read_text(), EARLIER_UNIT)
+        self.assertIn(self.service.unit, str(failed.exception.message) + "\n".join(map(" ".join, self.commands)))
+        self.assertEqual(self.host(self.service.python).read_text(), self.service.earlier_python)
+        self.assertEqual(self.host(self.service.unit_file).read_text(), self.service.earlier_unit)
         self.assertFalse(self.host(PROGRAM).exists())
         self.assertFalse(self.host(vo_services.DIRECTORY).exists())
         # The earlier unit is enabled and running again, not left stopped.
-        failed_at = self.commands.index(["systemctl", "restart", BLOCK])
+        failed_at = self.commands.index(["systemctl", "restart", self.service.unit])
         after = self.commands[failed_at + 1:]
-        self.assertIn(["systemctl", "enable", "--no-reload", BLOCK], after)
-        self.assertIn(["systemctl", "restart", BLOCK], after)
-        self.assertNotIn(["systemctl", "disable", "--now", "--no-reload", BLOCK], after)
+        self.assertIn(["systemctl", "enable", "--no-reload", self.service.unit], after)
+        self.assertIn(["systemctl", "restart", self.service.unit], after)
+        self.assertNotIn(["systemctl", "disable", "--now", "--no-reload", self.service.unit], after)
         # The ledger is as the earlier release left it, so the next install tries again from there.
         self.assertNotIn(vo_services.OPERATION, self.ledger["restore_preimages"])
         self.fail_start = False
@@ -195,7 +232,7 @@ class VoServicesInstallTests(unittest.TestCase):
         self.commands.clear()
         self.apply()
         self.assert_runs_from_the_program()
-        self.assertEqual(self.restarts(), [BLOCK])
+        self.assertEqual(self.restarts(), [self.service.unit])
         # Still the package's from the start, so uninstall removes it.
         self.assertEqual(self.ledger["restore_preimages"][vo_services.OPERATION], {"path": PROGRAM, "exists": False})
 
@@ -207,9 +244,25 @@ class VoServicesInstallTests(unittest.TestCase):
         output = self.apply()
         self.assertIn(vo_services.UNRECOGNIZED, output)
         self.assertEqual(self.host(PROGRAM).read_bytes(), foreign)
-        self.assertEqual(self.host(PYTHON).read_text(), EARLIER_PYTHON)
-        self.assertEqual(self.host(UNIT).read_text(), EARLIER_UNIT)
+        self.assertEqual(self.host(self.service.python).read_text(), self.service.earlier_python)
+        self.assertEqual(self.host(self.service.unit_file).read_text(), self.service.earlier_unit)
         self.assertEqual(self.restarts(), [])
+
+
+class QidiBlockMoveTests(MovedServiceTests, unittest.TestCase):
+    service = QIDI_BLOCK
+
+
+class RemoteScreenMoveTests(MovedServiceTests, unittest.TestCase):
+    service = REMOTE_SCREEN
+
+    def test_the_unit_keeps_its_sandbox_and_leaves_moonrakers_virtualenv(self) -> None:
+        unit = self.service.unit_content
+        for line in ("User=qidi", "SupplementaryGroups=video input", "Nice=10", "CPUAffinity=0", "CPUQuota=60%",
+                     "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=read-only", "PrivateTmp=yes",
+                     "Restart=on-failure", "RestartSec=10", "Type=simple"):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertIn(f"\nExecStart={PROGRAM} remote-screen\n", unit)
 
 
 if __name__ == "__main__":

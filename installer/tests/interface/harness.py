@@ -13,7 +13,8 @@ file in installer/system/ or a subcommand of the vo-services program.
 
 The program moves every absolute path under `VO_SERVICES_TEST_ROOT`. A Python file is run by `pylauncher.py`, which
 moves the absolute paths in the file's constants and defaults under the same root, so the file itself stays as the
-printer runs it.
+printer runs it. A device is a regular file under the root; its answer to an ioctl request is the file beside it named
+`<device>.ioctl-<request as 8 hex digits>`.
 """
 from __future__ import annotations
 

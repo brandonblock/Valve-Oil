@@ -138,7 +138,7 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 
 ## Rust crates in vo-services
 
-`installer/system/vo_services/vo-services`, the program Valve Oil's services run from, is built from [`rust/`](rust/) by [`scripts/build_vo_services.py`](scripts/build_vo_services.py), with the crates below linked into it unmodified. Their license texts, as each crate ships them, are in [`LICENSES/vo-services-crates.txt`](LICENSES/vo-services-crates.txt). `libsqlite3-sys` includes SQLite, which is in the public domain.
+`installer/system/vo_services/vo-services`, the program Valve Oil's services run from, is built from [`rust/`](rust/) by [`scripts/build_vo_services.py`](scripts/build_vo_services.py), with the crates below linked into it unmodified. Their license texts, as each crate ships them, are in [`LICENSES/vo-services-crates.txt`](LICENSES/vo-services-crates.txt). `libsqlite3-sys` includes SQLite, which is in the public domain. `turbojpeg-sys` includes libjpeg-turbo, built from its source and linked in, under the IJG License and the Modified (3-clause) BSD License, whose texts are in the same file. This software is based in part on the work of the Independent JPEG Group.
 
 <!-- rust-crates:begin (scripts/rust_licenses.py writes this section) -->
 | Crate | Version | License | Source |
@@ -152,6 +152,7 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | fallible-iterator | 0.3.0 | MIT/Apache-2.0 | <https://github.com/sfackler/rust-fallible-iterator> |
 | fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 | <https://github.com/sfackler/fallible-streaming-iterator> |
 | foldhash | 0.2.0 | Zlib | <https://github.com/orlp/foldhash> |
+| gcd | 2.3.0 | MIT/Apache-2.0 | <https://github.com/frewsxcv/rust-gcd> |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
 | hashlink | 0.12.2 | MIT OR Apache-2.0 | <https://github.com/djc/hashlink> |
 | http | 1.6.0 | MIT OR Apache-2.0 | <https://github.com/hyperium/http> |
@@ -164,12 +165,21 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | log | 0.4.35 | MIT OR Apache-2.0 | <https://github.com/rust-lang/log> |
 | memchr | 2.8.4 | Unlicense OR MIT | <https://github.com/BurntSushi/memchr> |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url/> |
+| proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | <https://github.com/dtolnay/proc-macro2> |
+| quote | 1.0.47 | MIT OR Apache-2.0 | <https://github.com/dtolnay/quote> |
 | rusqlite | 0.43.0 | MIT | <https://github.com/rusqlite/rusqlite> |
 | serde | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
+| sha1_smol | 1.0.1 | BSD-3-Clause | <https://github.com/mitsuhiko/sha1-smol> |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 | <https://github.com/smallvec/smallvec> |
+| syn | 2.0.119 | MIT OR Apache-2.0 | <https://github.com/dtolnay/syn> |
+| thiserror | 1.0.69 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
+| thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
 | tiny_http | 0.12.0 | MIT OR Apache-2.0 | <https://github.com/tiny-http/tiny-http> |
+| turbojpeg | 1.5.1 | Unlicense OR MIT | <https://github.com/honzasp/rust-turbojpeg> |
+| turbojpeg-sys | 1.2.0 | Unlicense OR MIT | <https://github.com/honzasp/rust-turbojpeg/turbojpeg-sys> |
+| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | <https://github.com/dtolnay/unicode-ident> |
 | ureq | 3.6.0 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq> |
 | ureq-proto | 0.7.2 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq-proto> |
 | utf8-zero | 0.8.1 | MIT OR Apache-2.0 | <https://github.com/algesten/utf8-zero> |

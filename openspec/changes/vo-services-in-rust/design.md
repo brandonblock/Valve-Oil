@@ -57,12 +57,13 @@ The tests are written from the existing specs and the current tests in `installe
 
 - No async runtime, as in `add-vo-screen`. Each service is a handful of threads with blocking I/O, which is how the Python services already work.
 - **HTTP server:** `tiny_http`, synchronous and small, standing in for `ThreadingHTTPServer`.
-- **WebSocket:** `tungstenite` without its async layer.
+- **WebSocket:** the remote screen's own code, about 150 lines over `std::net`, with `sha1_smol` for the accept key. `tungstenite` was planned. The screen serves one route, and its refusals (404, 400, 403, 503, each with `Content-Length: 0` and `Connection: close`), its 16 KB header limit and 10 s header timeout, and its 4 KB message limit checked before a payload is read had to keep their bytes and timings. `tungstenite`'s server handshake writes its own responses, and the crate brings `http`, `rand`, and more for what the screen doesn't use.
 - **JSON:** `serde_json`.
 - **HTTP client:** `ureq`. For HTTPS (the OctoEverywhere cloud API) it uses `rustls` with the printer's CA store from `/etc/ssl/certs`, as Python's `urllib` does. That avoids linking OpenSSL into a musl program.
 - **SQLite:** `rusqlite` with its bundled SQLite, opened read-only, for `vo-qidi-block`'s two rows.
 - **JPEG for the remote screen:** `turbojpeg` with libjpeg-turbo built from source and linked statically, with its NEON code, as Pillow's libjpeg-turbo has. The pure-Rust `jpeg-encoder` crate was planned first, since it needs no C toolchain. A contributor's musl prototype of the remote screen on a Max 4, sending about 3 screen updates a second for 15 s, used 48.5% of a core with `jpeg-encoder` 0.7 against 23.4% for the Python service with Pillow, close to the unit's 60% `CPUQuota`. Its PSS was 0.6 to 0.7 MB against 18.3 MB. The build container therefore carries a musl C toolchain and CMake, pinned (see Source, build, and checks).
 - **Allocator:** musl's allocator is slow under contention, but these services allocate little. It is measured, not replaced up front.
+- **musl's string functions:** musl's `memcmp`, which `==` on byte slices calls, compares one byte at a time. The remote screen compares sampled framebuffer rows ten times a second and whole frames on each change, and its first build used 28.4% of a core watched on a Max 4 against the Python service's 26.0%. It compares 64 bytes at a time instead (`remote_screen::framebuffer::same`), and reuses one JPEG buffer, which brought it to about 20%. Other byte comparisons over large buffers should do the same.
 
 ### Source, build, and checks
 

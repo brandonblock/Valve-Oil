@@ -498,14 +498,16 @@ GUARDED_FILE_PATCHES = {
         create_if_missing=True,
         service_unit=remote_screen.UNIT,
     ),
+    # The Python file releases before vo-services ran the screen from, which install and update remove.
     remote_screen.SERVER_OPERATION: _GuardedFilePatch(
-        label="Printer screen service",
+        label=remote_screen.SERVER_LABEL,
         file=lambda spec: remote_screen.SERVER_FILE,
         patch=remote_screen.patch_server,
         restart_service=remote_screen.UNIT,
         missing_message=None,
         skip_unrecognized=True,
         create_if_missing=True,
+        removes=True,
     ),
     addons_service.UNIT_OPERATION: _GuardedFilePatch(
         label="Add-ons service unit",
@@ -2215,7 +2217,8 @@ def apply_system_optimizations(
                 # Klipper never starts through a launcher that isn't in place.
                 klipper_tree.DROPIN_OPERATION: lambda: _klipper_launcher_current(root),
                 # A moved service's unit never runs, and its Python file never goes, without the program in place.
-                **{operation: lambda: _vo_services_current(root) for operation in qidi_agent.NEEDS_PROGRAM},
+                **{operation: lambda: _vo_services_current(root)
+                   for operation in (*qidi_agent.NEEDS_PROGRAM, *remote_screen.NEEDS_PROGRAM)},
             }.get(operation_id)
             if env_ready is not None and not env_ready():
                 # Never point Moonraker or Klipper at packages or a module that aren't in place.
