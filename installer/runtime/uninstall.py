@@ -8,7 +8,6 @@ from pathlib import Path
 
 from .addons_cli import maybe_remove_addons
 from . import boot_logo, box_config, camera, filament_database, klipper_cfg, klipper_tree, messages, patches, touchscreen
-from . import vo_screen_service
 from .legacy_manual_install import install_started_path
 from .auto_update import (
     SYSTEM_ROOT_ENV,
@@ -652,21 +651,11 @@ def _remove_update_check(*, paths: RuntimePaths, reporter, input_stream, environ
 
 
 def _remove_vo_screen(*, paths: RuntimePaths, reporter, input_stream, environ, run) -> None:
+    """The touchscreen choice goes with the VO screen; its unit and files go with the other host patches."""
     try:
         touchscreen.remove_choice(paths.printer_data_root)
     except OSError:
         pass  # with the VO screen gone, QIDI's app starts whatever the choice says
-    root = touchscreen.system_root(environ)
-    if not (root / vo_screen_service.APP_DIR.lstrip("/")).exists():
-        return
-    try:
-        password = None if root != Path("/") else authenticate_sudo(run=run, environ=environ, reporter=reporter,
-                                                                    input_stream=input_stream)
-        vo_screen_service.remove_app(root=root, sudo=None if password is None else (
-            lambda command: run_sudo(command, run=run, password=password, timeout=120)))
-    except (SudoError, vo_screen_service.VoScreenAppError, OSError) as exc:
-        reason = getattr(exc, "message", None) or str(exc)
-        reporter.line(messages.VO_SCREEN_COPY_NOT_REMOVED.format(path=vo_screen_service.APP_DIR, reason=reason))
 
 
 def _give_touchscreen_to_qidi(*, paths: RuntimePaths, reporter, input_stream, environ, run, root, was_running) -> None:

@@ -18,7 +18,7 @@ import subprocess
 import urllib.request
 from dataclasses import dataclass, field
 
-from . import messages, progress, touchscreen, vo_screen_service
+from . import messages, progress, touchscreen
 from .auto_update import auto_update_enrolled
 from .errors import OperationCancelled
 from .fs_atomic import atomic_delete, atomic_write_text
@@ -88,7 +88,6 @@ class Overview:
     community_supported: bool = False  # releases may ship untested on this printer (PrinterSpec.support)
     vo_screen_on: bool = True  # the VO screen is the touchscreen app recorded (touchscreen.read_choice)
     screen_recorded: bool = True  # a touchscreen app is recorded; an install from before the VO screen has none
-    vo_screen_available: bool = True  # the bundle carries the VO screen (vo_screen_service.bundled)
     screen_flag: str | None = None  # the app --use-vo-screen or --keep-stock-screen chose
 
     @property
@@ -119,7 +118,7 @@ def plan_install(paths, manifest, *, environ, admission=None, kind: str = INSTAL
 
     kind CHANGE_SETTINGS asks about automatic updates whatever they are now; an install asks only while they are off.
     Which touchscreen app to use is asked by a new install and a change of settings, unless a flag answered it
-    (screen_flag, touchscreen.VALVE_OIL or QIDI) or the bundle has no VO screen; an update keeps the app chosen, and
+    (screen_flag, touchscreen.VALVE_OIL or QIDI); an update keeps the app chosen, and
     an install from before the VO screen, which has none recorded, gets the VO screen (screen_choice).
     """
     from .board_firmware import NEEDS_IMAGE, existing_installation
@@ -149,8 +148,7 @@ def plan_install(paths, manifest, *, environ, admission=None, kind: str = INSTAL
     if kind == CHANGE_SETTINGS or not enrolled:
         questions.append(QUESTIONS[AUTO_UPDATES])
     recorded = touchscreen.choice_recorded(paths.printer_data_root)
-    available = vo_screen_service.bundled(paths.bundle_root)
-    if available and screen_flag is None and (kind == CHANGE_SETTINGS or new_install):
+    if screen_flag is None and (kind == CHANGE_SETTINGS or new_install):
         questions.append(QUESTIONS[VO_SCREEN])
     return Overview(
         printer_id=printer.id,
@@ -171,7 +169,6 @@ def plan_install(paths, manifest, *, environ, admission=None, kind: str = INSTAL
         community_supported=printer.community_supported,
         vo_screen_on=touchscreen.read_choice(paths.printer_data_root) == touchscreen.VALVE_OIL,
         screen_recorded=recorded,
-        vo_screen_available=available,
         screen_flag=screen_flag,
     )
 
@@ -225,18 +222,17 @@ def _auto_updates_after(overview: Overview, answers: Answers) -> bool:
 def vo_screen_after(overview: Overview, answers: Answers) -> bool:
     """Whether the VO screen is on the touchscreen after the install."""
     choice = screen_choice(overview, answers) or (touchscreen.VALVE_OIL if overview.vo_screen_on else touchscreen.QIDI)
-    return choice == touchscreen.VALVE_OIL and overview.vo_screen_available
+    return choice == touchscreen.VALVE_OIL
 
 
 def screen_choice(overview: Overview | None, answers: Answers) -> str | None:
     """The touchscreen app to record for this install: a flag's, or the operator's answer. Without either, an install
-    with none recorded, new or from before the VO screen, records the VO screen when the bundle has it. None leaves
-    the recorded choice, or, with none recorded, the VO screen for the first bundle that has it."""
+    with none recorded, new or from before the VO screen, records the VO screen. None leaves the recorded choice."""
     if overview is not None and overview.screen_flag is not None:
         return overview.screen_flag
     if answers.vo_screen is not None:
         return touchscreen.VALVE_OIL if answers.vo_screen else touchscreen.QIDI
-    if overview is None or overview.screen_recorded or not overview.vo_screen_available:
+    if overview is None or overview.screen_recorded:
         return None
     return touchscreen.VALVE_OIL
 

@@ -35,8 +35,10 @@ PRINTER_DATA = "/home/qidi/printer_data"
 # A firmware update resuming at boot, or an install, shows its own screen.
 SCREEN_OWNERS = (".vo_firmware_update_pending.json", ".vo_install_screen")
 APP = b"qidiclient"
-# The VO screen's process name, its program's file name (installer/runtime/vo_screen_service.py APP_NAME).
-VO_SCREEN_APP = b"vo-screen"
+# The VO screen is `vo-services screen`: a process of Valve Oil's services program (installer/runtime/vo_services.py),
+# whose name every Valve Oil service shares, told apart by the unit it runs in, vo-screen.service.
+VO_SERVICES_APP = b"vo-services"
+VO_SCREEN_UNIT = b"/vo-screen.service"
 LONGEST_SECONDS = 120
 # udev gives the framebuffer to the video group partway through boot, and until then only root can open it. On the
 # Smart 5 the player got there first on two boots of three.
@@ -219,8 +221,10 @@ def app_running(proc="/proc"):
                     name = handle.read().strip()
                 if name == APP:
                     return "qidi"
-                if name == VO_SCREEN_APP:
-                    return "vo_screen"
+                if name == VO_SERVICES_APP:
+                    with open(f"{proc}/{entry}/cgroup", "rb") as handle:
+                        if any(line.rstrip().endswith(VO_SCREEN_UNIT) for line in handle):
+                            return "vo_screen"
             except OSError:
                 pass
     return None

@@ -29,8 +29,8 @@ FALLBACK = "/run/vo-screen-fallback.json"
 VO_SCREEN = "vo-screen.service"
 QIDI_APP = "qidi-client.service"
 UNIT_FILE = "/etc/systemd/system/" + VO_SCREEN
-# The checked copy the VO screen runs from carries this marker once it is complete (vo_screen_service.py).
-APP_MARKER = "/usr/local/lib/vo-screen/.vo-screen"
+# The program the VO screen runs from, `vo-services screen` (installer/runtime/vo_services.py PROGRAM_FILE).
+PROGRAM = "/usr/local/lib/valve-oil/vo-services"
 VALVE_OIL, QIDI = "valve_oil", "qidi"
 # The VO screen exits with this (EX_CONFIG) on a panel whose size or rotation it doesn't know; its unit doesn't
 # restart it then (RestartPreventExitStatus=), so QIDI's app takes the screen at once.
@@ -59,7 +59,7 @@ def fallen_back(root="/"):
 
 
 def installed(root="/"):
-    return os.path.isfile(at(root, UNIT_FILE)) and os.path.isfile(at(root, APP_MARKER))
+    return os.path.isfile(at(root, UNIT_FILE)) and os.path.isfile(at(root, PROGRAM))
 
 
 def vo_screen_chosen(root="/"):

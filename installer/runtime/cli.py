@@ -10,7 +10,7 @@ from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
 
-from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, safety, thr_firmware, touchscreen, update_window, valve_oil_status, vo_screen_service
+from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, safety, thr_firmware, touchscreen, update_window, valve_oil_status
 from .auto_update import (
     KIND_ENV,
     LOCK_HELD_ENV,
@@ -694,8 +694,6 @@ def _install(args, *, paths, manifest, reporter, env, input_stream, in_firmware_
     install is done; a firmware update started here takes it over (install_screen.py). A front end that holds the
     screen itself (usb_install.py) has it from its first screen."""
     firmware = None
-    if args.use_vo_screen and not vo_screen_service.bundled(paths.bundle_root):
-        raise InstallerError(messages.VO_SCREEN_FLAG_REFUSED)
     if not args.dry_run:
         # First of all: a printer QIDI's app left unable to start can also leave Klipper in error (boot_path.py).
         boot_path.protect(paths, reporter=reporter, environ=env, dry_run=False, input_stream=input_stream)

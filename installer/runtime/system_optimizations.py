@@ -578,7 +578,7 @@ GUARDED_FILE_PATCHES = {
     # The VO screen's start check goes before the units that run it, and the drop-in that gives it to QIDI's app goes
     # after the VO screen's unit, so restoration removes the drop-in first and QIDI's app can start once the VO screen
     # is gone. The drop-in and the rule take effect without a restart: systemd reads the drop-in at the reload, and
-    # udev the rule by itself (vo_screen_service.light_backlight_rule applies it at once).
+    # udev the rule by itself (the VO screen's unit does what it does before each start).
     vo_screen_service.CHECK_OPERATION: _GuardedFilePatch(
         label="touchscreen start check",
         file=lambda spec: vo_screen_service.CHECK_FILE,
@@ -2281,7 +2281,8 @@ def apply_system_optimizations(
                 # A moved service's unit never runs, and its Python file never goes, without the program in place.
                 **{operation: lambda: _vo_services_current(root)
                    for operation in (*qidi_agent.NEEDS_PROGRAM, *remote_screen.NEEDS_PROGRAM,
-                                     *addons_service.NEEDS_PROGRAM, *status_service.NEEDS_PROGRAM)},
+                                     *addons_service.NEEDS_PROGRAM, *status_service.NEEDS_PROGRAM,
+                                     *vo_screen_service.NEEDS_PROGRAM)},
             }.get(operation_id)
             if env_ready is not None and not env_ready():
                 # Never point Moonraker or Klipper at packages or a module that aren't in place.
@@ -3291,7 +3292,8 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
     if guarded.restart_service:
         restarts.request(guarded.restart_service, required=not guarded.restart_optional)
     for unit in guarded.restarts_units:
-        restarts.request(unit, required=not guarded.restart_optional)
+        # The touchscreen apps come back on the app chosen, and one that won't never fails the run.
+        restarts.request(unit, required=not guarded.restart_optional and unit not in touchscreen.UNITS)
 
 
 def _apply_moonraker_metadata_patch(
@@ -3540,7 +3542,7 @@ def _restore_guarded_file(guarded: _GuardedFilePatch, preimage: dict[str, Any], 
     elif guarded.restart_service:
         restarts.request(guarded.restart_service, required=not guarded.restart_optional)
     for unit_name in guarded.restarts_units:
-        restarts.request(unit_name, required=not guarded.restart_optional)
+        restarts.request(unit_name, required=not guarded.restart_optional and unit_name not in touchscreen.UNITS)
     if guarded.reloads_units:
         restarts.reload_units()
 

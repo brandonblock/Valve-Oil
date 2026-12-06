@@ -16,8 +16,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from installer.runtime import (auto_update, install_flow, messages, screen_switch, system_optimizations,
-                               touchscreen, vo_screen_service)
+from installer.runtime import (install_flow, screen_switch, system_optimizations, touchscreen, vo_screen_service,
+                               vo_services)
 from installer.runtime.auto_update import SYSTEM_ROOT_ENV
 from installer.runtime.errors import InstallerError
 from installer.runtime.locking import acquire
@@ -108,8 +108,8 @@ class ChoiceTests(unittest.TestCase):
 
     def test_qidis_app_starts_wherever_the_vo_screen_cant(self):
         printer = Printer(touchscreen.VALVE_OIL)
-        # A copy that isn't complete, or was never made: the VO screen isn't installed.
-        (printer.root / vo_screen_service.APP_MARKER.lstrip("/")).unlink()
+        # Without the services program, or its unit, the VO screen isn't installed.
+        (printer.root / vo_services.PROGRAM_FILE.lstrip("/")).unlink()
         self.assertEqual(printer.boot(), [QIDI])
         # Partway through an uninstall the start check is gone before the drop-in: QIDI's app still starts.
         printer = Printer(touchscreen.VALVE_OIL)
@@ -157,11 +157,10 @@ class ChoiceTests(unittest.TestCase):
 
                 self.assertEqual(check.fallback(root=str(printer.root), run=systemd), 0)
                 self.assertEqual(printer.running(), [QIDI])
-                # The choice stays the VO screen; the status service reports the fallback and the last error.
+                # The choice stays the VO screen; the fallback record says why and has the last error.
                 self.assertEqual(touchscreen.read_choice(printer.printer_data), touchscreen.VALVE_OIL)
-                status = _status_service(printer)
-                self.assertEqual(status.screen_choice(), "valve_oil")
-                self.assertEqual({key: status.screen_fallback()[key] for key in ("reason", "error")},
+                record = touchscreen.read_fallback(printer.root)
+                self.assertEqual({key: record[key] for key in ("reason", "error")},
                                  {"reason": reason, "error": "ValueError: the panel is 800x480"})
                 # Fluidd restarting QIDI's app keeps it on the screen meanwhile.
                 printer.host(["systemctl", "restart", QIDI])
@@ -207,7 +206,7 @@ class ChoiceTests(unittest.TestCase):
                 elif case == "board recovery":
                     (printer.printer_data / ".vo_box_firmware_pending.json").write_text("{}")
                 elif case == "no VO screen":
-                    (printer.root / vo_screen_service.APP_MARKER.lstrip("/")).unlink()
+                    (printer.root / vo_services.PROGRAM_FILE.lstrip("/")).unlink()
                 lock = acquire(printer.paths.lock_path) if case == "installer run" else None
                 try:
                     if lock is not None:
@@ -295,9 +294,8 @@ class InstallChoiceTests(unittest.TestCase):
         self.paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=self.env)
         self.manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
 
-    def overview(self, *, new_install, kind=install_flow.INSTALL, screen_flag=None, bundled=True):
-        with mock.patch("installer.runtime.board_firmware.existing_installation", return_value=not new_install), \
-                mock.patch.object(vo_screen_service, "bundled", return_value=bundled):
+    def overview(self, *, new_install, kind=install_flow.INSTALL, screen_flag=None):
+        with mock.patch("installer.runtime.board_firmware.existing_installation", return_value=not new_install):
             return install_flow.plan_install(
                 self.paths, self.manifest, environ=self.env, kind=kind, screen_flag=screen_flag,
                 urlopen=moonraker_urlopen(),
@@ -331,19 +329,12 @@ class InstallChoiceTests(unittest.TestCase):
         self.assertEqual(choice(self.overview(new_install=False), answers()), touchscreen.VALVE_OIL)
         self.assertEqual(choice(self.overview(new_install=False, screen_flag=touchscreen.QIDI), answers()),
                          touchscreen.QIDI)
-        # A bundle without the VO screen records nothing, so a later one with it still puts it on, and asks nothing.
-        self.assertFalse(self.asked(new_install=True, bundled=False))
-        without = self.overview(new_install=True, bundled=False)
-        self.assertIsNone(choice(without, answers()))
-        self.assertIsNone(choice(self.overview(new_install=False, bundled=False), answers()))
-        self.assertIn(("Touchscreen", "QIDI's app"), install_flow.summary_rows(without, answers()))
         self.assertIn(("Touchscreen", "VO screen"), install_flow.summary_rows(new, answers()))
         self.assertIn(("Touchscreen", "QIDI's app"), install_flow.summary_rows(
             self.overview(new_install=True, screen_flag=touchscreen.QIDI), answers()))
-        # Once a choice is recorded, an update leaves it, also while the bundle has no VO screen.
+        # Once a choice is recorded, an update leaves it.
         touchscreen.write_choice(self.paths.printer_data_root, touchscreen.VALVE_OIL, "ui")
         self.assertIsNone(choice(self.overview(new_install=False), answers()))
-        self.assertIsNone(choice(self.overview(new_install=False, bundled=False), answers()))
         self.assertIsNone(choice(None, answers()))
         touchscreen.write_choice(self.paths.printer_data_root, touchscreen.QIDI, "ui")
         self.assertIsNone(choice(self.overview(new_install=False), answers()))
@@ -357,137 +348,23 @@ class InstallChoiceTests(unittest.TestCase):
             with self.subTest(argv=argv), mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
                 parse_args(argv)
 
-    def test_use_vo_screen_is_refused_before_anything_changes_when_the_bundle_has_none(self):
-        from installer.runtime import cli
-
-        args = cli.parse_args(["install", "--use-vo-screen"])
-        with mock.patch.object(vo_screen_service, "bundled", return_value=False), \
-                mock.patch.object(cli.boot_path, "protect") as protect, self.assertRaises(InstallerError) as refused:
-            cli._install(args, paths=self.paths, manifest=self.manifest, reporter=PlainReporter(io.StringIO()),
-                         env=self.env, input_stream=None, in_firmware_update=False)
-        self.assertIn("no VO screen", refused.exception.message)
-        protect.assert_not_called()
-        self.assertFalse(touchscreen.choice_recorded(self.paths.printer_data_root))
-
-
-class CopyTests(unittest.TestCase):
-    """The VO screen runs from a copy that only root can change, made from the installed bundle."""
-
-
-    def test_an_install_puts_the_copy_in_place_and_gives_the_screen_to_the_vo_screen(self):
-        printer = Printer(touchscreen.VALVE_OIL, running=QIDI)
-        shutil.rmtree(printer.root / vo_screen_service.APP_DIR.lstrip("/"))
-        printer.paths.bundle_root = _bundle("1")
-        with mock.patch.object(auto_update, "INSTALLED_BUNDLE", printer.printer_data.parent / "valve-oil"):
-            self.assertTrue(vo_screen_service.settle_app(printer.paths, environ=printer.environ, run=printer.run))
-        app = printer.root / vo_screen_service.APP_DIR.lstrip("/")
-        program = printer.root / vo_screen_service.APP_BINARY.lstrip("/")
-        self.assertEqual(program.read_bytes(), _program("1"))
-        self.assertEqual(program.stat().st_mode & 0o777, 0o755)
-        self.assertTrue((app / vo_screen_service.APP_MARKER_NAME).is_file())
-        self.assertEqual(printer.running(), [VO])
-        # The same bundle again changes nothing and restarts nothing.
-        printer.commands.clear()
-        self.assertFalse(vo_screen_service.settle_app(printer.paths, environ=printer.environ, run=printer.run))
-        self.assertEqual(printer.commands, [])
-        # The unit runs the copy, never the bundle in the printer user's home.
-        self.assertIn(f"ExecStart={vo_screen_service.APP_BINARY}\n", vo_screen_service.UNIT_CONTENT)
-        self.assertTrue(vo_screen_service.APP_BINARY.startswith("/usr/local/lib/"))
-
-    def test_the_copy_is_made_as_root_and_only_root_can_change_it(self):
-        printer = Printer(touchscreen.VALVE_OIL, running=QIDI)
-        shutil.rmtree(printer.root / vo_screen_service.APP_DIR.lstrip("/"))
-        commands = []
-
-        def sudo(command):
-            commands.append(command)
-            return subprocess.CompletedProcess(command, 0)
-
-        self.assertTrue(vo_screen_service.deploy_app(_bundle("1"), root=printer.root, sudo=sudo,
-                                                     work=temp_path("vo-screen-work")))
-        staging = f"{vo_screen_service.APP_DIR}.vo-staging"
-        self.assertIn(["chown", "-R", "root:root", staging], commands)
-        self.assertIn(["chmod", "-R", "u=rwX,go=rX", staging], commands)
-        self.assertEqual(commands[-2], ["mv", "-T", staging, vo_screen_service.APP_DIR])
-
-    def test_a_bundle_without_the_program_or_with_one_for_another_processor_has_no_vo_screen(self):
-        bundle = temp_path("vo-screen-bundle")
-        self.assertFalse(vo_screen_service.bundled(bundle))
-        with self.assertRaises(vo_screen_service.VoScreenAppError) as missing:
-            vo_screen_service.app_files(bundle)
-        self.assertEqual(missing.exception.message, messages.VO_SCREEN_NOT_IN_PACKAGE)
-        (bundle / "bin").mkdir()
-        x86 = bytearray(_program("1"))
-        x86[18:20] = (0x3E).to_bytes(2, "little")
-        (bundle / vo_screen_service.BUNDLE_BINARY).write_bytes(bytes(x86))
-        self.assertTrue(vo_screen_service.bundled(bundle))
-        with self.assertRaises(vo_screen_service.VoScreenAppError):
-            vo_screen_service.app_files(bundle)
-
-    def test_an_update_without_the_vo_screen_gives_the_touchscreen_to_qidis_app(self):
-        printer = Printer(touchscreen.VALVE_OIL, running=VO)
-        vo_screen_service.deploy_app(_bundle("1"), root=printer.root, sudo=None, work=temp_path("work"))
-        printer.paths.bundle_root = temp_path("vo-screen-bundle")
-        output = io.StringIO()
-        with mock.patch.object(auto_update, "INSTALLED_BUNDLE", printer.printer_data.parent / "valve-oil"):
-            self.assertTrue(vo_screen_service.settle_app(printer.paths, environ=printer.environ,
-                                                         reporter=PlainReporter(output), run=printer.run))
-        self.assertFalse((printer.root / vo_screen_service.APP_DIR.lstrip("/")).exists())
-        self.assertIn(messages.VO_SCREEN_NOT_IN_PACKAGE, output.getvalue())
-        self.assertEqual(printer.running(), [QIDI])
-        self.assertEqual(printer.boot(), [QIDI])
-        # The choice stays; the switch refuses the VO screen and says why.
-        self.assertEqual(touchscreen.read_choice(printer.printer_data), touchscreen.VALVE_OIL)
-        with self.assertRaises(screen_switch.ScreenSwitchRefused) as refused:
-            printer.switch(touchscreen.VALVE_OIL)
-        self.assertEqual(refused.exception.codes, ["vo_screen_unavailable"])
-        self.assertEqual(printer.running(), [QIDI])
-
-    def test_a_rolled_back_update_restarts_the_vo_screen_on_the_restored_copy(self):
-        printer = Printer(touchscreen.VALVE_OIL, running=VO)
-        installed = printer.printer_data.parent / "valve-oil"
-        old = _bundle("old")
-        os.rename(old, installed)
-        (installed / "install.sh").write_text("#!/bin/sh\nexit 0\n")
-        printer.paths.bundle_root = installed
-        printer.paths.installer_root = installed / "installer"
-        vo_screen_service.deploy_app(installed, root=printer.root, sudo=None, work=temp_path("work"))
-        app = printer.root / vo_screen_service.APP_DIR.lstrip("/")
-        # The update's installer put its own copy in place, then failed before its state was written.
-        new = _bundle("new")
-        vo_screen_service.deploy_app(new, root=printer.root, sudo=None, work=temp_path("work"))
-        printer.commands.clear()
-        archive = temp_path("vo-screen-archive") / "valve-oil.tar.gz"
-        with mock.patch.object(auto_update, "INSTALLED_BUNDLE", installed), \
-                mock.patch.object(auto_update, "_download_archive", side_effect=lambda url, path, **_: path.write_bytes(b"")), \
-                mock.patch.object(auto_update, "_verify_archive_checksum"), \
-                mock.patch.object(auto_update, "_extract_validated_archive",
-                                  side_effect=lambda path, root: root.mkdir(parents=True)
-                                  or os.rename(new, root / "valve-oil")
-                                  or (root / "valve-oil/install.sh").write_text("#!/bin/sh\nexit 1\n")), \
-                self.assertRaises(auto_update.AutoUpdateError):
-            auto_update.run_latest_installer(paths=printer.paths, archive_url="https://invalid/" + archive.name,
-                                             expected_checksum="0" * 64, urlopen=None, environ=printer.environ,
-                                             run=lambda command, **kwargs: (
-                                                 subprocess.CompletedProcess(command, 1) if "install.sh" in str(command)
-                                                 else printer.run(command, **kwargs)))
-        self.assertEqual((printer.root / vo_screen_service.APP_BINARY.lstrip("/")).read_bytes(), _program("old"))
-        self.assertIn(["systemctl", "restart", VO], printer.commands)
-        self.assertEqual(printer.running(), [VO])
-
-    def test_a_directory_that_isnt_valve_oils_is_left_alone(self):
-        printer = Printer(touchscreen.VALVE_OIL, running=QIDI)
-        app = printer.root / vo_screen_service.APP_DIR.lstrip("/")
-        (app / vo_screen_service.APP_MARKER_NAME).unlink()
-        (app / "someone-elses").write_text("kept\n")
-        printer.paths.bundle_root = _bundle("1")
-        output = io.StringIO()
-        with mock.patch.object(auto_update, "INSTALLED_BUNDLE", printer.printer_data.parent / "valve-oil"):
-            self.assertFalse(vo_screen_service.settle_app(printer.paths, environ=printer.environ,
-                                                          reporter=PlainReporter(output), run=printer.run))
-        self.assertEqual((app / "someone-elses").read_text(), "kept\n")
-        self.assertIn("left alone", output.getvalue())
-        self.assertEqual(printer.running(), [QIDI])
+class UnitTests(unittest.TestCase):
+    def test_the_vo_screen_runs_from_the_services_program_within_its_limits(self):
+        # `vo-services screen`, from the root-owned program every Valve Oil service runs, which restarts it when it
+        # changes, never from the bundle in the printer user's home.
+        unit = vo_screen_service.UNIT_CONTENT
+        self.assertIn(f"ExecStart={vo_services.PROGRAM_FILE} screen\n", unit)
+        self.assertIn(f"ConditionPathExists={vo_services.PROGRAM_FILE}\n", unit)
+        self.assertIn(VO, vo_services.UNITS)
+        self.assertIn(vo_screen_service.UNIT_OPERATION, vo_screen_service.NEEDS_PROGRAM)
+        for line in ("User=qidi", "SupplementaryGroups=video input", "Nice=10", "CPUAffinity=0 3", "CPUQuota=50%",
+                     "MemoryMax=64M", "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=read-only",
+                     "PrivateTmp=yes"):
+            self.assertIn(line + "\n", unit)
+        self.assertNotIn("WorkingDirectory", unit)
+        # The backlight gets the video group before each start, as the udev rule gives it at boot.
+        self.assertIn("ExecStartPre=+/bin/sh -c ", unit)
+        self.assertIn("chgrp video", unit)
 
 
 class LifecycleTests(unittest.TestCase):
@@ -504,12 +381,6 @@ class LifecycleTests(unittest.TestCase):
         self.env["VO_BOOT_ID_PATH"] = str(boot_id)
         self.paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=self.env)
         self.manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
-        bundle = _bundle("1")
-        real = vo_screen_service.app_files
-        for name, value in (("app_files", lambda bundle_root: real(bundle)), ("bundled", lambda bundle_root: True)):
-            patcher = mock.patch.object(vo_screen_service, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
 
     def install(self):
         run_install(self.paths, self.manifest, PlainReporter(io.StringIO()), input_stream=None, environ=self.env,
@@ -531,13 +402,15 @@ class LifecycleTests(unittest.TestCase):
     def vo_screen_files(self) -> list[Path]:
         return [self.root / path.lstrip("/") for path in (
             vo_screen_service.UNIT_FILE, vo_screen_service.FALLBACK_UNIT_FILE, vo_screen_service.CHECK_FILE,
-            vo_screen_service.QIDI_DROPIN_FILE, vo_screen_service.BACKLIGHT_RULE_FILE, vo_screen_service.APP_MARKER)]
+            vo_screen_service.QIDI_DROPIN_FILE, vo_screen_service.BACKLIGHT_RULE_FILE)]
 
     def test_an_update_from_before_the_vo_screen_puts_it_on(self):
-        # The first install stands in for a release without the VO screen: its copy and choice are taken away, and
-        # QIDI's app runs. The update, with no question asked, gives the touchscreen to the VO screen.
+        # The first install stands in for a release without the VO screen: its choice is taken away, and QIDI's app
+        # runs, its start check taken away as a release without the VO screen had none. The update, with no question
+        # asked, gives the touchscreen to the VO screen.
         self.install()
-        shutil.rmtree(self.root / vo_screen_service.APP_DIR.lstrip("/"))
+        (self.root / vo_screen_service.QIDI_DROPIN_FILE.lstrip("/")).unlink()
+        (self.root / vo_screen_service.UNIT_FILE.lstrip("/")).unlink()
         for printer_data in (self.paths.printer_data_root, self.root / "home/qidi/printer_data"):
             touchscreen.choice_path(printer_data).unlink(missing_ok=True)
         self.assertEqual(self.boot(), [QIDI])
@@ -549,7 +422,7 @@ class LifecycleTests(unittest.TestCase):
         for keep in (False, True):
             with self.subTest(keep_system_optimizations=keep):
                 self.setUp()
-                # A new install, QIDI's app on the screen: the VO screen takes it once its copy is in place.
+                # A new install, QIDI's app on the screen: the VO screen takes it once its unit is in place.
                 self.install()
                 self.assertTrue(all(path.is_file() for path in self.vo_screen_files()))
                 vo_state = json.loads((self.root / "systemd" / f"{VO}.json").read_text())
@@ -571,55 +444,9 @@ class LifecycleTests(unittest.TestCase):
                     input_stream=None, urlopen=moonraker_urlopen(), environ=self.env, run=self.host,
                     system_options=SystemOptimizationCliOptions(keep_system_optimizations=keep))
                 self.assertEqual([path for path in self.vo_screen_files() if path.exists()], [])
-                self.assertFalse((self.root / vo_screen_service.APP_DIR.lstrip("/")).exists())
                 self.assertFalse(touchscreen.choice_path(self.paths.printer_data_root).exists())
                 self.assertEqual(self.running(), [QIDI])
                 self.assertEqual(self.boot(), [QIDI])
-
-
-def _program(version: str) -> bytes:
-    """A stand-in for the VO screen's program: an ELF header for 64-bit ARM, then the version."""
-    header = bytearray(64)
-    header[:6] = b"\x7fELF\x02\x01"
-    header[18:20] = (0xB7).to_bytes(2, "little")
-    return bytes(header) + version.encode()
-
-
-def _bundle(version: str) -> Path:
-    """A bundle carrying a stand-in for the VO screen's program."""
-    bundle = temp_path("vo-screen-bundle")
-    program = bundle / vo_screen_service.BUNDLE_BINARY
-    program.parent.mkdir(parents=True, exist_ok=True)
-    program.write_bytes(_program(version))
-    return bundle
-
-
-def _status_service(printer: Printer):
-    """The status service, reading the printer's files."""
-    path = REPO_ROOT / "installer/system/vo_status.py"
-    spec = importlib.util.spec_from_file_location("vo_status_screen", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.SCREEN_CHOICE_FILE = printer.printer_data / touchscreen.CHOICE_FILE
-    module.SCREEN_FALLBACK_FILE = printer.root / touchscreen.FALLBACK_FILE.lstrip("/")
-    return module
-
-
-class BundleBuildTests(unittest.TestCase):
-    def test_the_bundle_build_carries_the_program_from_where_the_release_build_writes_it(self):
-        from scripts import build_installer_bundle
-
-        repo = temp_path("vo-screen-repo")
-        bundle = temp_path("vo-screen-bundle")
-        with mock.patch.object(build_installer_bundle, "REPO_ROOT", repo), mock.patch("sys.stderr", io.StringIO()):
-            self.assertFalse(build_installer_bundle.copy_vo_screen(bundle))
-            self.assertFalse(vo_screen_service.bundled(bundle))
-            built = repo / vo_screen_service.BUILD_OUTPUT
-            built.parent.mkdir(parents=True)
-            built.write_bytes(_program("1"))
-            self.assertTrue(build_installer_bundle.copy_vo_screen(bundle))
-        self.assertEqual(vo_screen_service.app_files(bundle), {vo_screen_service.APP_NAME: _program("1")})
-        self.assertEqual((bundle / vo_screen_service.BUNDLE_BINARY).stat().st_mode & 0o777, 0o755)
 
 
 if __name__ == "__main__":

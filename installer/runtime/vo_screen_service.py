@@ -1,33 +1,21 @@
 """The VO screen's host files: its unit, its fallback unit, the start check both touchscreen apps run, the drop-in that
-gives QIDI's app that check, the backlight rule, and the checked copy of the program the unit runs.
+gives QIDI's app that check, and the backlight rule.
 
-The units, the check program, the drop-in, and the rule are guarded host patches (system_optimizations.py), which
-every install makes and uninstall removes. touchscreen.py says how the two apps share the screen.
+All five are guarded host patches (system_optimizations.py), which every install makes and uninstall removes.
+touchscreen.py says how the two apps share the screen.
 
-The VO screen is one statically linked program, built from vo-screen/ for aarch64-unknown-linux-musl (BUILD_OUTPUT)
-and carried in the installer bundle as BUNDLE_BINARY (scripts/build_installer_bundle.py). It runs as qidi, from a copy
-under APP_DIR that only root can change, and never from ~/valve-oil, which qidi can write and an update replaces under
-a running process. The copy holds the program and a marker that records its digest, written into the copy before it
-takes APP_DIR's place in two renames. An install replaces it once the installed bundle has settled (runner.py, after
-settle_installed_bundle), and an update that is rolled back puts the restored bundle's copy back (auto_update.py); each
-then restarts the VO screen if it runs (touchscreen.restart). A directory at APP_DIR without the marker isn't Valve
-Oil's and is left alone, and then the VO screen counts as not installed, so QIDI's app keeps the screen. A bundle
-without the program removes Valve Oil's copy, so QIDI's app takes the screen, and the switch refuses the VO screen.
-Uninstall removes the copy after the units.
+The VO screen is `vo-services screen`, a subcommand of the program Valve Oil's services run from (vo_services.py), so
+it runs from the root-owned copy of the program the installer keeps at vo_services.PROGRAM_FILE, and restarts with the
+other services when that changes (vo_services.UNITS). Its unit starts only while the program is in place. An install
+that brings the VO screen gives it the touchscreen through the restart its unit asks for (touchscreen.restart).
 """
 from __future__ import annotations
 
-import hashlib
-import os
-import shutil
-import subprocess
-import tempfile
-from functools import lru_cache
 from pathlib import Path
 
-from . import messages
+from . import vo_services
 from .errors import InstallerError
-from .naming import CACHE_DIRECTORY, has_marker
+from .naming import has_marker
 from .touchscreen import FALLBACK_FILE, QIDI_APP, VO_SCREEN
 
 CHECK_OPERATION = "vo_screen_check"
@@ -35,6 +23,8 @@ FALLBACK_UNIT_OPERATION = "vo_screen_fallback_unit"
 UNIT_OPERATION = "vo_screen_unit"
 QIDI_DROPIN_OPERATION = "vo_screen_qidi_dropin"
 BACKLIGHT_RULE_OPERATION = "vo_screen_backlight_rule"
+# Changed only while the package's vo-services is in place, so the VO screen never runs from a program that isn't there.
+NEEDS_PROGRAM = frozenset({UNIT_OPERATION})
 
 UNIT_FILE = f"/etc/systemd/system/{VO_SCREEN}"
 FALLBACK_UNIT = "vo-screen-fallback.service"
@@ -43,18 +33,6 @@ CHECK_FILE = "/usr/local/lib/vo_screen_check.py"
 CHECK_PAYLOAD = Path(__file__).resolve().parents[1] / "system/vo_screen_check.py"
 QIDI_DROPIN_FILE = f"/etc/systemd/system/{QIDI_APP}.d/vo-screen.conf"
 BACKLIGHT_RULE_FILE = "/etc/udev/rules.d/99-vo-screen-backlight.rules"
-APP_DIR = "/usr/local/lib/vo-screen"
-APP_MARKER_NAME = ".vo-screen"
-APP_MARKER = f"{APP_DIR}/{APP_MARKER_NAME}"
-# The program in the copy. Its process name (comm) is the file's name, which the boot animation knows it by.
-APP_NAME = "vo-screen"
-APP_BINARY = f"{APP_DIR}/{APP_NAME}"
-# Where the release build writes the program, relative to the repository, and where the bundle carries it, relative to
-# the bundle's root. scripts/build_installer_bundle.py copies the one to the other.
-BUILD_OUTPUT = "vo-screen/target/aarch64-unknown-linux-musl/release/vo-screen"
-BUNDLE_BINARY = "bin/vo-screen"
-# An ELF file for 64-bit little-endian ARM, the printers' host.
-_ELF_AARCH64 = (b"\x7fELF\x02\x01", 0xB7)
 
 CHECK_MARKER = "# vo:screen-check\n"
 UNIT_MARKER = "# vo:screen-unit\n"
@@ -63,6 +41,10 @@ QIDI_DROPIN_MARKER = "# vo:screen-qidi-dropin\n"
 BACKLIGHT_RULE_MARKER = "# vo:screen-backlight-rule\n"
 
 _CHECK = f"/usr/bin/python3 -I {CHECK_FILE}"
+# As root before each start, what the backlight rule does at boot, so the VO screen can dim the panel the first time
+# it runs, without waiting for a reboot.
+_BACKLIGHT = ("/bin/sh -c 'for f in /sys/class/backlight/*/brightness; do [ -e \"$f\" ] && chgrp video \"$f\" "
+              "&& chmod g+w \"$f\"; done; exit 0'")
 
 # Started at boot like QIDI's app, and by the touchscreen helper; it starts only while it is the chosen app. It runs
 # as qidi with the framebuffer's and touchscreen's groups, off Klipper's CPUs (1 and 2), behind every print-critical
@@ -74,7 +56,7 @@ UNIT_CONTENT = UNIT_MARKER + f"""\
 [Unit]
 Description=Valve Oil touchscreen app (VO screen)
 After=network.target
-ConditionPathExists={APP_MARKER}
+ConditionPathExists={vo_services.PROGRAM_FILE}
 StartLimitIntervalSec=120
 StartLimitBurst=4
 OnFailure={FALLBACK_UNIT}
@@ -83,9 +65,9 @@ OnFailure={FALLBACK_UNIT}
 Type=simple
 User=qidi
 SupplementaryGroups=video input
-WorkingDirectory={APP_DIR}
 ExecCondition={_CHECK} vo-screen
-ExecStart={APP_BINARY}
+ExecStartPre=+{_BACKLIGHT}
+ExecStart={vo_services.command("screen")}
 Restart=on-failure
 RestartSec=3
 RestartPreventExitStatus=78
@@ -116,7 +98,7 @@ ExecStart={_CHECK} fallback
 
 # Without the check program, as partway through an uninstall, QIDI's app starts. QIDI's unit restarts the app
 # always, and systemd 247 restarts even a start the check skipped, every RestartSec, so the drop-in restarts on
-# failure and forces a restart on every exit "always" restarts on: a skipped start stays stopped.
+# failure and forces a restart on every exit "always" restarts on. A skipped start stays stopped.
 QIDI_DROPIN_CONTENT = QIDI_DROPIN_MARKER + f"""\
 # QIDI's touchscreen app starts only when it is the touchscreen app chosen, or the VO screen can't run. Installed by
 # Valve Oil.
@@ -132,14 +114,7 @@ BACKLIGHT_RULE_CONTENT = BACKLIGHT_RULE_MARKER + """\
 SUBSYSTEM=="backlight", ACTION=="add|change", RUN+="/bin/chgrp video /sys%p/brightness", RUN+="/bin/chmod g+w /sys%p/brightness"
 """
 
-ABSENT, CURRENT, OUTDATED, FOREIGN = "absent", "current", "outdated", "foreign"
 
-
-class VoScreenAppError(InstallerError):
-    pass
-
-
-@lru_cache(maxsize=1)
 def check_source() -> str:
     try:
         source = CHECK_PAYLOAD.read_text(encoding="utf-8")
@@ -175,196 +150,3 @@ def patch_qidi_dropin(current: str) -> str:
 
 def patch_backlight_rule(current: str) -> str:
     return _patch_created(current, BACKLIGHT_RULE_CONTENT, BACKLIGHT_RULE_MARKER, BACKLIGHT_RULE_FILE)
-
-
-# ---- the checked copy ------------------------------------------------------------------------------------------------
-
-
-def bundled(bundle_root: Path) -> bool:
-    """Whether the bundle carries the VO screen's program."""
-    path = Path(bundle_root) / BUNDLE_BINARY
-    return path.is_file() and not path.is_symlink()
-
-
-def app_files(bundle_root: Path) -> dict[str, bytes]:
-    """The copy's files and their contents, read from the bundle; VoScreenAppError when the program is missing or
-    isn't one the printer runs."""
-    path = Path(bundle_root) / BUNDLE_BINARY
-    if not bundled(bundle_root):
-        raise VoScreenAppError(messages.VO_SCREEN_NOT_IN_PACKAGE)
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
-        raise VoScreenAppError(f"The VO screen's program can't be read: {exc}") from exc
-    magic, machine = _ELF_AARCH64
-    if len(data) < 20 or not data.startswith(magic) or int.from_bytes(data[18:20], "little") != machine:
-        raise VoScreenAppError(f"The package's {BUNDLE_BINARY} isn't a program for the printer's processor.")
-    return {APP_NAME: data}
-
-
-def app_digest(files: dict[str, bytes]) -> str:
-    listing = "".join(f"{name} {hashlib.sha256(data).hexdigest()}\n" for name, data in sorted(files.items()))
-    return hashlib.sha256(listing.encode("utf-8")).hexdigest()
-
-
-def app_state(root: Path, files: dict[str, bytes]) -> str:
-    """ABSENT, CURRENT (the marker matches and every file is as copied), OUTDATED, or FOREIGN (not Valve Oil's)."""
-    directory = Path(root) / APP_DIR.lstrip("/")
-    if not directory.exists() and not directory.is_symlink():
-        return ABSENT
-    marker = directory / APP_MARKER_NAME
-    if directory.is_symlink() or not directory.is_dir() or marker.is_symlink() or not marker.is_file():
-        return FOREIGN
-    try:
-        if marker.read_text(encoding="utf-8").strip() != app_digest(files):
-            return OUTDATED
-        for name, data in files.items():
-            path = directory / name
-            if path.is_symlink() or not path.is_file() or path.read_bytes() != data:
-                return OUTDATED
-    except OSError:
-        return OUTDATED
-    return CURRENT
-
-
-def deploy_app(bundle_root: Path, *, root: Path, sudo, work: Path) -> bool:
-    """Put the copy of `bundle_root`'s VO screen in place; whether it changed. `sudo(command)` runs a command as root,
-    and is None under a test's system root. `work` is a directory the printer user writes the copy in first.
-    VoScreenAppError when it can't."""
-    files = app_files(bundle_root)
-    state = app_state(root, files)
-    if state == CURRENT:
-        return False
-    if state == FOREIGN:
-        raise VoScreenAppError(f"{APP_DIR} isn't Valve Oil's and was left alone; QIDI's app keeps the touchscreen.")
-    digest = app_digest(files)
-    if sudo is None:
-        _deploy_directly(Path(root) / APP_DIR.lstrip("/"), files, digest)
-        return True
-    work.mkdir(mode=0o700, parents=True, exist_ok=True)
-    staged = Path(tempfile.mkdtemp(prefix="vo-screen-", dir=work))
-    try:
-        _write_tree(staged, files, digest)
-        staging, previous = f"{APP_DIR}.vo-staging", f"{APP_DIR}.vo-previous"
-        commands = [
-            ["rm", "-rf", "--one-file-system", staging, previous],
-            ["cp", "-R", str(staged), staging],
-            ["chown", "-R", "root:root", staging],
-            ["chmod", "-R", "u=rwX,go=rX", staging],
-            ["sync"],
-        ]
-        if state == OUTDATED:
-            commands.append(["mv", "-T", APP_DIR, previous])
-        commands += [["mv", "-T", staging, APP_DIR], ["rm", "-rf", "--one-file-system", previous]]
-        for command in commands:
-            if sudo(command).returncode:
-                raise VoScreenAppError(f"The VO screen could not be copied to {APP_DIR}: {' '.join(command[:2])} failed.")
-    finally:
-        shutil.rmtree(staged, ignore_errors=True)
-    return True
-
-
-def _write_tree(target: Path, files: dict[str, bytes], digest: str) -> None:
-    for name, data in files.items():
-        path = target / name
-        path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-        path.write_bytes(data)
-        path.chmod(0o755 if name == APP_NAME else 0o644)
-    (target / APP_MARKER_NAME).write_text(digest + "\n", encoding="utf-8")
-
-
-def _deploy_directly(directory: Path, files: dict[str, bytes], digest: str) -> None:
-    staging = directory.with_name(directory.name + ".vo-staging")
-    previous = directory.with_name(directory.name + ".vo-previous")
-    for leftover in (staging, previous):
-        shutil.rmtree(leftover, ignore_errors=True)
-    staging.parent.mkdir(parents=True, exist_ok=True)
-    _write_tree(staging, files, digest)
-    if directory.exists():
-        os.rename(directory, previous)
-    os.rename(staging, directory)
-    shutil.rmtree(previous, ignore_errors=True)
-
-
-def remove_app(*, root: Path, sudo) -> bool:
-    """Uninstall: remove the copy when it is Valve Oil's; whether it removed one."""
-    directory = Path(root) / APP_DIR.lstrip("/")
-    marker = directory / APP_MARKER_NAME
-    if directory.is_symlink() or not directory.is_dir() or not marker.is_file():
-        return False
-    if sudo is None:
-        shutil.rmtree(directory)
-        return True
-    removing = f"{APP_DIR}.vo-removing"
-    for command in (["rm", "-rf", "--one-file-system", removing], ["mv", "-T", APP_DIR, removing],
-                    ["rm", "-rf", "--one-file-system", removing]):
-        if sudo(command).returncode:
-            raise VoScreenAppError(f"{APP_DIR} could not be removed.")
-    return True
-
-
-def work_directory(paths) -> Path:
-    return Path(paths.printer_data_root).parent / CACHE_DIRECTORY / "vo-screen"
-
-
-def light_backlight_rule(*, sudo) -> None:
-    """Apply the backlight rule now rather than at the next boot."""
-    try:
-        sudo(["udevadm", "trigger", "--subsystem-match=backlight", "--action=change"])
-    except (OSError, subprocess.SubprocessError):
-        pass
-
-
-def settle_app(paths, *, environ, reporter=None, run=subprocess.run, input_stream=None) -> bool:
-    """Once the installed bundle has settled, or an update's bundle was rolled back: put paths.bundle_root's copy of
-    the VO screen in place and restart the VO screen on it if it runs, or give it the touchscreen when it is chosen and
-    QIDI's app runs. An install holding the touchscreen starts the chosen app itself when it ends. Whether the copy
-    changed. A copy that can't be made is reported and leaves QIDI's app on the screen; it never fails the run. A bundle
-    without the VO screen removes Valve Oil's copy, and QIDI's app takes the screen."""
-    from . import touchscreen
-    from .auto_update import INSTALLED_BUNDLE
-    from .install_screen import touchscreen_held
-    from .sudo import SudoError, authenticate_sudo, run_sudo
-
-    root = touchscreen.system_root(environ)
-    test_root = root != Path("/")
-    if not test_root and Path(paths.printer_data_root) != INSTALLED_BUNDLE.parent / "printer_data":
-        return False  # not on a printer
-    try:
-        password = None if test_root else authenticate_sudo(run=run, environ=environ, reporter=reporter,
-                                                            input_stream=input_stream)
-    except SudoError as exc:
-        _say(reporter, messages.VO_SCREEN_NOT_UPDATED.format(reason=exc.message))
-        return False
-
-    def sudo(command):
-        return run_sudo(command, run=run, password=password or "", timeout=300)
-
-    try:
-        if bundled(paths.bundle_root):
-            changed = deploy_app(paths.bundle_root, root=root, sudo=None if test_root else sudo,
-                                 work=work_directory(paths))
-        else:
-            changed = remove_app(root=root, sudo=None if test_root else sudo)
-            if changed:
-                _say(reporter, messages.VO_SCREEN_NOT_IN_PACKAGE)
-    except (VoScreenAppError, OSError) as exc:
-        _say(reporter, messages.VO_SCREEN_NOT_UPDATED.format(reason=getattr(exc, "message", None) or exc))
-        return False
-    if not changed:
-        return False
-    if not test_root and bundled(paths.bundle_root):
-        light_backlight_rule(sudo=sudo)
-    if touchscreen_held():
-        return True
-    try:
-        touchscreen.restart(paths, run=run, sudo=sudo, root=root, units=(touchscreen.VO_SCREEN,))
-    except touchscreen.TouchscreenError as exc:
-        _say(reporter, messages.VO_SCREEN_NOT_RESTARTED.format(reason=exc) if bundled(paths.bundle_root)
-             else messages.QIDI_APP_NOT_STARTED.format(reason=exc))
-    return True
-
-
-def _say(reporter, line: str) -> None:
-    if reporter is not None:
-        reporter.line(line)

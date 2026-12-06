@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from installer.runtime import boot_logo, boot_screen, update_screen, vo_screen_service
+from installer.runtime import boot_logo, boot_screen, update_screen, vo_screen_service, vo_services
 from installer.runtime.reporter import create_reporter
 from installer.tests.helpers import temp_path
 
@@ -201,7 +201,8 @@ class BootAnimationTests(unittest.TestCase):
         self.assertEqual(drew, [])
 
     def test_the_animation_hands_the_screen_to_either_touchscreen_app(self):
-        # Each app is known by its process name: QIDI's, and the VO screen's, the name of the program its unit runs.
+        # QIDI's app is known by its process name, and the VO screen by the unit its services program runs in, since
+        # every Valve Oil service shares the program's name.
         proc = temp_path("boot-animation-proc")
         (proc / "1").mkdir()
         (proc / "1/comm").write_bytes(b"systemd\n")
@@ -209,9 +210,12 @@ class BootAnimationTests(unittest.TestCase):
         (proc / "40").mkdir()
         (proc / "40/comm").write_bytes(b"python3\n")
         self.assertIsNone(self.player.app_running(str(proc)))
-        self.assertIn(f"ExecStart={vo_screen_service.APP_BINARY}\n", vo_screen_service.UNIT_CONTENT)
-        self.assertEqual(Path(vo_screen_service.APP_BINARY).name, vo_screen_service.APP_NAME)
-        (proc / "40/comm").write_bytes(vo_screen_service.APP_NAME.encode() + b"\n")
+        self.assertIn(f"ExecStart={vo_services.command('screen')}\n", vo_screen_service.UNIT_CONTENT)
+        self.assertEqual(Path(vo_services.PROGRAM_FILE).name.encode(), self.player.VO_SERVICES_APP)
+        (proc / "40/comm").write_bytes(b"vo-services\n")
+        (proc / "40/cgroup").write_bytes(b"1:name=systemd:/system.slice/vo-status.service\n")
+        self.assertIsNone(self.player.app_running(str(proc)), "another Valve Oil service")
+        (proc / "40/cgroup").write_bytes(b"0::/system.slice/vo-screen.service\n")
         self.assertEqual(self.player.app_running(str(proc)), "vo_screen")
         (proc / "40/comm").write_bytes(b"qidiclient\n")
         self.assertEqual(self.player.app_running(str(proc)), "qidi")

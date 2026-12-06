@@ -305,10 +305,7 @@ class Session:
         return ("Printer", overview.printer_name)
 
     def _settings_questions(self, overview):
-        questions = (install_flow.QUESTIONS[install_flow.AUTO_UPDATES],)
-        if overview.vo_screen_available:
-            questions += (install_flow.QUESTIONS[install_flow.VO_SCREEN],)
-        return questions
+        return (install_flow.QUESTIONS[install_flow.AUTO_UPDATES], install_flow.QUESTIONS[install_flow.VO_SCREEN])
 
     def _settings_text(self, overview) -> str:
         parts = ["Automatic updates " + ("on" if overview.auto_updates_on else "off"),

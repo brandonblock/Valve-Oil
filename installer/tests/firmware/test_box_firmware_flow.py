@@ -1085,7 +1085,6 @@ class BoardAdmissionTests(unittest.TestCase):
                     patch("installer.runtime.cli.run_install") as run_install, \
                     patch("installer.runtime.cli.deliver_board_firmware") as deliver, \
                     patch("installer.runtime.cli.repair_installer_ownership"), \
-                    patch("installer.runtime.vo_screen_service.bundled", return_value=True), \
                     patch("installer.runtime.system_optimizations.ai_detection_running", return_value=False), \
                     patch("installer.runtime.cli.maybe_schedule_recommended_reboot"):
                 code = main(["install", "--plain"], bundle_root=REPO_ROOT, environ=env, stream=output,

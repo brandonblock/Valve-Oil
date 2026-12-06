@@ -227,8 +227,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             )
             self.assertEqual(install_idle_checks, 2)
             # Every host change is in place before any service restarts, and each restarts once. Zram swap starts first,
-            # then the block of QIDI's servers, the touchscreen app restarts after Moonraker answers again, and Klipper restarts
-            # once for its host and source changes.
+            # then the block of QIDI's servers, and Klipper restarts once for its host and source changes. QIDI's app isn't
+            # restarted: the VO screen, now installed and chosen, takes the touchscreen from it once the printer is idle.
             restarts = [
                 zram_swap.UNIT,
                 qidi_agent.BLOCK_UNIT,
@@ -239,7 +239,6 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 addons_service.UNIT,
                 status_service.UNIT,
                 auto_update.TIMER_NAME,
-                "qidi-client.service",
                 box_monitor.UNIT,
                 qidi_agent.UNIT,
                 "crowsnest.service",

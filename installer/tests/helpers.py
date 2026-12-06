@@ -479,12 +479,13 @@ def fake_klipper_tree(system_root: Path, manifest, firmware: str, *, unit: bool 
 
 def fake_vo_screen(root: Path, *, choice: str | None = None) -> Path:
     """The VO screen as an install leaves it under the system root `root`: its units, the start check, the drop-in on
-    QIDI's app, and a copy with its marker; with `choice`, the operator's choice. Returns printer_data under `root`."""
-    from installer.runtime import touchscreen as screen, vo_screen_service as service
+    QIDI's app, and the services program it runs; with `choice`, the operator's choice. Returns printer_data under
+    `root`."""
+    from installer.runtime import touchscreen as screen, vo_screen_service as service, vo_services
 
     for path, text in ((service.UNIT_FILE, service.UNIT_CONTENT), (service.FALLBACK_UNIT_FILE, service.FALLBACK_UNIT_CONTENT),
                        (service.CHECK_FILE, service.check_source()), (service.QIDI_DROPIN_FILE, service.QIDI_DROPIN_CONTENT),
-                       (service.APP_MARKER, "digest\n")):
+                       (vo_services.PROGRAM_FILE, "program\n")):
         target = root / path.lstrip("/")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
@@ -496,15 +497,15 @@ def fake_vo_screen(root: Path, *, choice: str | None = None) -> Path:
 
 
 def touchscreen_may_start(root: Path, unit: str) -> bool:
-    """Whether systemd starts a touchscreen app under `root`: the VO screen needs its unit file, its copy (its
-    ConditionPathExists=), and its start check; QIDI's app runs the start check of Valve Oil's drop-in while the drop-in
-    and the check are there (installer/runtime/vo_screen_service.py), and starts otherwise."""
-    from installer.runtime import touchscreen as screen, vo_screen_service as service
+    """Whether systemd starts a touchscreen app under `root`: the VO screen needs its unit file, the services program
+    (its ConditionPathExists=), and its start check; QIDI's app runs the start check of Valve Oil's drop-in while the
+    drop-in and the check are there (installer/runtime/vo_screen_service.py), and starts otherwise."""
+    from installer.runtime import touchscreen as screen, vo_screen_service as service, vo_services
 
     check = screen.check_program()
     if unit == screen.VO_SCREEN:
-        return ((root / service.UNIT_FILE.lstrip("/")).is_file() and (root / service.APP_MARKER.lstrip("/")).is_file()
-                and check.allowed(unit, str(root)))
+        return ((root / service.UNIT_FILE.lstrip("/")).is_file()
+                and (root / vo_services.PROGRAM_FILE.lstrip("/")).is_file() and check.allowed(unit, str(root)))
     if (root / service.QIDI_DROPIN_FILE.lstrip("/")).is_file() and (root / service.CHECK_FILE.lstrip("/")).is_file():
         return check.allowed(unit, str(root))
     return True
