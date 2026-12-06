@@ -18,7 +18,8 @@ export interface StartStage {
   detail: StageDetail | null
 }
 
-const TEMPERATURE_STAGES = new Set(['heat_bed', 'heat_chamber', 'heat_nozzle'])
+// The last stage heats the nozzle to the first layer's temperature and draws the prime line.
+const TEMPERATURE_STAGES = new Set(['heat_bed', 'heat_chamber', 'prime'])
 
 function detailOf(name: string, value: unknown): StageDetail | null {
   if (typeof value !== 'string') return null

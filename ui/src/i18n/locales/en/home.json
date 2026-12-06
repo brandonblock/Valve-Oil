@@ -12,8 +12,7 @@
       "level": "Leveling",
       "home_z": "Homing Z",
       "mesh": "Bed mesh",
-      "heat_nozzle": "Heating the nozzle",
-      "prime": "Prime line"
+      "prime": "Heating and prime line"
     },
     "stage_temp": "{{temp}}°",
     "stage_to": "To {{temp}}°",

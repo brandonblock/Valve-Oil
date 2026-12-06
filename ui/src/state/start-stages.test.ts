@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { startStages } from './start-stages'
 
 const STATUS = {
-  stages: ['homing', 'load', 'clean_nozzle', 'heat_bed', 'level', 'home_z', 'mesh', 'heat_nozzle', 'prime'],
+  stages: ['homing', 'load', 'clean_nozzle', 'heat_bed', 'level', 'home_z', 'mesh', 'prime'],
   current: 4,
-  details: { heat_bed: '60', load: 'slot5', heat_nozzle: '250' },
+  details: { heat_bed: '60', load: 'slot5', prime: '250' },
 }
 
 describe('startStages', () => {
@@ -18,12 +18,11 @@ describe('startStages', () => {
       ['level', 'now'],
       ['home_z', 'next'],
       ['mesh', 'next'],
-      ['heat_nozzle', 'next'],
       ['prime', 'next'],
     ])
     expect(stages?.find((s) => s.name === 'heat_bed')?.detail).toEqual({ kind: 'temp', temp: 60 })
     expect(stages?.find((s) => s.name === 'load')?.detail).toEqual({ kind: 'slot', slot: 5 })
-    expect(stages?.find((s) => s.name === 'heat_nozzle')?.detail).toEqual({ kind: 'temp', temp: 250 })
+    expect(stages?.find((s) => s.name === 'prime')?.detail).toEqual({ kind: 'temp', temp: 250 })
     // The mesh says which once it starts.
     expect(stages?.find((s) => s.name === 'mesh')?.detail).toBeNull()
   })
@@ -47,7 +46,7 @@ describe('startStages', () => {
   })
 
   it('ignores details it cannot read', () => {
-    const stages = startStages({ ...STATUS, details: { heat_bed: 'hot', load: 'external', heat_nozzle: 0 } }, 'printing')
+    const stages = startStages({ ...STATUS, details: { heat_bed: 'hot', load: 'external', prime: 0 } }, 'printing')
     expect(stages?.map((s) => s.detail)).toEqual(Array(STATUS.stages.length).fill(null))
   })
 })

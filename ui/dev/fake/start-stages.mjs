@@ -18,8 +18,8 @@ export function install(fake) {
 
   async function start(id) {
     const slot = String(state.status.save_variables?.variables?.value_t0 ?? 'slot0')
-    const stages = ['homing', 'load', 'clean_nozzle', 'heat_bed', 'level', 'home_z', 'mesh', 'heat_nozzle', 'prime']
-    const details = { heat_bed: '60', heat_nozzle: '220' }
+    const stages = ['homing', 'load', 'clean_nozzle', 'heat_bed', 'level', 'home_z', 'mesh', 'prime']
+    const details = { heat_bed: '60', prime: '220' }
     set('heater_bed', { target: 60 })
     set('extruder', { target: 140 })
     report(stages, -1, details)
@@ -27,7 +27,7 @@ export function install(fake) {
       if (stages[i] === 'load') details.load = slot
       // The mesh chosen in the print dialog, or a fresh adaptive mesh.
       if (stages[i] === 'mesh') details.mesh = state.status.vo_print_choice?.mesh_profile ?? ''
-      if (stages[i] === 'heat_nozzle') set('extruder', { target: 220 })
+      if (stages[i] === 'prime') set('extruder', { target: 220 })
       report(stages, i, { ...details })
       for (let s = 0; s < STAGE_SECONDS || state.status.print_stats.state === 'paused'; s++) {
         await sleep(1000)

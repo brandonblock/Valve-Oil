@@ -12,8 +12,7 @@
       "level": "Nivelando",
       "home_z": "Haciendo home en Z",
       "mesh": "Malla de la cama",
-      "heat_nozzle": "Calentando la boquilla",
-      "prime": "Línea de cebado"
+      "prime": "Calentando y línea de cebado"
     },
     "stage_temp": "{{temp}}°",
     "stage_to": "A {{temp}}°",

@@ -21,8 +21,6 @@ function stageName(name: string): string {
       return t('home.job.stage.home_z')
     case 'mesh':
       return t('home.job.stage.mesh')
-    case 'heat_nozzle':
-      return t('home.job.stage.heat_nozzle')
     case 'prime':
       return t('home.job.stage.prime')
     default:
