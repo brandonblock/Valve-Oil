@@ -46,6 +46,8 @@ pub enum Step {
     Circle { cx: f32, cy: f32, r: f32, fill: Option<Color>, stroke: Option<(Color, f32, Option<(f32, f32)>)> },
     /// A filament spool as VO UI's `SpoolGlyph` draws it.
     Spool(SpoolLook),
+    /// A closed shape through points, filled and/or outlined (color, width, dash), as an SVG `<polygon>`.
+    Polygon { points: Rc<[(f32, f32)]>, fill: Option<Color>, stroke: Option<(Color, f32, Option<(f32, f32)>)> },
 }
 
 /// What a spool glyph shows: VO UI's `SpoolGlyph` without its label.
@@ -132,6 +134,21 @@ impl Step {
                 [s.cx, s.cy, s.r].iter().for_each(|v| hash_f32(*v, h));
                 (s.color, s.present, s.loaded, s.surface, s.ink_3, s.line_strong, s.accent).hash(h);
             }
+            Step::Polygon { points, fill, stroke } => {
+                for (x, y) in points.iter() {
+                    hash_f32(*x, h);
+                    hash_f32(*y, h);
+                }
+                fill.hash(h);
+                if let Some((c, w, dash)) = stroke {
+                    hash_color(c, h);
+                    hash_f32(*w, h);
+                    if let Some((a, b)) = dash {
+                        hash_f32(*a, h);
+                        hash_f32(*b, h);
+                    }
+                }
+            }
         }
     }
 
@@ -174,6 +191,20 @@ impl Step {
                 Rect::new(cx - r, cy - r, 2.0 * r, 2.0 * r).inset(-w).outer().grow(1)
             }
             Step::Spool(s) => Rect::new(s.cx - s.r, s.cy - s.r, 2.0 * s.r, 2.0 * s.r).inset(-2.5).outer().grow(1),
+            Step::Polygon { points, stroke, .. } => {
+                if points.is_empty() {
+                    return IRect::default();
+                }
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for (x, y) in points.iter() {
+                    x0 = x0.min(*x);
+                    y0 = y0.min(*y);
+                    x1 = x1.max(*x);
+                    y1 = y1.max(*y);
+                }
+                let w = stroke.map_or(0.0, |(_, w, _)| w);
+                Rect::new(x0, y0, x1 - x0, y1 - y0).inset(-w).outer().grow(1)
+            }
         }
     }
 
@@ -237,6 +268,18 @@ impl Step {
                 let key = crate::gfx::hash::hash_of(&self.key());
                 c.layer(key, self.bounds(c.fonts), |c| draw_spool(c, s))
             }
+            Step::Polygon { points, fill, stroke } => {
+                if let (Some(fill), Some(path)) = (fill, polygon_path(points)) {
+                    c.fill_path(&path, *fill, tiny_skia::FillRule::EvenOdd);
+                }
+                if let Some((color, width, dash)) = stroke {
+                    let mut closed: Vec<(f32, f32)> = points.to_vec();
+                    if let Some(first) = points.first() {
+                        closed.push(*first);
+                    }
+                    c.polyline(&closed, *width, *color, *dash);
+                }
+            }
         }
     }
 }
@@ -283,6 +326,17 @@ impl Item {
         bounds.hash(&mut h);
         Item { step, bounds, hash: h.finish() }
     }
+}
+
+fn polygon_path(points: &[(f32, f32)]) -> Option<tiny_skia::Path> {
+    let (first, rest) = points.split_first()?;
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(first.0, first.1);
+    for (x, y) in rest {
+        pb.line_to(*x, *y);
+    }
+    pb.close();
+    pb.finish()
 }
 
 /// A rounded rectangle path, re-exported for widgets that draw their own shapes.

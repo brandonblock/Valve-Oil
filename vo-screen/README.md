@@ -35,8 +35,9 @@ A screen is a function from the state (`src/data/state.rs`) to a frame. It lays 
 mockups' units, inside `screens::frame::CONTENT`, and records VO UI's components from `src/ui/widgets.rs` into a
 `Ui`: `card`, `button` (plain, primary, danger, chosen), `estop`, `pill`, `section_label`, `rail_item`, `bar`,
 `spool`, `spark`, `confirm`, and text placed in CSS line boxes (`text`, `text_fit`, `text_right`, `text_runs`,
-`wrap`). Untouched text gets Tailwind's line height of 1.5 (`widgets::lh`); `leading-tight` and `leading-none` are
-1.25 and 1. Colors come from `ui.theme`, VO UI's dark theme with the printer's accent.
+`wrap`). Larger components have their own files in `src/ui/`, such as the number keypad (`keypad.rs`) and the
+switch (`toggle.rs`). Untouched text gets Tailwind's line height of 1.5 (`widgets::lh`); `leading-tight` and
+`leading-none` are 1.25 and 1. Colors come from `ui.theme`, VO UI's dark theme with the printer's accent.
 
 Controls send an `Action` (`src/screens/mod.rs`); the app carries it out in `src/app.rs` with the Moonraker call or
 Klipper command VO UI sends, kept in `src/data/commands.rs` with a test against VO UI's. A screen never draws pixels
@@ -44,7 +45,8 @@ itself: the renderer compares each frame's steps with the last and redraws only 
 its whole frame whenever the state changes.
 
 Objects a screen reads must be subscribed: add them to `SUBSCRIBE` in `src/data/printer.rs`. Each subscribed field
-that changes costs the printer a message, and the screen a frame.
+that changes costs the printer a message, and the screen a frame. An object only one page needs, such as the
+toolhead's position on Objects, goes in `Printer::extra` while that page shows and comes out after.
 
 ## Measuring on a printer
 

@@ -28,9 +28,14 @@ const TABS: [(Tab, Icon, &str); 5] = [
 ];
 
 /// What the top bar says under the printer's name, and the print's progress from 0 to 1 when one runs.
+#[derive(Default)]
 pub struct Bar {
     pub status: String,
     pub progress: Option<f64>,
+    /// The status in the warning color (a runout).
+    pub warn: bool,
+    /// A page's title with a back button that sends the action, in place of the name and status (mockup `Back`).
+    pub back: Option<(String, Action)>,
 }
 
 /// Draws the rail and top bar; screens draw in [`CONTENT`].
@@ -65,12 +70,22 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
     let title_w = clock_x - 12.0 - title_x;
     let name_h = 17.0 * 1.25;
     let name = s.identity.title();
-    if bar.status.is_empty() {
+    let status_color = if bar.warn { t.warn } else { ink_2 };
+    if let Some((title, action)) = &bar.back {
+        // A 44 by 38 button with the arrow, 8 px, and the title in 18 px bold.
+        let button = Rect::new(title_x, mid - 19.0, 44.0, 38.0);
+        let label = widgets::Label::new("", 18.0).icon(Icon::ArrowLeft, 20.0);
+        widgets::button(ui, button, widgets::ButtonKind::Plain, label, action.clone(), true);
+        let x = button.right() + 8.0;
+        let style = TextStyle::new(18.0, BOLD);
+        widgets::text_fit(ui, x, mid - lh(18.0) / 2.0, lh(18.0), title, style, ink, clock_x - 12.0 - x);
+    } else if bar.status.is_empty() {
         widgets::text_fit(ui, title_x, mid - name_h / 2.0, name_h, name, TextStyle::new(17.0, BOLD), ink, title_w);
     } else {
         let top = mid - (name_h + lh(13.0)) / 2.0;
         widgets::text_fit(ui, title_x, top, name_h, name, TextStyle::new(17.0, BOLD), ink, title_w);
-        widgets::text_fit(ui, title_x, top + name_h, lh(13.0), &bar.status, TextStyle::new(13.0, 400), ink_2, title_w);
+        let status = TextStyle::new(13.0, 400);
+        widgets::text_fit(ui, title_x, top + name_h, lh(13.0), &bar.status, status, status_color, title_w);
     }
     if let Some(p) = bar.progress {
         let track = Rect::new(RAIL, BAR - 3.0, 800.0 - RAIL, 3.0);

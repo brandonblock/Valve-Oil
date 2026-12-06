@@ -2,5 +2,7 @@
 
 pub mod damage;
 pub mod frame;
+pub mod keypad;
 pub mod step;
+pub mod toggle;
 pub mod widgets;
