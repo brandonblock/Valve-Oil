@@ -150,12 +150,22 @@ fn setup(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Clim
     let mode = if b.can_dry { h.mode } else { Mode::Heat };
     let mut y = inner.y;
     if b.can_dry {
+        let dry = mode == Mode::Dry;
         let options = vec![
-            Segment { label: "Dry", action: BoxAction::Mode(Mode::Dry).into(), enabled: !b.in_print() },
-            Segment { label: "Heat", action: BoxAction::Mode(Mode::Heat).into(), enabled: true },
+            Segment {
+                label: Label::new("Dry", 16.0),
+                on: dry,
+                action: BoxAction::Mode(Mode::Dry).into(),
+                enabled: !b.in_print(),
+            },
+            Segment {
+                label: Label::new("Heat", 16.0),
+                on: !dry,
+                action: BoxAction::Mode(Mode::Heat).into(),
+                enabled: true,
+            },
         ];
-        let chosen = if mode == Mode::Dry { 0 } else { 1 };
-        segments::segments(ui, inner.x, y, 44.0, 20.0, 16.0, options, chosen);
+        segments::segments(ui, inner.x, y, 44.0, 20.0, options);
         y += 50.0 + 12.0;
     }
     let start = Rect::new(inner.x, inner.bottom() - 56.0, inner.w, 56.0);

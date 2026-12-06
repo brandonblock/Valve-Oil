@@ -5,6 +5,7 @@
 //! [`frame::CONTENT`] with the widgets in [`crate::ui::widgets`], the [`Action`]s its controls send, and a case in
 //! [`build`]. The commands an action sends live in [`crate::app`], next to the Moonraker calls VO UI makes for them.
 
+pub mod control;
 pub mod files;
 pub mod frame;
 pub mod home;
@@ -57,6 +58,7 @@ pub struct View {
     pub print: print_flow::PrintView,
     /// The Box tab's Box, slot, and page.
     pub qbox: qbox::BoxView,
+    pub control: control::ControlView,
 }
 
 /// What a touch asks for.
@@ -88,6 +90,8 @@ pub enum Action {
     Print(print_flow::PrintAction),
     /// On the Box tab.
     Box(qbox::BoxAction),
+    /// A touch on Control.
+    Control(control::Act),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.
@@ -214,6 +218,7 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
             None => files::draw(&mut ui, s, &view.files),
         },
         Tab::Box => qbox::draw(&mut ui, s, &view.qbox),
+        Tab::Control => control::draw(&mut ui, s, &view.control),
         _ => not_built(&mut ui),
     }
     frame::frame(&mut ui, s, look, view, &bar);

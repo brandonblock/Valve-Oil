@@ -82,6 +82,8 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
         let x = button.right() + 8.0;
         let style = TextStyle::new(18.0, BOLD);
         widgets::text_fit(ui, x, mid - lh(18.0) / 2.0, lh(18.0), title, style, ink, clock_x - 12.0 - x);
+    } else if view.tab == Tab::Control {
+        super::control::title(ui, &view.control, title_x);
     } else if bar.status.is_empty() {
         widgets::text_fit(ui, title_x, mid - name_h / 2.0, name_h, name, TextStyle::new(17.0, BOLD), ink, title_w);
     } else {

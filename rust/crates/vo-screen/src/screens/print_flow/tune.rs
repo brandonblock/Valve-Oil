@@ -187,7 +187,15 @@ pub fn keypad_state(s: &State, heater: &str, entry: &str) -> (String, String, bo
 pub fn keypad(ui: &mut Ui<Action>, s: &State, screen: Rect, heater: &str, entry: &str, refused: bool) {
     let (title, span, _, _) = keypad_state(s, heater, entry);
     let on = |k: Key| Action::Print(PrintAction::Key(k));
-    keypad::keypad(ui, screen, &title, &span, refused, entry, !entry.is_empty(), on);
+    let look = keypad::KeypadLook {
+        title: &title,
+        range: &span,
+        entry,
+        selected: false,
+        error: refused,
+        can_set: !entry.is_empty(),
+    };
+    keypad::keypad(ui, screen, &look, on);
 }
 
 #[cfg(test)]

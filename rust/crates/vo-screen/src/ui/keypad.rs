@@ -1,6 +1,6 @@
-//! The number keypad over the screen (mockup `Keypad`, approved 2026-12-06 with Control's temperatures): a card 400
-//! wide with a title and the range, the number typed so far with a cursor, keys 1 to 9, Off, 0, and delete, and
-//! Cancel and Set.
+//! A number keypad over a dimmed screen, as the mockups' `Keypad` draws it: a card 400 wide with a title and the
+//! accepted range, the entry right-aligned with a cursor, digits, Off, and backspace in three columns, then Cancel and
+//! Set.
 
 use super::frame::Ui;
 use super::step::Step;
@@ -17,13 +17,29 @@ pub enum Key {
     Delete,
     Cancel,
     Set,
+    /// The card between the keys, which does nothing (touching outside the card cancels).
+    Card,
+}
+
+/// What the keypad shows.
+pub struct KeypadLook<'s> {
+    pub title: &'s str,
+    /// The accepted range, as "30 to 68 °C".
+    pub range: &'s str,
+    /// The entry: digits, or "Off".
+    pub entry: &'s str,
+    /// The entry is the value the keypad opened with, which the first digit replaces (drawn selected).
+    pub selected: bool,
+    /// The entry was refused: the range shows in red, as VO UI refuses a target with the range in a message.
+    pub error: bool,
+    pub can_set: bool,
 }
 
 /// The longest number the keypad takes.
 pub const MAX_DIGITS: usize = 3;
 
 /// The entry after `key`: digits are added up to [`MAX_DIGITS`] (a leading 0 replaced), Delete takes the last off.
-/// Off, Cancel, and Set leave it as it is; the caller acts on them.
+/// Off, Cancel, Set, and the card leave it as it is; the caller acts on them.
 pub fn press(entry: &str, key: Key) -> String {
     match key {
         Key::Digit(d) if entry == "0" => d.to_string(),
@@ -33,74 +49,103 @@ pub fn press(entry: &str, key: Key) -> String {
     }
 }
 
-/// The keypad in the middle of `screen` over a dimmed screen. `entry` is what's typed; `range` is shown at the top
-/// right, in red when `error`. Set is offered only when `can_set`. Touching outside the card sends Cancel's action.
-pub fn keypad<A: Clone + PartialEq>(
-    ui: &mut Ui<A>,
-    screen: Rect,
-    title: &str,
-    range: &str,
-    error: bool,
-    entry: &str,
-    can_set: bool,
-    on: impl Fn(Key) -> A,
-) {
+const W: f32 = 400.0;
+const PAD: f32 = 16.0;
+const GAP: f32 = 12.0;
+const KEY_H: f32 = 52.0;
+const KEY_GAP: f32 = 8.0;
+const ENTRY_SIZE: f32 = 34.0;
+
+/// The keypad's card, centred in `screen`.
+pub fn keypad_card(screen: Rect) -> Rect {
+    let entry_h = lh(ENTRY_SIZE) + 16.0;
+    let h = PAD + lh(18.0) + GAP + entry_h + GAP + 4.0 * KEY_H + 3.0 * KEY_GAP + GAP + KEY_H + PAD;
+    screen.center(W, h)
+}
+
+/// Draws the keypad over `screen`; each key sends `on_key(key)`.
+pub fn keypad<A: Clone + PartialEq>(ui: &mut Ui<A>, screen: Rect, look: &KeypadLook, on_key: impl Fn(Key) -> A) {
     widgets::dim(ui, screen);
-    ui.hit(screen, on(Key::Cancel));
-    let r = screen.center(400.0, 448.0);
+    ui.hit(screen, on_key(Key::Cancel));
+    let r = keypad_card(screen);
     widgets::card(ui, r);
-    ui.hit(r, on(Key::Cancel));
+    ui.hit(r, on_key(Key::Card));
+    let inner = r.inset(PAD);
     let t = ui.theme;
-    let (ink, ink_3, bad, inset, accent_ink) = (t.ink, t.ink_3, t.bad, t.inset, t.accent_ink);
-    let inner = r.inset(16.0);
+    let (ink, ink_3, bad, inset, accent, tint) = (t.ink, t.ink_3, t.bad, t.inset, t.accent, t.accent_tint);
 
-    // The title and range on one baseline.
+    // The title and the range on one baseline.
     let base = baseline(inner.y, lh(18.0), 18.0);
-    let title_style = TextStyle::new(18.0, BOLD);
-    ui.push(Step::Text { x: inner.x, baseline: base, text: title.to_string(), style: title_style, color: ink });
+    widgets::text(ui, inner.x, inner.y, lh(18.0), look.title, TextStyle::new(18.0, BOLD), ink);
     let range_style = TextStyle::new(14.0, 400);
-    let w = ui.measure(range, &range_style);
-    let color = if error { bad } else { ink_3 };
-    ui.push(Step::Text { x: inner.right() - w, baseline: base, text: range.to_string(), style: range_style, color });
+    let rw = ui.measure(look.range, &range_style);
+    ui.push(Step::Text {
+        x: inner.right() - rw,
+        baseline: base,
+        text: look.range.to_string(),
+        style: range_style,
+        color: if look.error { bad } else { ink_3 },
+    });
 
-    // The entry, right-aligned with the cursor after it.
-    let field = Rect::new(inner.x, inner.y + lh(18.0) + 12.0, inner.w, 8.0 + lh(34.0) + 8.0);
-    widgets::rounded(ui, field, 12.0, inset);
-    let style = TextStyle::new(34.0, BOLD);
-    let cursor = Rect::new(field.right() - 16.0 - 3.0, field.center_y() - 17.0, 3.0, 34.0);
-    widgets::text_right(ui, cursor.x - 1.0, field.y + 8.0, lh(34.0), entry, style, ink);
-    widgets::rounded(ui, cursor, 1.0, accent_ink);
-
-    // 1 to 9, Off, 0, delete.
-    let keys_top = field.bottom() + 12.0;
-    let kw = (inner.w - 16.0) / 3.0;
-    let labels = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Off", "0", ""];
-    for (i, text) in labels.iter().enumerate() {
-        let (col, row) = ((i % 3) as f32, (i / 3) as f32);
-        let k = Rect::new(inner.x + col * (kw + 8.0), keys_top + row * 60.0, kw, 52.0);
-        let key = match i {
-            9 => Key::Off,
-            10 => Key::Digit(0),
-            11 => Key::Delete,
-            n => Key::Digit(n as u8 + 1),
-        };
-        let label =
-            if key == Key::Delete { Label::new("", 20.0).icon(Icon::Delete, 22.0) } else { Label::new(text, 20.0) };
-        widgets::button(ui, k, ButtonKind::Plain, label, on(key), true);
+    // The entry, right-aligned before the cursor.
+    let entry = Rect::new(inner.x, inner.y + lh(18.0) + GAP, inner.w, lh(ENTRY_SIZE) + 16.0);
+    widgets::rounded(ui, entry, 12.0, inset);
+    let cursor_x = entry.right() - 16.0 - 34.0;
+    let style = TextStyle::new(ENTRY_SIZE, BOLD);
+    let tw = ui.measure(look.entry, &style);
+    let text_top = entry.y + 8.0;
+    if look.selected && !look.entry.is_empty() {
+        let sel = Rect::new(cursor_x - 2.0 - tw - 3.0, entry.center_y() - 21.0, tw + 6.0, 42.0);
+        widgets::rounded(ui, sel, 6.0, tint);
     }
+    widgets::text(ui, cursor_x - 2.0 - tw, text_top, lh(ENTRY_SIZE), look.entry, style, ink);
+    ui.push(Step::Box {
+        r: Rect::new(cursor_x, entry.center_y() - 17.0, 3.0, 34.0),
+        radius: 0.0,
+        fill: accent,
+        ring: None,
+    });
 
-    let row = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
-    let half = (row.w - 8.0) / 2.0;
+    // Digits, Off, 0, and backspace.
+    let keys = [
+        Key::Digit(1),
+        Key::Digit(2),
+        Key::Digit(3),
+        Key::Digit(4),
+        Key::Digit(5),
+        Key::Digit(6),
+        Key::Digit(7),
+        Key::Digit(8),
+        Key::Digit(9),
+        Key::Off,
+        Key::Digit(0),
+        Key::Delete,
+    ];
+    let grid_y = entry.bottom() + GAP;
+    let kw = (inner.w - 2.0 * KEY_GAP) / 3.0;
+    let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    for (i, key) in keys.iter().enumerate() {
+        let (col, row) = ((i % 3) as f32, (i / 3) as f32);
+        let kr = Rect::new(inner.x + col * (kw + KEY_GAP), grid_y + row * (KEY_H + KEY_GAP), kw, KEY_H);
+        let label = match key {
+            Key::Digit(d) => Label::new(digits[*d as usize], 20.0),
+            Key::Off => Label::new("Off", 20.0),
+            _ => Label::new("", 20.0).icon(Icon::Delete, 22.0),
+        };
+        widgets::button(ui, kr, ButtonKind::Plain, label, on_key(*key), true);
+    }
+    let row = Rect::new(inner.x, inner.bottom() - KEY_H, inner.w, KEY_H);
+    let half = (row.w - KEY_GAP) / 2.0;
     widgets::button(
         ui,
-        Rect::new(row.x, row.y, half, row.h),
+        Rect::new(row.x, row.y, half, KEY_H),
         ButtonKind::Plain,
         Label::new("Cancel", 16.0),
-        on(Key::Cancel),
+        on_key(Key::Cancel),
         true,
     );
-    let set = Rect::new(row.x + half + 8.0, row.y, half, row.h);
-    widgets::button(ui, set, ButtonKind::Primary, Label::new("Set", 16.0), on(Key::Set), can_set);
+    let set = Rect::new(row.x + half + KEY_GAP, row.y, half, KEY_H);
+    widgets::button(ui, set, ButtonKind::Primary, Label::new("Set", 16.0), on_key(Key::Set), look.can_set);
 }
 
 #[cfg(test)]
@@ -116,5 +161,6 @@ mod tests {
         assert_eq!(press("25", Key::Delete), "2");
         assert_eq!(press("", Key::Delete), "");
         assert_eq!(press("25", Key::Set), "25");
+        assert_eq!(press("25", Key::Card), "25");
     }
 }

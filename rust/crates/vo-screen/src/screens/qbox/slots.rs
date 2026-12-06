@@ -58,9 +58,14 @@ fn top_row(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, unit: usize, s
         let options = labels
             .iter()
             .enumerate()
-            .map(|(i, l)| Segment { label: l.as_str(), action: BoxAction::Unit(i + 1).into(), enabled: true })
+            .map(|(i, l)| Segment {
+                label: Label::new(l.as_str(), 15.0),
+                on: i + 1 == unit,
+                action: BoxAction::Unit(i + 1).into(),
+                enabled: true,
+            })
             .collect();
-        x += segments::segments(ui, x, r.y, 40.0, 16.0, 15.0, options, unit - 1) + GAP;
+        x += segments::segments(ui, x, r.y, 40.0, 16.0, options) + GAP;
     } else {
         x += widgets::section_label(ui, x, mid - lh(11.0) / 2.0, &format!("Box {unit}")) + GAP;
     }

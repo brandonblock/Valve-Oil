@@ -7,13 +7,12 @@ pub fn number(value: f64) -> String {
     if !value.is_finite() {
         return format!("{value}");
     }
-    let rounded = (value * 1e6).round() / 1e6;
-    let text = format!("{rounded}");
-    if text == "-0" {
-        "0".into()
-    } else {
-        text
+    // toFixed(6) rounds the decimal it prints, so a value just under a half rounds down as it does in JavaScript.
+    let rounded: f64 = format!("{value:.6}").parse().unwrap_or(value);
+    if rounded == 0.0 {
+        return "0".into();
     }
+    format!("{rounded}")
 }
 
 /// `encodeGcodeParamValue`: quoted when it holds a space, quote, `#`, `;`, `=`, or backslash.

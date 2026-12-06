@@ -4,13 +4,14 @@
 //! ```json
 //! {
 //!   "now": 1796900000,
-//!   "view": {"tab": "home", "dialog": null},
+//!   "view": {"tab": "home", "dialog": null, "control": {"tab": "heat", "keypad": {"heater": "extruder", "entry": "2"}}},
 //!   "objects": ["extruder", "heater_bed", "..."],
 //!   "status": {"extruder": {"temperature": 41.2, "target": 0}, "webhooks": {"state": "ready"}},
 //!   "temperature_store": {"extruder": {"temperatures": [], "targets": []}},
 //!   "settings": {"extruder": {"filament_diameter": 1.75}},
 //!   "identity": {"name": "", "model": "QIDI Max 4", "color": null, "icon": null},
 //!   "confirm_estop": false,
+//!   "presets": [{"name": "PLA", "values": {"extruder": {"value": 220, "type": "heater", "active": true}}}],
 //!   "history": {"jobs": [{"filename": "a.gcode", "status": "completed", "end_time": 0, "metadata": {}}]},
 //!   "metadata": {"a.gcode": {"estimated_time": 9000, "thumbnails": []}},
 //!   "thumbnails": {"a.gcode": "thumbs/a.png"},
@@ -33,8 +34,8 @@ use crate::data::job::{FileMeta, PastJob};
 use crate::data::state::{Spool, State, Thumb};
 use crate::data::thumbs;
 use crate::screens::files::{FilesView, Layout};
-use crate::screens::print_setup::{self, Setup};
 use crate::screens::print_flow::{Knob, Overlay, Page, PauseDraft, Pending, PrintView};
+use crate::screens::print_setup::{self, Setup};
 use crate::screens::{Dialog, Tab, View};
 use serde_json::Value;
 use std::path::Path;
@@ -64,6 +65,7 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     s.identity.model = id["model"].as_str().unwrap_or("").to_string();
     s.set_identity(id);
     s.confirm_estop = v["confirm_estop"].as_bool().unwrap_or(false);
+    s.presets = crate::data::control::Preset::list(&v["presets"]);
     s.last_job = PastJob::from_history(&v["history"]);
     if let Some(meta) = v["metadata"].as_object() {
         for (name, m) in meta {
@@ -111,7 +113,8 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     };
     let (files, setup) = files_fixture(&mut s, v, dir);
     let qbox = crate::screens::qbox::view_from_json(&v["view"]["box"], &s);
-    (s, View { tab, dialog, files, setup, print: print_view(&v["view"]["print"]), qbox })
+    let control = crate::screens::control::from_fixture(&v["view"]["control"]);
+    (s, View { tab, dialog, files, setup, print: print_view(&v["view"]["print"]), qbox, control })
 }
 
 /// Files and the print setup: `files` holds the folder as `server.files.get_directory` answers (with its `path`)

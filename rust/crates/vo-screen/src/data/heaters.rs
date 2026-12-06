@@ -78,6 +78,14 @@ pub fn target_error(value: f64, range: TargetRange) -> Option<String> {
     None
 }
 
+/// Whether `value` can be set as the target: `targetError` finds nothing.
+pub fn target_ok(value: f64, range: TargetRange) -> bool {
+    target_error(value, range).is_none()
+}
+
+/// The step − and + take until one is chosen (`TargetStepper`'s default).
+pub const TARGET_STEP: f64 = 5.0;
+
 /// `startTarget`: where + starts a heater that's off.
 pub fn start_target(object: &str) -> f64 {
     match object {
@@ -94,87 +102,102 @@ pub fn heater_gcode(object: &str, target: f64) -> String {
     format!("SET_HEATER_TEMPERATURE HEATER={} TARGET={}", gcode::param(name), gcode::number(target))
 }
 
-/// JavaScript's `Math.round`: halves round up.
-fn js_round(v: f64) -> f64 {
+/// JavaScript's `Math.round`: halves go up, also below zero.
+pub fn js_round(v: f64) -> f64 {
     (v + 0.5).floor()
 }
 
 #[cfg(test)]
 mod tests {
+    //! VO UI's `heaters.test.ts`, case for case, in its order and with its descriptions.
     use super::*;
     use serde_json::json;
 
-    fn range(min: f64, max: f64, locked: bool) -> TargetRange {
+    fn r(min: f64, max: f64, locked: bool) -> TargetRange {
         TargetRange { min, max, locked }
     }
 
+    fn range_of(config: Value, box_limit: Option<f64>, target: f64) -> TargetRange {
+        target_range(Some(&config), box_limit, target)
+    }
+
     #[test]
-    fn ranges() {
-        let r = |v: Value| target_range(Some(&v), None, 0.0);
+    fn target_range_cases() {
+        // Keeps the nozzle within max_temp when QIDI reports a looser target_max_temp.
         assert_eq!(
-            r(json!({"min_temp": 0, "max_temp": 375, "target_min_temp": 0, "target_max_temp": 999})),
-            range(0.0, 375.0, false)
+            range_of(json!({"min_temp": 0, "max_temp": 375, "target_min_temp": 0, "target_max_temp": 999}), None, 0.0),
+            r(0.0, 375.0, false)
         );
+        // Limits a Box heater to target_max_temp.
         assert_eq!(
-            r(json!({"min_temp": -100, "max_temp": 100, "target_min_temp": 0, "target_max_temp": 65})).max,
+            range_of(
+                json!({"min_temp": -100, "max_temp": 100, "target_min_temp": 0, "target_max_temp": 65}),
+                None,
+                0.0
+            )
+            .max,
             65.0
         );
-        assert_eq!(target_range(Some(&json!({"max_temp": 100, "target_max_temp": 65})), Some(50.0), 0.0).max, 50.0);
-        assert!(target_range(Some(&json!({"max_temp": 100, "target_max_temp": 65})), Some(0.0), 0.0).locked);
-        assert!(!target_range(Some(&json!({"max_temp": 100, "target_max_temp": 65})), Some(0.0), 40.0).locked);
-        assert_eq!(r(json!({"min_temp": 0, "max_temp": 300, "target_min_temp": 40})).min, 40.0);
-        assert_eq!(target_range(None, None, 0.0), range(0.0, 500.0, false));
+        // Narrows a Box heater to its loaded filament limit.
+        assert_eq!(range_of(json!({"max_temp": 100, "target_max_temp": 65}), Some(50.0), 0.0).max, 50.0);
+        // Locks a Box heater whose filament forbids heating, unless it is already heating.
+        assert!(range_of(json!({"max_temp": 100, "target_max_temp": 65}), Some(0.0), 0.0).locked);
+        assert!(!range_of(json!({"max_temp": 100, "target_max_temp": 65}), Some(0.0), 40.0).locked);
+        // Raises the minimum to target_min_temp.
+        assert_eq!(range_of(json!({"min_temp": 0, "max_temp": 300, "target_min_temp": 40}), None, 0.0).min, 40.0);
     }
 
     #[test]
-    fn errors() {
-        let r = range(40.0, 65.0, false);
-        assert_eq!(target_error(0.0, r), None);
-        assert_eq!(target_error(0.0, range(40.0, 65.0, true)), None);
-        assert!(target_error(30.0, r).is_some());
-        assert!(target_error(70.0, r).is_some());
-        assert_eq!(target_error(50.0, r), None);
-        assert!(target_error(50.0, range(40.0, 65.0, true)).is_some());
+    fn target_error_cases() {
+        let range = r(40.0, 65.0, false);
+        // Always allows 0 to turn the heater off.
+        assert_eq!(target_error(0.0, range), None);
+        assert_eq!(target_error(0.0, TargetRange { locked: true, ..range }), None);
+        // Refuses targets outside the range.
+        assert!(target_error(30.0, range).is_some());
+        assert!(target_error(70.0, range).is_some());
+        assert_eq!(target_error(50.0, range), None);
+        // Refuses any target while locked.
+        assert!(target_error(50.0, TargetRange { locked: true, ..range }).is_some());
+        assert!(target_ok(50.0, range) && !target_ok(30.0, range));
     }
 
-    /// VO UI's `targetSteps` table (`heaters.test.ts` on the target-stepping change), case for case.
     #[test]
-    fn steps_match_vo_ui() {
-        let chamber = range(30.0, 68.0, false);
-        let nozzle = range(0.0, 350.0, false);
-        let steps = |target: f64, r: TargetRange, step: f64, start: f64| target_steps(target, r, step, start);
-        let s = |target: f64| steps(target, chamber, 5.0, 40.0);
-
-        // A chamber up to its highest target and back onto the grid.
+    fn target_steps_cases() {
+        let chamber = r(30.0, 68.0, false);
+        let nozzle = r(0.0, 350.0, false);
+        let steps = |target: f64, range: TargetRange, step: f64, start: f64| target_steps(target, range, step, start);
+        let s = |t: f64| steps(t, chamber, 5.0, 40.0);
+        // Steps a chamber up to its highest target and back onto the grid.
         assert_eq!(s(65.0), (Some(60.0), Some(68.0)));
         assert_eq!(s(68.0), (Some(65.0), None));
-        // A target between stops to the next stop each way.
+        // Takes a target between stops to the next stop each way.
         assert_eq!(s(66.0), (Some(65.0), Some(68.0)));
-        // A heater at its lowest target turns off.
+        // Turns a heater at its lowest target off.
         assert_eq!(s(30.0), (Some(0.0), Some(35.0)));
-        // A heater that is off starts at its usual target, within the range.
+        // Starts a heater that is off at its usual target, within the range.
         assert_eq!(s(0.0), (None, Some(40.0)));
         assert_eq!(steps(0.0, chamber, 5.0, 20.0).1, Some(30.0));
         assert_eq!(steps(0.0, chamber, 5.0, 90.0).1, Some(68.0));
-        // A nozzle whose lowest target is off.
+        // Steps a nozzle whose lowest target is off.
         assert_eq!(steps(345.0, nozzle, 5.0, 200.0), (Some(340.0), Some(350.0)));
         assert_eq!(steps(5.0, nozzle, 5.0, 200.0), (Some(0.0), Some(10.0)));
         assert_eq!(steps(0.0, nozzle, 5.0, 200.0), (None, Some(200.0)));
-        // From a lowest target off the grid to the next multiple.
-        assert_eq!(steps(33.0, range(33.0, 68.0, false), 5.0, 40.0), (Some(0.0), Some(35.0)));
-        assert_eq!(steps(36.0, range(33.0, 68.0, false), 5.0, 40.0), (Some(35.0), Some(40.0)));
-        // By 1.
+        // Steps from a lowest target off the grid to the next multiple.
+        assert_eq!(steps(33.0, r(33.0, 68.0, false), 5.0, 40.0), (Some(0.0), Some(35.0)));
+        assert_eq!(steps(36.0, r(33.0, 68.0, false), 5.0, 40.0), (Some(35.0), Some(40.0)));
+        // Steps by 1.
         assert_eq!(steps(65.0, chamber, 1.0, 40.0), (Some(64.0), Some(66.0)));
         assert_eq!(steps(67.0, chamber, 1.0, 40.0), (Some(66.0), Some(68.0)));
         assert_eq!(steps(31.0, chamber, 1.0, 40.0), (Some(30.0), Some(32.0)));
-        // A locked heater that is off does nothing, and one already heating turns off.
-        assert_eq!(steps(0.0, range(0.0, 0.0, true), 5.0, 40.0), (None, None));
-        assert_eq!(steps(40.0, range(0.0, 0.0, false), 5.0, 40.0), (Some(0.0), None));
-        // A target above a Box filament limit comes down to the limit.
-        let limited = target_range(Some(&json!({"max_temp": 100, "target_max_temp": 65})), Some(50.0), 60.0);
-        assert_eq!(steps(60.0, limited, 5.0, 40.0), (Some(50.0), None));
-        assert_eq!(steps(50.0, limited, 5.0, 40.0), (Some(45.0), None));
-        // Up to the lowest target from below it.
+        // Does nothing with a locked heater that is off, and turns one already heating off.
+        assert_eq!(steps(0.0, r(0.0, 0.0, true), 5.0, 40.0), (None, None));
+        assert_eq!(steps(40.0, r(0.0, 0.0, false), 5.0, 40.0), (Some(0.0), None));
+        // Brings a target above a Box filament limit down to the limit.
+        let range = range_of(json!({"max_temp": 100, "target_max_temp": 65}), Some(50.0), 60.0);
+        assert_eq!(steps(60.0, range, 5.0, 40.0), (Some(50.0), None));
+        assert_eq!(steps(50.0, range, 5.0, 40.0), (Some(45.0), None));
+        // Goes up to the lowest target from below it.
         assert_eq!(s(20.0), (Some(0.0), Some(30.0)));
     }
 
@@ -182,6 +205,14 @@ mod tests {
     fn heater_commands_match_vo_ui() {
         assert_eq!(heater_gcode("extruder", 250.0), "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=250");
         assert_eq!(heater_gcode("heater_generic chamber", 0.0), "SET_HEATER_TEMPERATURE HEATER=chamber TARGET=0");
+        assert_eq!(
+            heater_gcode("heater_generic my heater", 40.0),
+            "SET_HEATER_TEMPERATURE HEATER=\"my heater\" TARGET=40"
+        );
+        assert_eq!(start_target("extruder"), 200.0);
+        assert_eq!(start_target("heater_bed"), 60.0);
         assert_eq!(start_target("heater_generic heater_box1"), 45.0);
+        assert_eq!(start_target("heater_generic chamber"), 40.0);
+        assert_eq!(target_range(None, None, 0.0), r(0.0, 500.0, false));
     }
 }

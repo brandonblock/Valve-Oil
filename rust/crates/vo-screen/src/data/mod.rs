@@ -3,8 +3,9 @@
 
 pub mod box_model;
 pub mod commands;
-pub mod files;
+pub mod control;
 pub mod filaments;
+pub mod files;
 pub mod format;
 pub mod gcode;
 pub mod heaters;

@@ -21,8 +21,6 @@ const TOOLHEAD_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// What a print screen's request was for.
 pub enum Reply {
-    /// `configfile.settings`, for the heaters' limits and the bed's size.
-    Settings,
     /// The subscription again, with or without what Objects needs.
     Subscribe,
     Resume,
@@ -273,7 +271,6 @@ impl App {
     pub(super) fn print_reply(&mut self, why: Reply, result: Result<Value, String>) {
         self.dirty = true;
         match (why, result) {
-            (Reply::Settings, Ok(v)) => self.state.printer.set_settings(&v["status"]["configfile"]["settings"]),
             (Reply::Subscribe, Ok(v)) => self.state.printer.merge(&v["status"]),
             (Reply::Resume, _) => self.view.print.resume_sent = None,
             (Reply::Continue, _) => self.view.print.continuing = None,

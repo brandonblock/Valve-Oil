@@ -64,6 +64,8 @@ pub struct State {
     pub commands: Vec<String>,
     /// Fluidd's "Confirm emergency stop", shared with VO UI.
     pub confirm_estop: bool,
+    /// The temperature presets made in VO UI (Fluidd's `dashboard.tempPresets`).
+    pub presets: Vec<super::control::Preset>,
     pub filament_list: Option<FilamentList>,
     /// QIDI's firmware filament database (01.01.07.01), when read.
     pub filament_db: Option<Vec<Filament>>,
@@ -93,6 +95,7 @@ impl State {
         let general = &v["general"];
         self.identity.name = general["instanceName"].as_str().unwrap_or("").to_string();
         self.confirm_estop = general["confirmOnEstop"].as_bool().unwrap_or(false);
+        self.presets = super::control::Preset::list(&v["dashboard"]["tempPresets"]);
     }
 
     /// Takes VO UI's `identity` (namespace `valve_oil_ui`, key `identity`): `{color, icon}`.
