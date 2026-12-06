@@ -11,6 +11,11 @@ While Valve Oil is installed, exactly one of QIDI's app and the VO screen SHALL 
 - **WHEN** an install finishes without the operator keeping QIDI's app at the install prompt or with `--keep-stock-screen`, and the printer reboots
 - **THEN** the touchscreen shows the VO screen, QIDI's app is on the printer but not running, and VO UI shows the VO screen as chosen
 
+#### Scenario: Updated from a version without the VO screen
+- **WHEN** a printer with no touchscreen app on record updates to a release with the VO screen, over SSH, with `--yes`, from Update now, or as an automatic update, without `--keep-stock-screen`
+- **THEN** the VO screen is recorded as chosen without asking and takes the touchscreen when the update ends, never while a print is running, paused, or starting, and it falls back to QIDI's app like any other VO screen that can't run
+- **AND** a release without the VO screen records nothing and leaves QIDI's app on the touchscreen
+
 #### Scenario: Switched from either UI
 - **WHEN** an operator switches the touchscreen from the VO screen or from VO UI while no print is running
 - **THEN** the other app takes the touchscreen, only it runs, and it is still the app on the screen after a reboot, a Valve Oil update, an automatic update, and a QIDI firmware update

@@ -84,6 +84,10 @@
       "label": "Red",
       "sub": "Wi-Fi y Ethernet"
     },
+    "touchscreen": {
+      "label": "Pantalla táctil",
+      "sub": "App, brillo y reposo"
+    },
     "password": {
       "label": "Contraseña",
       "sub": "La contraseña qidi de la impresora"
@@ -452,6 +456,73 @@
         "id_hint": "Escribe el ID de 16 caracteres de la red a la que unirse, de my.zerotier.com."
       }
     }
+  },
+  "touchscreen": {
+    "title": "Pantalla táctil",
+    "loading": "Preguntando a la impresora qué app está en la pantalla táctil…",
+    "unavailable": "El servicio de estado de Valve Oil no responde, así que no se sabe qué app está en la pantalla táctil.",
+    "not_reported": "El Valve Oil de esta impresora no tiene la VO screen. Actualiza Valve Oil para elegir aquí la app de la pantalla táctil.",
+    "name": {
+      "valve_oil": "VO screen",
+      "qidi": "App de QIDI"
+    },
+    "sub": {
+      "valve_oil": "La app de pantalla táctil propia de Valve Oil. La predeterminada.",
+      "qidi": "La app de pantalla táctil que QIDI incluye con la impresora."
+    },
+    "state": {
+      "valve_oil": "La pantalla táctil muestra la VO screen.",
+      "qidi": "La pantalla táctil muestra la app de QIDI.",
+      "none": "No hay ninguna app funcionando en la pantalla táctil.",
+      "switching": "Cambiando la pantalla táctil…",
+      "fallback": "Está elegida la VO screen, pero la pantalla táctil muestra la app de QIDI."
+    },
+    "fallback": {
+      "failed": "La VO screen se detenía una y otra vez, así que la app de QIDI la reemplazó hasta que la impresora se reinicie. Su último mensaje:",
+      "unsupported_panel": "La VO screen no admite la pantalla táctil de esta impresora, así que la app de QIDI la reemplazó hasta que la impresora se reinicie. Su último mensaje:"
+    },
+    "try_again": "Probar de nuevo la VO screen",
+    "chosen": "Elegida",
+    "running": "En marcha",
+    "not_installed": "No está en esta impresora. Puede que este Valve Oil no la incluya; al actualizar Valve Oil se instala cuando la incluye.",
+    "blocked": {
+      "none": "No se puede cambiar ahora.",
+      "other": "No se puede cambiar ahora: {{message}}.",
+      "code": {
+        "printing": "Hay una impresión en curso, en pausa o empezando. Cambia cuando termine.",
+        "printer_state_unknown": "La impresora no dijo si hay una impresión en curso. Vuelve a intentarlo en un momento.",
+        "run_in_progress": "Se está ejecutando una actualización o desinstalación de Valve Oil. Cambia cuando termine.",
+        "installer_busy": "El instalador de Valve Oil se está ejecutando. Cambia cuando termine.",
+        "check_running": "Valve Oil está buscando actualizaciones. Cambia cuando termine.",
+        "firmware_update_pending": "Una actualización del firmware de QIDI no ha terminado. Termínala primero desde las actualizaciones de Valve Oil.",
+        "vo_screen_unavailable": "La VO screen no está en esta impresora.",
+        "installer_missing": "Falta el instalador de Valve Oil en la impresora."
+      }
+    },
+    "switch_failed": "No se cambió la pantalla táctil: {{error}}",
+    "confirm": {
+      "button": "Cambiar",
+      "valve_oil": {
+        "title": "¿Usar la VO screen?",
+        "body": "La pantalla táctil se queda en blanco unos segundos mientras se detiene la app de QIDI y arranca la VO screen. Puedes volver a cambiar aquí o en la VO screen."
+      },
+      "qidi": {
+        "title": "¿Usar la app de QIDI?",
+        "body": "La pantalla táctil se queda en blanco unos segundos mientras se detiene la VO screen y arranca la app de QIDI. Puedes volver a cambiar aquí."
+      },
+      "retry": {
+        "title": "¿Probar de nuevo la VO screen?",
+        "body": "La app de QIDI se detiene y la VO screen arranca de nuevo. Si vuelve a detenerse, regresa la app de QIDI."
+      }
+    },
+    "brightness": "Brillo",
+    "brightness_sub": "El brillo de la VO screen.",
+    "sleep": "Reposo sin uso",
+    "sleep_sub": "Muestra una pantalla de reposo tras este tiempo sin tocarla, solo entre impresiones.",
+    "sleep_never": "Nunca",
+    "sleep_minutes": "{{minutes}} min",
+    "display_failed": "No se guardó el ajuste de la VO screen: {{error}}",
+    "footer": "No se puede cambiar durante una impresión. La elección se mantiene tras reinicios y actualizaciones. Para instalar Valve Oil desde una memoria USB, cambia primero a la app de QIDI. El brillo y el reposo son de la VO screen y no cambian la app de QIDI."
   },
   "klipper": {
     "title": "Klipper",

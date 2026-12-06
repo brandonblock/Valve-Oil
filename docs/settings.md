@@ -83,6 +83,22 @@ Fluidd's Settings page has a **Valve Oil** section, and Valve Oil UI an [Updates
 
 See [Installing, updating, and uninstalling](install.md) for the dry run and the OS optimizations.
 
+## Touchscreen
+
+Valve Oil UI's **Settings → Touchscreen** and the VO screen's **Settings → Screen** have these:
+
+| Setting | What it does |
+|---|---|
+| [Touchscreen app](vo-screen.md#switching) | Puts the [VO screen](vo-screen.md) or QIDI's app on the touchscreen. Not during a print. |
+| [Brightness](vo-screen.md#brightness-and-sleep) | The VO screen's brightness, from 50% to 100%. |
+| [Sleep when idle](vo-screen.md#brightness-and-sleep) | **Never**, **5**, **10** (the default), or **30** minutes without a touch before the VO screen shows its standby screen, between prints only. |
+
+Over SSH, an install chooses the app:
+
+| Command | What it does |
+|---|---|
+| [`~/valve-oil/install.sh --use-vo-screen`, `--keep-stock-screen`](vo-screen.md#which-app-is-on-the-touchscreen) | Installs with the VO screen or QIDI's app on the touchscreen, without asking. Updates keep the app chosen. |
+
 ## QIDI's cloud
 
 Valve Oil keeps the printer off QIDI's servers, on every install, so a QIDI account can't be used on it. QIDI's own LAN only mode stays on. The touchscreen shows **LAN Only Mode** where the QIDI account was, its **Log in** button is greyed out, and its LAN Only switch, at the bottom of the Wi-Fi page, turns itself back on when you turn it off. QIDI's phone app doesn't work either. Fluidd, Valve Oil UI, and your slicers keep working on your network, and QIDI Studio still finds the printer there. Each attempt to turn LAN only mode off is logged in `moonraker.log` as `vo_moonraker_fixes: general.lan_mode set to ... was answered with 1; LAN only mode stays on`.
