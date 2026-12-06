@@ -69,6 +69,8 @@ pub struct Work {
     decoding: bool,
     start: Vec<StartStep>,
     choice_sent: bool,
+    /// The file Start print is starting, kept should the operator leave the print setup meanwhile.
+    start_file: String,
     /// The scroll when a drag began.
     drag: Option<f32>,
     rescanned: HashSet<String>,
@@ -204,6 +206,7 @@ impl App {
             .flatten()
             .collect();
         self.files.choice_sent = false;
+        self.files.start_file = setup.filename.clone();
         if let Some(setup) = self.view.setup.as_mut() {
             setup.starting = true;
             setup.error = None;
@@ -220,7 +223,7 @@ impl App {
             return;
         }
         let step = self.files.start.remove(0);
-        let filename = self.view.setup.as_ref().map(|s| s.filename.clone()).unwrap_or_default();
+        let filename = self.files.start_file.clone();
         let call = match &step {
             StartStep::Slots(script) => Call::gcode(script.clone()),
             StartStep::Choice(script) => {
