@@ -63,6 +63,12 @@ class FakeKlipper:
                              + json.dumps({"id": request["id"], "result": result}).encode() + b"\x03")
 
     def close(self):
+        # On Linux a listener closed while a thread waits in accept() keeps listening until that accept returns.
+        # shutdown() wakes the accept.
+        try:
+            self.server.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.server.close()
         self.dir.cleanup()
 
