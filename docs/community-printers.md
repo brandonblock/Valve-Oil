@@ -51,6 +51,8 @@ A printer must meet every requirement below. These printers don't, and can't be 
 
 6. **Board firmware recorded.** The printer's toolhead board, mainboard, and QIDI Box firmware, and their bootloaders, are read from a real printer and recorded, so the installer knows which boards it may flash and leaves the others alone. A board Valve Oil doesn't build firmware for stays on QIDI's. Serial numbers and other hardware identifiers are never committed.
 
+   To read them, download this repository onto the idle printer and run `python3 scripts/capture_board_firmware.py` from its folder. Klipper and the touchscreen stop for under a minute while it reads, and it doesn't change any firmware. It leaves two files in the home folder. Post `board-firmware-<time>.json` on the printer's issue, and send `board-firmware-<time>.tar.gz` to the maintainer privately, since it holds the firmware itself.
+
 7. **Every check passing**, as for any change: the installer tests, the release bundle's smoke test, and the checks in `AGENTS.md`.
 
 8. **An owner who tests it.** Before the printer is added, its owner installs the release that adds it, then runs through updating, uninstalling, and restoring, a print start, homing, and the filament changes it has, and sends the logs. After that, they agree to report what they find in later releases.
