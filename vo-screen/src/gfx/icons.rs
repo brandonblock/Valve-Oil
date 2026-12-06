@@ -11,6 +11,8 @@ use std::rc::Rc;
 /// The icons the VO screen draws, named as lucide-react names them.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Icon {
+    ArrowBigUp,
+    ArrowBigUpDash,
     ArrowDown,
     ArrowDownToLine,
     ArrowDownWideNarrow,
@@ -24,9 +26,12 @@ pub enum Icon {
     ChevronDown,
     ChevronRight,
     Circle,
+    CircleCheck,
+    CircleX,
     Delete,
     Droplets,
     Eye,
+    EyeOff,
     Fan,
     Flame,
     Folder,
@@ -52,15 +57,26 @@ pub enum Icon {
     Scissors,
     SlidersHorizontal,
     Snowflake,
+    Square,
+    SquareCheck,
     Thermometer,
     Wifi,
     WifiHigh,
     WifiLow,
+    WifiZero,
     X,
     TriangleAlert,
 }
 
 const DATA: &[(Icon, &str)] = &[
+    (
+        Icon::ArrowBigUp,
+        r#"<path d="M9 19a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-6a1 1 0 0 1 1-1h3.293a.707.707 0 0 0 .5-1.207l-7.086-7.086a1 1 0 0 0-1.414 0l-7.086 7.086a.707.707 0 0 0 .5 1.207H8a1 1 0 0 1 1 1z"/>"#,
+    ),
+    (
+        Icon::ArrowBigUpDash,
+        r#"<path d="M14 16a1 1 0 0 0 1-1v-2a1 1 0 0 1 1-1h3.293a.707.707 0 0 0 .5-1.207l-6.939-6.939a1.207 1.207 0 0 0-1.708 0l-6.94 6.94a.707.707 0 0 0 .5 1.206H8a1 1 0 0 1 1 1v2a1 1 0 0 0 1 1z"/><path d="M9 20h6"/>"#,
+    ),
     (Icon::ArrowDown, r#"<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>"#),
     (Icon::ArrowDownToLine, r#"<path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/>"#),
     (
@@ -80,6 +96,8 @@ const DATA: &[(Icon, &str)] = &[
     (Icon::ChevronDown, r#"<path d="m6 9 6 6 6-6"/>"#),
     (Icon::ChevronRight, r#"<path d="m9 18 6-6-6-6"/>"#),
     (Icon::Circle, r#"<circle cx="12" cy="12" r="10"/>"#),
+    (Icon::CircleCheck, r#"<circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/>"#),
+    (Icon::CircleX, r#"<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>"#),
     (
         Icon::Delete,
         r#"<path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/>"#,
@@ -91,6 +109,10 @@ const DATA: &[(Icon, &str)] = &[
     (
         Icon::Eye,
         r#"<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>"#,
+    ),
+    (
+        Icon::EyeOff,
+        r#"<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>"#,
     ),
     (
         Icon::Fan,
@@ -174,6 +196,8 @@ const DATA: &[(Icon, &str)] = &[
         Icon::Snowflake,
         r#"<path d="m10 20-1.25-2.5L6 18"/><path d="M10 4 8.75 6.5 6 6"/><path d="m14 20 1.25-2.5L18 18"/><path d="m14 4 1.25 2.5L18 6"/><path d="m17 21-3-6h-4"/><path d="m17 3-3 6 1.5 3"/><path d="M2 12h6.5L10 9"/><path d="m20 10-1.5 2 1.5 2"/><path d="M22 12h-6.5L14 15"/><path d="m4 10 1.5 2L4 14"/><path d="m7 21 3-6-1.5-3"/><path d="m7 3 3 6h4"/>"#,
     ),
+    (Icon::Square, r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#),
+    (Icon::SquareCheck, r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m16 9-5.5 5.5L8 12"/>"#),
     (Icon::Thermometer, r#"<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>"#),
     (
         Icon::Wifi,
@@ -184,6 +208,7 @@ const DATA: &[(Icon, &str)] = &[
         r#"<path d="M12 20h.01"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>"#,
     ),
     (Icon::WifiLow, r#"<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>"#),
+    (Icon::WifiZero, r#"<path d="M12 20h.01"/>"#),
     (Icon::X, r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#),
     (
         Icon::TriangleAlert,

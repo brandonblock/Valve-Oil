@@ -9,4 +9,7 @@ pub mod printer;
 pub mod qbox;
 pub mod state;
 pub mod status_service;
+pub mod system;
 pub mod thumbs;
+pub mod vo_status;
+pub mod wifi;

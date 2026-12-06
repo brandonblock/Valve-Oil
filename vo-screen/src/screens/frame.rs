@@ -31,10 +31,12 @@ const TABS: [(Tab, Icon, &str); 5] = [
 pub struct Bar {
     pub status: String,
     pub progress: Option<f64>,
+    /// The screen draws its own title (tabs, or a back button and a title) in the area [`frame`] returns.
+    pub own_title: bool,
 }
 
-/// Draws the rail and top bar; screens draw in [`CONTENT`].
-pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar) {
+/// Draws the rail and top bar; screens draw in [`CONTENT`]. Returns the top bar's title area, left of the clock.
+pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar) -> Rect {
     let t = ui.theme;
     let (rail_color, line, ink, ink_2, inset, accent) = (t.rail, t.line, t.ink, t.ink_2, t.inset, t.accent);
 
@@ -65,12 +67,23 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
     let title_w = clock_x - 12.0 - title_x;
     let name_h = 17.0 * 1.25;
     let name = s.identity.title();
-    if bar.status.is_empty() {
+    // Klipper stopped is said in red, as the Klipper stopped mockup has it.
+    let klippy_down = s.connected
+        && matches!(
+            s.printer.klippy,
+            crate::data::printer::Klippy::Shutdown
+                | crate::data::printer::Klippy::Error
+                | crate::data::printer::Klippy::Disconnected
+        );
+    let status_color = if klippy_down { t.bad } else { ink_2 };
+    if bar.own_title {
+    } else if bar.status.is_empty() {
         widgets::text_fit(ui, title_x, mid - name_h / 2.0, name_h, name, TextStyle::new(17.0, BOLD), ink, title_w);
     } else {
         let top = mid - (name_h + lh(13.0)) / 2.0;
         widgets::text_fit(ui, title_x, top, name_h, name, TextStyle::new(17.0, BOLD), ink, title_w);
-        widgets::text_fit(ui, title_x, top + name_h, lh(13.0), &bar.status, TextStyle::new(13.0, 400), ink_2, title_w);
+        let status = TextStyle::new(13.0, 400);
+        widgets::text_fit(ui, title_x, top + name_h, lh(13.0), &bar.status, status, status_color, title_w);
     }
     if let Some(p) = bar.progress {
         let track = Rect::new(RAIL, BAR - 3.0, 800.0 - RAIL, 3.0);
@@ -80,4 +93,5 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
             ui.push(Step::Box { r: Rect::new(track.x, track.y, w, track.h), radius: 0.0, fill: accent, ring: None });
         }
     }
+    Rect::new(title_x, 0.0, title_w, BAR - 1.0)
 }

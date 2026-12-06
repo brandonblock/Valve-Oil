@@ -7,7 +7,10 @@
 
 pub mod frame;
 pub mod home;
+pub mod klipper;
 pub mod printing;
+pub mod settings;
+pub mod standby;
 
 use crate::data::format;
 use crate::data::job::{Job, JobState};
@@ -46,6 +49,10 @@ pub enum Dialog {
 pub struct View {
     pub tab: Tab,
     pub dialog: Option<Dialog>,
+    /// Settings' tab, the keyboard, and its questions.
+    pub settings: settings::Local,
+    /// The standby screen is up.
+    pub standby: bool,
 }
 
 /// What a touch asks for.
@@ -71,12 +78,18 @@ pub enum Action {
     Unload(usize),
     /// The heaters' chart.
     Temps,
+    /// Klipper stopped's restarts.
+    Klipper(klipper::Act),
+    /// Something in Settings.
+    Settings(settings::Act),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.
 pub struct Look {
     pub theme: Theme,
     pub logo: Option<Rc<Image>>,
+    /// The printer's icon at 34 by 34, or the oil can at 18 by 32, for Settings and standby.
+    pub mark: Option<Rc<Image>>,
 }
 
 static FAVICON: &str = include_str!("../../../ui/public/favicon.svg");
@@ -86,24 +99,29 @@ impl Look {
         let theme = Theme::dark(identity.accent);
         // The printer's icon at 40 by 40 when VO UI has one, as VO UI's logo shows it; else Valve Oil's oil can at
         // 22 by 40 in the accent color, as `tintedFavicon` colors it.
-        let own =
-            identity.icon.as_deref().and_then(|svg| crate::gfx::svg::render(svg, 40, 40).map(|p| (svg.to_string(), p)));
-        let (svg, pixmap) = match own {
-            Some(found) => found,
-            None => {
-                let svg = match identity.accent {
-                    Some(_) => FAVICON.replace("#F2B05A", &hex(theme.accent)).replace("#E39A3E", &hex(theme.accent_2)),
-                    None => FAVICON.to_string(),
-                };
-                let pixmap = crate::gfx::svg::render(&svg, 22, 40);
-                match pixmap {
-                    Some(p) => (svg, p),
-                    None => return Look { theme, logo: None },
-                }
-            }
+        let can = || match identity.accent {
+            Some(_) => FAVICON.replace("#F2B05A", &hex(theme.accent)).replace("#E39A3E", &hex(theme.accent_2)),
+            None => FAVICON.to_string(),
         };
-        let logo = Some(Rc::new(Image::from_pixmap(&pixmap, image_id(&svg))));
-        Look { theme, logo }
+        // (own icon size, oil can size).
+        let draw = |own: (u32, u32), oil: (u32, u32)| {
+            let found = identity
+                .icon
+                .as_deref()
+                .and_then(|svg| crate::gfx::svg::render(svg, own.0, own.1).map(|p| (svg.to_string(), p)));
+            let (svg, pixmap) = match found {
+                Some(found) => found,
+                None => {
+                    let svg = can();
+                    let pixmap = crate::gfx::svg::render(&svg, oil.0, oil.1)?;
+                    (svg, pixmap)
+                }
+            };
+            Some(Rc::new(Image::from_pixmap(&pixmap, image_id(&(svg, own, oil)))))
+        };
+        let logo = draw((40, 40), (22, 40));
+        let mark = draw((34, 34), (18, 32));
+        Look { theme, logo, mark }
     }
 }
 
@@ -147,11 +165,18 @@ pub fn status_line(s: &State) -> String {
 /// The frame for the state and view.
 pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option<Action>) -> Frame<Action> {
     let mut ui = Ui::new(fonts, &look.theme, pressed);
+    if view.standby {
+        standby::draw(&mut ui, s, look);
+        return ui.finish();
+    }
     let job = Job::read(&s.printer);
     let printing = job.state.active() && s.printer.klippy == Klippy::Ready;
-    let bar = frame::Bar { status: status_line(s), progress: printing.then(|| job.progress()) };
-    frame::frame(&mut ui, s, look, view, &bar);
+    let own_title = view.tab == Tab::Settings;
+    let bar = frame::Bar { status: status_line(s), progress: printing.then(|| job.progress()), own_title };
+    let title = frame::frame(&mut ui, s, look, view, &bar);
     match view.tab {
+        Tab::Settings => settings::draw(&mut ui, s, look, &view.settings, title),
+        _ if klipper::shown(s) => klipper::draw(&mut ui, s),
         Tab::Home if printing => printing::draw(&mut ui, s, &job),
         Tab::Home => home::draw(&mut ui, s),
         _ => not_built(&mut ui),

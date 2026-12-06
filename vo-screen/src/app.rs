@@ -3,6 +3,8 @@
 //! something changed. Nothing animates: with nothing changing, the loop sleeps until the next second's temperature
 //! sample.
 
+mod system;
+
 use crate::data::commands::{self, Call};
 use crate::data::format;
 use crate::data::job::{FileMeta, Job, PastJob};
@@ -13,7 +15,6 @@ use crate::data::state::{Spool, State, Thumb};
 use crate::data::status_service;
 use crate::data::thumbs::{self, Decoded};
 use crate::gfx::geom::Rect;
-use crate::panel::backlight;
 use crate::panel::fb::Framebuffer;
 use crate::panel::touch::{self, Gesture, Gestures, Touch};
 use crate::screens::{self, Action, Dialog, Look, Tab, View};
@@ -42,6 +43,8 @@ pub enum Event {
     FilamentList(Option<FilamentList>),
     /// A line from the control file (`VO_SCREEN_CONTROL`), for measuring: `tap X Y`.
     Control(String),
+    /// A status-service answer for Settings or Klipper stopped.
+    Status(system::Reply),
 }
 
 /// What a request was for, so its reply goes to the right place.
@@ -60,6 +63,8 @@ enum Req {
     SpoolId,
     Spool,
     Action,
+    /// For Settings, Klipper stopped, and standby.
+    System(system::MrReq),
 }
 
 /// Runs the VO screen on the touchscreen until it's stopped.
@@ -145,6 +150,8 @@ pub struct App {
     /// When the touch being answered was read, to log how long the panel took to show it.
     touch_at: Option<Instant>,
     log: Option<std::fs::File>,
+    /// Settings', Klipper stopped's, and standby's timers and requests.
+    sys: system::Local,
 }
 
 impl App {
@@ -176,6 +183,7 @@ impl App {
             first_ready: true,
             touch_at: None,
             log,
+            sys: system::Local::new(),
         }
     }
 
@@ -228,6 +236,7 @@ impl App {
                 next_identity = now + IDENTITY_EVERY;
                 self.request_identity();
             }
+            self.system_tick(now);
         }
     }
 
@@ -237,6 +246,9 @@ impl App {
         if key != self.look_key {
             self.look = Look::new(&self.state.identity);
             self.look_key = key;
+        }
+        if self.standby_unchanged() {
+            return;
         }
         let built = Instant::now();
         let frame = screens::build(&self.state, &self.look, &self.view, &self.renderer.fonts, self.pressed.clone());
@@ -278,12 +290,16 @@ impl App {
         let dialogs = [None, Some(Dialog::Estop), Some(Dialog::Cancel)];
         for tab in tabs {
             for dialog in dialogs.iter().cloned() {
-                let view = View { tab, dialog };
+                let view = View { tab, dialog, ..View::default() };
                 for pressed in [None, Some(Action::Tab(tab))] {
                     let frame = screens::build(&self.state, &self.look, &view, &self.renderer.fonts, pressed);
                     self.renderer.warm(&frame.items, self.look.theme.page);
                 }
             }
+        }
+        for view in system::warm_views() {
+            let frame = screens::build(&self.state, &self.look, &view, &self.renderer.fonts, None);
+            self.renderer.warm(&frame.items, self.look.theme.page);
         }
         self.note(format_args!("warmed in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0));
     }
@@ -301,6 +317,9 @@ impl App {
         match event {
             Event::Moonraker(m) => self.moonraker(m),
             Event::Touch(t, at) => {
+                if self.wake(&t, at) {
+                    return;
+                }
                 if let Some(g) = self.gestures.touch(t, at) {
                     self.touch_at = Some(at);
                     self.gesture(g);
@@ -321,6 +340,7 @@ impl App {
                 self.state.filament_list = list;
                 self.dirty = true;
             }
+            Event::Status(reply) => self.status_reply(reply),
             Event::Control(line) => {
                 let words: Vec<&str> = line.split_whitespace().collect();
                 if let ["tap", x, y] = words[..] {
@@ -347,12 +367,17 @@ impl App {
             Gesture::Tap(x, y) => {
                 self.pressed = None;
                 self.dirty = true;
+                if self.slide((x, y), (x, y), true) {
+                    return;
+                }
                 if let Some(action) = hit(&self.hits, x, y) {
                     self.act(action);
                 }
             }
             Gesture::Hold(..) => {}
+            Gesture::Drag { from, to } if self.slide(from, to, false) => {}
             Gesture::Drag { .. } | Gesture::Release => {
+                self.slide_released();
                 if self.pressed.take().is_some() {
                     self.dirty = true;
                 }
@@ -385,6 +410,8 @@ impl App {
                 let call = commands::unload(&self.state.printer, &self.state.commands, slot);
                 self.send(call);
             }
+            Action::Klipper(a) => self.klipper_act(a),
+            Action::Settings(a) => self.settings_act(a),
             // Screens still to be built (add-vo-screen task 4.3).
             Action::Tune | Action::Temps | Action::PrintAgain(_) => {}
         }
@@ -401,11 +428,6 @@ impl App {
                 self.request("server.info", Value::Null, Req::Info);
                 self.request("server.files.roots", Value::Null, Req::Roots);
                 self.request_identity();
-                self.request(
-                    "server.database.get_item",
-                    json!({"namespace": "valve_oil_ui", "key": "vo_screen"}),
-                    Req::Screen,
-                );
                 self.dirty = true;
             }
             Incoming::Disconnected => {
@@ -433,6 +455,8 @@ impl App {
             json!({"namespace": "valve_oil_ui", "key": "identity"}),
             Req::Identity,
         );
+        // The VO screen's brightness and sleep, which VO UI may change too.
+        self.request("server.database.get_item", json!({"namespace": "valve_oil_ui", "key": "vo_screen"}), Req::Screen);
     }
 
     /// Klipper is ready: learn its objects and subscribe; the rest is read once the subscription is answered.
@@ -492,12 +516,8 @@ impl App {
             }
             Req::Fluidd => self.state.set_fluidd_settings(&v["value"]),
             Req::Identity => self.state.set_identity(&v["value"]),
-            Req::Screen => {
-                let pct = backlight::percent(v["value"]["brightness"].as_f64());
-                if let Err(e) = backlight::set(Path::new(backlight::DEVICE), pct) {
-                    self.note(format_args!("backlight not set: {e}"));
-                }
-            }
+            Req::Screen => self.screen_prefs(Some(&v["value"])),
+            Req::System(r) => self.system_reply(r, v),
             Req::Roots => {
                 for root in v.as_array().into_iter().flatten() {
                     if let (Some(name), Some(path)) = (root["name"].as_str(), root["path"].as_str()) {
@@ -537,9 +557,9 @@ impl App {
         match why {
             // A key that was never saved means the default (Moonraker answers -32601 over its socket, 404 over HTTP).
             Req::Fluidd | Req::Identity => {}
-            Req::Screen => {
-                let _ = backlight::set(Path::new(backlight::DEVICE), backlight::percent(None));
-            }
+            Req::Screen => self.screen_prefs(None),
+            // Klipper isn't ready, or is restarting: asked again in 2 seconds.
+            Req::System(_) => {}
             Req::Meta(name) => {
                 self.loading.remove(&format!("meta:{name}"));
             }

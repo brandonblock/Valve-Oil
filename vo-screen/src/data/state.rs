@@ -71,6 +71,8 @@ pub struct State {
     /// Moonraker has its Spoolman component.
     pub spoolman: bool,
     pub spool: Option<Spool>,
+    /// Valve Oil's status, the Wi-Fi, the VO screen's own settings, and versions, for Settings and Klipper stopped.
+    pub system: super::system::System,
     /// The time screens draw at, seconds since the epoch.
     pub now: f64,
 }

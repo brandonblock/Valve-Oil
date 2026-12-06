@@ -15,8 +15,20 @@
 //!   "metadata": {"a.gcode": {"estimated_time": 9000, "thumbnails": []}},
 //!   "thumbnails": {"a.gcode": "thumbs/a.png"},
 //!   "spoolman": true,
-//!   "spool": {"id": 1, "remaining_weight": 412, "initial_weight": 1000}
+//!   "spool": {"id": 1, "remaining_weight": 412, "initial_weight": 1000},
+//!   "vo_status": {"schema": 1, "release": {"installed": "26.12.06.1"}},
+//!   "wifi": {"adapter": true, "scan": {"state": "done", "networks": []}},
+//!   "vo_screen": {"brightness": 85, "sleep_minutes": 10},
+//!   "versions": {"klipper": "v0.13.0", "moonraker": "v0.9.3", "hostname": "max4"}
 //! }
+//! ```
+//!
+//! `view` may also hold Settings' `pane` (`screen`, `updates`, `network`, `about`), an `edit` on the keyboard
+//! (`{"what": "name"}` or `{"what": "password", "ssid": "..."}`, with `text`, `show`, and `message`), an `ask`
+//! (`update_now`, `uninstall`, `screen:qidi`), and `standby`. As JSON, the fields above look like:
+//!
+//! ```json
+//! {"view": {"tab": "settings", "pane": "network", "edit": {"what": "password", "ssid": "Guest", "text": "abc"}}}
 //! ```
 //!
 //! Thumbnail paths are relative to the file; an `.svg` thumbnail is drawn as a PNG one would be.
@@ -83,5 +95,7 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         Some("cancel") => Some(Dialog::Cancel),
         _ => None,
     };
-    (s, View { tab, dialog })
+    s.system = crate::data::system::System::from_fixture(v);
+    let settings = crate::screens::settings::Local::from_fixture(&v["view"]);
+    (s, View { tab, dialog, settings, standby: v["view"]["standby"].as_bool().unwrap_or(false) })
 }
