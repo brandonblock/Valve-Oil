@@ -83,7 +83,7 @@ The VO screen SHALL list print files with their time and filaments, start a chos
 - **THEN** the print continues
 
 ### Requirement: Print options on the touchscreen
-Before starting a file, the VO screen SHALL offer the same one-print choices as VO UI's print dialog, through the same Klipper command. While printing, Tune SHALL set the heater targets, speed, flow, Z offset, and the fans the printer has.
+Before starting a file, the VO screen SHALL offer the same one-print choices as VO UI's print dialog, through the same Klipper command. While printing, Tune SHALL set the heater targets, speed, flow, Z offset, and the fans the printer has, stepping the heater targets by VO UI's 5° or 1° and the Z offset by VO UI's steps.
 
 #### Scenario: Box slots or the external spool
 - **WHEN** an operator starts a file from the VO screen with each filament matched to a Box slot or the external spool
