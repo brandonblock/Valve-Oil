@@ -191,6 +191,12 @@ pub fn blit(g: &Geometry, memory: &mut [u8], region: IRect, rgba: &[u8]) {
         return;
     }
     // Turned: each upright column becomes a framebuffer row, read bottom to top.
+    if pb == 4 && g.channels == [(16, 8), (8, 8), (0, 8)] {
+        if let Ok(src) = bytemuck::try_cast_slice::<u8, u32>(rgba) {
+            blit_turned_bgrx(g, memory, region, src);
+            return;
+        }
+    }
     let mut line = vec![0u8; rh * pb];
     for x in 0..rw {
         let ux = region.x as usize + x;
@@ -201,6 +207,31 @@ pub fn blit(g: &Geometry, memory: &mut [u8], region: IRect, rgba: &[u8]) {
         let (fx, fy) = g.to_fb(ux, region.y as usize);
         let at = g.start + fy * g.stride + fx * pb;
         memory[at..at + rh * pb].copy_from_slice(&line);
+    }
+}
+
+/// The turned copy for 32-bit BGRX, the Plus 5's and Smart 5's: columns a tile at a time, so each upright row's
+/// pixels are read together rather than one cache line per pixel, and each framebuffer row is written in one run.
+fn blit_turned_bgrx(g: &Geometry, memory: &mut [u8], region: IRect, src: &[u32]) {
+    const TILE: usize = 16;
+    let (rw, rh) = (region.w as usize, region.h as usize);
+    let mut lines = vec![0u32; TILE * rh];
+    let mut x0 = 0;
+    while x0 < rw {
+        let n = TILE.min(rw - x0);
+        for y in 0..rh {
+            let row = &src[y * rw + x0..y * rw + x0 + n];
+            for (k, v) in row.iter().enumerate() {
+                let v = u32::from_le(*v);
+                lines[k * rh + y] = ((v & 0xff) << 16 | (v & 0xff00) | (v >> 16) & 0xff).to_le();
+            }
+        }
+        for k in 0..n {
+            let (fx, fy) = g.to_fb(region.x as usize + x0 + k, region.y as usize);
+            let at = g.start + fy * g.stride + fx * 4;
+            memory[at..at + rh * 4].copy_from_slice(bytemuck::cast_slice(&lines[k * rh..(k + 1) * rh]));
+        }
+        x0 += n;
     }
 }
 
@@ -238,6 +269,24 @@ mod tests {
         assert!(plus5.turned() && plus5.supported().is_ok());
         assert_eq!(plus5.upright(), (800, 480));
         assert!(parse(&var(1024, 600), &fix(4096)).unwrap().supported().is_err(), "another size isn't supported");
+    }
+
+    #[test]
+    fn the_turned_copy_by_tiles_matches_a_pixel_at_a_time() {
+        let g = parse(&var(480, 800), &fix(1920)).unwrap();
+        let region = IRect::new(37, 11, 41, 23);
+        let rgba: Vec<u8> = (0..41 * 23 * 4).map(|i| (i * 7 % 251) as u8).collect();
+        let mut tiled = vec![0u8; 1920 * 800];
+        blit(&g, &mut tiled, region, &rgba);
+        let mut reference = vec![0u8; 1920 * 800];
+        for y in 0..23 {
+            for x in 0..41 {
+                let s = &rgba[(y * 41 + x) * 4..][..4];
+                let (fx, fy) = g.to_fb(37 + x, 11 + y);
+                g.pack(s[0], s[1], s[2], &mut reference[fy * 1920 + fx * 4..][..4]);
+            }
+        }
+        assert!(tiled == reference);
     }
 
     #[test]
