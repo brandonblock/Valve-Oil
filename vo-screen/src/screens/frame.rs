@@ -65,7 +65,9 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
     let title_w = clock_x - 12.0 - title_x;
     let name_h = 17.0 * 1.25;
     let name = s.identity.title();
-    if bar.status.is_empty() {
+    if view.tab == Tab::Control {
+        super::control::title(ui, &view.control, title_x);
+    } else if bar.status.is_empty() {
         widgets::text_fit(ui, title_x, mid - name_h / 2.0, name_h, name, TextStyle::new(17.0, BOLD), ink, title_w);
     } else {
         let top = mid - (name_h + lh(13.0)) / 2.0;

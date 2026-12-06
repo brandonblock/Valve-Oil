@@ -5,6 +5,7 @@
 //! [`frame::CONTENT`] with the widgets in [`crate::ui::widgets`], the [`Action`]s its controls send, and a case in
 //! [`build`]. The commands an action sends live in [`crate::app`], next to the Moonraker calls VO UI makes for them.
 
+pub mod control;
 pub mod frame;
 pub mod home;
 pub mod printing;
@@ -46,6 +47,7 @@ pub enum Dialog {
 pub struct View {
     pub tab: Tab,
     pub dialog: Option<Dialog>,
+    pub control: control::ControlView,
 }
 
 /// What a touch asks for.
@@ -71,6 +73,8 @@ pub enum Action {
     Unload(usize),
     /// The heaters' chart.
     Temps,
+    /// A touch on Control.
+    Control(control::Act),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.
@@ -154,6 +158,7 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
     match view.tab {
         Tab::Home if printing => printing::draw(&mut ui, s, &job),
         Tab::Home => home::draw(&mut ui, s),
+        Tab::Control => control::draw(&mut ui, s, &view.control),
         _ => not_built(&mut ui),
     }
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);

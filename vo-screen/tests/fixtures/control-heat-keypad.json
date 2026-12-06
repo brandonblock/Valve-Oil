@@ -1,0 +1,307 @@
+{
+ "now": 1796589120.0,
+ "objects": [
+  "webhooks",
+  "print_stats",
+  "virtual_sdcard",
+  "display_status",
+  "gcode_move",
+  "motion_report",
+  "extruder",
+  "heater_bed",
+  "heater_generic chamber",
+  "fan_generic cooling_fan",
+  "fan_generic auxiliary_cooling_fan",
+  "save_variables",
+  "box_extras",
+  "multi_color_controller",
+  "box_stepper slot0",
+  "box_stepper slot1",
+  "box_stepper slot2",
+  "box_stepper slot3",
+  "aht20_f heater_box1",
+  "heater_generic heater_box1",
+  "filament_switch_sensor filament_switch_sensor",
+  "vo_pause_timeout",
+  "toolhead",
+  "stepper_enable",
+  "fan_generic chamber_circulation_fan",
+  "fan_generic auxiliary_cooling_fan2",
+  "gcode_macro M106",
+  "gcode_macro _CLIENT_LINEAR_MOVE"
+ ],
+ "settings": {
+  "extruder": {
+   "filament_diameter": 1.75,
+   "min_temp": 0,
+   "max_temp": 375,
+   "target_max_temp": 350
+  },
+  "heater_bed": {
+   "min_temp": -100,
+   "max_temp": 125
+  },
+  "heater_generic chamber": {
+   "min_temp": -100,
+   "max_temp": 68,
+   "target_min_temp": 30,
+   "target_max_temp": 68
+  }
+ },
+ "identity": {
+  "name": "",
+  "model": "QIDI Max 4",
+  "color": null,
+  "icon": null
+ },
+ "confirm_estop": false,
+ "spoolman": true,
+ "spool": {
+  "id": 3,
+  "remaining_weight": 412,
+  "initial_weight": 1000
+ },
+ "view": {
+  "tab": "control",
+  "control": {
+   "tab": "heat",
+   "keypad": {
+    "heater": "heater_generic chamber",
+    "entry": "6"
+   }
+  }
+ },
+ "status": {
+  "webhooks": {
+   "state": "ready",
+   "state_message": "Printer is ready"
+  },
+  "print_stats": {
+   "state": "standby",
+   "filename": ""
+  },
+  "extruder": {
+   "temperature": 212.4,
+   "target": 250,
+   "power": 0
+  },
+  "heater_bed": {
+   "temperature": 58.1,
+   "target": 60,
+   "power": 0
+  },
+  "heater_generic chamber": {
+   "temperature": 38.2,
+   "target": 0,
+   "power": 0
+  },
+  "fan_generic cooling_fan": {
+   "speed": 0.8
+  },
+  "fan_generic auxiliary_cooling_fan": {
+   "speed": 0.4
+  },
+  "save_variables": {
+   "variables": {
+    "box_count": 1,
+    "enable_box": 1,
+    "slot_sync": "slot1",
+    "value_t1": "slot1",
+    "last_load_slot": "slot1"
+   }
+  },
+  "box_stepper slot0": {
+   "runout_button": 0,
+   "rfid_state": 0
+  },
+  "box_stepper slot1": {
+   "runout_button": 0,
+   "rfid_state": 0
+  },
+  "box_stepper slot2": {
+   "runout_button": 0,
+   "rfid_state": 0
+  },
+  "box_stepper slot3": {
+   "runout_button": 1,
+   "rfid_state": 0
+  },
+  "box_extras": {
+   "boxes": [
+    {
+     "dry_state": 1,
+     "end_time": 1796595720.0,
+     "filament_info": [
+      {
+       "index": 0,
+       "filament_str": "QIDI PLA Rapido",
+       "filament_type": "PLA",
+       "vendor_str": "QIDI",
+       "color_rgb_str": [
+        "#2B2F36"
+       ]
+      },
+      {
+       "index": 1,
+       "filament_str": "QIDI PLA Matte",
+       "filament_type": "PLA",
+       "vendor_str": "QIDI",
+       "color_rgb_str": [
+        "#F2F2F2"
+       ]
+      },
+      {
+       "index": 2,
+       "filament_str": "Polymaker PETG",
+       "filament_type": "PETG",
+       "vendor_str": "Polymaker",
+       "color_rgb_str": [
+        "#F2803A"
+       ]
+      },
+      {
+       "index": 3,
+       "filament_str": "",
+       "filament_type": "",
+       "color_rgb_str": [
+        ""
+       ]
+      }
+     ]
+    }
+   ],
+   "b_endstop_state": 0
+  },
+  "multi_color_controller": {},
+  "aht20_f heater_box1": {
+   "humidity": 14,
+   "temperature": 26.2
+  },
+  "heater_generic heater_box1": {
+   "temperature": 55.1,
+   "target": 55,
+   "power": 0.3
+  },
+  "filament_switch_sensor filament_switch_sensor": {
+   "filament_detected": true,
+   "enabled": true
+  },
+  "vo_pause_timeout": {
+   "resuming": false
+  },
+  "toolhead": {
+   "position": [
+    195.0,
+    120.5,
+    10.0,
+    0.0
+   ],
+   "homed_axes": "xyz",
+   "axis_minimum": [
+    -2.0,
+    -2.0,
+    0.0,
+    0.0
+   ],
+   "axis_maximum": [
+    392.0,
+    392.0,
+    342.0,
+    0.0
+   ]
+  },
+  "stepper_enable": {
+   "steppers": {
+    "stepper_x": true,
+    "stepper_y": true,
+    "stepper_z": true
+   }
+  },
+  "fan_generic auxiliary_cooling_fan2": {
+   "speed": 0.4
+  },
+  "fan_generic chamber_circulation_fan": {
+   "speed": 0
+  }
+ },
+ "presets": [
+  {
+   "id": "pla",
+   "name": "PLA",
+   "values": {
+    "extruder": {
+     "value": 220,
+     "type": "heater",
+     "active": true
+    },
+    "heater_bed": {
+     "value": 55,
+     "type": "heater",
+     "active": true
+    }
+   },
+   "gcode": ""
+  },
+  {
+   "id": "petg",
+   "name": "PETG",
+   "values": {
+    "extruder": {
+     "value": 245,
+     "type": "heater",
+     "active": true
+    },
+    "heater_bed": {
+     "value": 70,
+     "type": "heater",
+     "active": true
+    }
+   },
+   "gcode": ""
+  },
+  {
+   "id": "abs",
+   "name": "ABS",
+   "values": {
+    "extruder": {
+     "value": 260,
+     "type": "heater",
+     "active": true
+    },
+    "heater_bed": {
+     "value": 100,
+     "type": "heater",
+     "active": true
+    },
+    "chamber": {
+     "value": 50,
+     "type": "heater",
+     "active": true
+    }
+   },
+   "gcode": ""
+  },
+  {
+   "id": "asa",
+   "name": "ASA",
+   "values": {
+    "extruder": {
+     "value": 265,
+     "type": "heater",
+     "active": true
+    },
+    "heater_bed": {
+     "value": 100,
+     "type": "heater",
+     "active": true
+    },
+    "chamber": {
+     "value": 55,
+     "type": "heater",
+     "active": true
+    }
+   },
+   "gcode": ""
+  }
+ ]
+}

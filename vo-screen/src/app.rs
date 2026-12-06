@@ -16,7 +16,7 @@ use crate::gfx::geom::Rect;
 use crate::panel::backlight;
 use crate::panel::fb::Framebuffer;
 use crate::panel::touch::{self, Gesture, Gestures, Touch};
-use crate::screens::{self, Action, Dialog, Look, Tab, View};
+use crate::screens::{self, control, Action, Dialog, Look, Tab, View};
 use crate::ui::frame::{Panel, Renderer};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -49,6 +49,9 @@ enum Req {
     Info,
     Objects,
     Subscribe,
+    /// The subscription changed for what's on screen; only the status is taken.
+    Resubscribe,
+    Settings,
     TempStore,
     Commands,
     History,
@@ -197,6 +200,9 @@ impl App {
             if let Some(due) = self.gestures.hold_due() {
                 wake = wake.min(due);
             }
+            if let Some(due) = self.view.control.due() {
+                wake = wake.min(due);
+            }
             match rx.recv_timeout(wake.saturating_duration_since(now)) {
                 Ok(event) => {
                     self.handle(event);
@@ -214,6 +220,11 @@ impl App {
             let now = Instant::now();
             if let Some(g) = self.gestures.poll(now) {
                 self.gesture(g);
+            }
+            let (calls, changed) = self.view.control.flush(&self.state.printer, now);
+            self.dirty |= changed;
+            for call in calls {
+                self.send(call);
             }
             if now >= next_sample {
                 next_sample += SAMPLE;
@@ -276,9 +287,14 @@ impl App {
         let started = Instant::now();
         let tabs = [Tab::Home, Tab::Files, Tab::Box, Tab::Control, Tab::Settings];
         let dialogs = [None, Some(Dialog::Estop), Some(Dialog::Cancel)];
-        for tab in tabs {
+        let subs = [control::Sub::Move, control::Sub::Heat, control::Sub::Fans];
+        for (tab, sub) in tabs.into_iter().flat_map(|t| subs.map(move |s| (t, s))) {
+            if tab != Tab::Control && sub != control::Sub::Move {
+                continue;
+            }
             for dialog in dialogs.iter().cloned() {
-                let view = View { tab, dialog };
+                let control = control::ControlView { sub, ..control::ControlView::default() };
+                let view = View { tab, dialog, control };
                 for pressed in [None, Some(Action::Tab(tab))] {
                     let frame = screens::build(&self.state, &self.look, &view, &self.renderer.fonts, pressed);
                     self.renderer.warm(&frame.items, self.look.theme.page);
@@ -352,7 +368,18 @@ impl App {
                 }
             }
             Gesture::Hold(..) => {}
-            Gesture::Drag { .. } | Gesture::Release => {
+            Gesture::Drag { from, to } => {
+                if let Some(Action::Control(a)) = hit(&self.hits, from.0, from.1) {
+                    self.dirty |= control::drag(&mut self.view.control, &self.state, &a, from, to);
+                }
+                if self.pressed.take().is_some() {
+                    self.dirty = true;
+                }
+            }
+            Gesture::Release => {
+                for call in control::release(&mut self.view.control, &self.state, Instant::now()) {
+                    self.send(call);
+                }
                 if self.pressed.take().is_some() {
                     self.dirty = true;
                 }
@@ -367,6 +394,7 @@ impl App {
             Action::Tab(tab) => {
                 self.view.tab = tab;
                 self.view.dialog = None;
+                self.view.control.close();
             }
             Action::Stop if self.state.confirm_estop => self.view.dialog = Some(Dialog::Estop),
             Action::Stop | Action::StopNow => {
@@ -385,8 +413,27 @@ impl App {
                 let call = commands::unload(&self.state.printer, &self.state.commands, slot);
                 self.send(call);
             }
+            Action::Control(a) => {
+                for call in control::act(&mut self.view.control, &self.state, a, Instant::now()) {
+                    self.send(call);
+                }
+            }
             // Screens still to be built (add-vo-screen task 4.3).
             Action::Tune | Action::Temps | Action::PrintAgain(_) => {}
+        }
+        self.watch_moves();
+    }
+
+    /// Subscribes to the toolhead while Control's Move tab shows it, and stops when it doesn't.
+    fn watch_moves(&mut self) {
+        let want = self.view.control.watching_moves(self.view.tab == Tab::Control);
+        if want == self.state.printer.watch_moves {
+            return;
+        }
+        self.state.printer.watch_moves = want;
+        if self.listing && self.state.printer.klippy == Klippy::Ready && !self.state.printer.objects.is_empty() {
+            let sub = self.state.printer.subscription();
+            self.request("printer.objects.subscribe", sub, Req::Resubscribe);
         }
     }
 
@@ -470,9 +517,12 @@ impl App {
                 self.request("printer.gcode.help", Value::Null, Req::Commands);
                 self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History);
                 self.request("server.temperature_store", json!({"include_monitors": false}), Req::TempStore);
+                self.request("printer.objects.query", json!({"objects": {"configfile": ["settings"]}}), Req::Settings);
                 self.after_status();
                 self.load_filament_list();
             }
+            Req::Resubscribe => self.state.printer.merge(&v["status"]),
+            Req::Settings => self.state.printer.set_settings(&v["status"]["configfile"]["settings"]),
             Req::TempStore => self.state.printer.load_temperature_store(&v),
             Req::Commands => {
                 self.state.commands =
@@ -543,7 +593,7 @@ impl App {
             Req::Meta(name) => {
                 self.loading.remove(&format!("meta:{name}"));
             }
-            Req::Objects | Req::Subscribe => self.listing = false,
+            Req::Objects | Req::Subscribe | Req::Resubscribe => self.listing = false,
             Req::Action => self.note(format_args!("refused: {message}")),
             _ => self.note(format_args!("request failed ({code}): {message}")),
         }

@@ -36,7 +36,12 @@ mockups' units, inside `screens::frame::CONTENT`, and records VO UI's components
 `Ui`: `card`, `button` (plain, primary, danger, chosen), `estop`, `pill`, `section_label`, `rail_item`, `bar`,
 `spool`, `spark`, `confirm`, and text placed in CSS line boxes (`text`, `text_fit`, `text_right`, `text_runs`,
 `wrap`). Untouched text gets Tailwind's line height of 1.5 (`widgets::lh`); `leading-tight` and `leading-none` are
-1.25 and 1. Colors come from `ui.theme`, VO UI's dark theme with the printer's accent.
+1.25 and 1. Colors come from `ui.theme`, VO UI's dark theme with the printer's accent. Larger components have their
+own files in `src/ui/`: `segments` (tabs in the top bar), `slider`, and `keypad`.
+
+A screen that keeps something of its own while it shows, such as Control's step size, an open keypad, or a target
+waiting for taps to stop, keeps it in `View` (Control's is `screens::control::ControlView`) and gets its own
+`Action` variant that wraps the screen's actions.
 
 Controls send an `Action` (`src/screens/mod.rs`); the app carries it out in `src/app.rs` with the Moonraker call or
 Klipper command VO UI sends, kept in `src/data/commands.rs` with a test against VO UI's. A screen never draws pixels
