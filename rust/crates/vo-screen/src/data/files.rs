@@ -491,6 +491,8 @@ mod tests {
             kind: Some(kind.into()),
             vendor: None,
             color: Some(Color::hex(color)),
+
+            ..Slot::default()
         }
     }
 

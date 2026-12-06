@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 pub const EXTERNAL_SLOT: usize = 16;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Slot {
     pub index: usize,
     pub label: String,
@@ -18,6 +18,14 @@ pub struct Slot {
     pub kind: Option<String>,
     pub vendor: Option<String>,
     pub color: Option<Color>,
+    /// The saved filament ID: a QF ID from the firmware database on 01.01.07.01, a number from QIDI's list before.
+    pub filament_id: Option<String>,
+    /// The filament's nozzle range and Box heating limit.
+    pub min_temp: Option<f64>,
+    pub max_temp: Option<f64>,
+    pub box_max_temp: Option<f64>,
+    /// The Box is reading the spool's RFID tag.
+    pub reading: bool,
 }
 
 /// A Box's humidity and temperature, and its heater while heating or drying.
@@ -27,6 +35,8 @@ pub struct Climate {
     pub humidity: Option<f64>,
     pub temperature: Option<f64>,
     pub target: Option<f64>,
+    /// The Box's heater object (`heater_generic heater_boxN`) when Klipper reports one.
+    pub heater: Option<String>,
     /// QIDI's timed drying (BOX_START_DRYING) is running.
     pub drying: bool,
 }
@@ -93,14 +103,9 @@ fn resolved(p: &Printer, index: usize) -> Option<&Value> {
 }
 
 /// Earlier firmware's numeric IDs resolved through QIDI's `officiall_filas_list.cfg` (`list`, by section).
-fn legacy(
-    p: &Printer,
-    list: Option<&FilamentList>,
-    index: usize,
-) -> (Option<String>, Option<String>, Option<String>, Option<Color>) {
-    let id = p.variable(&format!("filament_slot{index}"));
-    let id = id.as_u64().map(|v| v.to_string()).or_else(|| id.as_str().map(String::from));
-    let section = id.and_then(|id| list?.get(&format!("fila{id}")));
+fn legacy(p: &Printer, list: Option<&FilamentList>, index: usize) -> Info {
+    let id = id_text(p.variable(&format!("filament_slot{index}")));
+    let section = id.as_ref().and_then(|id| list?.get(&format!("fila{id}")));
     let vendor = p.variable(&format!("vendor_slot{index}"));
     let vendor = vendor.as_u64().map(|v| v.to_string()).or_else(|| vendor.as_str().map(String::from));
     let color_id = p.variable(&format!("color_slot{index}"));
@@ -113,12 +118,48 @@ fn legacy(
         }
         other => Some(other.clone()),
     };
-    (
-        section.and_then(|s| s.get("filament")).cloned(),
-        section.and_then(|s| s.get("type")).cloned(),
-        vendor.and_then(|v| list?.get("vendor_list")?.get(&v).cloned()),
-        color_value.as_ref().and_then(color),
-    )
+    let num = |key: &str| section.and_then(|s| s.get(key)).and_then(|v| v.trim().parse::<f64>().ok());
+    Info {
+        name: section.and_then(|s| s.get("filament")).cloned(),
+        kind: section.and_then(|s| s.get("type")).cloned(),
+        vendor: vendor.and_then(|v| list?.get("vendor_list")?.get(&v).cloned()),
+        color: color_value.as_ref().and_then(color),
+        filament_id: id,
+        min_temp: num("min_temp"),
+        max_temp: num("max_temp"),
+        box_max_temp: num("box_max_temp"),
+    }
+}
+
+/// What a slot holds, from the firmware's resolved filament or QIDI's list.
+struct Info {
+    name: Option<String>,
+    kind: Option<String>,
+    vendor: Option<String>,
+    color: Option<Color>,
+    filament_id: Option<String>,
+    min_temp: Option<f64>,
+    max_temp: Option<f64>,
+    box_max_temp: Option<f64>,
+}
+
+/// A saved or reported ID as text: numbers and strings alike, as `String(id)`.
+fn id_text(v: &Value) -> Option<String> {
+    match v {
+        Value::Number(n) => Some(n.to_string()),
+        Value::String(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// A number or numeric text (`toNumber`).
+fn number(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+    .filter(|v: &f64| v.is_finite())
 }
 
 /// QIDI's filament list file: section name to its keys.
@@ -160,16 +201,33 @@ pub fn derive(p: &Printer, list: Option<&FilamentList>) -> BoxState {
         .map(|index| {
             let stepper = format!("box_stepper slot{index}");
             let present = index == EXTERNAL_SLOT || p.num(&stepper, "runout_button") == Some(0.0);
-            let (name, kind, vendor, color_value) = match resolved(p, index) {
-                Some(info) => (
-                    text(&info["filament_str"]),
-                    text(&info["filament_type"]),
-                    text(&info["vendor_str"]),
-                    color(&info["color_rgb_str"]),
-                ),
+            let info = match resolved(p, index) {
+                Some(info) => Info {
+                    name: text(&info["filament_str"]),
+                    kind: text(&info["filament_type"]),
+                    vendor: text(&info["vendor_str"]),
+                    color: color(&info["color_rgb_str"]),
+                    filament_id: id_text(&info["filament_id"]),
+                    min_temp: number(&info["min_temp"]),
+                    max_temp: number(&info["max_temp"]),
+                    box_max_temp: number(&info["box_max_temp"]),
+                },
                 None => legacy(p, list, index),
             };
-            Slot { index, label: slot_label(index), present, name, kind, vendor, color: color_value }
+            Slot {
+                index,
+                label: slot_label(index),
+                present,
+                name: info.name,
+                kind: info.kind,
+                vendor: info.vendor,
+                color: info.color,
+                filament_id: info.filament_id,
+                min_temp: info.min_temp,
+                max_temp: info.max_temp,
+                box_max_temp: info.box_max_temp,
+                reading: p.num(&stepper, "rfid_state") == Some(1.0),
+            }
         })
         .collect();
     let detected = p.get("filament_switch_sensor filament_switch_sensor", "filament_detected").as_bool();
@@ -188,6 +246,7 @@ pub fn derive(p: &Printer, list: Option<&FilamentList>) -> BoxState {
             humidity: p.num(&aht, "humidity").map(f64::round),
             temperature: p.num(&aht, "temperature").or_else(|| p.num(&heater, "temperature")),
             target: p.num(&heater, "target"),
+            heater: p.status.contains_key(&heater).then_some(heater.clone()),
             drying: dry == Some(1.0),
         });
     }
@@ -279,7 +338,14 @@ mod tests {
         assert_eq!(b.tools[&1], vec!["T0".to_string()]);
         assert_eq!(
             b.climates[0],
-            Climate { number: 1, humidity: Some(14.0), temperature: Some(26.1), target: Some(55.0), drying: true }
+            Climate {
+                number: 1,
+                humidity: Some(14.0),
+                temperature: Some(26.1),
+                target: Some(55.0),
+                heater: Some("heater_generic heater_box1".into()),
+                drying: true
+            }
         );
     }
 

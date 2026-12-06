@@ -15,9 +15,17 @@
 //!   "metadata": {"a.gcode": {"estimated_time": 9000, "thumbnails": []}},
 //!   "thumbnails": {"a.gcode": "thumbs/a.png"},
 //!   "spoolman": true,
-//!   "spool": {"id": 1, "remaining_weight": 412, "initial_weight": 1000}
+//!   "spool": {"id": 1, "remaining_weight": 412, "initial_weight": 1000},
+//!   "commands": ["VO_CUT_FILAMENT", "BOX_START_DRYING"],
+//!   "filament_database": {"QIDI PLA Matte": {"filament_id": "QFA02", "type": "PLA", "filament_vendor": "QIDI"}},
+//!   "filament_list": "[fila1]\nfilament = PLA Rapido\n",
+//!   "box_dry": {"1": {"start": 1796890000, "hours": 8, "temp": 55}},
+//!   "console": ["!! Code:QDE_004_006; Message:Extruder loading failure."]
 //! }
 //! ```
+//!
+//! The Box tab's page goes in `view.box`: `{"selected": 1, "page": "edit", "slot": 1}` or
+//! `{"page": "heater", "box": 1, "temp": 55, "hours": 8}` (see `screens::qbox::view_from_json`).
 //!
 //! Thumbnail paths are relative to the file; an `.svg` thumbnail is drawn as a PNG one would be.
 
@@ -75,6 +83,20 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         remaining_weight: o.get("remaining_weight").and_then(Value::as_f64),
         initial_weight: o.get("initial_weight").and_then(Value::as_f64),
     });
+    s.commands = v["commands"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_uppercase).collect())
+        .unwrap_or_default();
+    if !v["filament_database"].is_null() {
+        s.filament_db = crate::data::filaments::parse_database(&v["filament_database"].to_string());
+        s.filament_db_error = s.filament_db.as_ref().is_none_or(|d| d.is_empty());
+    }
+    s.filament_list = v["filament_list"].as_str().map(crate::data::qbox::parse_filament_list);
+    s.box_dry = crate::data::box_model::dry_runs(&v["box_dry"]);
+    s.console = v["console"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_default();
     let tab = match v["view"]["tab"].as_str().unwrap_or("home") {
         "files" => Tab::Files,
         "box" => Tab::Box,
@@ -88,7 +110,8 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         _ => None,
     };
     let (files, setup) = files_fixture(&mut s, v, dir);
-    (s, View { tab, dialog, files, setup, print: print_view(&v["view"]["print"]) })
+    let qbox = crate::screens::qbox::view_from_json(&v["view"]["box"], &s);
+    (s, View { tab, dialog, files, setup, print: print_view(&v["view"]["print"]), qbox })
 }
 
 /// Files and the print setup: `files` holds the folder as `server.files.get_directory` answers (with its `path`)

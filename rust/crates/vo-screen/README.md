@@ -31,8 +31,8 @@ A screen is a function from the state (`src/data/state.rs`) to a frame. It lays 
 mockups' units, inside `screens::frame::CONTENT`, and records VO UI's components from `src/ui/widgets.rs` into a
 `Ui`: `card`, `button` (plain, primary, danger, chosen), `estop`, `pill`, `section_label`, `rail_item`, `bar`,
 `spool`, `spark`, `confirm`, and text placed in CSS line boxes (`text`, `text_fit`, `text_right`, `text_runs`,
-`wrap`). Larger components have their own files in `src/ui/`, such as the number keypad (`keypad.rs`) and the
-switch (`toggle.rs`). Untouched text gets Tailwind's line height of 1.5 (`widgets::lh`); `leading-tight` and
+`wrap`). Larger components have their own files in `src/ui/`, such as the number keypad (`keypad.rs`), the
+switch (`toggle.rs`), and the segmented control (`segments.rs`). Untouched text gets Tailwind's line height of 1.5 (`widgets::lh`); `leading-tight` and
 `leading-none` are 1.25 and 1. Colors come from `ui.theme`, VO UI's dark theme with the printer's accent.
 
 Controls send an `Action` (`src/screens/mod.rs`); the app carries it out in `src/app.rs` with the Moonraker call or

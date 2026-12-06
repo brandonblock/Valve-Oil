@@ -3,6 +3,7 @@
 //! spool when Spoolman is on, and the Box strip with drying and humidity.
 
 use super::frame::CONTENT;
+use super::qbox::BoxAction;
 use super::{Action, Tab};
 use crate::data::format;
 use crate::data::printer::{rate_text, trend, Heater, Klippy, Trend};
@@ -282,7 +283,11 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
         }
     }
     let _ = y;
-    let can_unload = slot.is_some_and(|sl| sl.present) && s.printer.klippy == Klippy::Ready && !s.printer.job_active();
+    // Unload as the Box tab allows it; the app then shows the Box tab, where its progress is.
+    let model = crate::data::box_model::derive(s);
+    let can_unload = slot
+        .and_then(|sl| model.slot(sl.index))
+        .is_some_and(|sl| crate::data::box_model::slot_actions(&model, sl).unload);
     let button = Rect::new(inner.x, inner.bottom() - 44.0, inner.w, 44.0);
     let index = slot.map_or(EXTERNAL_SLOT, |sl| sl.index);
     widgets::button(ui, button, ButtonKind::Plain, Label::new("Unload", 15.0), Action::Unload(index), can_unload);
@@ -294,7 +299,8 @@ fn box_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
     let t = ui.theme;
     let (ink, ink_2, accent, accent_tint, accent_ink) = (t.ink, t.ink_2, t.accent, t.accent_tint, t.accent_ink);
     widgets::card(ui, r);
-    ui.hit(r, Action::Tab(Tab::Box));
+    // The strip opens the Box tab on Box 1; a slot opens it on that slot.
+    ui.hit(r, Action::Box(BoxAction::Open(None)));
     let inner = r.inset_xy(16.0, 6.0);
     let mid = inner.center_y();
     // Box 1 here; more Boxes are on the Box screen.
@@ -318,18 +324,11 @@ fn box_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
         match heating {
             Some(target) => {
                 let what = if c.drying { format!("Drying {target:.0}°") } else { format!("Heating {target:.0}°") };
-                let end = s
-                    .printer
-                    .get("box_extras", "boxes")
-                    .get(number - 1)
-                    .and_then(|v| v.get("end_time"))
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
-                let left = if c.drying && end > s.now {
-                    format!(" · {}", format::duration(end - s.now))
-                } else {
-                    String::new()
-                };
+                // The time left from Valve Oil's record of the dry, as VO UI shows it: QIDI's end_time stays where
+                // it started on the Plus 5.
+                let left = crate::data::box_model::dry_left(s.box_dry.get(&number), Some(c), s.now)
+                    .filter(|(left, _)| *left > 0.0)
+                    .map_or(String::new(), |(left, _)| format!(" · {}", format::duration(left)));
                 let runs = [
                     (what.as_str(), TextStyle::new(14.0, SEMIBOLD), accent_ink, 0.0),
                     (left.as_str(), TextStyle::new(14.0, SEMIBOLD), ink, 0.0),
@@ -360,6 +359,7 @@ fn box_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
             break;
         }
         let chip = Rect::new(x, mid - 22.0, w, 44.0);
+        ui.hit(chip, Action::Box(BoxAction::Open(Some(slot.index))));
         if b.loaded == Some(slot.index) {
             ui.push(Step::Box { r: chip, radius: 12.0, fill: accent_tint, ring: Some(Ring::inset(accent, 1.5)) });
         }

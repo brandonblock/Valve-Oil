@@ -174,6 +174,8 @@ mod tests {
             kind: Some("PLA".into()),
             vendor: Some("QIDI".into()),
             color: color.map(Color::hex),
+
+            ..Slot::default()
         }
     }
 

@@ -14,6 +14,7 @@ libc.workspace = true
 png.workspace = true
 resvg.workspace = true
 rustybuzz.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tiny-skia.workspace = true
 vo-common.workspace = true

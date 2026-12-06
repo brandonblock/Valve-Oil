@@ -1,0 +1,186 @@
+use super::*;
+use crate::fixture;
+use crate::gfx::color::Theme;
+use crate::gfx::text::Fonts;
+use crate::screens::{build, Look};
+use std::path::Path;
+
+fn load(name: &str) -> (State, View) {
+    fixture::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)).unwrap()
+}
+
+fn scripts(effects: &[Effect]) -> Vec<String> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Send(c) if c.method == "printer.gcode.script" => c.params["script"].as_str().map(String::from),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The actions a frame offers, to check what's enabled.
+fn targets(s: &State, v: &View) -> Vec<Action> {
+    let fonts = Fonts::new();
+    let look = Look { theme: Theme::dark(None), logo: None };
+    build(s, &look, v, &fonts, None).hits.into_iter().map(|(_, a)| a).collect()
+}
+
+#[test]
+fn selection_follows_the_loaded_slot_then_the_operator() {
+    let (mut s, mut v) = load("box.json");
+    let b = model::derive(&s);
+    assert_eq!(selected(&b, &v.qbox), Some(1));
+    assert_eq!(unit(&b, &v.qbox), 1);
+    act(&mut v, &mut s, BoxAction::Unit(2));
+    assert_eq!(selected(&b, &v.qbox), Some(4), "Box 2's first slot with filament");
+    v.qbox.selected = Some(EXTERNAL_SLOT);
+    assert_eq!(selected(&b, &v.qbox), Some(EXTERNAL_SLOT));
+}
+
+#[test]
+fn slot_buttons_send_what_vo_ui_sends() {
+    let (mut s, mut v) = load("box.json");
+    let offered = targets(&s, &v);
+    // 1B is loaded: Unload, Cut, Read tag, and Filament, but not Load.
+    assert!(!offered.contains(&BoxAction::Load(1).into()));
+    for a in [BoxAction::Unload(1), BoxAction::Cut, BoxAction::ReadTag(1), BoxAction::Edit(1), BoxAction::Heater(1)] {
+        assert!(offered.contains(&a.clone().into()), "{a:?}");
+    }
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::Unload(1))), vec!["UNLOAD_FILAMENT_CONTROL SLOT=1 COLD=1"]);
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::Load(0))), vec!["LOAD_FILAMENT_CONTROL SLOT=0"]);
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::Cut)), vec!["VO_CUT_FILAMENT"]);
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::ReadTag(2))), vec!["READ_RFID SLOT=2"]);
+    // Load of the loaded slot, and anything on an empty slot, sends nothing.
+    assert!(act(&mut v, &mut s, BoxAction::Load(1)).is_empty());
+    assert!(act(&mut v, &mut s, BoxAction::ReadTag(3)).is_empty());
+}
+
+#[test]
+fn nothing_runs_while_klipper_isnt_ready_or_during_a_print() {
+    let (mut s, mut v) = load("box.json");
+    s.printer.klippy = crate::data::printer::Klippy::Shutdown;
+    let offered = targets(&s, &v);
+    for a in [BoxAction::Unload(1), BoxAction::Cut, BoxAction::ReadTag(1), BoxAction::Heater(1)] {
+        assert!(!offered.contains(&a.clone().into()), "{a:?} offered with Klipper stopped");
+        assert!(act(&mut v, &mut s, a).iter().all(|e| !matches!(e, Effect::Send(_))));
+    }
+    let (mut s, mut v) = load("box.json");
+    s.printer.merge(&serde_json::json!({"print_stats": {"state": "printing"}}));
+    assert!(act(&mut v, &mut s, BoxAction::Load(0)).is_empty());
+    let b = model::derive(&s);
+    let slot = b.slot(0).unwrap().clone();
+    assert!(!model::slot_actions(&b, &slot).load);
+}
+
+#[test]
+fn failed_flow_offers_retry_and_stop() {
+    let (mut s, mut v) = load("box-failed.json");
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::Retry.into()) && offered.contains(&BoxAction::StopFlow.into()));
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::Retry)), vec!["FLOW_RETRY"]);
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::StopFlow)), vec!["FLOW_STOP"]);
+}
+
+#[test]
+fn filament_page_saves_what_vo_ui_saves() {
+    let (mut s, mut v) = load("box.json");
+    act(&mut v, &mut s, BoxAction::Edit(1));
+    let Page::Edit(e) = &v.qbox.page else { panic!("no filament page") };
+    assert_eq!(e.picked.filament.as_deref(), Some("QFA02"));
+    // PETG keeps no brand that doesn't make it, so it lands on QIDI's.
+    act(&mut v, &mut s, BoxAction::Material("PETG".into()));
+    act(&mut v, &mut s, BoxAction::Brand("Polymaker".into()));
+    act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
+    let sent = scripts(&act(&mut v, &mut s, BoxAction::Save));
+    assert_eq!(
+        sent,
+        vec!["SAVE_VARIABLE VARIABLE=filament_slot1 VALUE='\"QFB12\"'\nSAVE_VARIABLE VARIABLE=color_slot1 VALUE=\"['E5484D']\""]
+    );
+    assert_eq!(v.qbox.page, Page::Slots);
+    // Nothing changed, nothing sent.
+    act(&mut v, &mut s, BoxAction::Edit(1));
+    assert!(act(&mut v, &mut s, BoxAction::Save).is_empty());
+    // Save waits while the Box is busy.
+    act(&mut v, &mut s, BoxAction::Edit(1));
+    act(&mut v, &mut s, BoxAction::Material("PETG".into()));
+    s.printer.merge(&serde_json::json!({"box_extras": {"box_button_state": 1}}));
+    assert!(act(&mut v, &mut s, BoxAction::Save).is_empty());
+}
+
+#[test]
+fn drying_records_then_starts_and_stops() {
+    let (mut s, mut v) = load("box-dry.json");
+    let Page::Heater(h) = &v.qbox.page else { panic!("no heater page") };
+    assert_eq!((h.mode, h.dry_temp, h.dry_hours), (Mode::Dry, 55.0, 8.0));
+    let effects = act(&mut v, &mut s, BoxAction::StartDry);
+    let Effect::Send(record) = &effects[0] else { panic!() };
+    assert_eq!(record.method, "server.database.post_item");
+    assert_eq!(record.params["key"], "box_dry");
+    assert_eq!(record.params["value"]["1"]["hours"], 8.0);
+    assert_eq!(scripts(&effects), vec!["BOX_START_DRYING BOX=1 TEMP=55 TIME=8"]);
+    assert_eq!(v.qbox.page, Page::Slots);
+
+    let (mut s, mut v) = load("box-drying.json");
+    let effects = act(&mut v, &mut s, BoxAction::StopDry);
+    let Effect::Send(record) = &effects[0] else { panic!() };
+    assert_eq!(record.method, "server.database.delete_item");
+    assert_eq!(scripts(&effects), vec!["BOX_STOP_DRYING BOX=1"]);
+}
+
+#[test]
+fn drying_is_blocked_by_fed_slots_and_prints() {
+    let (mut s, mut v) = load("box.json");
+    act(&mut v, &mut s, BoxAction::Heater(1));
+    assert!(matches!(v.qbox.page, Page::Heater(_)));
+    assert!(!targets(&s, &v).contains(&BoxAction::StartDry.into()), "1A to 1C are fed");
+    assert!(act(&mut v, &mut s, BoxAction::StartDry).is_empty());
+    // Heat goes up to the filaments' lowest Box limit, PLA's 50 °C here.
+    act(&mut v, &mut s, BoxAction::Mode(Mode::Heat));
+    act(&mut v, &mut s, BoxAction::HeatTo(60));
+    assert!(act(&mut v, &mut s, BoxAction::StartHeat).is_empty());
+    act(&mut v, &mut s, BoxAction::HeatTo(50));
+    assert_eq!(
+        scripts(&act(&mut v, &mut s, BoxAction::StartHeat)),
+        vec!["SET_HEATER_TEMPERATURE HEATER=heater_box1 TARGET=50"]
+    );
+    // During a print Dry can't be chosen.
+    let (mut s, mut v) = load("box.json");
+    s.printer.merge(&serde_json::json!({"print_stats": {"state": "printing"}}));
+    act(&mut v, &mut s, BoxAction::Heater(1));
+    let Page::Heater(h) = &v.qbox.page else { panic!() };
+    assert_eq!(h.mode, Mode::Heat);
+    act(&mut v, &mut s, BoxAction::Mode(Mode::Dry));
+    let Page::Heater(h) = &v.qbox.page else { panic!() };
+    assert_eq!(h.mode, Mode::Heat);
+}
+
+#[test]
+fn homes_unload_and_strip_open_the_box_tab() {
+    let (mut s, mut v) = load("box.json");
+    v.tab = Tab::Home;
+    let effects = act(&mut v, &mut s, BoxAction::Open(Some(4)));
+    assert!(scripts(&effects).is_empty());
+    assert_eq!((v.tab, v.qbox.unit, v.qbox.selected), (Tab::Box, Some(2), Some(4)));
+    act(&mut v, &mut s, BoxAction::Open(None));
+    assert_eq!(v.qbox.unit, Some(1));
+}
+
+#[test]
+fn external_spool_without_a_box() {
+    let (mut s, mut v) = load("box-external.json");
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::Load(EXTERNAL_SLOT).into()));
+    assert!(!offered.contains(&BoxAction::Unload(EXTERNAL_SLOT).into()), "nothing at the toolhead");
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::Load(EXTERNAL_SLOT))), vec!["LOAD_FILAMENT_CONTROL SLOT=16"]);
+}
+
+#[test]
+fn every_box_page_draws() {
+    for name in
+        ["box.json", "box-slot-edit.json", "box-dry.json", "box-drying.json", "box-failed.json", "box-external.json"]
+    {
+        let (s, v) = load(name);
+        assert!(!targets(&s, &v).is_empty(), "{name}");
+    }
+}

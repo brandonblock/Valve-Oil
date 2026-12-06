@@ -8,9 +8,10 @@
 pub mod files;
 pub mod frame;
 pub mod home;
-pub mod print_setup;
 pub mod print_flow;
+pub mod print_setup;
 pub mod printing;
+pub mod qbox;
 
 use crate::data::format;
 use crate::data::job::{Job, JobState};
@@ -54,6 +55,8 @@ pub struct View {
     pub setup: Option<print_setup::Setup>,
     /// The print's pages, what's over them, and Tune's values on their way.
     pub print: print_flow::PrintView,
+    /// The Box tab's Box, slot, and page.
+    pub qbox: qbox::BoxView,
 }
 
 /// What a touch asks for.
@@ -83,6 +86,8 @@ pub enum Action {
     Files(files::FilesAction),
     /// On the print's screens (Tune, Objects, the start, a runout, a finished print, the heaters' chart).
     Print(print_flow::PrintAction),
+    /// On the Box tab.
+    Box(qbox::BoxAction),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.
@@ -187,7 +192,11 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
     let job = Job::read(&s.printer);
     let printing = job.state.active() && s.printer.klippy == Klippy::Ready;
     let setup = view.setup.as_ref().filter(|_| view.tab == Tab::Files);
-    let back = setup.map(|p| (format::display_name(&p.filename), Action::Files(files::FilesAction::Back)));
+    let back = match view.tab {
+        Tab::Files => setup.map(|p| (format::display_name(&p.filename), Action::Files(files::FilesAction::Back))),
+        Tab::Box => qbox::title(&view.qbox).map(|t| (t, Action::Box(qbox::BoxAction::Back))),
+        _ => None,
+    };
     let home = view.tab == Tab::Home;
     let bar = home.then(|| print_flow::bar(s, &view.print, &job)).flatten().unwrap_or_else(|| frame::Bar {
         status: status_line(s),
@@ -204,6 +213,7 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
             Some(p) => print_setup::draw(&mut ui, s, p),
             None => files::draw(&mut ui, s, &view.files),
         },
+        Tab::Box => qbox::draw(&mut ui, s, &view.qbox),
         _ => not_built(&mut ui),
     }
     frame::frame(&mut ui, s, look, view, &bar);
