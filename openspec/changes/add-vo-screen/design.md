@@ -38,6 +38,18 @@ The VO screen is one statically linked Rust program for `aarch64-unknown-linux-m
 
 The spike that measured the numbers above used `serde_json` and `flate2` and plain threads, with no async runtime. The program records each frame as drawing steps and draws and writes to the panel only where the steps changed, which the Python prototype showed cuts the work most frames need to nothing.
 
+### Source, build, and checks
+
+The program's source is the Cargo project `vo-screen/` at the repository's root, beside `ui/`, since it is a program of its own and not part of the installer's Python. `scripts/build_vo_screen.py build` cross-builds it with the `rust-lld` that comes with Rust, so the only toolchain it needs is rustup with the `aarch64-unknown-linux-musl` target, on Linux or macOS. It builds from `Cargo.lock` and writes the licenses of everything in the binary beside it. `scripts/build_installer_bundle.py` runs it for every bundle and carries the binary as `bin/vo-screen`, with `bin/vo-screen-licenses.md`, as it builds VO UI from `ui/`. A change under `vo-screen/` runs `scripts/build_vo_screen.py check` from `scripts/check_changed.py` (`cargo fmt --check`, `cargo clippy` with warnings as errors, and `cargo test`, all of which run on Linux and macOS) and the bundle check, which builds it. CI adds the Rust target before either.
+
+The program uses `serde_json`, `libc`, `png`, `tiny-skia` and `resvg` (shapes, and SVG icons drawn without fetching anything in them), `rustybuzz` (Montserrat's kerning and tabular figures, each weight an instance of the variable font), and `ab_glyph_rasterizer`. It runs plain threads for Moonraker's socket, the touchscreen, and short jobs such as decoding a thumbnail, and no async runtime. Montserrat and the lucide icons the mockups use are built into it. `vo-screen render STATE.json OUT.png` draws a screen from a state saved as JSON, without a printer, which is how screens are compared with their mockups.
+
+### Drawing only what changed
+
+A screen records each frame as drawing steps and touch targets. The steps that differ from the last frame's mark where pixels change. Each such area grows until every step touching it lies inside it, except where it lies in a box's flat inside, which is drawn cut to the area. Only those areas are drawn, into one scratch buffer, and copied into the mapped framebuffer, turned on the Plus 5 and Smart 5. Nothing animates. A frame is built when Moonraker reports a change, a finger touches, or once a second for the clock and the heaters' history, and a frame where nothing changed draws nothing.
+
+Where an approved mockup runs past the panel's edge, as Home's Box strip does by 18 pixels, the build keeps its layout and takes the difference out of padding, so the screen fits.
+
 ### Looks like VO UI
 
 The VO screen takes VO UI's look, not its own: the colors, type, spacing, corner radii, and components of VO UI's dark theme (`ui/src/styles.css`), and the same layout of a thing that appears in both, such as a Box slot, a heater, or the print card. A mockup of each screen is drawn at 800×480 and shown at the size of each printer's glass, and nothing is built until the operator has approved it. Touch targets are sized in millimetres on the smallest glass, not in pixels. The approved mockups are the page `ui/dev/vo-screen/`, drawn with VO UI's stylesheet and its components, such as the spool, so the build copies one source of truth.
@@ -47,6 +59,18 @@ A screen that needs something VO UI doesn't have yet waits for VO UI to get it i
 ### Performance budget
 
 On every printer, with the service's `Nice=`, CPU quota, and CPU pinning: at most 1% of a core idle and 2% while printing, at most 10 MB resident, a tap shown on the panel within 20 ms, and the first frame within 1 s of starting. The spike meets each with room.
+
+The build met it on a Max 4 on 2026-12-06, measured with `vo-screen/bench/measure.sh` without the service's limits, idle and with a print's status stream from `vo-screen/bench/print_relay.py` (Home and Printing, 60 seconds each, 40 scripted taps on the rail):
+
+| Max 4 | Idle | Print status stream |
+|---|---|---|
+| CPU | 0.50% of a core | 1.50% |
+| Memory (RSS, peak) | 6.9 MB (7.0 MB) | 7.1 MB (7.1 MB) |
+| Start to the first frame | 52 ms | 52 ms |
+| Start to the first frame with Klipper's status | 871 ms | 730 ms |
+| Tap to the last byte on the panel, median and worst | 2.4 ms, 19.2 ms | 2.1 ms, 17.3 ms |
+
+The worst taps are a whole screen changing, about 12 to 17 ms to draw and 3 ms to copy to the panel, and earlier runs reached 21 ms when other processes held the core, so the tap and start budgets have little room. A Cortex-A35 draws about 40 times slower than a desktop core, so the program draws in bands that fit its cache, fills boxes a run of pixels at a time, keeps shaped text and drawn spools, and draws everything once after starting so a first tap doesn't wait for glyphs. The Plus 5 and Smart 5 turn each frame as they copy it, which wasn't measured here (task 6.1).
 
 ### One choice, two apps
 
@@ -87,4 +111,3 @@ The USB installer runs from QIDI's Offline Update page. With the VO screen on, a
 ## Open Questions
 
 - Each printer's visible screen size, for touch-target sizes.
-- How the release pipeline builds and checks the Rust program, and where its source lives.

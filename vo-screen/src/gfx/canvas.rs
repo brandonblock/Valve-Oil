@@ -6,7 +6,11 @@ use crate::gfx::geom::{IRect, Rect};
 use crate::gfx::icons::{Icons, Mask};
 use crate::gfx::image::Image;
 use crate::gfx::text::{Fonts, TextStyle};
+use std::rc::Rc;
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Stroke, StrokeDash, Transform};
+
+/// Cached layers kept at most; a screen has a few spools.
+const LAYER_LIMIT: usize = 48;
 
 /// How far a Bézier control point sits along a quarter circle's tangent.
 const KAPPA: f32 = 0.552_284_8;
@@ -69,6 +73,12 @@ impl RoundedRect {
         if top < self.r.y || bottom > self.r.bottom() {
             return (0, 0);
         }
+        self.straight_span(py)
+    }
+
+    /// The pixels of row `py` clear of the corners, as `[start, end)`: their coverage depends on the row alone.
+    fn straight_span(&self, py: i32) -> (i32, i32) {
+        let (top, bottom) = (py as f32, py as f32 + 1.0);
         let [tl, tr, br, bl] = self.radii;
         let near_top = |radius: f32| top < self.r.y + radius;
         let near_bottom = |radius: f32| bottom > self.r.bottom() - radius;
@@ -273,6 +283,21 @@ impl<'a> Canvas<'a> {
             let row = &mut px[(py - oy) as usize * stride..][..stride];
             let solid = if hole.is_none() { shape.solid_span(py) } else { (0, 0) };
             let skip = hole.as_ref().map_or((0, 0), |h| h.solid_span(py));
+            // Where both edges run straight, every pixel of the row has the same coverage: work it out once.
+            let mut flat = shape.straight_span(py);
+            if let Some(h) = &hole {
+                let (a, b) = h.straight_span(py);
+                flat = (flat.0.max(a), flat.1.min(b));
+            }
+            let flat_cov = if flat.0 < flat.1 {
+                let mut c = shape.coverage(flat.0, py);
+                if let Some(h) = &hole {
+                    c = (c - h.coverage(flat.0, py)).max(0.0);
+                }
+                (c * ca as f32 + 0.5) as u32
+            } else {
+                0
+            };
             let mut x = area.x;
             while x < area.right() {
                 if x >= skip.0 && x < skip.1 {
@@ -286,6 +311,23 @@ impl<'a> Canvas<'a> {
                         span.fill(src);
                     } else {
                         span.iter_mut().for_each(|p| *p = blend(*p, src, ca));
+                    }
+                    x = end;
+                    continue;
+                }
+                if x >= flat.0 && x < flat.1 {
+                    let mut end = flat.1.min(area.right());
+                    if skip.0 > x {
+                        end = end.min(skip.0);
+                    }
+                    if solid.0 > x {
+                        end = end.min(solid.0);
+                    }
+                    let span = &mut row[(x - ox) as usize..(end - ox) as usize];
+                    match flat_cov {
+                        0 => {}
+                        255 => span.fill(src),
+                        a => span.iter_mut().for_each(|p| *p = blend(*p, src, a)),
                     }
                     x = end;
                     continue;
@@ -465,6 +507,44 @@ impl<'a> Canvas<'a> {
             }
         }
         self.blend_coverage(area, &cov, Color::WHITE);
+    }
+
+    /// Draws what `draw` draws inside `bounds` from a cached layer, made the first time by drawing it over black and
+    /// over white and reading its colors and coverage from the two. For steps that take long to draw and come back
+    /// unchanged, such as spools, when a screen is drawn again.
+    pub fn layer(&mut self, key: u64, bounds: IRect, draw: impl Fn(&mut Canvas)) {
+        if bounds.is_empty() {
+            return;
+        }
+        let cached = self.icons.layers.borrow().get(&key).cloned();
+        let image = match cached {
+            Some(image) => image,
+            None => {
+                let n = (bounds.w * bounds.h) as usize;
+                let (mut black, mut white) = (vec![0u32; n], vec![0u32; n]);
+                for (buf, bg) in [(&mut black, Color::BLACK), (&mut white, Color::WHITE)] {
+                    let mut c = Canvas::new(buf, bounds, self.fonts, self.icons);
+                    c.clear(bg);
+                    draw(&mut c);
+                }
+                let mut rgba = Vec::with_capacity(n * 4);
+                for (b, w) in black.iter().zip(&white) {
+                    let (b, w) = (b.to_le_bytes(), w.to_le_bytes());
+                    // Over black a pixel is its premultiplied color; over white, that plus white times what shows.
+                    let shows = (0..3).map(|c| w[c] as u32 - (b[c] as u32).min(w[c] as u32)).sum::<u32>() / 3;
+                    let alpha = 255 - shows.min(255) as u8;
+                    rgba.extend_from_slice(&[b[0].min(alpha), b[1].min(alpha), b[2].min(alpha), alpha]);
+                }
+                let image = Rc::new(Image::new(key, bounds.w as usize, bounds.h as usize, rgba));
+                let mut layers = self.icons.layers.borrow_mut();
+                if layers.len() >= LAYER_LIMIT {
+                    layers.clear();
+                }
+                layers.insert(key, image.clone());
+                image
+            }
+        };
+        self.image(&image, bounds.x, bounds.y, bounds.to_rect(), [0.0; 4], 1.0);
     }
 
     /// A one-color coverage mask with its top-left corner at (x, y).

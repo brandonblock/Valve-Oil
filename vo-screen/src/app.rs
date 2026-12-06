@@ -260,11 +260,12 @@ impl App {
         };
         let touch_note = touch.map_or(String::new(), |ms| format!(" touch-to-panel {ms:.1} ms"));
         self.note(format_args!(
-            "frame{mark} at {since:.0} ms: record {:.2} ms, draw {} areas {} px {:.2} ms{touch_note}",
+            "frame{mark} at {since:.0} ms: record {:.2} ms, draw {} areas {} px {:.2} ms (panel {:.2} ms){touch_note}",
             recorded.as_secs_f64() * 1000.0,
             stats.areas,
             stats.pixels,
-            stats.micros as f64 / 1000.0
+            stats.micros as f64 / 1000.0,
+            stats.panel_micros as f64 / 1000.0
         ));
     }
 

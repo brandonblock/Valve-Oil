@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! vo-screen                          run on the touchscreen (the service runs this)
-//! vo-screen render STATE.json OUT.png [--repeat N] [--whole N]
+//! vo-screen render STATE.json OUT.png [--repeat N] [--whole N] [--profile N] [--updates N]
 //!                                    draw the state in a JSON file to a PNG, without a printer
 //! ```
 //!
@@ -21,7 +21,7 @@ fn main() -> ExitCode {
         None | Some("run") => app::run(),
         Some("render") if args.len() >= 3 => render(&args[1..]),
         _ => {
-            eprintln!("usage: vo-screen [run] | vo-screen render STATE.json OUT.png [--repeat N]");
+            eprintln!("usage: vo-screen [run] | vo-screen render STATE.json OUT.png [--repeat N] [--whole N] [--profile N] [--updates N]");
             ExitCode::from(2)
         }
     }

@@ -12,6 +12,9 @@ use crate::gfx::icons::Icons;
 use crate::gfx::text::{Fonts, TextStyle};
 use std::time::Instant;
 
+/// Pixels drawn at a time: 128 KB, which the printers' Cortex-A35 cores keep in their 256 KB cache.
+const BAND_PIXELS: i32 = 32 * 1024;
+
 /// The upright screen every layout uses; panels turn it as they need.
 pub const SCREEN: IRect = IRect::new(0, 0, 800, 480);
 
@@ -85,6 +88,8 @@ pub struct DrawStats {
     pub areas: usize,
     pub pixels: i64,
     pub micros: u64,
+    /// Of `micros`, the time spent copying to the panel.
+    pub panel_micros: u64,
 }
 
 /// Draws frames onto a panel where they differ from the last one.
@@ -119,24 +124,33 @@ impl Renderer {
         self.whole = false;
         let mut stats = DrawStats { areas: areas.len(), ..DrawStats::default() };
         for area in &areas {
-            let size = (area.w * area.h) as usize;
-            if self.scratch.len() < size {
-                self.scratch.resize(size, 0);
-            }
-            let buf = &mut self.scratch[..size];
-            {
-                let mut canvas = Canvas::new(buf, *area, &self.fonts, &self.icons);
-                // Steps under one that paints the whole area in one opaque color can't show, nor can the page.
-                let first = items.iter().rposition(|item| item.step.opaque_over(area));
-                if first.is_none() {
-                    canvas.clear(background);
-                }
-                for item in items[first.unwrap_or(0)..].iter().filter(|item| item.bounds.intersects(area)) {
-                    item.step.draw(&mut canvas);
-                }
-            }
-            panel.write(*area, bytemuck::cast_slice(buf));
             stats.pixels += area.area();
+            // A band of rows at a time, small enough to stay in the core's cache while it's drawn and copied out.
+            let rows = (BAND_PIXELS / area.w.max(1)).max(1);
+            let mut y = area.y;
+            while y < area.bottom() {
+                let band = IRect::new(area.x, y, area.w, rows.min(area.bottom() - y));
+                y += band.h;
+                let size = (band.w * band.h) as usize;
+                if self.scratch.len() < size {
+                    self.scratch.resize(size, 0);
+                }
+                let buf = &mut self.scratch[..size];
+                {
+                    let mut canvas = Canvas::new(buf, band, &self.fonts, &self.icons);
+                    // Steps under one that paints the whole band in one opaque color can't show, nor can the page.
+                    let first = items.iter().rposition(|item| item.step.opaque_over(&band));
+                    if first.is_none() {
+                        canvas.clear(background);
+                    }
+                    for item in items[first.unwrap_or(0)..].iter().filter(|item| item.bounds.intersects(&band)) {
+                        item.step.draw(&mut canvas);
+                    }
+                }
+                let copying = Instant::now();
+                panel.write(band, bytemuck::cast_slice(buf));
+                stats.panel_micros += copying.elapsed().as_micros() as u64;
+            }
         }
         self.last = items;
         stats.micros = started.elapsed().as_micros() as u64;

@@ -213,10 +213,11 @@ pub struct Mask {
     pub coverage: Vec<u8>,
 }
 
-/// Rasterized icons by icon and size.
+/// Rasterized icons by icon and size, and the layers of steps that are slow to draw ([`crate::gfx::canvas::Canvas::layer`]).
 #[derive(Default)]
 pub struct Icons {
     cache: RefCell<HashMap<(Icon, u32), Rc<Mask>>>,
+    pub layers: RefCell<crate::gfx::hash::FxHashMap<u64, Rc<crate::gfx::image::Image>>>,
 }
 
 impl Icons {

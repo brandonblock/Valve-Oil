@@ -135,6 +135,13 @@ impl Step {
         }
     }
 
+    /// A hash of everything that decides this step's pixels.
+    pub fn key(&self) -> u64 {
+        let mut h = crate::gfx::hash::FxHasher::default();
+        self.hash_into(&mut h);
+        h.finish()
+    }
+
     /// The pixels this step can change, anti-aliasing included.
     pub fn bounds(&self, fonts: &Fonts) -> IRect {
         match self {
@@ -223,9 +230,13 @@ impl Step {
             Step::Text { x, baseline, text, style, color } => c.text(*x, *baseline, text, style, *color),
             Step::Icon { icon, x, y, size, color } => c.icon(*icon, *x, *y, *size, *color),
             Step::Image { image, x, y, clip, radii, opacity } => c.image(image, *x, *y, *clip, *radii, *opacity),
+            // Sparklines move every few seconds, so a cached layer would mostly be drawn and thrown away.
             Step::Polyline { points, color, width, dash } => c.polyline(points, *width, *color, *dash),
             Step::Circle { cx, cy, r, fill, stroke } => c.circle(*cx, *cy, *r, *fill, *stroke),
-            Step::Spool(s) => draw_spool(c, s),
+            Step::Spool(s) => {
+                let key = crate::gfx::hash::hash_of(&self.key());
+                c.layer(key, self.bounds(c.fonts), |c| draw_spool(c, s))
+            }
         }
     }
 }

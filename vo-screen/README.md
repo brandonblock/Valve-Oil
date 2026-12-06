@@ -26,7 +26,8 @@ cargo run --release -- render tests/fixtures/printing.json /tmp/printing.png
 
 `render` draws a state saved as JSON (see `src/fixture.rs` for what it holds) to a PNG at the panel's 800x480, to
 compare with the screen's mockup. `--repeat N` times a frame where nothing changed, `--whole N` a frame drawn whole,
-and `--profile N` each kind of drawing step. Keep comparison output out of the repository.
+`--profile N` each kind of drawing step, and `--updates N` frames as a print's status changes them. Keep comparison
+output out of the repository.
 
 ## How a screen is written
 
