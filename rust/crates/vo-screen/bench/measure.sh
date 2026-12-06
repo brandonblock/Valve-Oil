@@ -1,14 +1,18 @@
 #!/bin/sh
-# Measures the VO screen against its budget on a printer that isn't printing: CPU idle and with a print's status
-# stream (print_relay.py), memory, time to the first frame, and tap-to-panel time for scripted taps. Stops QIDI's
-# touchscreen app while it runs and starts it again after, and puts the backlight back as it was.
+# Measures the VO screen against its budget on a printer that isn't printing: CPU, memory, time to the first frame,
+# and tap-to-panel time for scripted taps, on each screen it is asked for. Stops QIDI's touchscreen app while it runs
+# and starts it again after, and puts the backlight back as it was.
 #
-#   sh measure.sh DIR [SECONDS]
+#   sh measure.sh DIR [SECONDS] [SCREENS]
 #
-# DIR holds vo-services and print_relay.py and gets the logs. Nothing is sent to Klipper; nothing moves or heats.
+# DIR holds vo-services and print_relay.py and gets the logs. SCREENS is any of home, printing (Home with a print's
+# status stream from print_relay.py), files, box, control, settings, and standby; all but control by default. Each run
+# starts the VO screen, taps the rail to the screen (or asks for standby), measures CPU over SECONDS (60 by default),
+# then taps between Home and the screen ten times each way. Nothing is sent to Klipper; nothing moves or heats.
 set -u
 DIR=$1
 SECONDS_EACH=${2:-60}
+SCREENS=${3:-"home printing files box settings standby"}
 BACKLIGHT=/sys/class/backlight/backlight/brightness
 cd "$DIR" || exit 1
 BRIGHTNESS=$(cat "$BACKLIGHT" 2>/dev/null || echo "")
@@ -27,8 +31,18 @@ trap restore EXIT INT TERM
 ticks() { awk '{print $14 + $15}' "/proc/$1/stat"; }
 hz=$(getconf CLK_TCK)
 
-# One run: start the VO screen, wait for its first frame with Klipper's status, settle, then measure CPU over
-# SECONDS_EACH and tap the rail ten times.
+# The rail's items, from the top: Home, Files, Box, Control, Settings, 72 px apart.
+rail_y() {
+  case $1 in
+    files) echo 170 ;;
+    box) echo 242 ;;
+    control) echo 314 ;;
+    settings) echo 386 ;;
+    *) echo 98 ;;
+  esac
+}
+
+# One run on one screen.
 run() {
   name=$1
   rm -f "run-$name.log" ctl
@@ -37,19 +51,38 @@ run() {
   VO_PID=$!
   i=0
   while ! grep -q first-ready-frame "run-$name.log" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  y=$(rail_y "$name")
+  if [ "$name" = standby ]; then
+    echo standby > ctl
+  else
+    echo "tap 41 $y" > ctl
+  fi
   sleep 10
   t0=$(ticks "$VO_PID")
   sleep "$SECONDS_EACH"
   t1=$(ticks "$VO_PID")
   cpu=$(awk -v d=$((t1 - t0)) -v hz="$hz" -v s="$SECONDS_EACH" 'BEGIN { printf "%.2f", d / hz / s * 100 }')
+  rss_idle=$(awk '/VmRSS/ {print $2}' "/proc/$VO_PID/status")
   n=0
-  while [ $n -lt 10 ]; do
-    echo "tap 41 170" > ctl
-    sleep 1.5
-    echo "tap 41 98" > ctl
-    sleep 1.5
-    n=$((n + 1))
-  done
+  if [ "$name" = standby ]; then
+    # One tap wakes it; then standby again, ten times.
+    while [ $n -lt 10 ]; do
+      echo "tap 400 240" > ctl
+      sleep 1.5
+      echo standby > ctl
+      sleep 1.5
+      n=$((n + 1))
+    done
+  else
+    [ "$y" = 98 ] && y=170
+    while [ $n -lt 10 ]; do
+      echo "tap 41 98" > ctl
+      sleep 1.5
+      echo "tap 41 $y" > ctl
+      sleep 1.5
+      n=$((n + 1))
+    done
+  fi
   rss=$(awk '/VmRSS/ {print $2}' "/proc/$VO_PID/status")
   hwm=$(awk '/VmHWM/ {print $2}' "/proc/$VO_PID/status")
   file=$(awk '/RssFile/ {print $2}' "/proc/$VO_PID/status")
@@ -59,14 +92,22 @@ run() {
   first=$(grep -m1 ' first-frame' "run-$name.log" | sed 's/.* at \([0-9]*\) ms.*/\1/')
   ready=$(grep -m1 'first-ready-frame' "run-$name.log" | sed 's/.* at \([0-9]*\) ms.*/\1/')
   taps=$(grep -o 'touch-to-panel [0-9.]*' "run-$name.log" | awk '{print $2}' | sort -n | awk '{a[NR]=$1} END {printf "median %.1f ms, max %.1f ms over %d", a[int((NR+1)/2)], a[NR], NR}')
-  echo "$name: CPU ${cpu}% over ${SECONDS_EACH} s, RSS ${rss} kB (peak ${hwm} kB, program pages ${file} kB), first frame ${first} ms, first frame with Klipper ${ready} ms, tap to panel ${taps}"
+  echo "$name: CPU ${cpu}% over ${SECONDS_EACH} s, RSS ${rss_idle} kB on the screen, ${rss} kB after taps (peak ${hwm} kB, program pages ${file} kB), first frame ${first} ms, first frame with Klipper ${ready} ms, tap to panel ${taps}"
 }
 
 systemctl --no-ask-password stop qidi-client || exit 1
 sleep 1
-run idle
-python3 print_relay.py --listen "$DIR/print.sock" &
-RELAY_PID=$!
-sleep 1
-export VO_MOONRAKER_SOCKET="$DIR/print.sock"
-run printing
+for screen in $SCREENS; do
+  if [ "$screen" = printing ]; then
+    python3 print_relay.py --listen "$DIR/print.sock" &
+    RELAY_PID=$!
+    sleep 1
+    export VO_MOONRAKER_SOCKET="$DIR/print.sock"
+    run printing
+    unset VO_MOONRAKER_SOCKET
+    kill "$RELAY_PID" 2>/dev/null
+    RELAY_PID=""
+  else
+    run "$screen"
+  fi
+done

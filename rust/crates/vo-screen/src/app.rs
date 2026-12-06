@@ -49,7 +49,7 @@ pub enum Event {
     FilamentList(Option<FilamentList>),
     /// QIDI's firmware filament database: None when it couldn't be read or isn't JSON.
     FilamentDb(Option<Vec<crate::data::filaments::Filament>>),
-    /// A line from the control file (`VO_SCREEN_CONTROL`), for measuring: `tap X Y`.
+    /// A line from the control file (`VO_SCREEN_CONTROL`), for measuring: `tap X Y`, or `standby`.
     Control(String),
     /// A Files picture decoded.
     Files(files::Decoded),
@@ -415,7 +415,12 @@ impl App {
             Event::Status(reply) => self.status_reply(reply),
             Event::Control(line) => {
                 let words: Vec<&str> = line.split_whitespace().collect();
-                if let ["tap", x, y] = words[..] {
+                if words[..] == ["standby"] {
+                    // As the sleep time running out would, for measuring standby, whatever the sleep time is.
+                    self.sys.held_standby = true;
+                    self.view.standby = true;
+                    self.dirty = true;
+                } else if let ["tap", x, y] = words[..] {
                     if let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) {
                         let at = Instant::now();
                         self.handle(Event::Touch(Touch::Down(x, y), at));

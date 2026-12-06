@@ -72,6 +72,8 @@ pub struct Local {
     /// The last touch, or the last moment a print ran or Klipper wasn't ready.
     active_at: Instant,
     standby_key: Option<u64>,
+    /// Standby asked for through the control file, kept whatever the sleep time is until a touch.
+    pub(super) held_standby: bool,
     sliding: bool,
     /// The brightness the backlight was last set to.
     backlight: Option<f64>,
@@ -90,6 +92,7 @@ impl Local {
             shown_pane: None,
             active_at: now,
             standby_key: None,
+            held_standby: false,
             sliding: false,
             backlight: None,
         }
@@ -241,7 +244,7 @@ impl App {
             self.sys.active_at = now;
         }
         let minutes = self.state.system.prefs.sleep_minutes;
-        if self.view.standby && (busy || minutes == 0) {
+        if self.view.standby && (busy || minutes == 0) && !self.sys.held_standby {
             self.view.standby = false;
             self.sys.active_at = now;
             self.dirty = true;
@@ -262,6 +265,7 @@ impl App {
     pub(super) fn wake(&mut self, t: &Touch, at: Instant) -> bool {
         if let Touch::Down(..) = t {
             self.sys.active_at = at;
+            self.sys.held_standby = false;
             if self.view.standby {
                 self.view.standby = false;
                 self.dirty = true;
