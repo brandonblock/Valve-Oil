@@ -1,0 +1,322 @@
+//! Drawing steps: a frame is the list of these, in paint order. Each knows the pixels it can touch and, for flat
+//! boxes, the area it paints in one color, which is what lets a change be redrawn without redrawing its card.
+
+use crate::gfx::canvas::{rrect_path, Canvas};
+use crate::gfx::color::Color;
+use crate::gfx::geom::{IRect, Rect};
+use crate::gfx::icons::Icon;
+use crate::gfx::image::Image;
+use crate::gfx::text::{Fonts, TextStyle};
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
+/// A band around or inside a box: CSS `box-shadow: 0 0 0 <width>` (outset) or `inset 0 0 0 <width>` and `border`
+/// (inside).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Ring {
+    pub color: Color,
+    pub width: f32,
+    pub outset: bool,
+}
+
+impl Ring {
+    pub fn outset(color: Color, width: f32) -> Ring {
+        Ring { color, width, outset: true }
+    }
+
+    pub fn inset(color: Color, width: f32) -> Ring {
+        Ring { color, width, outset: false }
+    }
+}
+
+/// One drawing step.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Step {
+    /// A box with rounded corners, filled, with an optional ring.
+    Box { r: Rect, radius: f32, fill: Color, ring: Option<Ring> },
+    /// One line of text from `x` on `baseline`.
+    Text { x: f32, baseline: f32, text: String, style: TextStyle, color: Color },
+    /// A lucide icon `size` square at (x, y).
+    Icon { icon: Icon, x: f32, y: f32, size: f32, color: Color },
+    /// A picture with its top-left at (x, y), shown inside `clip` with rounded corners, at an opacity.
+    Image { image: Rc<Image>, x: i32, y: i32, clip: Rect, radii: [f32; 4], opacity: f32 },
+    /// A line through points, `width` wide, solid or dashed (on, off).
+    Polyline { points: Rc<[(f32, f32)]>, color: Color, width: f32, dash: Option<(f32, f32)> },
+    /// A circle, filled and/or stroked (color, width, dash).
+    Circle { cx: f32, cy: f32, r: f32, fill: Option<Color>, stroke: Option<(Color, f32, Option<(f32, f32)>)> },
+    /// A filament spool as VO UI's `SpoolGlyph` draws it.
+    Spool(SpoolLook),
+}
+
+/// What a spool glyph shows: VO UI's `SpoolGlyph` without its label.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct SpoolLook {
+    pub cx: f32,
+    pub cy: f32,
+    pub r: f32,
+    /// The filament's color when the slot holds filament with a known color.
+    pub color: Option<Color>,
+    /// Filament is at the slot (drawn as a solid ring when there is no color, dashed when there is none).
+    pub present: bool,
+    /// The slot feeding the toolhead: a dashed accent ring around it.
+    pub loaded: bool,
+    pub surface: Color,
+    pub ink_3: Color,
+    pub line_strong: Color,
+    pub accent: Color,
+}
+
+fn hash_f32<H: Hasher>(v: f32, h: &mut H) {
+    (v + 0.0).to_bits().hash(h);
+}
+
+fn hash_color<H: Hasher>(c: &Color, h: &mut H) {
+    c.hash(h);
+}
+
+impl Step {
+    fn hash_into<H: Hasher>(&self, h: &mut H) {
+        std::mem::discriminant(self).hash(h);
+        match self {
+            Step::Box { r, radius, fill, ring } => {
+                [r.x, r.y, r.w, r.h, *radius].iter().for_each(|v| hash_f32(*v, h));
+                hash_color(fill, h);
+                if let Some(ring) = ring {
+                    hash_color(&ring.color, h);
+                    hash_f32(ring.width, h);
+                    ring.outset.hash(h);
+                }
+            }
+            Step::Text { x, baseline, text, style, color } => {
+                [*x, *baseline].iter().for_each(|v| hash_f32(*v, h));
+                text.hash(h);
+                style.key().hash(h);
+                hash_color(color, h);
+            }
+            Step::Icon { icon, x, y, size, color } => {
+                icon.hash(h);
+                [*x, *y, *size].iter().for_each(|v| hash_f32(*v, h));
+                hash_color(color, h);
+            }
+            Step::Image { image, x, y, clip, radii, opacity } => {
+                (image.id, image.width, image.height, x, y).hash(h);
+                [clip.x, clip.y, clip.w, clip.h, radii[0], radii[1], radii[2], radii[3], *opacity]
+                    .iter()
+                    .for_each(|v| hash_f32(*v, h));
+            }
+            Step::Polyline { points, color, width, dash } => {
+                for (x, y) in points.iter() {
+                    hash_f32(*x, h);
+                    hash_f32(*y, h);
+                }
+                hash_color(color, h);
+                hash_f32(*width, h);
+                if let Some((a, b)) = dash {
+                    hash_f32(*a, h);
+                    hash_f32(*b, h);
+                }
+            }
+            Step::Circle { cx, cy, r, fill, stroke } => {
+                [*cx, *cy, *r].iter().for_each(|v| hash_f32(*v, h));
+                fill.hash(h);
+                if let Some((c, w, dash)) = stroke {
+                    hash_color(c, h);
+                    hash_f32(*w, h);
+                    if let Some((a, b)) = dash {
+                        hash_f32(*a, h);
+                        hash_f32(*b, h);
+                    }
+                }
+            }
+            Step::Spool(s) => {
+                [s.cx, s.cy, s.r].iter().for_each(|v| hash_f32(*v, h));
+                (s.color, s.present, s.loaded, s.surface, s.ink_3, s.line_strong, s.accent).hash(h);
+            }
+        }
+    }
+
+    /// The pixels this step can change, anti-aliasing included.
+    pub fn bounds(&self, fonts: &Fonts) -> IRect {
+        match self {
+            Step::Box { r, ring, .. } => {
+                let out = ring.filter(|ring| ring.outset).map_or(0.0, |ring| ring.width);
+                r.inset(-out).outer().grow(1)
+            }
+            Step::Text { x, baseline, text, style, .. } => {
+                let (up, down) = Fonts::reach(style);
+                let w = fonts.measure(text, style);
+                Rect::new(x - style.size * 0.1, baseline - up, w + style.size * 0.2, up + down).outer().grow(1)
+            }
+            Step::Icon { x, y, size, .. } => Rect::new(x.round(), y.round(), size.round(), size.round()).outer(),
+            Step::Image { clip, .. } => clip.outer().grow(1),
+            Step::Polyline { points, width, .. } => {
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for (x, y) in points.iter() {
+                    x0 = x0.min(*x);
+                    y0 = y0.min(*y);
+                    x1 = x1.max(*x);
+                    y1 = y1.max(*y);
+                }
+                if points.is_empty() {
+                    return IRect::default();
+                }
+                Rect::new(x0, y0, x1 - x0, y1 - y0).inset(-width).outer().grow(1)
+            }
+            Step::Circle { cx, cy, r, stroke, .. } => {
+                let w = stroke.map_or(0.0, |(_, w, _)| w);
+                Rect::new(cx - r, cy - r, 2.0 * r, 2.0 * r).inset(-w).outer().grow(1)
+            }
+            Step::Spool(s) => Rect::new(s.cx - s.r, s.cy - s.r, 2.0 * s.r, 2.0 * s.r).inset(-2.5).outer().grow(1),
+        }
+    }
+
+    /// Whether this step paints all of `area` in one flat color: a box's inside, clear of its ring and of its rounded
+    /// corners by a pixel. Drawing the step cut to such an area gives exactly the pixels drawing it whole gives there.
+    pub fn flat_covers(&self, area: &IRect) -> bool {
+        let Step::Box { r, radius, fill, ring } = self else { return false };
+        if fill.a == 0 || area.is_empty() {
+            return false;
+        }
+        let inside = ring.filter(|ring| !ring.outset).map_or(0.0, |ring| ring.width);
+        let inner = r.inset(inside);
+        if !inner.inner().contains_rect(area) {
+            return false;
+        }
+        // In a corner's square, the area's corner nearest the box's must be inside the arc, with a pixel to spare.
+        let round = (radius - inside).max(0.0);
+        if round <= 0.0 {
+            return true;
+        }
+        let (left, top, right, bottom) = (area.x as f32, area.y as f32, area.right() as f32, area.bottom() as f32);
+        // (arc centre, the area's corner, and which way is out from the centre), for each corner.
+        let corners = [
+            (inner.x + round, inner.y + round, left, top, -1.0, -1.0),
+            (inner.right() - round, inner.y + round, right, top, 1.0, -1.0),
+            (inner.right() - round, inner.bottom() - round, right, bottom, 1.0, 1.0),
+            (inner.x + round, inner.bottom() - round, left, bottom, -1.0, 1.0),
+        ];
+        corners.iter().all(|&(cx, cy, x, y, sx, sy)| {
+            let (dx, dy) = (x - cx, y - cy);
+            let in_square = dx * sx > 0.0 && dy * sy > 0.0;
+            !in_square || (dx * dx + dy * dy).sqrt() <= round - 1.0
+        })
+    }
+
+    /// Whether this step paints all of `area` in one opaque color, hiding whatever is under it there.
+    pub fn opaque_over(&self, area: &IRect) -> bool {
+        matches!(self, Step::Box { fill, .. } if fill.is_opaque()) && self.flat_covers(area)
+    }
+
+    pub fn draw(&self, c: &mut Canvas) {
+        match self {
+            Step::Box { r, radius, fill, ring } => {
+                if let Some(ring) = ring.filter(|ring| ring.outset) {
+                    c.fill_band(r.inset(-ring.width), radius + ring.width, *r, *radius, ring.color);
+                }
+                if fill.a > 0 {
+                    c.fill_rrect(*r, *radius, *fill);
+                }
+                if let Some(ring) = ring.filter(|ring| !ring.outset) {
+                    c.fill_band(*r, *radius, r.inset(ring.width), radius - ring.width, ring.color);
+                }
+            }
+            Step::Text { x, baseline, text, style, color } => c.text(*x, *baseline, text, style, *color),
+            Step::Icon { icon, x, y, size, color } => c.icon(*icon, *x, *y, *size, *color),
+            Step::Image { image, x, y, clip, radii, opacity } => c.image(image, *x, *y, *clip, *radii, *opacity),
+            Step::Polyline { points, color, width, dash } => c.polyline(points, *width, *color, *dash),
+            Step::Circle { cx, cy, r, fill, stroke } => c.circle(*cx, *cy, *r, *fill, *stroke),
+            Step::Spool(s) => draw_spool(c, s),
+        }
+    }
+}
+
+/// VO UI's `SpoolGlyph` (ui/src/components/Spool.tsx) without the hub label.
+fn draw_spool(c: &mut Canvas, s: &SpoolLook) {
+    let (cx, cy, r) = (s.cx, s.cy, s.r);
+    let Some(color) = s.color.filter(|_| s.present) else {
+        let (stroke, dash) = if s.present { (s.ink_3, None) } else { (s.line_strong, Some((4.0, 4.0))) };
+        c.circle(cx, cy, r - 2.0, None, Some((stroke, 1.5, dash)));
+        return;
+    };
+    let light = ((color.r as u32) << 16 | (color.g as u32) << 8 | color.b as u32) > 0x999999;
+    let outline = color.luma() < 0.25;
+    c.circle(cx, cy, r - 3.0, Some(color), outline.then_some((s.ink_3, 1.2, None)));
+    // The highlight: white from 0.5 to 0 across the first 60% of a gradient centred up and left of the middle, drawn
+    // at 0.5. In the circle's bounding box: centre at (0.35, 0.3), radius 0.8 of its side.
+    let side = 2.0 * (r - 3.0);
+    let (fx, fy, gr) = (cx - side / 2.0 + 0.35 * side, cy - side / 2.0 + 0.3 * side, 0.8 * side);
+    c.highlight(cx, cy, r - 3.0, (fx, fy, gr), 0.25, 0.6);
+    let ring = if light { Color::hex_alpha(0x000000, 2.0 / 15.0) } else { Color::hex_alpha(0xffffff, 2.0 / 15.0) };
+    for i in 0..4 {
+        c.circle(cx, cy, r * 0.44 + i as f32 * r * 0.11, None, Some((ring, 1.0, None)));
+    }
+    c.circle(cx, cy, r * 0.38, Some(s.surface), None);
+    if s.loaded {
+        c.circle(cx, cy, r + 1.0, None, Some((s.accent, 1.5, Some((3.0, 3.0)))));
+    }
+}
+
+/// A step with its bounds and hash, as a frame keeps it.
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub step: Step,
+    pub bounds: IRect,
+    pub hash: u64,
+}
+
+impl Item {
+    pub fn new(step: Step, fonts: &Fonts) -> Item {
+        let bounds = step.bounds(fonts);
+        let mut h = crate::gfx::hash::FxHasher::default();
+        step.hash_into(&mut h);
+        bounds.hash(&mut h);
+        Item { step, bounds, hash: h.finish() }
+    }
+}
+
+/// A rounded rectangle path, re-exported for widgets that draw their own shapes.
+pub fn rounded(r: Rect, radius: f32) -> Option<tiny_skia::Path> {
+    rrect_path(r, [radius; 4])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flat_areas_avoid_corners_and_rings() {
+        let step = Step::Box {
+            r: Rect::new(10.0, 10.0, 100.0, 50.0),
+            radius: 14.0,
+            fill: Color::hex(0x161c25),
+            ring: Some(Ring::inset(Color::WHITE, 1.5)),
+        };
+        assert!(step.flat_covers(&IRect::from_edges(24, 12, 96, 58)), "between the corners, inside the ring");
+        assert!(step.flat_covers(&IRect::from_edges(12, 24, 108, 46)));
+        assert!(!step.flat_covers(&IRect::from_edges(11, 24, 50, 30)), "on the ring");
+        assert!(step.flat_covers(&IRect::from_edges(17, 17, 40, 40)), "inside the corner's arc");
+        assert!(!step.flat_covers(&IRect::from_edges(13, 13, 40, 40)), "outside it");
+        assert!(step.flat_covers(&IRect::from_edges(80, 40, 103, 53)), "the bottom-right corner's arc");
+        let clear = Step::Box { r: Rect::new(0.0, 0.0, 10.0, 10.0), radius: 0.0, fill: Color::TRANSPARENT, ring: None };
+        assert!(!clear.flat_covers(&IRect::new(2, 2, 2, 2)));
+    }
+
+    #[test]
+    fn same_step_same_hash() {
+        let fonts = Fonts::new();
+        let t = |s: &str| {
+            Item::new(
+                Step::Text {
+                    x: 1.0,
+                    baseline: 20.0,
+                    text: s.into(),
+                    style: TextStyle::new(14.0, 600),
+                    color: Color::WHITE,
+                },
+                &fonts,
+            )
+        };
+        assert_eq!(t("41°").hash, t("41°").hash);
+        assert_ne!(t("41°").hash, t("42°").hash);
+    }
+}

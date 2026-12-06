@@ -31,7 +31,7 @@ PY = sys.executable
 FIRMWARE_VENV_PY = REPO_ROOT / ".venv-thr/bin/python"
 FIRMWARE_PY = str(FIRMWARE_VENV_PY) if FIRMWARE_VENV_PY.exists() else PY
 # What the release bundle is built from (check_installer_known_versions.py's BUNDLE_SOURCES).
-BUNDLE_SOURCES = (*ALLOWED_FILES, *(f"{directory}/" for directory in ALLOWED_DIRECTORIES), "ui/")
+BUNDLE_SOURCES = (*ALLOWED_FILES, *(f"{directory}/" for directory in ALLOWED_DIRECTORIES), "ui/", "vo-screen/")
 
 
 @dataclass(frozen=True)
@@ -40,7 +40,7 @@ class Check:
     command: tuple[str, ...]
     paths: tuple[str, ...] = ()  # "dir/" matches everything under it; anything else is an fnmatch pattern
     always: bool = False
-    needs: tuple[str, ...] = ()  # toolchains CI sets up first: node, openspec, firmware, bundle
+    needs: tuple[str, ...] = ()  # toolchains CI sets up first: node, openspec, firmware, bundle, rust
     cwd: str = "."
     lane: str = ""  # checks in the same lane run one after another; each other check runs alongside them
 
@@ -75,10 +75,13 @@ CHECKS = (
                  "scripts/smoke_test_installer_bundle.py", "scripts/usb_drive_image.py",
                  "scripts/render_touchscreen_images.py", "scripts/fonts/", "scripts/thr_bootloaders.py",
                  "scripts/klipper_debug_read.py", "scripts/build_kernel_modules.py", "scripts/build_klipper_chelper.py",
-                 "scripts/lock_addon.py", "scripts/vo_cache.py"),
-          # Building the bundle runs Valve Oil UI's npm ci, tests, typecheck, and build.
-          needs=("node", "bundle")),
+                 "scripts/lock_addon.py", "scripts/vo_cache.py", "scripts/build_vo_screen.py"),
+          # Building the bundle runs Valve Oil UI's npm ci, tests, typecheck, and build, and builds the VO screen.
+          needs=("node", "bundle", "rust")),
     Check("openspec", ("openspec", "validate", "--all", "--strict"), paths=("openspec/",), needs=("openspec",)),
+    # The VO screen's Rust: formatting, lints, and tests, on the computer running the checks.
+    Check("vo-screen", (PY, "scripts/build_vo_screen.py", "check"), paths=("vo-screen/", "scripts/build_vo_screen.py"),
+          needs=("rust",)),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_thr_flashing.py", "scripts/thr_bootloaders.py",
@@ -221,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
         needs = {need for name in chosen for need in by_name[name].needs}
         with open(args.github_output, "a", encoding="utf-8") as out:
             out.write(f"run={'true' if chosen else 'false'}\n")
-            for need in ("node", "openspec", "firmware", "bundle"):
+            for need in ("node", "openspec", "firmware", "bundle", "rust"):
                 out.write(f"{need}={'true' if need in needs else 'false'}\n")
     if args.plan:
         return 1 if uncovered else 0

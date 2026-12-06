@@ -1,0 +1,499 @@
+//! VO UI's components, drawn as `ui/src/styles.css` draws them: `.card`, `.btn` and its variants, `.estop`, `.pill`,
+//! `.section-label`, `.rail-item`, bars, the spool, and sparklines. Each takes the box it fills (layout is the
+//! caller's) and records steps and, for controls, a touch target.
+//!
+//! Sizes are CSS pixels on the upright 800x480 screen, the mockups' units.
+
+use super::frame::Ui;
+use super::step::{Ring, SpoolLook, Step};
+use crate::gfx::color::Color;
+use crate::gfx::geom::Rect;
+use crate::gfx::icons::Icon;
+use crate::gfx::text::{baseline, TextStyle, LINE_NORMAL};
+use std::rc::Rc;
+
+/// Font weights VO UI uses.
+pub const REGULAR: u16 = 400;
+pub const SEMIBOLD: u16 = 600;
+/// `.btn`, `.pill`, `.rail-item`, and `.seg` text.
+pub const CONTROL: u16 = 650;
+pub const BOLD: u16 = 700;
+
+/// `.section-label`: 11 px bold capitals spaced 0.07 em.
+pub const SECTION_LABEL: TextStyle = TextStyle::new(11.0, BOLD).tracking(0.07);
+
+/// The height of a line of text at `size` where nothing sets one: Tailwind's base `line-height: 1.5`, which VO UI
+/// and the mockups inherit. Classes such as `leading-tight` (1.25) and `leading-none` (1) set their own.
+pub fn lh(size: f32) -> f32 {
+    1.5 * size
+}
+
+/// The height of a line with CSS `line-height: normal` (Montserrat's ascender plus descender).
+pub fn lh_normal(size: f32) -> f32 {
+    LINE_NORMAL * size
+}
+
+/// Text in a line box `line_height` tall at `top`, from `x`. Returns its width.
+pub fn text<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    x: f32,
+    top: f32,
+    line_height: f32,
+    s: &str,
+    style: TextStyle,
+    color: Color,
+) -> f32 {
+    if s.is_empty() {
+        return 0.0;
+    }
+    let w = ui.measure(s, &style);
+    ui.push(Step::Text { x, baseline: baseline(top, line_height, style.size), text: s.to_string(), style, color });
+    w
+}
+
+/// Text cut to `width` with an ellipsis (CSS `truncate`). Returns the width drawn.
+pub fn text_fit<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    x: f32,
+    top: f32,
+    line_height: f32,
+    s: &str,
+    style: TextStyle,
+    color: Color,
+    width: f32,
+) -> f32 {
+    let fitted = ui.fit(s, &style, width);
+    text(ui, x, top, line_height, &fitted, style, color)
+}
+
+/// Text ending at `right`. Returns its left edge.
+pub fn text_right<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    right: f32,
+    top: f32,
+    line_height: f32,
+    s: &str,
+    style: TextStyle,
+    color: Color,
+) -> f32 {
+    let w = ui.measure(s, &style);
+    text(ui, right - w, top, line_height, s, style, color);
+    right - w
+}
+
+/// Runs of text in different styles set on one baseline, as `<span>`s in a line: (text, style, color, gap before).
+pub fn text_runs<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    x: f32,
+    base: f32,
+    runs: &[(&str, TextStyle, Color, f32)],
+) -> f32 {
+    let mut pen = x;
+    for (s, style, color, gap) in runs {
+        pen += gap;
+        if s.is_empty() {
+            continue;
+        }
+        ui.push(Step::Text { x: pen, baseline: base, text: s.to_string(), style: *style, color: *color });
+        pen += ui.measure(s, style);
+    }
+    pen - x
+}
+
+/// The width of runs as [`text_runs`] sets them.
+pub fn runs_width<A: Clone + PartialEq>(ui: &Ui<A>, runs: &[(&str, TextStyle, Color, f32)]) -> f32 {
+    runs.iter().map(|(s, style, _, gap)| gap + ui.measure(s, style)).sum()
+}
+
+/// `.card`: the surface color, 14 px corners, and a 1 px line around it.
+pub fn card<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect) {
+    let t = ui.theme;
+    let (fill, line) = (t.surface, t.line);
+    ui.push(Step::Box { r, radius: 14.0, fill, ring: Some(Ring::outset(line, 1.0)) });
+}
+
+/// A plain rounded box.
+pub fn rounded<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, radius: f32, fill: Color) {
+    ui.push(Step::Box { r, radius, fill, ring: None });
+}
+
+/// `.section-label`, its line box at `top`. Returns its width.
+pub fn section_label<A: Clone + PartialEq>(ui: &mut Ui<A>, x: f32, top: f32, s: &str) -> f32 {
+    let color = ui.theme.ink_3;
+    text(ui, x, top, lh(11.0), &s.to_uppercase(), SECTION_LABEL, color)
+}
+
+/// The looks of `.btn`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ButtonKind {
+    /// `.btn`: inset color with a strong line.
+    Plain,
+    /// `.btn-primary`: filled with the accent.
+    Primary,
+    /// `.btn-danger`: crimson line, red text.
+    Danger,
+    /// `.btn.tool-on`: the chosen option, accent tint with an accent ring.
+    On,
+}
+
+/// A button's content: an optional icon and label, and its text size.
+#[derive(Clone, Copy, Debug)]
+pub struct Label<'s> {
+    pub icon: Option<Icon>,
+    pub icon_size: f32,
+    pub text: &'s str,
+    pub size: f32,
+}
+
+impl<'s> Label<'s> {
+    pub fn new(text: &'s str, size: f32) -> Label<'s> {
+        Label { icon: None, icon_size: 0.0, text, size }
+    }
+
+    pub fn icon(self, icon: Icon, size: f32) -> Label<'s> {
+        Label { icon: Some(icon), icon_size: size, ..self }
+    }
+}
+
+/// An icon and text centered in `r` with `gap` between them, in one color.
+pub fn centered_label<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    r: Rect,
+    label: &Label,
+    weight: u16,
+    gap: f32,
+    color: Color,
+) {
+    let style = TextStyle::new(label.size, weight);
+    let tw = if label.text.is_empty() { 0.0 } else { ui.measure(label.text, &style) };
+    let iw = if label.icon.is_some() { label.icon_size } else { 0.0 };
+    let between = if iw > 0.0 && tw > 0.0 { gap } else { 0.0 };
+    let mut x = r.center_x() - (iw + between + tw) / 2.0;
+    if let Some(icon) = label.icon {
+        ui.push(Step::Icon { icon, x, y: r.center_y() - iw / 2.0, size: iw, color });
+        x += iw + between;
+    }
+    if tw > 0.0 {
+        let lh = lh(label.size);
+        ui.push(Step::Text {
+            x,
+            baseline: baseline(r.center_y() - lh / 2.0, lh, label.size),
+            text: label.text.to_string(),
+            style,
+            color,
+        });
+    }
+}
+
+/// `.btn` in `r` that sends `action` when tapped; drawn pressed while held and faded when `enabled` is false.
+pub fn button<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, kind: ButtonKind, label: Label, action: A, enabled: bool) {
+    let t = ui.theme;
+    let pressed = enabled && ui.is_pressed(&action);
+    let (mut fill, mut ring, mut ink) = match kind {
+        ButtonKind::Plain => (if pressed { t.hover_2 } else { t.inset }, Ring::outset(t.line_strong, 1.0), t.ink),
+        ButtonKind::Primary => (
+            if pressed { t.accent.mix(Color::WHITE, 0.12) } else { t.accent },
+            Ring::outset(t.accent, 1.0),
+            t.on_accent,
+        ),
+        ButtonKind::Danger => {
+            (if pressed { t.bad_tint } else { Color::TRANSPARENT }, Ring::outset(t.crimson, 1.0), t.bad)
+        }
+        ButtonKind::On => (t.accent_tint, Ring::inset(t.accent, 1.5), t.accent_ink),
+    };
+    if !enabled {
+        fill = fill.with_alpha(fill.a as f32 / 255.0 * 0.45);
+        ring.color = ring.color.with_alpha(0.45);
+        ink = ink.with_alpha(0.45);
+    }
+    ui.push(Step::Box { r, radius: 10.0, fill, ring: Some(ring) });
+    centered_label(ui, r, &label, CONTROL, 7.0, ink);
+    if enabled {
+        ui.hit(r, action);
+    }
+}
+
+/// The width `.estop` needs for `label` with 12 px sides, an 18 px icon, and a 6 px gap.
+pub fn estop_width<A: Clone + PartialEq>(ui: &Ui<A>, label: &str, size: f32) -> f32 {
+    12.0 + 18.0 + 6.0 + ui.measure(label, &TextStyle::new(size, BOLD)) + 12.0 + 2.0
+}
+
+/// `.estop`: VO UI's emergency stop, red on a red tint inside a crimson border.
+pub fn estop<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, label: &str, size: f32, action: A) {
+    let t = ui.theme;
+    let fill = if ui.is_pressed(&action) { t.crimson.with_alpha(0.3) } else { t.bad_tint };
+    let (crimson, red) = (t.crimson, t.bad);
+    ui.push(Step::Box { r, radius: 10.0, fill, ring: Some(Ring::inset(crimson, 1.0)) });
+    centered_label(ui, r, &Label::new(label, size).icon(Icon::OctagonX, 18.0), BOLD, 6.0, red);
+    ui.hit(r, action);
+}
+
+/// `.pill` tones.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tone {
+    Accent,
+    Good,
+    Warn,
+    Bad,
+    Muted,
+}
+
+/// The size `.pill` takes for `s`: 9 px left, 11 px right, 4 px above and below 12.5 px text.
+pub fn pill_size<A: Clone + PartialEq>(ui: &Ui<A>, s: &str) -> (f32, f32) {
+    (9.0 + ui.measure(s, &TextStyle::new(12.5, CONTROL)) + 11.0, lh(12.5) + 8.0)
+}
+
+/// `.pill` with its top-left at (x, y). Returns its width.
+pub fn pill<A: Clone + PartialEq>(ui: &mut Ui<A>, x: f32, y: f32, s: &str, tone: Tone) -> f32 {
+    let t = ui.theme;
+    let (fill, ink, ring) = match tone {
+        Tone::Accent => (t.accent_tint, t.accent_ink, None),
+        Tone::Good => (t.good_tint, t.good, None),
+        Tone::Warn => (t.warn_tint, t.warn, None),
+        Tone::Bad => (t.bad_tint, t.bad, None),
+        Tone::Muted => (t.inset, t.ink_2, Some(Ring::inset(t.line, 1.0))),
+    };
+    let (w, h) = pill_size(ui, s);
+    ui.push(Step::Box { r: Rect::new(x, y, w, h), radius: h / 2.0, fill, ring });
+    text(ui, x + 9.0, y + 4.0, lh(12.5), s, TextStyle::new(12.5, CONTROL), ink);
+    w
+}
+
+/// `.rail-item`: an icon over its name, in the accent on its tint when it's the screen shown.
+pub fn rail_item<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, icon: Icon, name: &str, on: bool, action: A) {
+    let t = ui.theme;
+    let (ink, fill) = if on {
+        (t.accent_ink, t.accent_tint)
+    } else {
+        (t.ink_3, if ui.is_pressed(&action) { t.hover } else { Color::TRANSPARENT })
+    };
+    if fill.a > 0 {
+        ui.push(Step::Box { r, radius: 12.0, fill, ring: None });
+    }
+    let size = 13.0;
+    let line = size * 1.1;
+    let top = r.center_y() - (24.0 + 4.0 + line) / 2.0;
+    ui.push(Step::Icon { icon, x: r.center_x() - 12.0, y: top, size: 24.0, color: ink });
+    let style = TextStyle::new(size, CONTROL);
+    let w = ui.measure(name, &style);
+    ui.push(Step::Text {
+        x: r.center_x() - w / 2.0,
+        baseline: baseline(top + 28.0, line, size),
+        text: name.to_string(),
+        style,
+        color: ink,
+    });
+    ui.hit(r, action);
+}
+
+/// A rounded progress bar: the inset track and the accent filled to `fraction`.
+pub fn bar<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, fraction: f32) {
+    let t = ui.theme;
+    let (track, fill) = (t.inset, t.accent);
+    ui.push(Step::Box { r, radius: r.h / 2.0, fill: track, ring: None });
+    let w = (r.w * fraction.clamp(0.0, 1.0)).round();
+    if w > 0.0 {
+        ui.push(Step::Box { r: Rect::new(r.x, r.y, w, r.h), radius: r.h / 2.0, fill, ring: None });
+    }
+}
+
+/// A heater's color swatch: 4 by 18 with rounded ends.
+pub fn swatch<A: Clone + PartialEq>(ui: &mut Ui<A>, x: f32, y: f32, color: Color) {
+    ui.push(Step::Box { r: Rect::new(x, y, 4.0, 18.0), radius: 2.0, fill: color, ring: None });
+}
+
+/// A spool `size` across (VO UI's `Spool`, without the 3 px padding), centred at (cx, cy).
+pub fn spool<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    color: Option<Color>,
+    present: bool,
+    loaded: bool,
+) {
+    let t = ui.theme;
+    ui.push(Step::Spool(SpoolLook {
+        cx,
+        cy,
+        r: size / 2.0,
+        color,
+        present,
+        loaded,
+        surface: t.surface,
+        ink_3: t.ink_3,
+        line_strong: t.line_strong,
+        accent: t.accent,
+    }));
+}
+
+/// The mockups' `Spark`: the last values as a 2 px line in `r`, at least `span` degrees tall, with the target as a
+/// dashed line when there is one. Samples are thinned to about one per pixel, keeping every `step`th counting from
+/// `first_index` (the absolute number of the first sample), so a new sample moves the line only when a kept one
+/// arrives.
+pub fn spark<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    r: Rect,
+    values: &[f32],
+    first_index: u64,
+    color: Color,
+    target: Option<f32>,
+    span: f32,
+) {
+    let cap = values.len() as u64;
+    if cap < 2 || r.w < 2.0 {
+        return;
+    }
+    // Every `step`th sample by absolute number, ending at the last multiple of `step`: the same samples are kept
+    // until the next multiple arrives.
+    let step = ((cap as f32 / r.w).floor() as u64).max(1);
+    let last = first_index + cap - 1;
+    let end = last - last % step;
+    let count = cap / step;
+    let start = end.saturating_sub((count - 1) * step).max(first_index);
+    let kept: Vec<f32> = (start..=end).step_by(step as usize).map(|abs| values[(abs - first_index) as usize]).collect();
+    if kept.len() < 2 {
+        return;
+    }
+    let mut lo = kept.iter().cloned().fold(f32::MAX, f32::min);
+    let mut hi = kept.iter().cloned().fold(f32::MIN, f32::max);
+    if let Some(t) = target.filter(|t| *t > 0.0) {
+        lo = lo.min(t);
+        hi = hi.max(t);
+    }
+    if hi - lo < span {
+        let mid = (hi + lo) / 2.0;
+        lo = mid - span / 2.0;
+        hi = mid + span / 2.0;
+    }
+    let tenth = |v: f32| (v * 10.0).round() / 10.0;
+    let y = |v: f32| tenth(r.y + 2.0 + (r.h - 4.0) * (1.0 - (v - lo) / (hi - lo)));
+    if let Some(t) = target.filter(|t| *t > 0.0) {
+        let ty = y(t);
+        ui.push(Step::Polyline {
+            points: Rc::from(vec![(r.x, ty), (r.right(), ty)]),
+            color: color.with_alpha(0.45),
+            width: 1.0,
+            dash: Some((3.0, 4.0)),
+        });
+    }
+    let n = kept.len() as f32 - 1.0;
+    let points: Vec<(f32, f32)> =
+        kept.iter().enumerate().map(|(i, v)| (tenth(r.x + i as f32 / n * r.w), y(*v))).collect();
+    ui.push(Step::Polyline { points: Rc::from(points), color, width: 2.0, dash: None });
+}
+
+/// Text broken into at most `max_lines` lines of `width` at spaces, the last cut with an ellipsis when the text
+/// doesn't fit (CSS `line-clamp`).
+pub fn wrap<A: Clone + PartialEq>(ui: &Ui<A>, s: &str, style: &TextStyle, width: f32, max_lines: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let words: Vec<&str> = s.split_whitespace().collect();
+    for (i, word) in words.iter().enumerate() {
+        let candidate = if current.is_empty() { word.to_string() } else { format!("{current} {word}") };
+        if current.is_empty() || ui.measure(&candidate, style) <= width {
+            current = candidate;
+            continue;
+        }
+        lines.push(std::mem::take(&mut current));
+        if lines.len() == max_lines {
+            let rest = words[i..].join(" ");
+            let last = lines.pop().unwrap_or_default();
+            lines.push(ui.fit(&format!("{last} {rest}"), style, width));
+            return lines;
+        }
+        current = word.to_string();
+    }
+    if !current.is_empty() {
+        lines.push(ui.fit(&current, style, width));
+    }
+    lines
+}
+
+/// A dimmed screen behind a dialog, as the mockups' `Dim`: black at 60%.
+pub fn dim<A: Clone + PartialEq>(ui: &mut Ui<A>, screen: Rect) {
+    ui.push(Step::Box { r: screen, radius: 0.0, fill: Color::hex_alpha(0x000000, 0.6), ring: None });
+}
+
+/// A one-line question with two answers, as the mockups' confirm dialogs ask (`CancelAsk`): a card 440 wide in the
+/// middle of `screen`, the question in 20 px bold, and the two buttons 56 tall. Touching outside the card sends
+/// `dismiss`.
+pub fn confirm<A: Clone + PartialEq>(
+    ui: &mut Ui<A>,
+    screen: Rect,
+    question: &str,
+    keep: Label,
+    act: (Label, ButtonKind),
+    on_keep: A,
+    on_act: A,
+) {
+    dim(ui, screen);
+    ui.hit(screen, on_keep.clone());
+    let h = 20.0 + lh(20.0) + 12.0 + 8.0 + 56.0 + 20.0;
+    let r = screen.center(440.0, h);
+    card(ui, r);
+    ui.hit(r, on_keep.clone());
+    let inner = r.inset(20.0);
+    let ink = ui.theme.ink;
+    text_fit(ui, inner.x, inner.y, lh(20.0), question, TextStyle::new(20.0, BOLD), ink, inner.w);
+    let row = Rect::new(inner.x, inner.bottom() - 56.0, inner.w, 56.0);
+    let half = (row.w - 12.0) / 2.0;
+    button(ui, Rect::new(row.x, row.y, half, row.h), ButtonKind::Plain, keep, on_keep, true);
+    button(ui, Rect::new(row.x + half + 12.0, row.y, half, row.h), act.1, act.0, on_act, true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::color::Theme;
+    use crate::gfx::text::Fonts;
+
+    #[test]
+    fn buttons_are_targets_only_when_enabled() {
+        let fonts = Fonts::new();
+        let theme = Theme::dark(None);
+        let mut ui: Ui<u8> = Ui::new(&fonts, &theme, None);
+        button(&mut ui, Rect::new(0.0, 0.0, 100.0, 52.0), ButtonKind::Plain, Label::new("Pause", 16.0), 1, true);
+        button(&mut ui, Rect::new(0.0, 60.0, 100.0, 52.0), ButtonKind::Plain, Label::new("Tune", 16.0), 2, false);
+        let f = ui.finish();
+        assert_eq!(f.hit_at(10.0, 10.0), Some(1));
+        assert_eq!(f.hit_at(10.0, 70.0), None);
+    }
+
+    #[test]
+    fn pressed_buttons_look_pressed() {
+        let fonts = Fonts::new();
+        let theme = Theme::dark(None);
+        let fill_of = |pressed: Option<u8>| {
+            let mut ui: Ui<u8> = Ui::new(&fonts, &theme, pressed);
+            button(&mut ui, Rect::new(0.0, 0.0, 100.0, 52.0), ButtonKind::Plain, Label::new("Pause", 16.0), 1, true);
+            match &ui.finish().items[0].step {
+                Step::Box { fill, .. } => *fill,
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(fill_of(None), theme.inset);
+        assert_eq!(fill_of(Some(1)), theme.hover_2);
+    }
+
+    #[test]
+    fn spark_moves_only_when_a_kept_sample_arrives() {
+        let fonts = Fonts::new();
+        let theme = Theme::dark(None);
+        let points = |values: &[f32], first: u64| {
+            let mut ui: Ui<u8> = Ui::new(&fonts, &theme, None);
+            spark(&mut ui, Rect::new(0.0, 0.0, 196.0, 28.0), values, first, theme.series(1), None, 10.0);
+            ui.finish().items.last().map(|i| i.hash)
+        };
+        let samples: Vec<f32> = (0..700).map(|i| 30.0 + (i as f32 * 0.3).sin()).collect();
+        // 600 samples on 196 px keep every third: the line ends at sample 597 until 600 arrives, then stays until 603.
+        let a = points(&samples[0..600], 0);
+        let b = points(&samples[1..601], 1);
+        let c = points(&samples[2..602], 2);
+        let d = points(&samples[3..603], 3);
+        assert_ne!(a, b, "sample 600 is kept, so the line moves");
+        assert_eq!(b, c, "sample 601 isn't, so it doesn't");
+        assert_eq!(c, d, "nor 602");
+        assert_ne!(d, points(&samples[4..604], 4));
+    }
+}

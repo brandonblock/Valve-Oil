@@ -1,0 +1,53 @@
+# VO screen
+
+The VO screen is Valve Oil's touchscreen app, one Rust program for the Max 4, Plus 5, and Smart 5. The plan, the
+approved mockups, and the performance budget are in `openspec/changes/add-vo-screen/`. Every screen is built from its
+approved mockup (React source in the mockup page, drawn with VO UI's `ui/src/styles.css`), and does only what VO UI
+does, with VO UI's commands.
+
+## Build and check
+
+Rust comes from [rustup](https://rustup.rs), with the printers' target added once:
+
+```sh
+rustup target add aarch64-unknown-linux-musl
+python3 scripts/build_vo_screen.py check   # cargo fmt --check, clippy with warnings as errors, cargo test
+python3 scripts/build_vo_screen.py build   # vo-screen/target/aarch64-unknown-linux-musl/release/vo-screen
+```
+
+`scripts/check_changed.py` runs the check for any change here, and the installer bundle builds the binary into
+`bin/vo-screen`.
+
+## Drawing a screen without a printer
+
+```sh
+cargo run --release -- render tests/fixtures/printing.json /tmp/printing.png
+```
+
+`render` draws a state saved as JSON (see `src/fixture.rs` for what it holds) to a PNG at the panel's 800x480, to
+compare with the screen's mockup. `--repeat N` times a frame where nothing changed, `--whole N` a frame drawn whole,
+and `--profile N` each kind of drawing step. Keep comparison output out of the repository.
+
+## How a screen is written
+
+A screen is a function from the state (`src/data/state.rs`) to a frame. It lays out `Rect`s in CSS pixels, the
+mockups' units, inside `screens::frame::CONTENT`, and records VO UI's components from `src/ui/widgets.rs` into a
+`Ui`: `card`, `button` (plain, primary, danger, chosen), `estop`, `pill`, `section_label`, `rail_item`, `bar`,
+`spool`, `spark`, `confirm`, and text placed in CSS line boxes (`text`, `text_fit`, `text_right`, `text_runs`,
+`wrap`). Untouched text gets Tailwind's line height of 1.5 (`widgets::lh`); `leading-tight` and `leading-none` are
+1.25 and 1. Colors come from `ui.theme`, VO UI's dark theme with the printer's accent.
+
+Controls send an `Action` (`src/screens/mod.rs`); the app carries it out in `src/app.rs` with the Moonraker call or
+Klipper command VO UI sends, kept in `src/data/commands.rs` with a test against VO UI's. A screen never draws pixels
+itself: the renderer compares each frame's steps with the last and redraws only what changed, so a screen rebuilds
+its whole frame whenever the state changes.
+
+Objects a screen reads must be subscribed: add them to `SUBSCRIBE` in `src/data/printer.rs`. Each subscribed field
+that changes costs the printer a message, and the screen a frame.
+
+## Measuring on a printer
+
+`bench/measure.sh` measures CPU idle and with a print's status stream (`bench/print_relay.py`, which passes
+Moonraker through and replaces Klipper's status with a print's, so nothing moves or heats), memory, time to the first
+frame, and tap-to-panel time for scripted taps. It stops QIDI's touchscreen app while it runs and starts it after.
+Copy the binary and both files to a folder in `/tmp` on the printer and run `sh measure.sh <folder>`.

@@ -1,0 +1,257 @@
+//! Recording a frame ([`Ui`]) and putting it on a panel ([`Renderer`]).
+//!
+//! A screen is a function that records its steps and touch targets into a [`Ui`]. The renderer compares the steps
+//! with the last frame's, redraws only the areas that changed into a scratch buffer, and writes those to the panel.
+
+use super::damage::damage;
+use super::step::{Item, Step};
+use crate::gfx::canvas::Canvas;
+use crate::gfx::color::{Color, Theme};
+use crate::gfx::geom::{IRect, Rect};
+use crate::gfx::icons::Icons;
+use crate::gfx::text::{Fonts, TextStyle};
+use std::time::Instant;
+
+/// The upright screen every layout uses; panels turn it as they need.
+pub const SCREEN: IRect = IRect::new(0, 0, 800, 480);
+
+/// Where finished pixels go: a framebuffer, or memory for tests and previews.
+pub trait Panel {
+    /// Writes `rgba` (premultiplied, opaque, `region.w * region.h` pixels) to `region` of the upright screen.
+    fn write(&mut self, region: IRect, rgba: &[u8]);
+}
+
+/// A frame being recorded: drawing steps in paint order and touch targets, topmost last.
+pub struct Ui<'a, A> {
+    pub fonts: &'a Fonts,
+    pub theme: &'a Theme,
+    /// The target under a finger that is down now, drawn pressed.
+    pub pressed: Option<A>,
+    items: Vec<Item>,
+    hits: Vec<(Rect, A)>,
+}
+
+impl<'a, A: Clone + PartialEq> Ui<'a, A> {
+    pub fn new(fonts: &'a Fonts, theme: &'a Theme, pressed: Option<A>) -> Ui<'a, A> {
+        Ui { fonts, theme, pressed, items: Vec::with_capacity(256), hits: Vec::new() }
+    }
+
+    /// Adds a drawing step on top of what's recorded.
+    pub fn push(&mut self, step: Step) {
+        self.items.push(Item::new(step, self.fonts));
+    }
+
+    /// Makes `r` a touch target for `action`, above the targets recorded before it.
+    pub fn hit(&mut self, r: Rect, action: A) {
+        self.hits.push((r, action));
+    }
+
+    /// Whether `action`'s target is held down now.
+    pub fn is_pressed(&self, action: &A) -> bool {
+        self.pressed.as_ref() == Some(action)
+    }
+
+    /// The text's width in `style`.
+    pub fn measure(&self, text: &str, style: &TextStyle) -> f32 {
+        self.fonts.measure(text, style)
+    }
+
+    /// The text cut with an ellipsis to fit `width`.
+    pub fn fit(&self, text: &str, style: &TextStyle, width: f32) -> String {
+        self.fonts.truncate(text, style, width)
+    }
+
+    pub fn finish(self) -> Frame<A> {
+        Frame { items: self.items, hits: self.hits }
+    }
+}
+
+/// A recorded frame.
+pub struct Frame<A> {
+    pub items: Vec<Item>,
+    pub hits: Vec<(Rect, A)>,
+}
+
+impl<A: Clone> Frame<A> {
+    /// The topmost target under (x, y).
+    pub fn hit_at(&self, x: f32, y: f32) -> Option<A> {
+        self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, a)| a.clone())
+    }
+}
+
+/// What drawing one frame took.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DrawStats {
+    pub areas: usize,
+    pub pixels: i64,
+    pub micros: u64,
+}
+
+/// Draws frames onto a panel where they differ from the last one.
+pub struct Renderer {
+    last: Vec<Item>,
+    scratch: Vec<u32>,
+    whole: bool,
+    pub fonts: Fonts,
+    pub icons: Icons,
+}
+
+impl Default for Renderer {
+    fn default() -> Self {
+        Renderer::new()
+    }
+}
+
+impl Renderer {
+    pub fn new() -> Renderer {
+        Renderer { last: Vec::new(), scratch: Vec::new(), whole: true, fonts: Fonts::new(), icons: Icons::default() }
+    }
+
+    /// The next frame is drawn whole, as after the panel was drawn on by something else.
+    pub fn invalidate(&mut self) {
+        self.whole = true;
+    }
+
+    /// Draws `items` where they differ from the last frame, on a page of `background`.
+    pub fn draw(&mut self, items: Vec<Item>, background: Color, panel: &mut dyn Panel) -> DrawStats {
+        let started = Instant::now();
+        let areas = if self.whole { vec![SCREEN] } else { damage(&self.last, &items, SCREEN) };
+        self.whole = false;
+        let mut stats = DrawStats { areas: areas.len(), ..DrawStats::default() };
+        for area in &areas {
+            let size = (area.w * area.h) as usize;
+            if self.scratch.len() < size {
+                self.scratch.resize(size, 0);
+            }
+            let buf = &mut self.scratch[..size];
+            {
+                let mut canvas = Canvas::new(buf, *area, &self.fonts, &self.icons);
+                // Steps under one that paints the whole area in one opaque color can't show, nor can the page.
+                let first = items.iter().rposition(|item| item.step.opaque_over(area));
+                if first.is_none() {
+                    canvas.clear(background);
+                }
+                for item in items[first.unwrap_or(0)..].iter().filter(|item| item.bounds.intersects(area)) {
+                    item.step.draw(&mut canvas);
+                }
+            }
+            panel.write(*area, bytemuck::cast_slice(buf));
+            stats.pixels += area.area();
+        }
+        self.last = items;
+        stats.micros = started.elapsed().as_micros() as u64;
+        stats
+    }
+}
+
+impl Renderer {
+    /// Draws `items` without showing them, so the glyphs and icons they use are ready before a tap needs them.
+    pub fn warm(&mut self, items: &[Item], background: Color) {
+        let size = (SCREEN.w * SCREEN.h) as usize;
+        if self.scratch.len() < size {
+            self.scratch.resize(size, 0);
+        }
+        let mut canvas = Canvas::new(&mut self.scratch[..size], SCREEN, &self.fonts, &self.icons);
+        canvas.clear(background);
+        for item in items {
+            item.step.draw(&mut canvas);
+        }
+    }
+}
+
+/// A panel in memory: the whole upright screen as RGBA, for tests and the headless renderer.
+pub struct MemoryPanel {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+    /// Every region written, in order.
+    pub writes: Vec<IRect>,
+}
+
+impl MemoryPanel {
+    pub fn new(width: usize, height: usize) -> MemoryPanel {
+        MemoryPanel { width, height, rgba: vec![0; width * height * 4], writes: Vec::new() }
+    }
+
+    /// The screen as a PNG.
+    pub fn png(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut out, self.width as u32, self.height as u32);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().expect("png header");
+            w.write_image_data(&self.rgba).expect("png data");
+        }
+        out
+    }
+}
+
+impl Panel for MemoryPanel {
+    fn write(&mut self, region: IRect, rgba: &[u8]) {
+        self.writes.push(region);
+        let row = region.w as usize * 4;
+        for y in 0..region.h as usize {
+            let dst = ((region.y as usize + y) * self.width + region.x as usize) * 4;
+            self.rgba[dst..dst + row].copy_from_slice(&rgba[y * row..(y + 1) * row]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::step::Ring;
+
+    fn frame(fonts: &Fonts, temp: &str) -> Vec<Item> {
+        let theme = Theme::dark(None);
+        let mut ui: Ui<()> = Ui::new(fonts, &theme, None);
+        ui.push(Step::Box {
+            r: Rect::new(100.0, 62.0, 218.0, 112.0),
+            radius: 14.0,
+            fill: theme.surface,
+            ring: Some(Ring::outset(theme.line, 1.0)),
+        });
+        ui.push(Step::Text {
+            x: 114.0,
+            baseline: 131.0,
+            text: temp.into(),
+            style: TextStyle::new(30.0, 700),
+            color: theme.ink,
+        });
+        ui.finish().items
+    }
+
+    /// Drawing only what changed leaves the panel as drawing the whole frame does.
+    #[test]
+    fn partial_frames_match_whole_frames() {
+        let fonts = Fonts::new();
+        let bg = Theme::dark(None).page;
+        let mut partial = Renderer::new();
+        let mut panel = MemoryPanel::new(800, 480);
+        partial.draw(frame(&fonts, "41°"), bg, &mut panel);
+        let stats = partial.draw(frame(&fonts, "42°"), bg, &mut panel);
+        assert_eq!(stats.areas, 1);
+        assert!(stats.pixels < 60 * 60, "{stats:?}");
+        let unchanged = partial.draw(frame(&fonts, "42°"), bg, &mut panel);
+        assert_eq!(unchanged.areas, 0);
+
+        let mut whole = Renderer::new();
+        let mut reference = MemoryPanel::new(800, 480);
+        whole.draw(frame(&fonts, "42°"), bg, &mut reference);
+        assert!(panel.rgba == reference.rgba, "partial redraw differs from a whole redraw");
+    }
+
+    #[test]
+    fn topmost_target_wins() {
+        let fonts = Fonts::new();
+        let theme = Theme::dark(None);
+        let mut ui: Ui<u8> = Ui::new(&fonts, &theme, None);
+        ui.hit(Rect::new(0.0, 0.0, 100.0, 100.0), 1);
+        ui.hit(Rect::new(50.0, 50.0, 10.0, 10.0), 2);
+        let f = ui.finish();
+        assert_eq!(f.hit_at(55.0, 55.0), Some(2));
+        assert_eq!(f.hit_at(10.0, 10.0), Some(1));
+        assert_eq!(f.hit_at(200.0, 10.0), None);
+    }
+}
