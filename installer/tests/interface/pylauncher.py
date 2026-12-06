@@ -2,7 +2,8 @@
 `VO_SERVICES_TEST_ROOT`: `python3 pylauncher.py <file> [args...]`.
 
 The file is loaded as a module without its `if __name__ == "__main__":` block. Its upper-case constants that are
-absolute paths (strings, `Path`s, and the strings in tuples and lists of them) move under the root, as do function
+absolute paths (strings, `Path`s, and those in tuples and lists of them and in dicts' keys and values) move under the
+root, except D-Bus object paths (`/org/freedesktop/...`), as do function
 defaults that held those values, and then the block runs as it would have. String literals naming a device or kernel
 path (`/dev/...`, `/sys/...`, `/proc/...`) move wherever they are in the file, f-strings included, since a service
 finds devices by paths it builds. A module the file imports from its own folder, as vo_qidi_agent.py imports its
@@ -39,6 +40,9 @@ SIOCGIFADDR = 0x8915
 
 
 def moved(value):
+    # A D-Bus object path, such as systemd's units', isn't a file.
+    if isinstance(value, str) and value.startswith("/org/freedesktop/"):
+        return value
     if isinstance(value, str) and value.startswith("/") and value != sys.executable and not value.startswith(ROOT):
         return ROOT + value
     if isinstance(value, PurePath) and value.is_absolute() and not str(value).startswith(ROOT):
@@ -171,23 +175,30 @@ def load(path, name):
 
 
 def move_paths(module):
-    changes = {}
+    # (earlier value, moved value), matched by identity, as a function default holds the constant's own object.
+    changes = []
     for name, value in list(vars(module).items()):
         if not name.isupper():
             continue
         if isinstance(value, (tuple, list)) and any(moved(item) is not item for item in value):
-            setattr(module, name, type(value)(moved(item) for item in value))
+            changes.append((value, type(value)(moved(item) for item in value)))
+        elif isinstance(value, dict) and any(moved(key) is not key or moved(item) is not item
+                                             for key, item in value.items()):
+            changes.append((value, {moved(key): moved(item) for key, item in value.items()}))
         elif moved(value) is not value:
-            changes[value] = moved(value)
-            setattr(module, name, moved(value))
+            changes.append((value, moved(value)))
+        else:
+            continue
+        setattr(module, name, changes[-1][1])
+
+    def changed(item):
+        return next((new for old, new in changes if old is item), item)
 
     def remap(function):
         if function.__defaults__:
-            function.__defaults__ = tuple(changes.get(item, item) if isinstance(item, (str, PurePath)) else item
-                                          for item in function.__defaults__)
+            function.__defaults__ = tuple(changed(item) for item in function.__defaults__)
         if function.__kwdefaults__:
-            function.__kwdefaults__ = {key: changes.get(item, item) if isinstance(item, (str, PurePath)) else item
-                                       for key, item in function.__kwdefaults__.items()}
+            function.__kwdefaults__ = {key: changed(item) for key, item in function.__kwdefaults__.items()}
 
     for value in list(vars(module).values()):
         if isinstance(value, types.FunctionType) and value.__module__ == module.__name__:

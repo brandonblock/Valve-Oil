@@ -249,7 +249,7 @@ fn options(action: &str, body: &Map<String, Value>) -> Result<Vec<String>, Refus
 }
 
 /// The answer Python 3.9's `BaseHTTPRequestHandler` gave a method it has no handler for, its status named as the enum.
-fn unsupported(method: &str) -> Reply {
+pub(crate) fn unsupported(method: &str) -> Reply {
     let message = format!("Unsupported method ({})", html_escape(&format!("'{method}'")));
     let page = format!(
         "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\"\n        \"http://www.w3.org/TR/html4/strict.dtd\">\n\

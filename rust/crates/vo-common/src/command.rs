@@ -28,12 +28,36 @@ impl Output {
 /// Run `program` with `args`, no standard input, and its output captured, killing it after `timeout`.
 /// An error means it couldn't be started.
 pub fn run(program: &Path, args: &[&str], timeout: Duration) -> io::Result<Output> {
-    let mut child = Command::new(program)
+    run_in(program, args, None, None, timeout)
+}
+
+/// As [`run`], in `cwd` when given, and with `input` on its standard input, as Python's `subprocess.run(...,
+/// input=..., cwd=...)`. The input is written from a thread of its own, and a command that stops reading it early
+/// isn't an error.
+pub fn run_in(
+    program: &Path,
+    args: &[&str],
+    cwd: Option<&Path>,
+    input: Option<&[u8]>,
+    timeout: Duration,
+) -> io::Result<Output> {
+    let mut command = Command::new(program);
+    command
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    let mut child = command.spawn()?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        let input = input.to_vec();
+        thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&input);
+        });
+    }
     let stdout = reader(child.stdout.take());
     let stderr = reader(child.stderr.take());
     finish(child, stdout, stderr, timeout)
@@ -122,6 +146,27 @@ mod tests {
         assert_eq!(output.status, Some(1));
         assert_eq!(output.stdout, "out\nerr\nmore\n");
         assert_eq!(output.stderr, "");
+    }
+
+    #[test]
+    fn input_and_folder_are_given() {
+        let output = run_in(
+            Path::new("/bin/sh"),
+            &["-c", "pwd; cat"],
+            Some(Path::new("/")),
+            Some(b"secret\n"),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert_eq!(output.stdout, "/\nsecret\n");
+        let ignored = run_in(
+            Path::new("/bin/sh"),
+            &["-c", "exit 0"],
+            None,
+            Some(&[0u8; 1 << 20]),
+            Duration::from_secs(10),
+        );
+        assert!(ignored.unwrap().success());
     }
 
     #[test]

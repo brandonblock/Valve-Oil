@@ -2,8 +2,8 @@
 file in installer/system/ or a subcommand of the vo-services program.
 
 - `Printer` is the temporary printer: a root directory standing for `/`, with fake `ip`, `systemctl`, `systemd-run`,
-  and `busctl` commands in it and first on `PATH`. Each fake records its calls and keeps its state in `.fake/` under
-  the root, so a test reads what the service ran and what that left behind.
+  `busctl`, `sudo`, `chpasswd`, `nice`, and `ionice` commands in it and first on `PATH`. Each fake records its calls
+  and keeps its state in `.fake/` under the root, so a test reads what the service ran and what that left behind.
 - `FakeMoonraker` stands in for Moonraker's HTTP API on 127.0.0.1:7125 and its Unix socket at
   `home/qidi/printer_data/comms/moonraker.sock` under the root.
 - `Service` runs one service under the root, with `NOTIFY_SOCKET` pointing at a socket the test reads `READY=1` from.
@@ -36,6 +36,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -57,7 +58,8 @@ PYTHON_FILES = {
     "status": "vo_status.py",
 }
 FAKE_COMMANDS = {"ip": "/usr/bin/ip", "systemctl": "/bin/systemctl", "systemd-run": "/usr/bin/systemd-run",
-                 "busctl": "/usr/bin/busctl"}
+                 "busctl": "/usr/bin/busctl", "sudo": "/usr/bin/sudo", "chpasswd": "/usr/sbin/chpasswd",
+                 "nice": "/usr/bin/nice", "ionice": "/usr/bin/ionice"}
 WAIT = 10.0
 # Held while a test has Moonraker's fixed HTTP port (FakeMoonraker).
 PORTS_LOCK = Path(tempfile.gettempdir()) / "vo-services-interface-ports.lock"
@@ -256,9 +258,11 @@ class RpcFailure(Exception):
 class FakeMoonraker:
     """Moonraker's HTTP API on 127.0.0.1:7125 and its Unix socket under a `Printer`'s root.
 
-    `objects` answers /printer/objects/query; `routes` maps "GET /path" or "POST /path" to a JSON answer or a
-    (status, JSON) pair, or to a function of the request's body that returns one; `methods` maps a JSON-RPC method on the socket to its result, or to a function of the params
-    that returns it or raises `RpcFailure`. Every request is recorded in `requests` as (method, path or RPC method,
+    `objects` answers /printer/objects/query (each name unquoted); `routes` maps "GET /path" or "POST /path" to a JSON
+    answer or a (status, JSON) pair, or to a function of the request's body that returns one; `methods` maps a JSON-RPC
+    method on the socket to its result, or to a function of the params that returns it or raises `RpcFailure`. With
+    `drop` set, HTTP connections close without an answer, as a stuck or restarting Moonraker drops them, so a client
+    sees no answer rather than an error. Every request is recorded in `requests` as (method, path or RPC method,
     body or params), and each RPC call also in `calls` as (time.monotonic(), method, params). With `http=False` only the
     socket is served.
 
@@ -276,6 +280,7 @@ class FakeMoonraker:
         self.routes = routes or {}
         self.methods = methods if methods is not None else {"server.info": {"klippy_state": "ready"}}
         self.requests: list[tuple] = []
+        self.drop = False
         self.calls: list[tuple] = []
         self.clients: list[socket.socket] = []
         self._replies: dict[int, tuple[dict, bytes]] = {}
@@ -293,13 +298,16 @@ class FakeMoonraker:
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length) if length else b""
                 moonraker.requests.append((method, self.path, body.decode("utf-8", "replace")))
+                if moonraker.drop:
+                    self.close_connection = True
+                    return
                 status, answer = 404, {"error": {"code": 404, "message": "Not Found"}}
                 if f"{method} {path}" in moonraker.routes:
                     answer = moonraker.routes[f"{method} {path}"]
                     answer = answer(body) if callable(answer) else answer
                     status, answer = answer if isinstance(answer, tuple) else (200, answer)
                 elif method == "GET" and path == "/printer/objects/query":
-                    names = [part.split("=", 1)[0] for part in query.split("&") if part]
+                    names = [urllib.parse.unquote(part.split("=", 1)[0]) for part in query.split("&") if part]
                     status = 200
                     answer = {"result": {"eventtime": 1.0,
                                          "status": {name: moonraker.objects.get(name, {}) for name in names}}}

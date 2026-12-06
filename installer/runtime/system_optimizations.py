@@ -540,14 +540,16 @@ GUARDED_FILE_PATCHES = {
         create_if_missing=True,
         service_unit=status_service.UNIT,
     ),
+    # The Python file releases before vo-services ran the status service from, which install and update remove.
     status_service.SERVER_OPERATION: _GuardedFilePatch(
-        label="Valve Oil status service",
+        label=status_service.SERVER_LABEL,
         file=lambda spec: status_service.SERVER_FILE,
         patch=status_service.patch_server,
         restart_service=status_service.UNIT,
         missing_message=None,
         skip_unrecognized=True,
         create_if_missing=True,
+        removes=True,
     ),
     # Played at boot only; installing it starts nothing.
     boot_screen.UNIT_OPERATION: _GuardedFilePatch(
@@ -2221,7 +2223,7 @@ def apply_system_optimizations(
                 # A moved service's unit never runs, and its Python file never goes, without the program in place.
                 **{operation: lambda: _vo_services_current(root)
                    for operation in (*qidi_agent.NEEDS_PROGRAM, *remote_screen.NEEDS_PROGRAM,
-                                     *addons_service.NEEDS_PROGRAM)},
+                                     *addons_service.NEEDS_PROGRAM, *status_service.NEEDS_PROGRAM)},
             }.get(operation_id)
             if env_ready is not None and not env_ready():
                 # Never point Moonraker or Klipper at packages or a module that aren't in place.

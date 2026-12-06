@@ -372,7 +372,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             # So does the add-ons service.
             self.assertFalse(addons_server.exists())
             self.assertEqual(status_unit.read_text(encoding="utf-8"), status_service.UNIT_CONTENT)
-            self.assertEqual(status_server.read_bytes(), status_service.SERVER_PAYLOAD.read_bytes())
+            # And the status service.
+            self.assertFalse(status_server.exists())
             # The update check is scheduled on every install; the operator didn't turn automatic updates on, and the
             # install doesn't either.
             self.assertEqual(check_service.read_text(encoding="utf-8"), auto_update.SERVICE_CONTENT)

@@ -215,6 +215,8 @@ impl Reply {
             .iter()
             .filter_map(|(name, value)| tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()).ok())
             .collect();
+        // A known length is always sent as Content-Length, as Python's services sent it, where tiny_http would switch
+        // a body over 32 KB to chunked encoding.
         tiny_http::Response::new(
             tiny_http::StatusCode(self.status),
             headers,
@@ -222,6 +224,7 @@ impl Reply {
             self.length,
             None,
         )
+        .with_chunked_threshold(usize::MAX)
     }
 }
 
@@ -268,6 +271,15 @@ mod tests {
         assert!(lower.contains("cache-control: no-store\r\n"), "{answer}");
         assert!(lower.contains("content-length: 25\r\n"), "{answer}");
         assert!(answer.ends_with("\r\n\r\n{\"state\": \"idle\", \"n\": 1}"), "{answer}");
+    }
+
+    #[test]
+    fn a_large_body_keeps_its_length() {
+        let port = start(|_| Reply::bytes(200, "application/zip", vec![b'z'; 100_000]));
+        let answer = exchange(port, "GET /x HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        let lower = answer.to_ascii_lowercase();
+        assert!(lower.contains("content-length: 100000\r\n"), "{}", &answer[..200]);
+        assert!(!lower.contains("transfer-encoding"));
     }
 
     #[test]

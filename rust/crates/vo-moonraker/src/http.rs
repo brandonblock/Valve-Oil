@@ -11,15 +11,17 @@ use serde_json::Value;
 pub enum Error {
     /// The server answered with this status.
     Status(u16, String),
-    /// No connection, no answer in time, or an answer that isn't JSON.
+    /// No connection, or no answer in time.
     Transport(String),
+    /// An answer in 2xx that isn't JSON, as Python's `json.load` failed on it (a ValueError, not an OSError).
+    Invalid(String),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Status(status, _) => write!(formatter, "HTTP Error {status}"),
-            Error::Transport(message) => write!(formatter, "{message}"),
+            Error::Transport(message) | Error::Invalid(message) => write!(formatter, "{message}"),
         }
     }
 }
@@ -83,7 +85,7 @@ fn answer(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Re
     if !(200..300).contains(&status) {
         return Err(Error::Status(status, text));
     }
-    serde_json::from_str(&text).map_err(|error| Error::Transport(error.to_string()))
+    serde_json::from_str(&text).map_err(|error| Error::Invalid(error.to_string()))
 }
 
 #[cfg(test)]
@@ -168,6 +170,16 @@ mod tests {
             Err(Error::Status(503, body)) => assert!(body.contains("Klippy")),
             other => panic!("{other:?}"),
         }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn an_answer_that_isnt_json_is_told_apart() {
+        let (base, server) = serve_once(200, "<html>");
+        assert!(matches!(
+            Client::new(&base).get_json("/", Duration::from_secs(5)),
+            Err(Error::Invalid(_))
+        ));
         server.join().unwrap();
     }
 

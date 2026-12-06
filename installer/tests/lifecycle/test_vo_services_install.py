@@ -2,7 +2,7 @@
 units and Python files of the services it replaces (openspec/specs/installer-lifecycle, "The services' program is
 installed and removed with the package"). Each moved service gets the same tests: vo-qidi-block, a root Type=notify
 service, vo-remote-screen, a sandboxed one that ran from Moonraker's virtualenv, vo-qidi-agent, which ran from five
-Python files, and vo-addons, whose jobs outlive it."""
+Python files, and vo-addons and vo-status, whose jobs outlive them."""
 from __future__ import annotations
 
 import dataclasses
@@ -13,7 +13,14 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest import mock
 
-from installer.runtime import addons_service, qidi_agent, remote_screen, system_optimizations, vo_services
+from installer.runtime import (
+    addons_service,
+    qidi_agent,
+    remote_screen,
+    status_service,
+    system_optimizations,
+    vo_services,
+)
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.manifest import load_manifest
 from installer.runtime.reporter import PlainReporter
@@ -106,6 +113,16 @@ ADDONS = Moved(
     unit_operation=addons_service.UNIT_OPERATION, unit_content=addons_service.UNIT_CONTENT, subcommand="addons",
     operations=(addons_service.UNIT_OPERATION, addons_service.SERVER_OPERATION),
     earlier_exec_start=f"/usr/bin/python3 -I {addons_service.SERVER_FILE}",
+)
+
+STATUS = Moved(
+    pythons=(Python(file=status_service.SERVER_FILE, operation=status_service.SERVER_OPERATION,
+                    label=status_service.SERVER_LABEL,
+                    earlier=status_service.SERVER_MARKER + "\"\"\"Valve Oil status and settings service.\"\"\"\n"),),
+    unit=status_service.UNIT, unit_file=status_service.UNIT_FILE,
+    unit_operation=status_service.UNIT_OPERATION, unit_content=status_service.UNIT_CONTENT, subcommand="status",
+    operations=(status_service.UNIT_OPERATION, status_service.SERVER_OPERATION),
+    earlier_exec_start=f"/usr/bin/python3 -I {status_service.SERVER_FILE}",
 )
 
 
@@ -330,6 +347,18 @@ class AddonsMoveTests(MovedServiceTests, unittest.TestCase):
                      "CPUAffinity=0", "After=network.target", "WantedBy=multi-user.target"):
             self.assertIn(f"\n{line}\n", unit)
         self.assertIn(f"\nExecStart={PROGRAM} addons\n", unit)
+        self.assertNotIn("python", unit)
+
+
+class StatusMoveTests(MovedServiceTests, unittest.TestCase):
+    service = STATUS
+
+    def test_the_unit_keeps_its_user_priority_and_lets_updates_outlive_it(self) -> None:
+        unit = self.service.unit_content
+        for line in ("Type=simple", "User=qidi", "Restart=on-failure", "RestartSec=10", "KillMode=process", "Nice=10",
+                     "CPUAffinity=0", "After=network.target", "WantedBy=multi-user.target"):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertIn(f"\nExecStart={PROGRAM} status\n", unit)
         self.assertNotIn("python", unit)
 
 

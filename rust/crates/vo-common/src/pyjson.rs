@@ -26,6 +26,54 @@ pub fn dumps_compact_sorted_unicode(value: &Value) -> String {
     out
 }
 
+/// `json.dumps(value, indent=indent, sort_keys=sort_keys)`: each item on a line of its own, indented, with `","` and
+/// `": "` between items and keys, and an empty list or object written `[]` or `{}`.
+pub fn dumps_indented(value: &Value, indent: usize, sort_keys: bool) -> String {
+    let mut out = String::new();
+    write_indented(&mut out, value, indent, sort_keys, 0);
+    out
+}
+
+fn write_indented(out: &mut String, value: &Value, indent: usize, sort_keys: bool, level: usize) {
+    let newline = |out: &mut String, level: usize| {
+        out.push('\n');
+        out.push_str(&" ".repeat(indent * level));
+    };
+    match value {
+        Value::Array(items) if !items.is_empty() => {
+            out.push('[');
+            for (index, element) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                newline(out, level + 1);
+                write_indented(out, element, indent, sort_keys, level + 1);
+            }
+            newline(out, level);
+            out.push(']');
+        }
+        Value::Object(map) if !map.is_empty() => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            if sort_keys {
+                entries.sort_by(|left, right| left.0.cmp(right.0));
+            }
+            out.push('{');
+            for (index, (name, element)) in entries.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                newline(out, level + 1);
+                string(out, name);
+                out.push_str(": ");
+                write_indented(out, element, indent, sort_keys, level + 1);
+            }
+            newline(out, level);
+            out.push('}');
+        }
+        _ => write(out, value, ", ", ": "),
+    }
+}
+
 fn write_sorted_unicode(out: &mut String, value: &Value) {
     match value {
         Value::String(text) => unicode_string(out, text),
@@ -184,6 +232,20 @@ mod tests {
         assert_eq!(
             dumps_compact_sorted_unicode(&value),
             "{\"a\":{\"b\":-0.02,\"z\":null},\"center\":[1.0,2],\"name\":\"é\u{7f}\\u0001\"}"
+        );
+    }
+
+    #[test]
+    fn indented_reads_as_pythons() {
+        // json.dumps(value, indent=2) and json.dumps(value, indent=2, sort_keys=True)
+        let value = json!({"window": {"start": 2, "end": 5}, "list": [], "map": {}, "a": [1, "é"]});
+        assert_eq!(
+            dumps_indented(&value, 2, false),
+            "{\n  \"window\": {\n    \"start\": 2,\n    \"end\": 5\n  },\n  \"list\": [],\n  \"map\": {},\n  \"a\": [\n    1,\n    \"\\u00e9\"\n  ]\n}"
+        );
+        assert_eq!(
+            dumps_indented(&json!({"window": null, "timezone": "UTC"}), 2, true),
+            "{\n  \"timezone\": \"UTC\",\n  \"window\": null\n}"
         );
     }
 

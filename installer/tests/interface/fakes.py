@@ -13,6 +13,19 @@ through the `Printer`.
   in `fail`, or change `status` as tailscaled would: `login` sets `AuthURL` to `new_login_url` after `login_delay`.
 - `zerotier-one`: `-j info` and `-j listnetworks` print `info` and `networks`; `join` and `leave` change `networks`,
   or fail when named in `fail`.
+- `nice` and `ionice`: run the command after their own options in their place (`nice -n <n>`, `ionice -c <class>`).
+- `sudo`: `-v` with the password on its input exits 0 when it is `password`, and 1 otherwise.
+- `chpasswd`: keeps its input in `.fake/chpasswd.input` and exits with `status`.
+- `bootstrap`, the bundle's `installer/runtime/bootstrap.py`: records each run (its arguments, folder, process,
+  session, and environment) in `.fake/bootstrap.jsonl`, prints `output`, waits while `hold` is set, prints `after`,
+  and exits with `status`.
+- `wifi_scan`, the bundle's `installer/runtime/wifi_scan.py`: prints `answer` (a string as it is) and exits with
+  `status`.
+- `wifi_join`, the bundle's `installer/runtime/wifi_join.py`: keeps its input in `.fake/wifi_join.input`, and answers
+  `joined` with `address` when the request's password is `password` (or for an open network when `password` is
+  None), and `wrong_password` otherwise; `answer`, when set, is printed instead.
+- `klippy_python`, Klipper's Python running the launcher's `--check`: prints `check` (a string as it is) and exits
+  with `status`.
 """
 import json
 import os
@@ -185,10 +198,73 @@ def zerotier_one(args):
     return 1
 
 
+def priority(args):
+    command = args[2:]
+    os.execvp(command[0], command)
+
+
+def sudo(args):
+    given = sys.stdin.read()
+    return 0 if args[-1:] == ["-v"] and given == f"{state('sudo').get('password')}\n" else 1
+
+
+def chpasswd(args):
+    (FAKE / "chpasswd.input").write_text(sys.stdin.read())
+    return state("chpasswd").get("status", 0)
+
+
+def bootstrap(args):
+    record = {"args": args, "cwd": os.getcwd(), "pid": os.getpid(), "session": os.getsid(0),
+              "env": {name: os.environ.get(name) for name in ("VO_STATUS_JOB", "PYTHONUNBUFFERED", "VO_STATUS_RC")}}
+    with (FAKE / "bootstrap.jsonl").open("a") as runs:
+        runs.write(json.dumps(record) + "\n")
+    for line in state("bootstrap").get("output", []):
+        print(line, flush=True)
+    while state("bootstrap").get("hold"):
+        time.sleep(0.02)
+    for line in state("bootstrap").get("after", []):
+        print(line, flush=True)
+    return state("bootstrap").get("status", 0)
+
+
+def wifi_scan(args):
+    data = state("wifi_scan")
+    answer = data.get("answer", {"current": None, "networks": []})
+    print(answer if isinstance(answer, str) else json.dumps(answer))
+    return data.get("status", 0)
+
+
+def wifi_join(args):
+    data = state("wifi_join")
+    given = sys.stdin.read()
+    (FAKE / "wifi_join.input").write_text(given)
+    if "answer" in data:
+        print(data["answer"] if isinstance(data["answer"], str) else json.dumps(data["answer"]))
+        return data.get("status", 0)
+    request = json.loads(given)
+    if request["password"] == data.get("password"):
+        print(json.dumps({"outcome": "joined", "ssid": request["ssid"], "address": data.get("address")}))
+    else:
+        print(json.dumps({"outcome": "wrong_password", "ssid": request["ssid"],
+                          "error": "The network didn't accept the password.", "restored": True}))
+    return data.get("status", 0)
+
+
+def klippy_python(args):
+    data = state("klippy_python")
+    check = data.get("check")
+    if check is not None:
+        print(check if isinstance(check, str) else json.dumps(check))
+    return data.get("status", 0)
+
+
 def main(name):
     args = sys.argv[1:]
     with (FAKE / "calls.jsonl").open("a") as calls:
         calls.write(json.dumps([name, *args]) + "\n")
     handler = {"ip": ip, "systemctl": systemctl, "systemd-run": systemd_run, "busctl": busctl, "addons.sh": addons_sh,
-               "tailscale": tailscale, "zerotier-one": zerotier_one}[name]
+               "tailscale": tailscale, "zerotier-one": zerotier_one, "sudo": sudo, "chpasswd": chpasswd,
+               "nice": priority, "ionice": priority,
+               "bootstrap": bootstrap, "wifi_scan": wifi_scan, "wifi_join": wifi_join,
+               "klippy_python": klippy_python}[name]
     sys.exit(handler(list(args)))
