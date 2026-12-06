@@ -2,6 +2,8 @@
 //! each), so both UIs act the same.
 
 use super::files::PrintChoice;
+pub mod print;
+
 use super::printer::Printer;
 use super::qbox::EXTERNAL_SLOT;
 use serde_json::{json, Value};

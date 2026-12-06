@@ -1,11 +1,11 @@
 //! Which parts of the screen a new frame changes.
 //!
 //! The steps in one frame and not the other mark where pixels change. Each such area is then grown until every step
-//! touching it lies entirely inside it, so each step is drawn whole, except where the area lies in a box's flat
-//! inside ([`Step::flat_covers`]), where drawing the box cut to the area is exact. Areas that meet are merged. A frame
-//! identical to the last gives no areas and costs nothing to draw.
+//! touching it lies entirely inside it, so each step is drawn whole, except boxes, whose pixels are worked out one by
+//! one so drawing one cut to the area is exact, and steps hidden in the area under a later opaque box (a dialog's
+//! card). Areas that meet are merged. A frame identical to the last gives no areas and costs nothing to draw.
 
-use super::step::Item;
+use super::step::{Item, Step};
 use crate::gfx::geom::IRect;
 use crate::gfx::hash::FxHashMap;
 
@@ -25,13 +25,23 @@ pub fn damage(old: &[Item], new: &[Item], screen: IRect) -> Vec<IRect> {
     loop {
         let mut grew = false;
         for area in areas.iter_mut() {
-            for item in new {
+            for (i, item) in new.iter().enumerate() {
                 let bounds = item.bounds.intersect(&screen);
                 if !bounds.intersects(area) || area.contains_rect(&bounds) {
                     continue;
                 }
                 let touched = bounds.intersect(area);
                 if item.step.flat_covers(&touched) {
+                    continue;
+                }
+                // A box's pixels are worked out one by one from its shape, so drawing it cut to the area is exact
+                // anywhere, rings and corners too: a dialog's card over a changing screen isn't drawn whole each time.
+                if matches!(item.step, Step::Box { .. }) {
+                    continue;
+                }
+                // Hidden there under a later opaque box (a dialog's card over the screen): its pixels in the area
+                // don't show, so it needn't be drawn whole.
+                if new[i + 1..].iter().any(|above| above.step.opaque_over(&touched)) {
                     continue;
                 }
                 *area = area.union(&bounds);
@@ -106,7 +116,7 @@ mod tests {
     use crate::gfx::color::Color;
     use crate::gfx::geom::Rect;
     use crate::gfx::text::{Fonts, TextStyle};
-    use crate::ui::step::{Ring, Step};
+    use crate::ui::step::Ring;
 
     const SCREEN: IRect = IRect::new(0, 0, 800, 480);
 
@@ -158,6 +168,19 @@ mod tests {
         let areas = damage(&old, &new, SCREEN);
         assert_eq!(areas.len(), 1);
         assert!(areas[0].contains_rect(&label.bounds));
+    }
+
+    #[test]
+    fn steps_hidden_under_a_dialog_are_not_drawn_whole() {
+        let fonts = Fonts::new();
+        // A label under a card laid over it: a change on the card touches the label but doesn't grow to hold it.
+        let label = text(&fonts, 90.0, "Cooling down");
+        let dialog = card(&fonts, 100.0);
+        let old = vec![label.clone(), dialog.clone(), text(&fonts, 114.0, "41°")];
+        let new = vec![label.clone(), dialog.clone(), text(&fonts, 114.0, "42°")];
+        let areas = damage(&old, &new, SCREEN);
+        assert_eq!(areas.len(), 1);
+        assert!(!areas[0].contains_rect(&label.bounds), "{areas:?}");
     }
 
     #[test]

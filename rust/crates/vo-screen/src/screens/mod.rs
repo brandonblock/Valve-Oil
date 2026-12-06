@@ -9,6 +9,7 @@ pub mod files;
 pub mod frame;
 pub mod home;
 pub mod print_setup;
+pub mod print_flow;
 pub mod printing;
 
 use crate::data::format;
@@ -51,6 +52,8 @@ pub struct View {
     pub files: files::FilesView,
     /// The print setup, over Files, for the file in it.
     pub setup: Option<print_setup::Setup>,
+    /// The print's pages, what's over them, and Tune's values on their way.
+    pub print: print_flow::PrintView,
 }
 
 /// What a touch asks for.
@@ -78,6 +81,8 @@ pub enum Action {
     Temps,
     /// Files and the print setup.
     Files(files::FilesAction),
+    /// On the print's screens (Tune, Objects, the start, a runout, a finished print, the heaters' chart).
+    Print(print_flow::PrintAction),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.
@@ -135,11 +140,25 @@ pub fn status_line(s: &State) -> String {
     let job = Job::read(p);
     let pct = (job.progress() * 100.0).floor();
     match job.state {
-        JobState::Printing => match job.remaining(s.meta.get(&job.filename)) {
-            Some(left) => format!("Printing · {pct}% · done at {}", format::clock(s.now + left)),
-            None => format!("Printing · {pct}%"),
-        },
-        JobState::Paused if p.get("vo_pause_timeout", "resuming").as_bool() == Some(true) => "Resuming".into(),
+        JobState::Printing if p.status.contains_key("vo_start_stages") => {
+            let stages = crate::data::start_stages::read(p).unwrap_or_default();
+            match stages.iter().find(|st| st.state == crate::data::start_stages::StageState::Now) {
+                Some(now) => format!("Starting · {}", now.label().to_lowercase()),
+                None if !stages.is_empty() => "Starting".into(),
+                None => printing_line(s, &job, pct),
+            }
+        }
+        JobState::Printing => printing_line(s, &job, pct),
+        JobState::Paused if p.get("vo_pause_timeout", "resuming").as_bool() == Some(true) => {
+            // VO UI's job card: heating the nozzle back up, then purging and wiping.
+            let target = p.num("extruder", "target").unwrap_or(0.0);
+            let temp = p.num("extruder", "temperature").unwrap_or(0.0);
+            if target > 0.0 && temp < target - 2.0 {
+                format!("Resuming · heating the nozzle to {target:.0}°")
+            } else {
+                "Resuming · purging and wiping the nozzle".into()
+            }
+        }
         JobState::Paused => format!("Paused · {pct}%"),
         _ if !p.get("box_extras", "box_button_state").is_null()
             && p.get("box_extras", "box_button_state").as_bool() != Some(false)
@@ -151,6 +170,17 @@ pub fn status_line(s: &State) -> String {
     }
 }
 
+/// "Printing · 47% · done at 17:03".
+fn printing_line(s: &State, job: &Job, pct: f64) -> String {
+    match job.state {
+        JobState::Printing => match job.remaining(s.meta.get(&job.filename)) {
+            Some(left) => format!("Printing · {pct}% · done at {}", format::clock(s.now + left)),
+            None => format!("Printing · {pct}%"),
+        },
+        _ => format!("Printing · {pct}%"),
+    }
+}
+
 /// The frame for the state and view.
 pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option<Action>) -> Frame<Action> {
     let mut ui = Ui::new(fonts, &look.theme, pressed);
@@ -158,10 +188,17 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
     let printing = job.state.active() && s.printer.klippy == Klippy::Ready;
     let setup = view.setup.as_ref().filter(|_| view.tab == Tab::Files);
     let back = setup.map(|p| (format::display_name(&p.filename), Action::Files(files::FilesAction::Back)));
-    let bar = frame::Bar { status: status_line(s), progress: printing.then(|| job.progress()), back };
+    let home = view.tab == Tab::Home;
+    let bar = home.then(|| print_flow::bar(s, &view.print, &job)).flatten().unwrap_or_else(|| frame::Bar {
+        status: status_line(s),
+        progress: printing.then(|| job.progress()),
+        back,
+        ..frame::Bar::default()
+    });
     // The screen, then the frame over anything of it scrolled under the top bar, then what opens over both.
     match view.tab {
-        Tab::Home if printing => printing::draw(&mut ui, s, &job),
+        Tab::Home if print_flow::draw(&mut ui, s, &view.print, &job) => {}
+        Tab::Home if printing => printing::draw(&mut ui, s, &job, &view.print),
         Tab::Home => home::draw(&mut ui, s),
         Tab::Files => match setup {
             Some(p) => print_setup::draw(&mut ui, s, p),
@@ -175,6 +212,9 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
             Some(p) => print_setup::over(&mut ui, s, p),
             None => files::over(&mut ui, &view.files),
         }
+    }
+    if !matches!(print_flow::screen(s, &view.print, &job), Some(print_flow::Screen::Start(_))) {
+        print_flow::start::forget();
     }
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     match view.dialog {
@@ -197,6 +237,9 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
             Action::CancelNow,
         ),
         None => {}
+    }
+    if home && view.dialog.is_none() {
+        print_flow::overlay(&mut ui, s, &view.print);
     }
     ui.finish()
 }

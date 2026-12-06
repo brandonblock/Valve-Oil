@@ -80,6 +80,9 @@ pub struct Printer {
     pub clock: u64,
     /// `configfile.settings` for the sections the screens read (lower-case names).
     pub settings: Map<String, Value>,
+    /// Objects (and their fields, or null for all) a screen on show needs besides [`SUBSCRIBE`], such as the
+    /// toolhead's position while Objects shows it.
+    pub extra: Map<String, Value>,
 }
 
 /// Objects subscribed in full whatever the printer has, when it has them.
@@ -97,11 +100,19 @@ const SUBSCRIBE: &[&str] = &[
     "multi_color_controller",
     "filament_switch_sensor filament_switch_sensor",
     "vo_pause_timeout",
+    "vo_start_stages",
+    "vo_box_runout_continue",
+    "gcode_macro SET_PRINT_STATS_INFO",
 ];
 /// Object types subscribed in full: every object whose name starts with one of these.
 const SUBSCRIBE_TYPES: &[&str] = &["heater_generic ", "fan_generic ", "box_stepper ", "aht20_f "];
 /// Objects subscribed to a few fields only, because their other fields change all the time.
-const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[("motion_report", &["live_velocity", "live_extruder_velocity"])];
+const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
+    ("motion_report", &["live_velocity", "live_extruder_velocity"]),
+    ("exclude_object", &["objects", "excluded_objects"]),
+];
+/// Configuration sections kept from `configfile.settings`: heater limits and the bed's size.
+const SETTINGS: &[&str] = &["extruder", "heater_bed", "stepper_x", "stepper_y"];
 
 impl Printer {
     /// The `printer.objects.subscribe` objects for what this printer has: what the screens read and nothing else.
@@ -115,7 +126,22 @@ impl Printer {
                 objects.insert(name.clone(), json!(fields));
             }
         }
+        for (name, fields) in &self.extra {
+            if self.has(name) {
+                objects.insert(name.clone(), fields.clone());
+            }
+        }
         json!({ "objects": objects })
+    }
+
+    /// Takes `configfile.settings`, keeping only the sections the screens read.
+    pub fn set_settings(&mut self, settings: &Value) {
+        let Some(all) = settings.as_object() else { return };
+        self.settings = all
+            .iter()
+            .filter(|(k, _)| SETTINGS.contains(&k.as_str()) || k.starts_with("heater_generic "))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
     }
 
     /// Takes `printer.objects.list`'s answer.
@@ -384,6 +410,29 @@ mod tests {
         assert_eq!(objects["motion_report"], json!(["live_velocity", "live_extruder_velocity"]));
         assert!(!objects.contains_key("gcode_macro T0") && !objects.contains_key("toolhead"));
         assert!(!objects.contains_key("print_stats"), "only objects the printer has");
+    }
+
+    #[test]
+    fn page_objects_join_the_subscription_while_shown() {
+        let mut p = max4();
+        p.set_objects(&json!({"objects": ["exclude_object", "toolhead", "extruder"]}));
+        let sub = p.subscription();
+        assert_eq!(sub["objects"]["exclude_object"], json!(["objects", "excluded_objects"]));
+        assert!(sub["objects"].get("toolhead").is_none());
+        p.extra.insert("toolhead".into(), json!(["position"]));
+        p.extra.insert("exclude_object".into(), Value::Null);
+        let sub = p.subscription();
+        assert_eq!(sub["objects"]["toolhead"], json!(["position"]));
+        assert_eq!(sub["objects"]["exclude_object"], Value::Null);
+    }
+
+    #[test]
+    fn keeps_only_the_settings_screens_read() {
+        let mut p = max4();
+        p.set_settings(&json!({"extruder": {"max_temp": 370}, "heater_generic chamber": {"max_temp": 70}, "printer": {"kinematics": "corexy"}}));
+        assert_eq!(p.max_temp("extruder"), Some(370.0));
+        assert_eq!(p.max_temp("heater_generic chamber"), Some(70.0));
+        assert!(!p.settings.contains_key("printer"));
     }
 
     #[test]

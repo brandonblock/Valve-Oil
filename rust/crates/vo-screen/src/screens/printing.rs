@@ -3,6 +3,7 @@
 //! column with each heater's reading, power, and last ten minutes. Touching a heater opens the chart of all of them.
 
 use super::frame::CONTENT;
+use super::print_flow::PrintView;
 use super::Action;
 use crate::data::format;
 use crate::data::job::{FileMeta, Job, JobState};
@@ -22,24 +23,21 @@ const THUMB: f32 = 150.0;
 /// Filament diameter when Klipper's configuration doesn't say.
 const FILAMENT_DIAMETER: f64 = 1.75;
 
-pub fn draw(ui: &mut Ui<Action>, s: &State, job: &Job) {
+pub fn draw(ui: &mut Ui<Action>, s: &State, job: &Job, view: &PrintView) {
     let (card, column) = CONTENT.split_right(COLUMN, GAP);
-    print_card(ui, card, s, job);
+    print_card(ui, card, s, job, view);
     heater_column(ui, column, s);
 }
 
-/// The mockups' `PrintCard`.
-fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job) {
+/// The mockups' `PrintTitle` at the top of `inner`, 51 tall: the file, what it prints with, and the feeding spool
+/// (`right` keeps that much room at the right for something else instead of the spool).
+pub fn title(ui: &mut Ui<Action>, inner: Rect, s: &State, job: &Job, right: Option<f32>) {
     let t = ui.theme;
-    let (ink, ink_2, ink_3, inset, accent) = (t.ink, t.ink_2, t.ink_3, t.inset, t.accent);
-    widgets::card(ui, r);
-    let inner = r.inset(16.0);
+    let (ink, ink_2) = (t.ink, t.ink_2);
     let meta = s.meta.get(&job.filename);
     let b = qbox::derive(&s.printer, s.filament_list.as_ref());
     let slot = b.loaded.and_then(|i| b.slot(i));
-
-    // The title: the file, what it prints with, and the feeding spool.
-    let text_w = inner.w - 12.0 - 46.0;
+    let text_w = inner.w - 12.0 - right.unwrap_or(46.0);
     widgets::text_fit(
         ui,
         inner.x,
@@ -65,41 +63,24 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job) {
         (None, None) => String::new(),
     };
     widgets::text_fit(ui, inner.x, inner.y + lh(20.0), lh(14.0), &sub, TextStyle::new(14.0, 400), ink_2, text_w);
-    if let Some(sl) = slot {
+    if let Some(sl) = slot.filter(|_| right.is_none()) {
         widgets::spool(ui, inner.right() - 23.0, inner.y + 23.0, 40.0, sl.color, sl.present, false);
     }
+}
+
+/// The mockups' `PrintCard`.
+fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintView) {
+    let t = ui.theme;
+    let (ink, ink_3) = (t.ink, t.ink_3);
+    widgets::card(ui, r);
+    let inner = r.inset(16.0);
+    let meta = s.meta.get(&job.filename);
+    title(ui, inner, s, job, None);
 
     // The picture filling up, and the numbers beside it.
     // The title block is 51 tall: a 30 px line of 20 px text and a 21 px line of 14 px text.
     let pic = Rect::new(inner.x, inner.y + 51.0 + GAP, THUMB, THUMB);
-    ui.push(Step::Box { r: pic, radius: 12.0, fill: inset, ring: None });
-    let fraction = job.height_fraction() as f32;
-    if let Some(thumb) = s.thumbs.get(&job.filename) {
-        let (x, y) = (pic.x.round() as i32, pic.y.round() as i32);
-        let edge = thumb.part.1 - fraction * (thumb.part.1 - thumb.part.0);
-        let edge_y = (pic.y + edge * THUMB).round();
-        ui.push(Step::Image { image: thumb.faded.clone(), x, y, clip: pic, radii: [12.0; 4], opacity: 1.0 });
-        let lit = Rect::new(pic.x, edge_y, pic.w, pic.bottom() - edge_y);
-        if lit.h > 0.0 {
-            let top = if lit.y - pic.y < 12.0 { 12.0 } else { 0.0 };
-            ui.push(Step::Image {
-                image: thumb.image.clone(),
-                x,
-                y,
-                clip: lit,
-                radii: [top, top, 12.0, 12.0],
-                opacity: 1.0,
-            });
-        }
-        if fraction < 1.0 {
-            ui.push(Step::Box {
-                r: Rect::new(pic.x + 8.0, edge_y, pic.w - 16.0, 2.0),
-                radius: 1.0,
-                fill: accent,
-                ring: None,
-            });
-        }
-    }
+    thumb_fill(ui, pic, s, &job.filename, job.height_fraction() as f32);
     let nums = Rect::new(pic.right() + 16.0, pic.y, inner.right() - pic.right() - 16.0, THUMB);
     // The 52 px figure's row is 52.47 tall with the 20 px % on its baseline; then the bar and two 24 px lines.
     let block = 52.47 + 8.0 + 10.0 + 8.0 + 24.0 + 8.0 + 24.0;
@@ -130,48 +111,93 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job) {
     let left = job.remaining(meta).map(format::duration).unwrap_or_else(|| "—".into());
     widgets::text_runs(ui, nums.x, baseline(y, 24.0, 16.0), &[(&left, line, ink, 0.0), ("left", line, ink_3, 5.0)]);
 
-    // The live tiles.
-    let tiles_y = pic.bottom() + GAP;
-    let tile_w = (inner.w - 3.0 * 8.0) / 4.0;
-    for (i, (k, v, unit, sub)) in live_tiles(s, job, meta).iter().enumerate() {
-        live_tile(ui, Rect::new(inner.x + i as f32 * (tile_w + 8.0), tiles_y, tile_w, 77.0), k, v, unit, sub);
+    // The live tiles, or while paused with a message, the message (VO UI's job card shows it while not printing).
+    let tiles = Rect::new(inner.x, pic.bottom() + GAP, inner.w, 77.0);
+    let message = s.printer.text("print_stats", "message").trim().to_string();
+    let resuming = s.printer.get("vo_pause_timeout", "resuming").as_bool() == Some(true);
+    if job.state == JobState::Paused && !message.is_empty() && !resuming {
+        message_box(ui, tiles, &message, false);
+    } else {
+        let tile_w = (inner.w - 3.0 * 8.0) / 4.0;
+        for (i, (k, v, unit, sub)) in live_tiles(s, job, meta).iter().enumerate() {
+            live_tile(ui, Rect::new(inner.x + i as f32 * (tile_w + 8.0), tiles.y, tile_w, 77.0), k, v, unit, sub);
+        }
     }
 
     // Pause or Resume, Tune, Cancel.
     let row = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
     let w = (row.w - 2.0 * GAP) / 3.0;
+    pause_button(ui, Rect::new(row.x, row.y, w, row.h), s, job, view);
+    tune_cancel(ui, Rect::new(row.x + w + GAP, row.y, row.w - w - GAP, row.h), s);
+}
+
+/// The mockups' `ThumbFill` in `pic` (150 square): the slicer's picture faded, filled in from the bottom up to
+/// `fraction` of the part with an accent line at the edge until it's whole.
+pub fn thumb_fill(ui: &mut Ui<Action>, pic: Rect, s: &State, filename: &str, fraction: f32) {
+    let t = ui.theme;
+    let (inset, accent) = (t.inset, t.accent);
+    ui.push(Step::Box { r: pic, radius: 12.0, fill: inset, ring: None });
+    let Some(thumb) = s.thumbs.get(filename) else { return };
+    let (x, y) = (pic.x.round() as i32, pic.y.round() as i32);
+    if fraction >= 1.0 {
+        ui.push(Step::Image { image: thumb.image.clone(), x, y, clip: pic, radii: [12.0; 4], opacity: 1.0 });
+        return;
+    }
+    let edge = thumb.part.1 - fraction * (thumb.part.1 - thumb.part.0);
+    let edge_y = (pic.y + edge * THUMB).round();
+    ui.push(Step::Image { image: thumb.faded.clone(), x, y, clip: pic, radii: [12.0; 4], opacity: 1.0 });
+    let lit = Rect::new(pic.x, edge_y, pic.w, pic.bottom() - edge_y);
+    if lit.h > 0.0 {
+        let top = if lit.y - pic.y < 12.0 { 12.0 } else { 0.0 };
+        ui.push(Step::Image {
+            image: thumb.image.clone(),
+            x,
+            y,
+            clip: lit,
+            radii: [top, top, 12.0, 12.0],
+            opacity: 1.0,
+        });
+    }
+    ui.push(Step::Box { r: Rect::new(pic.x + 8.0, edge_y, pic.w - 16.0, 2.0), radius: 1.0, fill: accent, ring: None });
+}
+
+/// Pause, or while paused Resume, or "Resuming…" from the tap until Klipper's resume ends (VO UI's job card).
+pub fn pause_button(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintView) {
     let ready = s.printer.klippy == crate::data::printer::Klippy::Ready;
     let paused = job.state == JobState::Paused;
-    let resuming = s.printer.get("vo_pause_timeout", "resuming").as_bool() == Some(true);
-    let (first, action) = if paused {
-        (Label::new("Resume", 16.0).icon(Icon::Play, 20.0), Action::Resume)
+    let resuming =
+        paused && (s.printer.get("vo_pause_timeout", "resuming").as_bool() == Some(true) || view.resume_sent.is_some());
+    let (label, action, kind) = if resuming {
+        (Label::new("Resuming…", 16.0).icon(Icon::LoaderCircle, 20.0), Action::Resume, ButtonKind::Primary)
+    } else if paused {
+        (Label::new("Resume", 16.0).icon(Icon::Play, 20.0), Action::Resume, ButtonKind::Primary)
     } else {
-        (Label::new("Pause", 16.0).icon(Icon::Pause, 20.0), Action::Pause)
+        (Label::new("Pause", 16.0).icon(Icon::Pause, 20.0), Action::Pause, ButtonKind::Plain)
     };
-    widgets::button(
-        ui,
-        Rect::new(row.x, row.y, w, row.h),
-        if paused { ButtonKind::Primary } else { ButtonKind::Plain },
-        first,
-        action,
-        ready && !resuming,
-    );
-    widgets::button(
-        ui,
-        Rect::new(row.x + w + GAP, row.y, w, row.h),
-        ButtonKind::Plain,
-        Label::new("Tune", 16.0).icon(Icon::SlidersHorizontal, 20.0),
-        Action::Tune,
-        ready,
-    );
-    widgets::button(
-        ui,
-        Rect::new(row.x + 2.0 * (w + GAP), row.y, w, row.h),
-        ButtonKind::Danger,
-        Label::new("Cancel", 16.0).icon(Icon::X, 20.0),
-        Action::Cancel,
-        ready,
-    );
+    widgets::button(ui, r, kind, label, action, ready && !resuming);
+}
+
+/// Tune and Cancel side by side in `r`, 12 apart. Holding Cancel cancels at once; a tap asks first.
+pub fn tune_cancel(ui: &mut Ui<Action>, r: Rect, s: &State) {
+    let ready = s.printer.klippy == crate::data::printer::Klippy::Ready;
+    let w = (r.w - GAP) / 2.0;
+    let tune = Label::new("Tune", 16.0).icon(Icon::SlidersHorizontal, 20.0);
+    widgets::button(ui, Rect::new(r.x, r.y, w, r.h), ButtonKind::Plain, tune, Action::Tune, ready);
+    let cancel = Label::new("Cancel", 16.0).icon(Icon::X, 20.0);
+    widgets::button(ui, Rect::new(r.x + w + GAP, r.y, w, r.h), ButtonKind::Danger, cancel, Action::Cancel, ready);
+}
+
+/// Klipper's message in a warning box (red for an error), as many lines as fit.
+pub fn message_box(ui: &mut Ui<Action>, r: Rect, message: &str, error: bool) {
+    let t = ui.theme;
+    let (fill, ink) = if error { (t.bad_tint, t.ink) } else { (t.warn_tint, t.ink) };
+    ui.push(Step::Box { r, radius: 8.0, fill, ring: None });
+    let inner = r.inset_xy(12.0, 8.0);
+    let style = TextStyle::new(14.0, 400);
+    let max = ((inner.h / lh(14.0)).floor() as usize).max(1);
+    for (i, line) in widgets::wrap(ui, message, &style, inner.w, max).iter().enumerate() {
+        widgets::text(ui, inner.x, inner.y + i as f32 * lh(14.0), lh(14.0), line, style, ink);
+    }
 }
 
 /// The four tiles: (label, value, unit, line under it).
@@ -217,7 +243,7 @@ fn live_tile(ui: &mut Ui<Action>, r: Rect, k: &str, v: &str, unit: &str, sub: &s
 }
 
 /// The mockups' `ColSpark`: one card per heater.
-fn heater_column(ui: &mut Ui<Action>, r: Rect, s: &State) {
+pub fn heater_column(ui: &mut Ui<Action>, r: Rect, s: &State) {
     let list: Vec<Heater> = s.printer.heaters(false).into_iter().take(4).collect();
     if list.is_empty() {
         return;
