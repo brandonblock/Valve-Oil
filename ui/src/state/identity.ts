@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { VALVE_OIL_UI, deleteItem, useDbItem } from './database'
 import { createStore, useStore } from '../lib/store'
 import { useUiSetting } from '../components/settings/fluidd'
-import { accentCss, iconHref, isSvgIcon, normalizeHex, pageTitle, tintedFavicon } from '../lib/identity'
+import { accentCss, appTitle, iconHref, isSvgIcon, normalizeHex, pageTitle, tintedFavicon } from '../lib/identity'
 
 // The printer's name, accent color, and tab icon, applied to the page. The name is Fluidd's `general.instanceName`;
 // the color and icon are kept in Valve Oil UI's namespace on the printer, so every browser shows the same ones. The
@@ -106,7 +106,9 @@ export function useApplyIdentity() {
   const loaded = nameLoaded && colorLoaded && iconLoaded
 
   useEffect(() => {
-    if (nameLoaded) document.title = pageTitle(name)
+    if (!nameLoaded) return
+    document.title = pageTitle(name)
+    document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', appTitle(name))
   }, [name, nameLoaded])
 
   useEffect(() => {

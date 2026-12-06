@@ -11,6 +11,14 @@ export function pageTitle(name: string | null | undefined): string {
   return n ? `${n} · Valve Oil` : DEFAULT_TITLE
 }
 
+/** The home-screen name when no printer name is set, as index.html and manifest.json have it. */
+export const DEFAULT_APP_TITLE = 'Valve Oil'
+
+/** The name iOS offers for a home-screen icon: the printer's name alone, as the icon is too narrow for the suffix. */
+export function appTitle(name: string | null | undefined): string {
+  return name?.trim() || DEFAULT_APP_TITLE
+}
+
 // ---- color ----
 
 type Rgb = [number, number, number]
