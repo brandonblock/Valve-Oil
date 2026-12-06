@@ -60,19 +60,22 @@ A screen that needs something VO UI doesn't have yet waits for VO UI to get it i
 
 On every printer, with the service's `Nice=`, CPU quota, and CPU pinning: at most 1% of a core idle and 2% while printing, at most 10 MB resident, a tap shown on the panel within 20 ms, and the first frame within 1 s of starting. The spike meets each with room.
 
-The build met it on a Max 4 on 2026-12-06, measured with `rust/crates/vo-screen/bench/measure.sh` without the service's limits, idle and with a print's status stream from `bench/print_relay.py` beside it. Each run showed Home or Printing for 60 seconds and took 40 scripted taps on the rail. The first column of each pair is the VO screen as a program of its own, and the second is `vo-services screen` from the workspace:
+The build with every approved screen met it on 2026-12-06, measured with `rust/crates/vo-screen/bench/measure.sh` running `vo-services screen` from `/tmp` without the service's limits, while the printer was idle. Each run settled on one screen, measured its CPU for 60 seconds, then took 20 scripted taps between that screen and Home (Home and Files for Home itself). Printing is Home with a print's status stream from `bench/print_relay.py`. Memory is the resident size on the screen, with the peak since starting. A tap is timed from the touch to the last byte written to the panel, median and worst.
 
-| Max 4 | Idle, own program | Idle, `vo-services screen` | Print stream, own program | Print stream, `vo-services screen` |
+| Max 4 | CPU (core) | Memory, peak | First frame | Tap, median and worst |
 |---|---|---|---|---|
-| CPU | 0.50% of a core | 0.55% | 1.50% | 1.77% |
-| Memory (RSS, peak) | 6.9 MB (7.0 MB) | 7.8 MB (8.8 MB) | 7.1 MB (7.1 MB) | 8.2 MB (8.9 MB) |
-| Start to the first frame | 52 ms | 57 ms | 52 ms | 60 ms |
-| Start to the first frame with Klipper's status | 871 ms | 300 ms | 730 ms | 779 ms |
-| Tap to the last byte on the panel, median and worst | 2.4 ms, 19.2 ms | 2.5 ms, 18.4 ms | 2.1 ms, 17.3 ms | 1.9 ms, 14.9 ms |
+| Home | 0.62% | 6.5 MB, 8.5 MB | 102 ms | 3.6 ms, 20.0 ms |
+| Printing (print stream) | 1.77% | 7.0 MB, 8.7 MB | 58 ms | 2.6 ms, 16.6 ms |
+| Files with pictures | 0.43% | 6.5 MB, 8.4 MB | 64 ms | 2.8 ms, 16.7 ms |
+| Box | 0.43% | 6.1 MB, 7.7 MB | 60 ms | 3.0 ms, 17.6 ms |
+| Settings | 0.30% | 5.6 MB, 7.7 MB | 59 ms | 3.3 ms, 17.8 ms |
+| Standby | 0.27% | 6.0 MB, 7.7 MB | 61 ms | none (a tap wakes it) |
 
-The shared program costs about 1 MB more resident. Of its RSS, about 3.5 MB is the program's code and data mapped from the file and 1.5 MB the framebuffer mapping, and the kernel maps file pages around each one read, so some of the other subcommands' pages count too. One earlier run right after copying the program to the printer peaked at 10.3 MB, so memory has the least room of the budget.
+On the Plus 5 and Smart 5, whose panels are turned, Home for 60 seconds took 0.65% and 0.75% of a core in 6.9 MB and 6.6 MB (peaks 7.0 MB and 7.1 MB), with the first frame drawn upright 66 ms and 57 ms after starting.
 
-The worst taps are a whole screen changing, about 12 to 17 ms to draw and 3 ms to copy to the panel, and earlier runs reached 21 ms when other processes held the core, so the tap and start budgets have little room. A Cortex-A35 draws about 40 times slower than a desktop core, so the program draws in bands that fit its cache, fills boxes a run of pixels at a time, keeps shaped text and drawn spools, and draws everything once after starting so a first tap doesn't wait for glyphs. The Plus 5 and Smart 5 turn each frame as they copy it, which wasn't measured here (task 6.1).
+Memory had the least room. The program is shared with the other services, and the kernel maps its file pages around each one run, so the screen counted 5.5 MB of the program's pages, most of them other services' code, and peaked at 10.3 to 10.6 MB. The screen now drops the program's pages after its first frames, after drawing each screen once at start, two seconds after the operator leaves a screen, and in standby (`panel::memory`), so only what it runs comes back. It draws in bands the size of the core's data cache instead of a whole screen, and copies to a turned panel a tile of columns at a time, which halved the Smart 5's idle CPU.
+
+The worst taps are a whole screen changing, such as Home to Files with its pictures, about 8 to 14 ms to draw and 3 to 5 ms to write to the panel, so the tap budget has little room when other processes hold the core. Runs during an install's copy to the printer, or with SSH sessions polling it, reached 22 to 28 ms.
 
 ### One choice, two apps
 
