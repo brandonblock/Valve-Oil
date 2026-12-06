@@ -3,6 +3,8 @@
 //! something changed. Nothing animates: with nothing changing, the loop sleeps until the next second's temperature
 //! sample.
 
+mod print_flow;
+
 use crate::data::commands::{self, Call};
 use crate::data::format;
 use crate::data::job::{FileMeta, Job, PastJob};
@@ -60,6 +62,8 @@ enum Req {
     SpoolId,
     Spool,
     Action,
+    /// For the print's screens (`print_flow`).
+    Print(print_flow::Reply),
 }
 
 /// Runs the VO screen on the touchscreen until it's stopped.
@@ -197,6 +201,9 @@ impl App {
             if let Some(due) = self.gestures.hold_due() {
                 wake = wake.min(due);
             }
+            if let Some(due) = self.view.print.due() {
+                wake = wake.min(due);
+            }
             match rx.recv_timeout(wake.saturating_duration_since(now)) {
                 Ok(event) => {
                     self.handle(event);
@@ -215,6 +222,7 @@ impl App {
             if let Some(g) = self.gestures.poll(now) {
                 self.gesture(g);
             }
+            self.print_tick(now);
             if now >= next_sample {
                 next_sample += SAMPLE;
                 if next_sample < now {
@@ -278,13 +286,17 @@ impl App {
         let dialogs = [None, Some(Dialog::Estop), Some(Dialog::Cancel)];
         for tab in tabs {
             for dialog in dialogs.iter().cloned() {
-                let view = View { tab, dialog };
+                let view = View { tab, dialog, ..View::default() };
                 for pressed in [None, Some(Action::Tab(tab))] {
                     let frame = screens::build(&self.state, &self.look, &view, &self.renderer.fonts, pressed);
                     self.renderer.warm(&frame.items, self.look.theme.page);
                 }
             }
         }
+        let mut ui = crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None);
+        screens::print_flow::warm(&mut ui, &self.state);
+        let frame = ui.finish();
+        self.renderer.warm(&frame.items, self.look.theme.page);
         self.note(format_args!("warmed in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0));
     }
 
@@ -342,6 +354,7 @@ impl App {
         match g {
             Gesture::Press(x, y) => {
                 self.pressed = hit(&self.hits, x, y);
+                self.print_press();
                 self.dirty = true;
             }
             Gesture::Tap(x, y) => {
@@ -351,8 +364,23 @@ impl App {
                     self.act(action);
                 }
             }
-            Gesture::Hold(..) => {}
-            Gesture::Drag { .. } | Gesture::Release => {
+            Gesture::Hold(x, y) => {
+                if let Some(action) = hit(&self.hits, x, y) {
+                    self.held(action);
+                }
+            }
+            Gesture::Drag { from, to } => {
+                self.view.print.cancel_hold = None;
+                self.print_drag(from, to);
+                if self.pressed.take().is_some() {
+                    self.dirty = true;
+                }
+            }
+            Gesture::Release => {
+                // Let go of Cancel before the hold finished: a tap, which asks (VO UI's hold button).
+                if self.view.print.cancel_hold.take().is_some() {
+                    self.view.dialog = Some(Dialog::Cancel);
+                }
                 if self.pressed.take().is_some() {
                     self.dirty = true;
                 }
@@ -367,6 +395,7 @@ impl App {
             Action::Tab(tab) => {
                 self.view.tab = tab;
                 self.view.dialog = None;
+                self.leave_print_pages();
             }
             Action::Stop if self.state.confirm_estop => self.view.dialog = Some(Dialog::Estop),
             Action::Stop | Action::StopNow => {
@@ -375,7 +404,7 @@ impl App {
             }
             Action::Dismiss => self.view.dialog = None,
             Action::Pause => self.send(commands::print("pause")),
-            Action::Resume => self.send(commands::print("resume")),
+            Action::Resume => self.resume(),
             Action::Cancel => self.view.dialog = Some(Dialog::Cancel),
             Action::CancelNow => {
                 self.view.dialog = None;
@@ -385,8 +414,10 @@ impl App {
                 let call = commands::unload(&self.state.printer, &self.state.commands, slot);
                 self.send(call);
             }
-            // Screens still to be built (add-vo-screen task 4.3).
-            Action::Tune | Action::Temps | Action::PrintAgain(_) => {}
+            Action::Tune => self.open_tune(),
+            Action::Temps => self.open_temps(),
+            Action::PrintAgain(file) => self.open_print_setup(&file),
+            Action::Print(a) => self.print_act(a),
         }
     }
 
@@ -470,6 +501,11 @@ impl App {
                 self.request("printer.gcode.help", Value::Null, Req::Commands);
                 self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History);
                 self.request("server.temperature_store", json!({"include_monitors": false}), Req::TempStore);
+                self.request(
+                    "printer.objects.query",
+                    json!({"objects": {"configfile": ["settings"]}}),
+                    Req::Print(print_flow::Reply::Settings),
+                );
                 self.after_status();
                 self.load_filament_list();
             }
@@ -530,6 +566,7 @@ impl App {
                 });
             }
             Req::Action => {}
+            Req::Print(why) => self.print_reply(why, Ok(v)),
         }
     }
 
@@ -545,6 +582,10 @@ impl App {
             }
             Req::Objects | Req::Subscribe => self.listing = false,
             Req::Action => self.note(format_args!("refused: {message}")),
+            Req::Print(why) => {
+                self.note(format_args!("refused: {message}"));
+                self.print_reply(why, Err(message.to_string()));
+            }
             _ => self.note(format_args!("request failed ({code}): {message}")),
         }
     }

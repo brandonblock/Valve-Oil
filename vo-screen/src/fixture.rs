@@ -24,9 +24,11 @@
 use crate::data::job::{FileMeta, PastJob};
 use crate::data::state::{Spool, State, Thumb};
 use crate::data::thumbs;
+use crate::screens::print_flow::{Knob, Overlay, Page, PauseDraft, Pending, PrintView};
 use crate::screens::{Dialog, Tab, View};
 use serde_json::Value;
 use std::path::Path;
+use std::time::Instant;
 
 pub fn load(path: &Path) -> Result<(State, View), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -83,5 +85,65 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         Some("cancel") => Some(Dialog::Cancel),
         _ => None,
     };
-    (s, View { tab, dialog })
+    (s, View { tab, dialog, print: print_view(&v["view"]["print"]) })
+}
+
+/// The print screens' view: `{"page": "tune"|"objects", "overlay": "temps"|"leave_out NAME"|"keypad OBJECT ENTRY"|
+/// "pause_at_layer", "z_step": 0, "pending": {"speed": 105}}` (pending knobs: `speed`, `flow`, `z_offset`, or a
+/// heater or fan object).
+fn print_view(v: &Value) -> PrintView {
+    let page = match v["page"].as_str() {
+        Some("tune") => Page::Tune,
+        Some("objects") => Page::Objects,
+        _ => Page::Main,
+    };
+    let overlay = v["overlay"].as_str().and_then(|o| {
+        let (kind, rest) = o.split_once(' ').unwrap_or((o, ""));
+        Some(match kind {
+            "temps" => Overlay::Temps,
+            "leave_out" => Overlay::LeaveOut(rest.to_string()),
+            "keypad" => {
+                let (heater, entry) = rest.rsplit_once(' ').unwrap_or((rest, ""));
+                Overlay::Keypad { heater: heater.to_string(), entry: entry.to_string(), refused: false }
+            }
+            "pause_at_layer" => Overlay::PauseAtLayer(PauseDraft {
+                next: false,
+                next_call: "PAUSE".into(),
+                at: true,
+                at_call: "PAUSE".into(),
+                layer: v["layer"].as_u64().unwrap_or(1) as u32,
+            }),
+            _ => return None,
+        })
+    });
+    let pending = v["pending"]
+        .as_object()
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, value)| {
+                    let knob = match k.as_str() {
+                        "speed" => Knob::Speed,
+                        "flow" => Knob::Flow,
+                        "z_offset" => Knob::ZOffset,
+                        o if o.starts_with("fan") => Knob::Fan(o.to_string()),
+                        o => Knob::Heater(o.to_string()),
+                    };
+                    Some(Pending {
+                        knob,
+                        value: value.as_f64()?,
+                        due: None,
+                        sent: Some((value.as_f64()?, Instant::now())),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    PrintView {
+        page,
+        overlay,
+        z_step: v["z_step"].as_u64().unwrap_or(0) as usize,
+        pending,
+        list_top: v["list_top"].as_u64().unwrap_or(0) as usize,
+        ..PrintView::default()
+    }
 }
