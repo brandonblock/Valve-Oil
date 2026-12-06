@@ -28,6 +28,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use vo_common::{notify, paths};
 
+mod files;
+
 /// Exit status for a panel the VO screen can't draw on: the service doesn't restart it, and QIDI's app takes the
 /// screen.
 pub const UNSUPPORTED_PANEL: u8 = 78;
@@ -43,6 +45,8 @@ pub enum Event {
     FilamentList(Option<FilamentList>),
     /// A line from the control file (`VO_SCREEN_CONTROL`), for measuring: `tap X Y`.
     Control(String),
+    /// A Files picture decoded.
+    Files(files::Decoded),
 }
 
 /// What a request was for, so its reply goes to the right place.
@@ -61,6 +65,7 @@ enum Req {
     SpoolId,
     Spool,
     Action,
+    Files(files::FilesReq),
 }
 
 /// Runs the VO screen on the touchscreen until it's stopped.
@@ -146,6 +151,7 @@ pub struct App {
     /// When the touch being answered was read, to log how long the panel took to show it.
     touch_at: Option<Instant>,
     log: Option<std::fs::File>,
+    files: files::Work,
 }
 
 impl App {
@@ -177,6 +183,7 @@ impl App {
             first_ready: true,
             touch_at: None,
             log,
+            files: files::Work::default(),
         }
     }
 
@@ -233,6 +240,7 @@ impl App {
     }
 
     fn draw(&mut self) {
+        self.files_fetch();
         self.dirty = false;
         let key = (self.state.identity.accent, self.state.identity.icon.clone());
         if key != self.look_key {
@@ -281,7 +289,7 @@ impl App {
         let dialogs = [None, Some(Dialog::Estop), Some(Dialog::Cancel)];
         for tab in tabs {
             for dialog in dialogs.iter().cloned() {
-                let view = View { tab, dialog };
+                let view = View { tab, dialog, ..View::default() };
                 for pressed in [None, Some(Action::Tab(tab))] {
                     let frame = screens::build(&self.state, &self.look, &view, &self.renderer.fonts, pressed);
                     self.renderer.warm(&frame.items, self.look.theme.page);
@@ -324,6 +332,7 @@ impl App {
                 self.state.filament_list = list;
                 self.dirty = true;
             }
+            Event::Files(decoded) => self.files_done(decoded),
             Event::Control(line) => {
                 let words: Vec<&str> = line.split_whitespace().collect();
                 if let ["tap", x, y] = words[..] {
@@ -346,6 +355,7 @@ impl App {
             Gesture::Press(x, y) => {
                 self.pressed = hit(&self.hits, x, y);
                 self.dirty = true;
+                self.files_drag_end();
             }
             Gesture::Tap(x, y) => {
                 self.pressed = None;
@@ -355,10 +365,17 @@ impl App {
                 }
             }
             Gesture::Hold(..) => {}
-            Gesture::Drag { .. } | Gesture::Release => {
+            Gesture::Drag { from, to } => {
                 if self.pressed.take().is_some() {
                     self.dirty = true;
                 }
+                self.files_drag(from, to);
+            }
+            Gesture::Release => {
+                if self.pressed.take().is_some() {
+                    self.dirty = true;
+                }
+                self.files_drag_end();
             }
         }
     }
@@ -370,6 +387,7 @@ impl App {
             Action::Tab(tab) => {
                 self.view.tab = tab;
                 self.view.dialog = None;
+                self.files_tab();
             }
             Action::Stop if self.state.confirm_estop => self.view.dialog = Some(Dialog::Estop),
             Action::Stop | Action::StopNow => {
@@ -388,8 +406,10 @@ impl App {
                 let call = commands::unload(&self.state.printer, &self.state.commands, slot);
                 self.send(call);
             }
+            Action::PrintAgain(name) => self.open_setup(&name, Tab::Home),
+            Action::Files(a) => self.files_act(a),
             // Screens still to be built (add-vo-screen task 4.3).
-            Action::Tune | Action::Temps | Action::PrintAgain(_) => {}
+            Action::Tune | Action::Temps => {}
         }
     }
 
@@ -398,6 +418,7 @@ impl App {
             Incoming::Connected => {
                 self.state.connected = true;
                 self.pending.clear();
+                self.files_reset();
                 // Klipper's objects first: the subscription is what the first real frame waits for. When Klipper
                 // isn't ready the request fails, and notify_klippy_ready asks again.
                 self.klippy_ready();
@@ -415,6 +436,7 @@ impl App {
                 self.state.connected = false;
                 self.listing = false;
                 self.pending.clear();
+                self.files_reset();
                 self.dirty = true;
             }
             Incoming::Notify { method, params } => self.notify(&method, &params),
@@ -533,6 +555,7 @@ impl App {
                 });
             }
             Req::Action => {}
+            Req::Files(r) => self.files_reply(r, v),
         }
     }
 
@@ -548,6 +571,7 @@ impl App {
             }
             Req::Objects | Req::Subscribe => self.listing = false,
             Req::Action => self.note(format_args!("refused: {message}")),
+            Req::Files(r) => self.files_refused(r, message),
             _ => self.note(format_args!("request failed ({code}): {message}")),
         }
     }
@@ -573,8 +597,10 @@ impl App {
                 self.dirty = true;
             }
             "notify_history_changed" => {
+                self.files_history(params);
                 self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History)
             }
+            "notify_filelist_changed" => self.files_changed(params),
             "notify_active_spool_set" => self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId),
             _ => {}
         }

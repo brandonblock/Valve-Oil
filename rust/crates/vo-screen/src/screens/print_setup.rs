@@ -1,0 +1,611 @@
+//! The print setup (mockup `print-setup`, approved 2026-12-06): VO UI's print dialog (`components/PrintDialog.tsx`)
+//! for the panel. The file's picture, time, filament, layer, and slicer beside Start print; Use QIDI Box with a
+//! loaded slot of the matching type for each tool, matched by nearest color; the bed mesh; and the polar cooler where
+//! one is attached. The mesh and cooler are for this print only, sent with Valve Oil's VO_PRINT_CHOICE.
+
+use super::files::{mask, FilesAction};
+use super::frame::CONTENT;
+use super::{Action, Tab};
+use crate::data::files::{choice_defaults, file_tools, slicer_name, slots_for_tool, FileTool, PrintChoice};
+use crate::data::format;
+use crate::data::job::FileMeta;
+use crate::data::printer::Klippy;
+use crate::data::qbox::{self, BoxState, Slot};
+use crate::data::state::State;
+use crate::gfx::color::Color;
+use crate::gfx::geom::Rect;
+use crate::gfx::icons::Icon;
+use crate::gfx::text::TextStyle;
+use crate::ui::frame::Ui;
+use crate::ui::picker::{self, Choice};
+use crate::ui::step::{Ring, Step};
+use crate::ui::toggle;
+use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
+use std::collections::BTreeMap;
+
+/// The size the file's picture is decoded at.
+pub const THUMB: u32 = 140;
+const LEFT_W: f32 = 220.0;
+const GAP: f32 = 12.0;
+/// A row with a toggle: the 32 px switch sits on its text's baseline, which makes the row 38 tall in the mockup.
+const TOGGLE_ROW: f32 = 38.0;
+const SLOT_H: f32 = 52.0;
+const LABEL_W: f32 = 92.0;
+const OPTION_ROW: f32 = 64.0;
+const FOOTNOTE: &str = "For this print only. The printer's settings stay as they are.";
+
+/// The print setup's choices so far.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Setup {
+    pub filename: String,
+    /// Each tool's chosen Box slot.
+    pub mapping: BTreeMap<u32, usize>,
+    /// The slots were matched to the file's tools once its metadata came.
+    pub matched: bool,
+    /// The operator's mesh, when changed.
+    pub mesh: Option<String>,
+    /// The operator's polar cooler choice, when changed.
+    pub polar_cooler: Option<bool>,
+    /// The mesh picker is open.
+    pub choosing_mesh: bool,
+    /// Start print is under way.
+    pub starting: bool,
+    /// Why the last start failed.
+    pub error: Option<String>,
+    /// How far the right column is scrolled.
+    pub scroll: f32,
+    /// Where the back arrow returns to: Files, or Home for Print again.
+    pub from: Tab,
+}
+
+impl Setup {
+    pub fn new(filename: &str) -> Setup {
+        Setup { filename: filename.to_string(), from: Tab::Files, ..Setup::default() }
+    }
+}
+
+/// What the print setup shows and allows, from the state and the choices.
+pub struct Info<'a> {
+    pub meta: Option<&'a FileMeta>,
+    pub qbox: BoxState,
+    pub has_box: bool,
+    /// QIDI's `enable_box`.
+    pub use_box: bool,
+    /// The file's tools and whether it named them; None until its metadata is read.
+    pub tools: Option<(Vec<FileTool>, bool)>,
+    pub defaults: PrintChoice,
+    pub chosen: PrintChoice,
+    pub mapping_ok: bool,
+    pub busy: bool,
+    pub can_start: bool,
+}
+
+pub fn info<'a>(s: &'a State, setup: &Setup) -> Info<'a> {
+    let meta = s.files.meta(&setup.filename);
+    let qbox = qbox::derive(&s.printer, s.filament_list.as_ref());
+    let has_box = qbox.box_count > 0;
+    let use_box =
+        s.printer.variable("enable_box").as_f64().or_else(|| s.printer.variable("enable_box").as_str()?.parse().ok())
+            == Some(1.0);
+    let tools = meta.map(file_tools);
+    let defaults = choice_defaults(&s.printer, meta.and_then(|m| m.slicer.as_deref()));
+    let chosen = PrintChoice {
+        mesh: setup.mesh.clone().unwrap_or_else(|| defaults.mesh.clone()),
+        polar_cooler: defaults.polar_cooler.map(|d| setup.polar_cooler.unwrap_or(d)),
+    };
+    let mapping_ok = match &tools {
+        Some((list, named)) if has_box && use_box => {
+            let missing = list.iter().filter(|t| !setup.mapping.contains_key(&t.tool)).count();
+            if *named {
+                missing == 0
+            } else {
+                missing < list.len()
+            }
+        }
+        _ => true,
+    };
+    let busy = s.printer.job_active();
+    let ready = s.connected && s.printer.klippy == Klippy::Ready;
+    let can_start = ready && !busy && mapping_ok && !setup.starting && meta.is_some();
+    Info { meta, qbox, has_box, use_box, tools, defaults, chosen, mapping_ok, busy, can_start }
+}
+
+/// The Klipper scripts and Moonraker call Start print sends, in order (`PrintDialog`'s `start`): each tool's slot when
+/// the print uses the Box, the print's choices when they differ from the printer's, then the print.
+pub fn start_scripts(s: &State, setup: &Setup) -> (Option<String>, Option<String>) {
+    let i = info(s, setup);
+    let mapping = match &i.tools {
+        Some((tools, _)) if i.has_box && i.use_box => {
+            let lines: Vec<String> = tools
+                .iter()
+                .filter_map(|t| setup.mapping.get(&t.tool).map(|slot| crate::data::commands::map_tool(t.tool, *slot)))
+                .collect();
+            (!lines.is_empty()).then(|| lines.join("\n"))
+        }
+        _ => None,
+    };
+    (mapping, crate::data::commands::print_choice(&setup.filename, &i.chosen, &i.defaults))
+}
+
+fn act(a: FilesAction) -> Action {
+    Action::Files(a)
+}
+
+/// How far the right column can scroll.
+pub fn max_scroll(ui: &mut Ui<Action>, s: &State, setup: &Setup) -> f32 {
+    let i = info(s, setup);
+    let (_, right) = CONTENT.split_left(LEFT_W, GAP);
+    (right_column(ui, s, setup, &i, right, 0.0, false) - right.h).max(0.0)
+}
+
+pub fn draw(ui: &mut Ui<Action>, s: &State, setup: &Setup) {
+    let i = info(s, setup);
+    let (left, right) = CONTENT.split_left(LEFT_W, GAP);
+    left_card(ui, s, setup, &i, left);
+    let height = right_column(ui, s, setup, &i, right, 0.0, false);
+    let scroll = setup.scroll.clamp(0.0, (height - right.h).max(0.0));
+    right_column(ui, s, setup, &i, right, scroll, true);
+    mask(ui, right, right.x - GAP / 2.0, 800.0);
+}
+
+/// What opens over the print setup: the bed mesh picker.
+pub fn over(ui: &mut Ui<Action>, s: &State, setup: &Setup) {
+    let i = info(s, setup);
+    if setup.choosing_mesh {
+        let profiles = s.files.profiles.clone().unwrap_or_default();
+        let mut labels: Vec<(String, String)> = vec![(String::new(), "Measure the print’s area".to_string())];
+        labels.extend(profiles.iter().map(|p| (p.clone(), format!("Load {p}"))));
+        if !i.chosen.mesh.is_empty() && !profiles.contains(&i.chosen.mesh) {
+            labels.push((i.chosen.mesh.clone(), format!("Load {} (not saved)", i.chosen.mesh)));
+        }
+        let choices: Vec<Choice<Action>> = labels
+            .iter()
+            .map(|(value, label)| Choice {
+                label,
+                action: act(FilesAction::Mesh(value.clone())),
+                chosen: *value == i.chosen.mesh,
+            })
+            .collect();
+        picker::picker(ui, Rect::new(0.0, 0.0, 800.0, 480.0), "Bed mesh", &choices, act(FilesAction::CloseMenu));
+    }
+}
+
+/// The left card: the picture, the slicer's numbers, and Start print.
+fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
+    let t = ui.theme;
+    let (inset, ink, ink_3, warn) = (t.inset, t.ink, t.ink_3, t.warn);
+    widgets::card(ui, r);
+    let inner = r.inset(12.0);
+    let pic = Rect::new(inner.x, inner.y, inner.w, 150.0);
+    ui.push(Step::Box { r: pic, radius: 12.0, fill: inset, ring: None });
+    match s.files.thumb(&setup.filename, THUMB) {
+        Some(img) => {
+            let (x, y) =
+                ((pic.center_x() - img.width as f32 / 2.0).round(), (pic.center_y() - img.height as f32 / 2.0).round());
+            ui.push(Step::Image {
+                image: img.clone(),
+                x: x as i32,
+                y: y as i32,
+                clip: pic,
+                radii: [12.0; 4],
+                opacity: 1.0,
+            });
+        }
+        None => ui.push(Step::Icon {
+            icon: Icon::Layers,
+            x: pic.center_x() - 14.0,
+            y: pic.center_y() - 14.0,
+            size: 28.0,
+            color: ink_3,
+        }),
+    }
+    let m = i.meta;
+    let dash = || "—".to_string();
+    let stats = [
+        ("Time", m.and_then(|m| m.estimated_time).map(format::duration).unwrap_or_else(dash)),
+        ("Filament", m.and_then(|m| m.filament_weight_total).map(|g| format!("{g:.0} g")).unwrap_or_else(dash)),
+        ("Layer", m.and_then(|m| m.layer_height).map(|h| format!("{h:.2} mm")).unwrap_or_else(dash)),
+        ("Slicer", m.and_then(|m| m.slicer.as_deref()).map(slicer_name).unwrap_or_else(dash)),
+    ];
+    let col_w = (inner.w - 8.0) / 2.0;
+    let stat_h = lh(11.0) + 18.0 * 1.25;
+    let top = pic.bottom() + 8.0;
+    for (n, (k, v)) in stats.iter().enumerate() {
+        let x = inner.x + (n % 2) as f32 * (col_w + 8.0);
+        let y = top + (n / 2) as f32 * (stat_h + 6.0);
+        widgets::section_label(ui, x, y, k);
+        widgets::text_fit(ui, x, y + lh(11.0), 18.0 * 1.25, v, TextStyle::new(18.0, BOLD), ink, col_w);
+    }
+    let start = Rect::new(inner.x, inner.bottom() - 56.0, inner.w, 56.0);
+    if i.busy {
+        let style = TextStyle::new(13.0, SEMIBOLD);
+        let lines = widgets::wrap(ui, "A print is running. Start this one after it finishes.", &style, inner.w, 3);
+        let mut y = start.y - 8.0 - lines.len() as f32 * lh(13.0);
+        for line in lines {
+            widgets::text(ui, inner.x, y, lh(13.0), &line, style, warn);
+            y += lh(13.0);
+        }
+    }
+    let label = if setup.starting { "Starting…" } else { "Start print" };
+    widgets::button(
+        ui,
+        start,
+        ButtonKind::Primary,
+        Label::new(label, 17.0).icon(Icon::Play, 20.0),
+        act(FilesAction::Start),
+        i.can_start,
+    );
+}
+
+/// A tinted note with an icon: a warning or an error, wrapped to `r.w`. Returns its height.
+fn note(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, text: &str, bad: bool, draw: bool) -> f32 {
+    let t = ui.theme;
+    let (fill, icon_color, ink) = if bad { (t.bad_tint, t.bad, t.ink) } else { (t.warn_tint, t.warn, t.ink) };
+    let style = TextStyle::new(13.0, 400);
+    let lines = widgets::wrap(ui, text, &style, w - 24.0 - 16.0 - 8.0, 3);
+    let h = 8.0 + lines.len() as f32 * lh(13.0) + 8.0;
+    if draw {
+        ui.push(Step::Box { r: Rect::new(x, y, w, h), radius: 8.0, fill, ring: None });
+        ui.push(Step::Icon {
+            icon: Icon::TriangleAlert,
+            x: x + 12.0,
+            y: y + 8.0 + (lh(13.0) - 16.0) / 2.0,
+            size: 16.0,
+            color: icon_color,
+        });
+        let mut ly = y + 8.0;
+        for line in lines {
+            widgets::text(ui, x + 12.0 + 16.0 + 8.0, ly, lh(13.0), &line, style, ink);
+            ly += lh(13.0);
+        }
+    }
+    h
+}
+
+/// The right column, scrolled by `scroll`; drawn only when `draw`. Returns its height.
+fn right_column(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect, scroll: f32, draw: bool) -> f32 {
+    let mut y = r.y - scroll;
+    if let Some(e) = &setup.error {
+        y += note(ui, r.x, y, r.w, e, true, draw) + GAP;
+    }
+    if let (true, Some((tools, _))) = (i.has_box, &i.tools) {
+        y += box_card(ui, s, setup, i, tools, Rect::new(r.x, y, r.w, 0.0), draw) + GAP;
+    }
+    let polar = i.chosen.polar_cooler;
+    let card_h = OPTION_ROW * if polar.is_some() { 2.0 } else { 1.0 };
+    if draw {
+        options_card(ui, s, setup, i, Rect::new(r.x, y, r.w, card_h));
+    }
+    y += card_h + GAP;
+    if draw {
+        let ink_3 = ui.theme.ink_3;
+        widgets::text_fit(ui, r.x + 4.0, y, lh(13.0), FOOTNOTE, TextStyle::new(13.0, 400), ink_3, r.w - 8.0);
+    }
+    y += lh(13.0);
+    y - (r.y - scroll)
+}
+
+/// Use QIDI Box and each tool's slot. Returns the card's height.
+fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[FileTool], r: Rect, draw: bool) -> f32 {
+    let t = ui.theme;
+    let (ink, ink_3) = (t.ink, t.ink_3);
+    let inner_x = r.x + 12.0;
+    let inner_w = r.w - 24.0;
+    let mut rows: Vec<(f32, Box<dyn Fn(&mut Ui<Action>, f32)>)> = Vec::new();
+    let enabled = !setup.starting;
+    let slot_w = inner_w - LABEL_W - 8.0;
+    let per_row = 2usize;
+    for tool in tools {
+        let label = format!("T{} · {}", tool.tool, if tool.kind.is_empty() { "?" } else { &tool.kind });
+        let color = tool.color;
+        let options: Vec<Slot> = slots_for_tool(tool, &i.qbox.slots).into_iter().cloned().collect();
+        let chosen = setup.mapping.get(&tool.tool).copied();
+        let tool_n = tool.tool;
+        let kind = tool.kind.clone();
+        let (h, body): (f32, Box<dyn Fn(&mut Ui<Action>, f32)>) = if !i.use_box {
+            (
+                28.0,
+                Box::new(move |ui: &mut Ui<Action>, y: f32| {
+                    let ink_3 = ui.theme.ink_3;
+                    widgets::text(
+                        ui,
+                        inner_x + LABEL_W + 8.0,
+                        y + (28.0 - lh(14.0)) / 2.0,
+                        lh(14.0),
+                        "External spool",
+                        TextStyle::new(14.0, 400),
+                        ink_3,
+                    );
+                }),
+            )
+        } else if options.is_empty() {
+            (
+                28.0,
+                Box::new(move |ui: &mut Ui<Action>, y: f32| {
+                    let ink_3 = ui.theme.ink_3;
+                    let msg = if kind.is_empty() {
+                        "No matching filament is loaded in the Box.".to_string()
+                    } else {
+                        format!("No {kind} filament is loaded in the Box.")
+                    };
+                    widgets::text_fit(
+                        ui,
+                        inner_x + LABEL_W + 8.0,
+                        y + (28.0 - lh(13.0)) / 2.0,
+                        lh(13.0),
+                        &msg,
+                        TextStyle::new(13.0, 400),
+                        ink_3,
+                        slot_w,
+                    );
+                }),
+            )
+        } else {
+            let n_rows = options.len().div_ceil(per_row);
+            let h = n_rows as f32 * SLOT_H + (n_rows as f32 - 1.0) * 8.0;
+            (
+                h,
+                Box::new(move |ui: &mut Ui<Action>, y: f32| {
+                    let w = (slot_w - 8.0 * (per_row as f32 - 1.0)) / per_row as f32;
+                    for (n, slot) in options.iter().enumerate() {
+                        let b = Rect::new(
+                            inner_x + LABEL_W + 8.0 + (n % per_row) as f32 * (w + 8.0),
+                            y + (n / per_row) as f32 * (SLOT_H + 8.0),
+                            w,
+                            SLOT_H,
+                        );
+                        slot_choice(
+                            ui,
+                            b,
+                            slot,
+                            chosen == Some(slot.index),
+                            act(FilesAction::Slot(tool_n, slot.index)),
+                            enabled,
+                        );
+                    }
+                }),
+            )
+        };
+        let label_h = h.min(SLOT_H);
+        rows.push((
+            h,
+            Box::new(move |ui: &mut Ui<Action>, y: f32| {
+                let ink = ui.theme.ink;
+                let line_strong = ui.theme.line_strong;
+                let cy = y + label_h / 2.0;
+                let dot = color.unwrap_or(Color::TRANSPARENT);
+                let ring = color.is_none().then(|| Ring::inset(line_strong, 1.0));
+                ui.push(Step::Box { r: Rect::new(inner_x, cy - 6.0, 12.0, 12.0), radius: 6.0, fill: dot, ring });
+                widgets::text_fit(
+                    ui,
+                    inner_x + 18.0,
+                    cy - lh(14.0) / 2.0,
+                    lh(14.0),
+                    &label,
+                    TextStyle::new(14.0, SEMIBOLD),
+                    ink,
+                    LABEL_W - 18.0,
+                );
+                body(ui, y);
+            }),
+        ));
+    }
+    let toolhead_empty =
+        s.printer.get("filament_switch_sensor filament_switch_sensor", "filament_detected").as_bool() == Some(false);
+    let warning = if i.use_box && !i.mapping_ok {
+        Some("Choose a Box slot for every filament, or turn off the QIDI Box to print from the external spool.")
+    } else if !i.use_box && toolhead_empty {
+        Some("No filament is detected at the toolhead. Load the external spool before printing.")
+    } else {
+        None
+    };
+    let mut h = 12.0 + TOGGLE_ROW;
+    for (rh, _) in &rows {
+        h += 10.0 + rh;
+    }
+    let warn_h = warning.map(|w| note(ui, inner_x, 0.0, inner_w, w, false, false));
+    if let Some(wh) = warn_h {
+        h += 10.0 + wh;
+    }
+    h += 12.0;
+    if !draw {
+        return h;
+    }
+    widgets::card(ui, Rect::new(r.x, r.y, r.w, h));
+    let top = r.y + 12.0;
+    widgets::text(
+        ui,
+        inner_x,
+        top + (TOGGLE_ROW - lh(16.0)) / 2.0,
+        lh(16.0),
+        "Use QIDI Box",
+        TextStyle::new(16.0, BOLD),
+        ink,
+    );
+    let _ = ink_3;
+    let header = Rect::new(r.x, r.y, r.w, 12.0 + TOGGLE_ROW);
+    toggle::toggle(
+        ui,
+        inner_x + inner_w - toggle::WIDTH,
+        top,
+        i.use_box,
+        header,
+        act(FilesAction::UseBox(!i.use_box)),
+        enabled,
+    );
+    let mut y = top + TOGGLE_ROW;
+    for (rh, row) in &rows {
+        y += 10.0;
+        row(ui, y);
+        y += rh;
+    }
+    if let Some(w) = warning {
+        note(ui, inner_x, y + 10.0, inner_w, w, false, true);
+    }
+    h
+}
+
+/// The mockups' `SlotChoice`: the slot's spool, its label, and its filament's name.
+fn slot_choice(ui: &mut Ui<Action>, r: Rect, slot: &Slot, on: bool, action: Action, enabled: bool) {
+    let t = ui.theme;
+    let kind = if on { ButtonKind::On } else { ButtonKind::Plain };
+    widgets::button(ui, r, kind, Label::new("", 15.0), action, enabled);
+    let fade = |c: Color| if enabled { c } else { c.with_alpha(0.45) };
+    let (label_ink, name_ink) = (fade(if on { t.accent_ink } else { t.ink }), fade(t.ink_2));
+    widgets::spool(ui, r.x + 10.0 + 18.0, r.center_y(), 30.0, slot.color, slot.present, false);
+    let tx = r.x + 10.0 + 36.0 + 8.0;
+    // The mockup's names run into the right padding a little before they're cut.
+    let tw = r.right() - 4.0 - tx;
+    let top = r.center_y() - (15.0 * 1.25 + 12.0 * 1.25) / 2.0;
+    widgets::text_fit(ui, tx, top, 15.0 * 1.25, &slot.label, TextStyle::new(15.0, BOLD), label_ink, tw);
+    let name = slot.name.clone().or_else(|| slot.kind.clone()).unwrap_or_default();
+    widgets::text_fit(ui, tx, top + 15.0 * 1.25, 12.0 * 1.25, &name, TextStyle::new(12.0, 400), name_ink, tw);
+}
+
+/// The bed mesh and the polar cooler.
+fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
+    let t = ui.theme;
+    let (ink, inset, line, line_strong, hover) = (t.ink, t.inset, t.line, t.line_strong, t.hover_2);
+    widgets::card(ui, r);
+    let x = r.x + 12.0;
+    let right = r.right() - 12.0;
+    widgets::text(ui, x, r.y + (OPTION_ROW - lh(16.0)) / 2.0, lh(16.0), "Bed mesh", TextStyle::new(16.0, BOLD), ink);
+    let profiles = s.files.profiles.as_deref().unwrap_or(&[]);
+    let mesh_label = if i.chosen.mesh.is_empty() {
+        "Measure the print’s area".to_string()
+    } else if profiles.contains(&i.chosen.mesh) {
+        format!("Load {}", i.chosen.mesh)
+    } else {
+        format!("Load {} (not saved)", i.chosen.mesh)
+    };
+    let style = TextStyle::new(15.0, CONTROL);
+    let label_room = right - x - ui.measure("Bed mesh", &TextStyle::new(16.0, BOLD)) - 12.0;
+    let w = (12.0 + ui.measure(&mesh_label, &style) + 7.0 + 18.0 + 12.0).clamp(240.0, label_room);
+    let b = Rect::new(right - w, r.y + (OPTION_ROW - 48.0) / 2.0, w, 48.0);
+    let action = act(FilesAction::MeshMenu);
+    let enabled = !setup.starting;
+    let fill = if enabled && ui.is_pressed(&action) { hover } else { inset };
+    ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(Ring::outset(line_strong, 1.0)) });
+    let text = ui.fit(&mesh_label, &style, b.w - 12.0 - 7.0 - 18.0 - 12.0);
+    widgets::text(ui, b.x + 12.0, b.center_y() - lh(15.0) / 2.0, lh(15.0), &text, style, ink);
+    ui.push(Step::Icon {
+        icon: Icon::ChevronDown,
+        x: b.right() - 12.0 - 18.0,
+        y: b.center_y() - 9.0,
+        size: 18.0,
+        color: ink,
+    });
+    if enabled {
+        ui.hit(b, action);
+    }
+    if let Some(on) = i.chosen.polar_cooler {
+        let row = Rect::new(r.x, r.y + OPTION_ROW, r.w, OPTION_ROW);
+        ui.push(Step::Box { r: Rect::new(row.x, row.y, row.w, 1.0), radius: 0.0, fill: line, ring: None });
+        let body_y = row.y + 1.0;
+        let body_h = OPTION_ROW - 1.0;
+        widgets::text(
+            ui,
+            x,
+            body_y + (body_h - lh(16.0)) / 2.0,
+            lh(16.0),
+            "Polar cooler",
+            TextStyle::new(16.0, BOLD),
+            ink,
+        );
+        let ty = body_y + (body_h - TOGGLE_ROW) / 2.0;
+        toggle::toggle(ui, right - toggle::WIDTH, ty, on, row, act(FilesAction::PolarCooler(!on)), enabled);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn state() -> State {
+        let mut s = State { connected: true, ..State::default() };
+        s.printer.set_objects(&json!({"objects": ["webhooks", "print_stats", "save_variables", "output_pin polar_cooler", "box_stepper slot0", "box_stepper slot1"]}));
+        s.printer.merge(&json!({
+            "webhooks": {"state": "ready"},
+            "print_stats": {"state": "standby"},
+            "save_variables": {"variables": {"box_count": 1, "enable_box": 1, "vo_polar_cooler_attached": 1, "vo_start_bed_mesh_profile": "default"}},
+            "box_stepper slot0": {"runout_button": 0},
+            "box_stepper slot1": {"runout_button": 0},
+            "box_extras": {"boxes": [{"filament_info": [
+                {"index": 0, "filament_type": "PLA", "color_rgb_str": "#FFFFFF"},
+                {"index": 1, "filament_type": "PETG", "color_rgb_str": "#F2803A"}
+            ]}]}
+        }));
+        s.files.meta.insert(
+            "a.gcode".into(),
+            Some(FileMeta::parse("a.gcode", &json!({"slicer": "OrcaSlicer", "filament_type": "PLA;PETG", "used_extruders": [0, 1], "filament_colors": ["#FFFFFF", "#F2803A"]}))),
+        );
+        s
+    }
+
+    #[test]
+    fn start_waits_for_every_tool_and_sends_what_vo_ui_sends() {
+        let s = state();
+        let mut setup = Setup::new("a.gcode");
+        let i = info(&s, &setup);
+        assert!(!i.can_start, "no slots chosen yet");
+        assert_eq!(
+            i.defaults,
+            PrintChoice { mesh: "default".into(), polar_cooler: Some(true) },
+            "on for an OrcaSlicer file"
+        );
+        let (tools, _) = i.tools.clone().unwrap();
+        setup.mapping = crate::data::files::match_slots(&tools, &i.qbox.slots);
+        assert!(info(&s, &setup).can_start);
+        let (mapping, choice) = start_scripts(&s, &setup);
+        assert_eq!(
+            mapping.as_deref(),
+            Some(
+                "SAVE_VARIABLE VARIABLE=value_t0 VALUE=\"'slot0'\"\nSAVE_VARIABLE VARIABLE=value_t1 VALUE=\"'slot1'\""
+            )
+        );
+        assert_eq!(choice, None, "nothing changed");
+        setup.mesh = Some(String::new());
+        setup.polar_cooler = Some(false);
+        let (_, choice) = start_scripts(&s, &setup);
+        assert_eq!(choice.as_deref(), Some("VO_PRINT_CHOICE FILE=\"a.gcode\" MESH_PROFILE=\"\" POLAR_COOLER=0"));
+    }
+
+    #[test]
+    fn guards() {
+        let mut s = state();
+        let mut setup = Setup::new("a.gcode");
+        setup.mapping.insert(0, 0);
+        assert!(!info(&s, &setup).can_start, "a named tool without a slot");
+        s.printer.merge(&json!({"save_variables": {"variables": {"box_count": 1, "enable_box": 0}}}));
+        assert!(info(&s, &setup).can_start, "the external spool needs no slots");
+        assert_eq!(start_scripts(&s, &setup).0, None, "no slots saved with the Box off");
+        s.printer.merge(&json!({"print_stats": {"state": "printing"}}));
+        assert!(!info(&s, &setup).can_start, "a print is running");
+        s.printer.merge(&json!({"print_stats": {"state": "standby"}, "webhooks": {"state": "shutdown"}}));
+        assert!(!info(&s, &setup).can_start, "Klipper isn't ready");
+        s.printer.merge(&json!({"webhooks": {"state": "ready"}}));
+        setup.starting = true;
+        assert!(!info(&s, &setup).can_start, "already starting");
+        setup.starting = false;
+        s.files.meta.clear();
+        assert!(!info(&s, &setup).can_start, "metadata not read yet");
+    }
+
+    #[test]
+    fn unnamed_tools_need_one_slot() {
+        let mut s = state();
+        s.files.meta.insert("b.gcode".into(), Some(FileMeta::parse("b.gcode", &json!({"filament_type": "PLA;PETG"}))));
+        let mut setup = Setup::new("b.gcode");
+        assert!(!info(&s, &setup).can_start);
+        setup.mapping.insert(1, 1);
+        assert!(info(&s, &setup).can_start);
+    }
+
+    #[test]
+    fn polar_cooler_only_when_attached() {
+        let mut s = state();
+        s.printer.merge(&json!({"save_variables": {"variables": {"vo_polar_cooler_attached": 0}}}));
+        assert_eq!(info(&s, &Setup::new("a.gcode")).defaults.polar_cooler, None);
+    }
+}

@@ -121,6 +121,14 @@ pub struct FileMeta {
     pub layer_height: Option<f64>,
     pub filament_type: Option<String>,
     pub thumbnails: Vec<Thumbnail>,
+    /// The slicer that wrote the file ("OrcaSlicer").
+    pub slicer: Option<String>,
+    /// Each filament's type by its number in the slicer project, empty where unknown (`filament_type` split).
+    pub filament_types: Vec<String>,
+    /// Each filament's color by its number (`preset_colours`, else `filament_colors`, else `extruder_colors`).
+    pub filament_colors: Vec<String>,
+    /// The tools the print uses, when the file names them (`used_extruders`, else `referenced_tools`).
+    pub tools: Vec<u32>,
 }
 
 impl FileMeta {
@@ -150,7 +158,31 @@ impl FileMeta {
                     .collect()
             })
             .unwrap_or_default();
+        let present = |k: &str| v.get(k).filter(|x| !x.is_null());
+        let list = |field: &Value| -> Vec<String> {
+            match field {
+                Value::String(s) => s.split(';').map(|x| x.trim().to_string()).collect(),
+                Value::Array(a) => a.iter().map(|x| x.as_str().map_or_else(|| x.to_string(), String::from)).collect(),
+                _ => Vec::new(),
+            }
+        };
+        let filament_colors = ["preset_colours", "filament_colors", "extruder_colors"]
+            .iter()
+            .find_map(|k| present(k))
+            .map(list)
+            .unwrap_or_default();
+        let mut tools: Vec<u32> = Vec::new();
+        let listed = present("used_extruders").or_else(|| present("referenced_tools"));
+        for t in listed.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64) {
+            if !tools.contains(&(t as u32)) {
+                tools.push(t as u32);
+            }
+        }
         FileMeta {
+            slicer: v.get("slicer").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from),
+            filament_types: v.get("filament_type").map(list).unwrap_or_default(),
+            filament_colors,
+            tools,
             filename: filename.to_string(),
             estimated_time: num("estimated_time"),
             filament_total: num("filament_total"),

@@ -31,6 +31,8 @@ const TABS: [(Tab, Icon, &str); 5] = [
 pub struct Bar {
     pub status: String,
     pub progress: Option<f64>,
+    /// A screen's own title with a back arrow that sends the action, in place of the printer's name.
+    pub back: Option<(String, Action)>,
 }
 
 /// Draws the rail and top bar; screens draw in [`CONTENT`].
@@ -52,7 +54,10 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
         widgets::rail_item(ui, r, *icon, name, view.tab == *tab, Action::Tab(*tab));
     }
 
-    // The top bar: 56 tall with its 1 px border, 16 px padding, 12 px gaps.
+    // The top bar: 56 tall with its 1 px border, 16 px padding, 12 px gaps, on the page over anything scrolled
+    // under it.
+    let page = t.page;
+    ui.push(Step::Box { r: Rect::new(RAIL, 0.0, 800.0 - RAIL, BAR - 1.0), radius: 0.0, fill: page, ring: None });
     ui.push(Step::Box { r: Rect::new(RAIL, BAR - 1.0, 800.0 - RAIL, 1.0), radius: 0.0, fill: line, ring: None });
     let mid = (BAR - 1.0) / 2.0;
     let stop_w = widgets::estop_width(ui, "Stop", 15.0);
@@ -65,7 +70,29 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
     let title_w = clock_x - 12.0 - title_x;
     let name_h = 17.0 * 1.25;
     let name = s.identity.title();
-    if bar.status.is_empty() {
+    if let Some((title, action)) = &bar.back {
+        // The mockups' `Back`: a 44 by 38 button with the arrow, then the title in 18 px bold.
+        let b = Rect::new(title_x, mid - 19.0, 44.0, 38.0);
+        widgets::button(
+            ui,
+            b,
+            widgets::ButtonKind::Plain,
+            widgets::Label::new("", 18.0).icon(Icon::ArrowLeft, 20.0),
+            action.clone(),
+            true,
+        );
+        let x = b.right() + 8.0;
+        widgets::text_fit(
+            ui,
+            x,
+            mid - lh(18.0) / 2.0,
+            lh(18.0),
+            title,
+            TextStyle::new(18.0, BOLD),
+            ink,
+            clock_x - 12.0 - x,
+        );
+    } else if bar.status.is_empty() {
         widgets::text_fit(ui, title_x, mid - name_h / 2.0, name_h, name, TextStyle::new(17.0, BOLD), ink, title_w);
     } else {
         let top = mid - (name_h + lh(13.0)) / 2.0;
