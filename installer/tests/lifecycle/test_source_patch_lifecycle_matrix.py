@@ -543,6 +543,19 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual(klipper_cfg.resolve_unique_option(conf.read_text(encoding="utf-8"), "cam 1",
                                                            "custom_flags").value, "--slowdown --drop-same-frames=30")
 
+        # package.yaml's placeholder for an absent option is never taken for an option that is there holding that
+        # text: install stops before writing rather than reading it as absent and adding a second custom_flags.
+        printer_root, paths, _ = self._fixture(firmwares[-1])
+        conf = printer_root / "config/crowsnest.conf"
+        conf.write_text(klipper_cfg.set_option_value(conf.read_text(encoding="utf-8"), "cam 1", "custom_flags",
+                                                     "--placeholder", add_missing=True)
+                        .replace("custom_flags: --placeholder", "custom_flags: __VO_OPTION_ABSENT__"), encoding="utf-8")
+        before = conf.read_bytes()
+        with self.assertRaises(errors.PreflightTargetsError) as raised:
+            self._run_install(paths)
+        self.assertEqual([issue.reason for issue in raised.exception.report.patch_target_issues], ["reserved"])
+        self.assertEqual(conf.read_bytes(), before)
+
     def test_install_leaves_extra_modules_readable_by_klipper(self):
         # Klipper may run as another user than the installer.
         printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")
