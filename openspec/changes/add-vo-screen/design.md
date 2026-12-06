@@ -96,7 +96,7 @@ The VO screen runs as `qidi` with the `video` and `input` groups, from a copy of
 
 ### Same ownership as VO UI
 
-The VO screen calls the same Moonraker methods, Klipper commands, and status-service actions as VO UI, with the same guards: moves, homing, motors off, and SAVE_CONFIG refused while printing, cancel and cool-down confirmed. It builds heater, fan, and tool controls from what Klipper reports, not from printer models. Updates, uninstall, the switch, and Wi-Fi go through the status service. Print-start and runout stages come from `print_stats_manager.sub_status`. The VO screen's own settings (brightness, sleep) are kept in Moonraker's database in VO UI's `valve_oil_ui` namespace.
+The VO screen calls the same Moonraker methods, Klipper commands, and status-service actions as VO UI, with the same guards: moves, homing, motors off, and SAVE_CONFIG refused while printing, cancel and cool-down confirmed. It builds heater, fan, and tool controls from what Klipper reports, not from printer models. Updates, uninstall, the switch, and Wi-Fi go through the status service. Print-start stages come from `vo_start_stages`, as on VO UI's print card (`add-print-start-stages`), and runout from `print_stats_manager.sub_status`. The VO screen's own settings (brightness, sleep) are kept in Moonraker's database in VO UI's `valve_oil_ui` namespace.
 
 ### USB installs
 

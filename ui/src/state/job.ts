@@ -1,5 +1,13 @@
+import { useMemo } from 'react'
 import { usePrinter } from './printer'
 import type { FileMeta } from './files'
+import { startStages } from './start-stages'
+
+/** The print start's stages while one is under way, else null. */
+export function useStartStages() {
+  const [status, state] = usePrinter((s) => [s.status.vo_start_stages, s.status.print_stats?.state] as const)
+  return useMemo(() => startStages(status, state), [status, state])
+}
 
 export type JobState = 'printing' | 'paused' | 'complete' | 'cancelled' | 'error' | 'standby'
 

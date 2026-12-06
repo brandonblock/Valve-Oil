@@ -104,7 +104,7 @@ G29.0`
 
 Condition: `all Valve Oil starts`
 
-Source: `installer/klipper/macros/start_end.cfg:65-72`
+Source: `installer/klipper/macros/start_end.cfg:69-76`
 
 Direct visible macro calls in branch slice:
 
@@ -124,7 +124,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating && BEDTEMP or CHAMBER is provided`
 
-Source: `installer/klipper/macros/start_end.cfg:75-76`
+Source: `installer/klipper/macros/start_end.cfg:86-87`
 
 Direct visible macro calls in branch slice:
 
@@ -142,7 +142,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating && prior no-argument slicer invocation`
 
-Source: `installer/klipper/macros/start_end.cfg:78-78`
+Source: `installer/klipper/macros/start_end.cfg:89-89`
 
 Direct visible macro calls in branch slice:
 
@@ -160,7 +160,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating is disabled`
 
-Source: `installer/klipper/macros/start_end.cfg:81-90`
+Source: `installer/klipper/macros/start_end.cfg:92-102`
 
 Direct visible macro calls in branch slice:
 
@@ -174,6 +174,7 @@ Ordered invariants:
 - `M140 S{bed_target}`
 - `M141 S{chamber_target}`
 - `M104 S{probe_target}`
+- `_VO_START_STAGE STAGE=homing`
 - `G28`
 
 Forbidden patterns:
@@ -186,7 +187,7 @@ Forbidden patterns:
 
 Condition: `explicit targets with staggered heating enabled`
 
-Source: `installer/klipper/macros/start_end.cfg:6-28`
+Source: `installer/klipper/macros/start_end.cfg:6-30`
 
 Direct visible macro calls in branch slice:
 
@@ -198,8 +199,10 @@ Ordered invariants:
 
 - `M104 S0`
 - `SET_HEATER_TEMPERATURE HEATER=chamber TARGET=0`
-- `VO_WAIT_BED S={bed_target}`
+- `_VO_START_STAGE STAGE=heat_bed`
+- `VO_WAIT_BED S={bed_target} STATUS=wait_bed_temp`
 - `G4 P{dwell_ms}`
+- `_VO_START_STAGE STAGE=heat_chamber`
 - `VO_WAIT_CHAMBER S={chamber_target} MINIMUM={params.CHAMBER_MIN_TEMP|default(0)|float}`
 - `G4 P{dwell_ms}`
 - `M104 S{probe_target}`
@@ -214,7 +217,7 @@ Forbidden patterns:
 
 Condition: `prior no-argument slicer targets with staggered heating enabled`
 
-Source: `installer/klipper/macros/start_end.cfg:32-60`
+Source: `installer/klipper/macros/start_end.cfg:34-64`
 
 Direct visible macro calls in branch slice:
 
@@ -224,8 +227,10 @@ Ordered invariants:
 
 - `M104 S0`
 - `SET_HEATER_TEMPERATURE HEATER=chamber TARGET=0`
+- `_VO_START_STAGE STAGE=heat_bed`
 - `TEMPERATURE_WAIT SENSOR=heater_bed MINIMUM={([bed_target - 1, 0]|max)}`
 - `G4 P{dwell_ms}`
+- `_VO_START_STAGE STAGE=heat_chamber`
 - `SET_HEATER_TEMPERATURE HEATER=chamber TARGET={chamber_target}`
 - `TEMPERATURE_WAIT SENSOR="heater_generic chamber" MINIMUM={([chamber_target - 3, 0]|max)}`
 - `G4 P{dwell_ms}`
@@ -236,6 +241,8 @@ Forbidden patterns:
 - `VO_WAIT_BED`
 - `VO_WAIT_CHAMBER`
 - `G28`
+- `SUB_STATUS=bed_heating`
+- `SUB_STATUS=chamber_heating`
 
 ### chamber_start_wait_threshold
 
@@ -261,16 +268,45 @@ Forbidden patterns:
 - `TARGET={wait_target}`
 - `SAVE_VARIABLE`
 
+### start_stage_plan
+
+Condition: `all Valve Oil starts: print start's homing plans with the filament prep's branch as it would go, and the filament prep plans the branch it takes`
+
+Source: `installer/klipper/macros/start_stages.cfg:14-32`
+
+Direct visible macro calls in branch slice:
+
+- none
+
+Ordered invariants:
+
+- `{% set head = heat + ["homing"] if params.HEAT_FIRST|default(0)|int else ["homing"] %}`
+- `{% set prep_stages = ["load", "clean_nozzle"] + heat %}`
+- `{% set prep_stages = heat + ["clean_nozzle"] %}`
+- `{% set prep_stages = ["clean_nozzle"] + heat %}`
+- `{% set level = ["level", "home_z"] if printer.z_tilt is defined else [] %}`
+- `_VO_START_STAGE PLAN={(head + prep_stages + level + finish)|join(",")}`
+
+Forbidden patterns:
+
+- `SAVE_VARIABLE`
+- `printer.save_variables`
+- `G1 `
+- `M104`
+- `M140`
+- `M141`
+
 ### tool_mapping_reconciliation
 
 Condition: `all Valve Oil starts`
 
-Source: `installer/klipper/macros/filament.cfg:224-289`
+Source: `installer/klipper/macros/filament.cfg:224-290`
 
 Direct visible macro calls in branch slice:
 
 - `_VO_ENSURE_TOOL_MAPPINGS`
 - `SAVE_VARIABLE`
+- `_VO_START_PLAN`
 
 Ordered invariants:
 
@@ -278,6 +314,7 @@ Ordered invariants:
 - `_VO_ENSURE_TOOL_MAPPINGS`
 - `SET_GCODE_VARIABLE MACRO=OPTIMIZED_END_NOZZLE_COOLDOWN_START VARIABLE=reset_tool_mappings VALUE=0`
 - `SAVE_VARIABLE VARIABLE=retained_tool_ready VALUE=0`
+- `_VO_START_PLAN BED={bed_target} CHAMBER={chamber_target} NOZZLE={first_layer_temp} PREP={"reuse" if reuse_loaded else ("load" if box_enabled else "clean")}`
 
 Forbidden patterns:
 
@@ -321,7 +358,7 @@ Forbidden patterns:
 
 Condition: `vo_keep_loaded_between_prints == 1 and retained physical state is proven`
 
-Source: `installer/klipper/macros/filament.cfg:290-333`
+Source: `installer/klipper/macros/filament.cfg:291-339`
 
 Direct visible macro calls in branch slice:
 
@@ -348,14 +385,19 @@ Ordered invariants:
 - `SAVE_VARIABLE VARIABLE=retained_tool VALUE={tool}`
 - `SAVE_VARIABLE VARIABLE=retained_filament_id VALUE='"{current_filament_id}"'`
 - `OPTIMIZED_MOVE_TO_TRASH`
+- `_VO_START_STAGE STAGE=heat_bed`
 - `VO_WAIT_BED S={bed_target} STATUS=wait_bed_temp`
+- `_VO_START_STAGE STAGE=heat_chamber`
 - `VO_WAIT_CHAMBER S={chamber_target} STATUS=wait_chamber_temp MINIMUM={params.CHAMBER_MIN_TEMP|default(0)|float}`
+- `_VO_START_STAGE STAGE=clean_nozzle`
 - `VO_WAIT_HOTEND S={reuse_nozzle_target} STATUS=clear_nozzle`
 - `VO_WIPE_NOZZLE_DROP`
 - `_VO_LEAVE_CHUTE`
+- `_VO_START_STAGE STAGE=level`
 - `_VO_REPORT_BED_TEMP`
 - `Z_TILT_ADJUST`
 - `M400`
+- `_VO_START_STAGE STAGE=home_z`
 - `_VO_HOME_Z_FROM_SAFE_POINT`
 - `_VO_PREPARE_PRINT_MESH`
 - `_VO_PRINT_POLAR_COOLER`
@@ -376,7 +418,7 @@ Forbidden patterns:
 
 Condition: `box_enabled and retention is disabled or retained physical state is not proven`
 
-Source: `installer/klipper/macros/filament.cfg:334-382`
+Source: `installer/klipper/macros/filament.cfg:340-394`
 
 Direct visible macro calls in branch slice:
 
@@ -399,9 +441,11 @@ Direct visible macro calls in branch slice:
 
 Ordered invariants:
 
+- `_VO_START_STAGE STAGE=load DETAIL={tool_slot}`
 - `SET_PRINT_SUB_STATUS SUB_STATUS=change_filament`
 - `BOX_PRINT_START EXTRUDER={tool} HOTENDTEMP={purge_temp}`
 - `VO_EXTRUSION_AND_FLUSH PURGETEMP={purge_temp} CHAMBER={chamber_target} PRE_SCRAPE=1`
+- `_VO_START_STAGE STAGE=clean_nozzle`
 - `{% if purge_temp > scrape_target %}`
 - `TEMPERATURE_WAIT SENSOR=extruder MAXIMUM={purge_temp}`
 - `VO_WIPE_NOZZLE_DROP PATTERN=MIXED`
@@ -412,13 +456,17 @@ Ordered invariants:
 - `VO_WIPE_NOZZLE_DROP PATTERN=MIXED`
 - `_VO_REAR_BED_SCRAPE`
 - `_VO_FINISH_START_SCRAPE`
+- `_VO_START_STAGE STAGE=heat_bed`
 - `VO_WAIT_BED S={bed_target} STATUS=wait_bed_temp`
+- `_VO_START_STAGE STAGE=heat_chamber`
 - `VO_WAIT_CHAMBER S={chamber_target} STATUS=wait_chamber_temp MINIMUM={params.CHAMBER_MIN_TEMP|default(0)|float}`
 - `_VO_LEAVE_CHUTE`
 - `G1 X{profile.z_tilt_staging_x} Y{profile.z_tilt_staging_y} F33900`
+- `_VO_START_STAGE STAGE=level`
 - `_VO_REPORT_BED_TEMP`
 - `Z_TILT_ADJUST`
 - `M400`
+- `_VO_START_STAGE STAGE=home_z`
 - `_VO_HOME_Z_FROM_SAFE_POINT`
 - `_VO_PREPARE_PRINT_MESH`
 - `_VO_PRINT_POLAR_COOLER`
@@ -434,7 +482,7 @@ Forbidden patterns:
 
 Condition: `!box_available || !enable_box || start tool on no connected USB Box; Use QIDI Box on with no Box attached reaches it with the Box turned off and left off`
 
-Source: `installer/klipper/macros/filament.cfg:383-424`
+Source: `installer/klipper/macros/filament.cfg:395-443`
 
 Direct visible macro calls in branch slice:
 
@@ -456,18 +504,24 @@ Direct visible macro calls in branch slice:
 Ordered invariants:
 
 - `M118 Starting without QIDI Box filament prep`
+- `_VO_START_STAGE STAGE=clean_nozzle`
 - `VO_WIPE_AND_SCRAPE_NOZZLE TARGET={scrape_target}`
+- `_VO_START_STAGE STAGE=heat_bed`
 - `VO_WAIT_BED S={bed_target} STATUS=wait_bed_temp`
+- `_VO_START_STAGE STAGE=heat_chamber`
 - `VO_WAIT_CHAMBER S={chamber_target} STATUS=wait_chamber_temp MINIMUM={params.CHAMBER_MIN_TEMP|default(0)|float}`
 - `_VO_LEAVE_CHUTE`
+- `_VO_START_STAGE STAGE=level`
 - `_VO_REPORT_BED_TEMP`
 - `Z_TILT_ADJUST`
 - `M400`
+- `_VO_START_STAGE STAGE=home_z`
 - `_VO_HOME_Z_FROM_SAFE_POINT`
 - `_VO_PREPARE_PRINT_MESH`
 - `_VO_PRINT_POLAR_COOLER`
 - `M1002 A1`
 - `ENABLE_ALL_SENSOR`
+- `_VO_START_STAGE STAGE=prime DETAIL={first_layer_temp}`
 
 Forbidden patterns:
 
@@ -481,7 +535,7 @@ Forbidden patterns:
 
 Condition: `the mesh chosen for this print in Valve Oil UI's print dialog is a saved mesh, or no mesh was chosen and vo_start_bed_mesh_profile is non-empty`
 
-Source: `installer/klipper/macros/bed_mesh.cfg:19-24`
+Source: `installer/klipper/macros/bed_mesh.cfg:20-25`
 
 Direct visible macro calls in branch slice:
 
@@ -504,7 +558,7 @@ Forbidden patterns:
 
 Condition: `an adaptive mesh was chosen for this print in Valve Oil UI's print dialog, or no mesh was chosen and vo_start_bed_mesh_profile is absent or empty`
 
-Source: `installer/klipper/macros/bed_mesh.cfg:25-34`
+Source: `installer/klipper/macros/bed_mesh.cfg:26-35`
 
 Direct visible macro calls in branch slice:
 
@@ -790,7 +844,7 @@ Forbidden patterns:
 
 Condition: `PRE_SCRAPE=1 selects mixed-speed start wiping; omitted or zero retains fast non-start cleanup`
 
-Source: `installer/klipper/macros/filament.cfg:589-635`
+Source: `installer/klipper/macros/filament.cfg:608-654`
 
 Direct visible macro calls in branch slice:
 
