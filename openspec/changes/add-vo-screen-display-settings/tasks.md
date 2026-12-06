@@ -6,7 +6,7 @@
 
 ## 2. The VO screen
 
-- [ ] 2.1 The VO screen reads both settings at start and when Moonraker reports a change, applies the brightness to the backlight, and writes the same keys and ranges from its own Settings (add-vo-screen 4.3).
+- [x] 2.1 The VO screen reads both settings at start and when Moonraker reports a change, applies the brightness to the backlight, and writes the same keys and ranges from its own Settings (add-vo-screen 4.3).
 
 ## 3. On the printers
 
