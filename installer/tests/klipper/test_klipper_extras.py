@@ -1151,6 +1151,114 @@ class PrintChoiceTest(unittest.TestCase):
         self.assertEqual(self.chosen(), (None, None))
 
 
+start_stages = load_extra("start_stages")
+
+
+class StartStagesTest(unittest.TestCase):
+    """Valve Oil UI lists the print start's stages from vo_start_stages, with the current one marked, whichever UI
+    started the print. The list has to be what the start does: stages planned but skipped leave it, and nothing is
+    left over once the start is over, however it ends."""
+
+    def setUp(self):
+        self.print_stats = types.SimpleNamespace(state="printing")
+        self.commands = {}
+        self.events = {}
+        objects = {
+            "gcode": types.SimpleNamespace(
+                register_command=lambda name, func, desc=None: self.commands.__setitem__(name, func)),
+            "print_stats": self.print_stats,
+        }
+        printer = types.SimpleNamespace(
+            lookup_object=lambda name, default=None: objects.get(name, default),
+            register_event_handler=self.events.__setitem__)
+        self.module = start_stages.load_config(types.SimpleNamespace(get_printer=lambda: printer))
+        self.events["klippy:connect"]()
+
+    def report(self, **params):
+        self.commands["_VO_START_STAGE"](_ChoiceCommand(**params))
+
+    def shown(self):
+        """(stages done, the current one, stages to come, details)"""
+        status = self.module.get_status(1.)
+        current = status["current"]
+        stages = status["stages"]
+        return (stages[:current] if current >= 0 else [], stages[current] if current >= 0 else None,
+                stages[current + 1:], status["details"])
+
+    def test_the_list_follows_what_the_start_does(self) -> None:
+        # Print start's homing knows its own heating; the filament prep plans the rest once it knows its branch.
+        self.report(PLAN="heat_bed:60,homing,clean_nozzle,mesh,heat_nozzle,prime", STAGE="heat_bed")
+        self.report(STAGE="homing")
+        self.assertEqual(self.shown()[:3], (["heat_bed"], "homing",
+                                           ["clean_nozzle", "mesh", "heat_nozzle", "prime"]))
+        # Heating already done before homing isn't planned again where the prep would wait for it.
+        self.report(PLAN="homing,load,clean_nozzle,heat_bed:60,level,home_z,mesh,heat_nozzle:250,prime")
+        self.assertEqual(self.shown()[2], ["load", "clean_nozzle", "level", "home_z", "mesh", "heat_nozzle", "prime"])
+        self.report(STAGE="load", DETAIL="slot5")
+        # A wait for a bed already hot changes nothing.
+        self.report(STAGE="heat_bed")
+        self.assertEqual(self.shown()[1], "load")
+        # Leveling skipped: it leaves the list rather than showing as done.
+        self.report(STAGE="clean_nozzle")
+        self.report(STAGE="mesh", DETAIL='cold "PEI" plate')
+        done, current, rest, details = self.shown()
+        self.assertEqual((done, current, rest), (["heat_bed", "homing", "load", "clean_nozzle"], "mesh",
+                                                 ["heat_nozzle", "prime"]))
+        self.assertEqual(details, {"heat_bed": "60", "load": "slot5", "mesh": 'cold "PEI" plate',
+                                   "heat_nozzle": "250"})
+        # A stage nobody planned goes in where it runs.
+        self.report(STAGE="purge")
+        self.assertEqual(self.shown()[1:3], ("purge", ["heat_nozzle", "prime"]))
+
+    def test_nothing_is_reported_outside_a_print(self) -> None:
+        for state in ("standby", "complete", "cancelled", "error"):
+            with self.subTest(state=state):
+                self.print_stats.state = state
+                self.report(PLAN="homing,mesh", STAGE="homing")
+                self.assertEqual(self.shown(), ([], None, [], {}))
+        with self.assertRaisesRegex(CommandError, "PLAN=, STAGE=, or DONE=1"):
+            self.print_stats.state = "printing"
+            self.report()
+
+    def test_the_list_clears_when_the_start_ends(self) -> None:
+        endings = (
+            ("start G-code says so", lambda: self.report(DONE=1)),
+            ("printing", lambda: self.events["print_stats_manager:main_stats_changed"]("print_start", "printing")),
+            ("cancelled", lambda: self.events["print_stats_manager:main_stats_changed"]("print_start", "cancelling")),
+            # QIDI's status goes to ready on any command error.
+            ("error", lambda: self.events["print_stats_manager:main_stats_changed"]("print_start", "ready")),
+            ("print stopped", lambda: self.events["print_stats:printer_stats_changed"]("printing", "error")),
+            ("next start", lambda: self.events["print_stats_manager:main_stats_changed"]("print_start", "print_start")),
+            ("shutdown", lambda: self.events["klippy:shutdown"]()),
+        )
+        for name, end in endings:
+            with self.subTest(name):
+                self.report(PLAN="homing,mesh", STAGE="homing")
+                end()
+                self.assertEqual(self.shown(), ([], None, [], {}))
+        # A print that stopped with no event for it.
+        self.report(PLAN="homing,mesh", STAGE="homing")
+        self.print_stats.state = "cancelled"
+        self.assertEqual(self.shown(), ([], None, [], {}))
+
+    def test_a_pause_during_the_start_keeps_the_list(self) -> None:
+        """A Box load that fails pauses the start; QIDI's status goes from pausing to printing at the resume, and
+        the start carries on."""
+        changed = self.events["print_stats_manager:main_stats_changed"]
+        self.report(PLAN="homing,load,mesh", STAGE="homing")
+        self.report(STAGE="load")
+        changed("print_start", "pausing")
+        self.print_stats.state = "paused"
+        self.events["print_stats:printer_stats_changed"]("printing", "paused")
+        self.print_stats.state = "printing"
+        changed("pausing", "printing")
+        self.assertEqual(self.shown()[1], "load")
+        self.report(STAGE="mesh")
+        self.assertEqual(self.shown()[:3], (["homing", "load"], "mesh", []))
+        self.report(DONE=1)
+        self.assertEqual(self.shown(), ([], None, [], {}))
+
+
 klipper_switch = load_extra("klipper_switch", "vo_klipper")
 
 

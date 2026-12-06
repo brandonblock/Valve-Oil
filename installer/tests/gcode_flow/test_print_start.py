@@ -16,6 +16,28 @@ SAVED_MESH = 'cold "PEI" plate'
 MESH_PARAM = 'MESH_PROFILE="cold \\"PEI\\" plate"'
 
 
+class StageTrace(list):
+    """The printer's command trace, with what vo_start_stages showed as each command ran: the current stage and the
+    whole list, as Valve Oil UI would read them."""
+
+    def __init__(self, printer):
+        super().__init__()
+        self.printer = printer
+        self.current = []
+        self.lists = []
+
+    def append(self, command):
+        super().append(command)
+        status = self.printer.status("vo_start_stages")
+        self.current.append(status["stages"][status["current"]] if status["current"] >= 0 else None)
+        self.lists.append(list(status["stages"]))
+
+    def clear(self):
+        super().clear()
+        self.current.clear()
+        self.lists.clear()
+
+
 class PrintStartTests(checks.FlowTestCase):
     def started(self, printer_id, slicer_name, box, tool=0):
         printer = FlowPrinter(printer_id, box=box)
@@ -66,6 +88,97 @@ class PrintStartTests(checks.FlowTestCase):
                         self.assert_primes_only_on_the_prime_line(printer, job)
                         self.assert_z_homes_after_leveling(printer)
                         checks.assert_rear_moves_around_the_chute(self, printer)
+
+    # The command that does each stage's work, and the stage Valve Oil UI must show while it runs.
+    STAGE_WORK = (("OPTIMIZED_PRINT_START_HOME", None), ("BOX_PRINT_START", "load"),
+                  ("VO_EXTRUSION_AND_FLUSH", "load"), ("_VO_REAR_BED_SCRAPE", "clean_nozzle"),
+                  ("Z_TILT_ADJUST", "level"), ("_VO_HOME_Z_FROM_SAFE_POINT", "home_z"),
+                  ("BED_MESH_CALIBRATE", "mesh"), ("BED_MESH_PROFILE", "mesh"), ("_VO_PRIME_RETRACT", "prime"))
+
+    def assert_stages_follow_the_start(self, printer, trace, expected):
+        """Each stage is current while its work runs, the list names the stages that ran in the order they ran, as
+        soon as the filament prep knows its branch, and nothing is left once the print begins."""
+        names = [command.name for command in trace]
+        lines = [command.line for command in trace]
+        for name, stage in self.STAGE_WORK:
+            for i in (i for i, n in enumerate(names) if n == name):
+                self.assertEqual(trace.current[i], stage, f"{lines[i]} ran during {trace.current[i]}")
+        homing = next(i for i, line in enumerate(lines) if line == "G28")
+        self.assertEqual(trace.current[homing], "homing")
+        prime = names.index("_VO_PRIME_RETRACT")
+        heat = max(i for i in range(prime) if names[i] == "M109")
+        self.assertEqual(trace.current[heat], "heat_nozzle")
+        for i in (i for i, n in enumerate(names) if n in ("VO_WAIT_BED", "TEMPERATURE_WAIT")
+                  and "heater_bed" in lines[i] or n == "VO_WAIT_BED"):
+            self.assertIn("heat_bed", trace.lists[i][:trace.lists[i].index(trace.current[i]) + 1], lines[i])
+        ran = []
+        for stage in trace.current:
+            if stage and stage not in ran:
+                ran.append(stage)
+        self.assertEqual(ran, expected)
+        prep = names.index("OPTIMIZED_START_PRINT_FILAMENT_PREP")
+        self.assertTrue(all(stages == expected for stages in trace.lists[prep + 1:prime]))
+        self.assertEqual(trace.current[lines.index("SET_PRINT_MAIN_STATUS MAIN_STATUS=printing")], None)
+        self.assertEqual(printer.status("vo_start_stages")["stages"], [])
+
+    def test_the_start_reports_each_stage_as_it_runs(self):
+        """Valve Oil UI lists the start's stages and marks the current one, whichever UI started the print, so the
+        stages come from what the printer runs: Box loads, kept filament, heating before homing, a chamber, and the
+        Z home after leveling on a printer that levels. QIDI's own sub status takes 8 values in a start and refuses
+        homing and heating."""
+        one_slot = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
+        kept = {"vo_keep_loaded_between_prints": 1, "retained_tool_ready": 1, "retained_slot": "slot0",
+                "slot_sync": "slot0", "filament_slot0": "QFA94", "retained_filament_id": "QFA94",
+                "vendor_slot0": 1, "retained_vendor_id": 1}
+        cases = (
+            ("external spool", BoxSetup(), {}, 0, ["homing", "clean_nozzle", "heat_bed"]),
+            ("Box load", BoxSetup(**one_slot), {}, 0, ["homing", "load", "clean_nozzle", "heat_bed"]),
+            ("kept loaded", BoxSetup(**one_slot), kept, 0, ["homing", "heat_bed", "clean_nozzle"]),
+            ("staggered heating with a chamber", BoxSetup(), {"vo_staggered_start_heating": 1}, 40,
+             ["heat_bed", "heat_chamber", "homing", "clean_nozzle"]),
+        )
+        for printer_id in FIRMWARE:
+            for slicer_name in slicer.PACKS:
+                for name, box, variables, chamber, head in cases:
+                    with self.subTest(printer=printer_id, slicer=slicer_name, case=name):
+                        printer = FlowPrinter(printer_id, box=box, variables=variables)
+                        chambered = printer.lookup_object("heater_generic chamber", None) is not None
+                        if chamber and not chambered:
+                            continue
+                        printer.set_filament_detected(True)
+                        printer.trace = trace = StageTrace(printer)
+                        job = slicer.print_from_start(slicer_name, printer_id, filaments=[slicer.Filament()] * 2,
+                                                      tool=0, chamber=chamber)
+                        printer.print_file(job.text)
+                        checks.assert_no_errors(self, printer)
+                        self.assertEqual(printer.status("print_stats")["state"], "complete")
+                        leveling = ["level", "home_z"] if printer.lookup_object("z_tilt", None) else []
+                        self.assert_stages_follow_the_start(printer, trace,
+                                                            head + leveling + ["mesh", "heat_nozzle", "prime"])
+
+    def test_a_start_that_fails_leaves_no_stages(self):
+        """A start stopped by an error, here a probe that fails during the bed mesh, ends the print; Valve Oil UI
+        shows no stage of it afterwards."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, box=BoxSetup())
+                printer.set_filament_detected(True)
+                homing = printer.lookup_object("homing")
+                failed_during = []
+
+                def fail(touch):
+                    status = printer.status("vo_start_stages")
+                    if status["stages"][status["current"]] == "mesh":
+                        failed_during.append("mesh")
+                        raise printer.command_error("Probe triggered prior to movement")
+                homing.on_probing_move = fail
+                job = slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()], tool=0)
+                printer.print_file(job.text)
+                self.assertEqual(failed_during, ["mesh"])
+                # virtual_sdcard's on_error_gcode cancels the failed print.
+                self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+                self.assertIn("!! Probe triggered prior to movement", printer.responses.errors)
+                self.assertEqual(printer.status("vo_start_stages")["stages"], [])
 
     def test_a_print_on_a_tool_with_no_box_slot_prints_from_the_external_spool(self):
         """QIDI's BOX_PRINT_START looks up the start tool's slot with no default, so a print starting on T4 with one
