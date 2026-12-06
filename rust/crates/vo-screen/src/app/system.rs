@@ -253,6 +253,7 @@ impl App {
             && now.duration_since(self.sys.active_at) >= Duration::from_secs(minutes as u64 * 60)
         {
             self.view.standby = true;
+            self.trim_at = Some(now + super::TRIM_AFTER);
             self.view.dialog = None;
             self.view.settings.ask = None;
             self.pressed = None;

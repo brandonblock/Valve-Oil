@@ -435,6 +435,7 @@ impl App {
                     // As the sleep time running out would, for measuring standby, whatever the sleep time is.
                     self.sys.held_standby = true;
                     self.view.standby = true;
+                    self.trim_at = Some(Instant::now() + TRIM_AFTER);
                     self.dirty = true;
                 } else if let ["tap", x, y] = words[..] {
                     if let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) {
