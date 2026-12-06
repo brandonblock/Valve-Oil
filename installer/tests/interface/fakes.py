@@ -7,11 +7,18 @@ through the `Printer`.
 - `systemd-run`: runs its command line as the current user, with `--setenv` and `--working-directory` applied and
   printer paths moved under the root; with `refuse` set it fails as systemd-run does when polkit refuses.
 - `busctl`: answers from `answers`, keyed by its arguments joined by spaces.
+- `addons.sh`: `list --json` prints `list` (or fails with `list_status` and `list_error`); an add-on change prints its
+  arguments and `output`, waits while `hold` is set, and exits with `status`.
+- `tailscale`: `status --json` prints `status` (a string as it is); `up`, `login`, and `logout` exit with their entry
+  in `fail`, or change `status` as tailscaled would: `login` sets `AuthURL` to `new_login_url` after `login_delay`.
+- `zerotier-one`: `-j info` and `-j listnetworks` print `info` and `networks`; `join` and `leave` change `networks`,
+  or fail when named in `fail`.
 """
 import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(os.environ["VO_SERVICES_TEST_ROOT"])
@@ -106,9 +113,82 @@ def busctl(args):
     return answer.get("status", 0)
 
 
+def addons_sh(args):
+    data = state("addons.sh")
+    if args[:2] == ["list", "--json"]:
+        if data.get("list_status"):
+            print(data.get("list_error", "list failed"), file=sys.stderr)
+            return data["list_status"]
+        listed = data.get("list", {"addons": []})
+        print(listed if isinstance(listed, str) else json.dumps(listed))
+        return 0
+    print(f"addons.sh {' '.join(args)} in {os.getcwd()} PYTHONUNBUFFERED={os.environ.get('PYTHONUNBUFFERED')}",
+          flush=True)
+    for line in data.get("output", []):
+        print(line, flush=True)
+    while state("addons.sh").get("hold"):
+        time.sleep(0.02)
+    return data.get("status", 0)
+
+
+def tailscale(args):
+    data = state("tailscale")
+    verb = args[1] if len(args) > 1 else ""
+    status = data.get("status", {})
+    if verb == "status":
+        print(status if isinstance(status, str) else json.dumps(status))
+        return 0
+    if verb in data.get("fail", {}):
+        print(f"{verb} failed: backend error")
+        return data["fail"][verb]
+    if verb == "up":
+        status["BackendState"] = "Running"
+    elif verb == "logout":
+        status = {"BackendState": "NeedsLogin", "AuthURL": ""}
+    elif verb == "login":
+        time.sleep(data.get("login_delay", 0))
+        data = state("tailscale")
+        status = data.get("status", {})
+        if data.get("new_login_url"):
+            status["AuthURL"] = data["new_login_url"]
+    else:
+        return 1
+    data["status"] = status
+    save("tailscale", data)
+    return 0
+
+
+def zerotier_one(args):
+    data = state("zerotier-one")
+    rest = [arg for arg in args if not arg.startswith("-D") and arg != "-q"]
+    if rest[:1] == ["-j"]:
+        if rest[1:2] == ["info"] and "info" in data:
+            print(json.dumps(data["info"]))
+            return 0
+        if rest[1:2] == ["listnetworks"] and "networks" in data:
+            print(json.dumps(data["networks"]))
+            return 0
+        print("Error connecting to the ZeroTier service")
+        return 1
+    if rest[:1] in (["join"], ["leave"]) and len(rest) == 2:
+        if rest[0] in data.get("fail", []):
+            print(f"400 {rest[0]} invalid network id")
+            return 1
+        networks = [network for network in data.get("networks", [])
+                    if not isinstance(network, dict) or network.get("id") != rest[1]]
+        if rest[0] == "join":
+            networks.append({"id": rest[1], "name": "", "status": "REQUESTING_CONFIGURATION", "assignedAddresses": []})
+        data["networks"] = networks
+        save("zerotier-one", data)
+        print(f"200 {rest[0]} OK")
+        return 0
+    return 1
+
+
 def main(name):
     args = sys.argv[1:]
     with (FAKE / "calls.jsonl").open("a") as calls:
         calls.write(json.dumps([name, *args]) + "\n")
-    handler = {"ip": ip, "systemctl": systemctl, "systemd-run": systemd_run, "busctl": busctl}[name]
+    handler = {"ip": ip, "systemctl": systemctl, "systemd-run": systemd_run, "busctl": busctl, "addons.sh": addons_sh,
+               "tailscale": tailscale, "zerotier-one": zerotier_one}[name]
     sys.exit(handler(list(args)))

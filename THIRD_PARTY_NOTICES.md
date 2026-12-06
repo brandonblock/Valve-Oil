@@ -148,12 +148,14 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | base64 | 0.23.1 | MIT OR Apache-2.0 | <https://github.com/marshallpierce/rust-base64> |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | <https://github.com/bitflags/bitflags> |
 | bytes | 1.12.2 | MIT | <https://github.com/tokio-rs/bytes> |
+| cfg-if | 1.0.5 | MIT OR Apache-2.0 | <https://github.com/rust-lang/cfg-if> |
 | chunked_transfer | 1.5.0 | MIT OR Apache-2.0 | <https://github.com/frewsxcv/rust-chunked-transfer> |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT | <https://github.com/indexmap-rs/equivalent> |
 | fallible-iterator | 0.3.0 | MIT/Apache-2.0 | <https://github.com/sfackler/rust-fallible-iterator> |
 | fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 | <https://github.com/sfackler/fallible-streaming-iterator> |
 | foldhash | 0.2.0 | Zlib | <https://github.com/orlp/foldhash> |
 | gcd | 2.3.0 | MIT/Apache-2.0 | <https://github.com/frewsxcv/rust-gcd> |
+| getrandom | 0.2.17 | MIT OR Apache-2.0 | <https://github.com/rust-random/getrandom> |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
 | hashlink | 0.12.2 | MIT OR Apache-2.0 | <https://github.com/djc/hashlink> |
 | http | 1.6.0 | MIT OR Apache-2.0 | <https://github.com/hyperium/http> |
@@ -166,16 +168,22 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | log | 0.4.35 | MIT OR Apache-2.0 | <https://github.com/rust-lang/log> |
 | memchr | 2.8.4 | Unlicense OR MIT | <https://github.com/BurntSushi/memchr> |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide> |
+| once_cell | 1.21.4 | MIT OR Apache-2.0 | <https://github.com/matklad/once_cell> |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url/> |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | <https://github.com/dtolnay/proc-macro2> |
 | quote | 1.0.47 | MIT OR Apache-2.0 | <https://github.com/dtolnay/quote> |
+| ring | 0.17.14 | Apache-2.0 AND ISC | <https://github.com/briansmith/ring> |
 | roxmltree | 0.20.0 | MIT OR Apache-2.0 | <https://github.com/RazrFalcon/roxmltree> |
 | rusqlite | 0.43.0 | MIT | <https://github.com/rusqlite/rusqlite> |
+| rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT | <https://github.com/rustls/rustls> |
+| rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | <https://github.com/rustls/pki-types> |
+| rustls-webpki | 0.103.17 | ISC | <https://github.com/rustls/webpki> |
 | serde | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
 | sha1_smol | 1.0.1 | BSD-3-Clause | <https://github.com/mitsuhiko/sha1-smol> |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 | <https://github.com/smallvec/smallvec> |
+| subtle | 2.6.1 | BSD-3-Clause | <https://github.com/dalek-cryptography/subtle> |
 | syn | 2.0.119 | MIT OR Apache-2.0 | <https://github.com/dtolnay/syn> |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
 | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
@@ -183,9 +191,11 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | turbojpeg | 1.5.1 | Unlicense OR MIT | <https://github.com/honzasp/rust-turbojpeg> |
 | turbojpeg-sys | 1.2.0 | Unlicense OR MIT | <https://github.com/honzasp/rust-turbojpeg/turbojpeg-sys> |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | <https://github.com/dtolnay/unicode-ident> |
+| untrusted | 0.9.0 | ISC | <https://github.com/briansmith/untrusted> |
 | ureq | 3.6.0 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq> |
 | ureq-proto | 0.7.2 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq-proto> |
 | utf8-zero | 0.8.1 | MIT OR Apache-2.0 | <https://github.com/algesten/utf8-zero> |
+| zeroize | 1.9.2 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
 | zmij | 1.0.23 | MIT | <https://github.com/dtolnay/zmij> |
 <!-- rust-crates:end -->
 

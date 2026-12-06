@@ -1,8 +1,8 @@
 """Install, update, rollback, and uninstall manage vo-services, the program Valve Oil's moved services run from, and the
 units and Python files of the services it replaces (openspec/specs/installer-lifecycle, "The services' program is
 installed and removed with the package"). Each moved service gets the same tests: vo-qidi-block, a root Type=notify
-service, vo-remote-screen, a sandboxed one that ran from Moonraker's virtualenv, and vo-qidi-agent, which ran from five
-Python files."""
+service, vo-remote-screen, a sandboxed one that ran from Moonraker's virtualenv, vo-qidi-agent, which ran from five
+Python files, and vo-addons, whose jobs outlive it."""
 from __future__ import annotations
 
 import dataclasses
@@ -13,7 +13,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest import mock
 
-from installer.runtime import qidi_agent, remote_screen, system_optimizations, vo_services
+from installer.runtime import addons_service, qidi_agent, remote_screen, system_optimizations, vo_services
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.manifest import load_manifest
 from installer.runtime.reporter import PlainReporter
@@ -96,6 +96,16 @@ QIDI_AGENT = Moved(
     unit_content=qidi_agent.UNIT_CONTENT, subcommand="qidi-agent",
     operations=(*qidi_agent.AGENT_PYTHON_OPERATIONS, qidi_agent.UNIT_OPERATION),
     earlier_exec_start=f"/usr/bin/python3 -I {qidi_agent.AGENT_PYTHON.file}",
+)
+
+ADDONS = Moved(
+    pythons=(Python(file=addons_service.SERVER_FILE, operation=addons_service.SERVER_OPERATION,
+                    label=addons_service.SERVER_LABEL,
+                    earlier=addons_service.SERVER_MARKER + "\"\"\"Valve Oil add-ons service for Fluidd.\"\"\"\n"),),
+    unit=addons_service.UNIT, unit_file=addons_service.UNIT_FILE,
+    unit_operation=addons_service.UNIT_OPERATION, unit_content=addons_service.UNIT_CONTENT, subcommand="addons",
+    operations=(addons_service.UNIT_OPERATION, addons_service.SERVER_OPERATION),
+    earlier_exec_start=f"/usr/bin/python3 -I {addons_service.SERVER_FILE}",
 )
 
 
@@ -309,6 +319,18 @@ class RemoteScreenMoveTests(MovedServiceTests, unittest.TestCase):
                      "Restart=on-failure", "RestartSec=10", "Type=simple"):
             self.assertIn(f"\n{line}\n", unit)
         self.assertIn(f"\nExecStart={PROGRAM} remote-screen\n", unit)
+
+
+class AddonsMoveTests(MovedServiceTests, unittest.TestCase):
+    service = ADDONS
+
+    def test_the_unit_keeps_its_user_priority_and_lets_jobs_outlive_it(self) -> None:
+        unit = self.service.unit_content
+        for line in ("Type=simple", "User=qidi", "Restart=on-failure", "RestartSec=10", "KillMode=process", "Nice=10",
+                     "CPUAffinity=0", "After=network.target", "WantedBy=multi-user.target"):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertIn(f"\nExecStart={PROGRAM} addons\n", unit)
+        self.assertNotIn("python", unit)
 
 
 if __name__ == "__main__":

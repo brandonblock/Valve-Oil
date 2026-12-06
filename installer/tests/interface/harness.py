@@ -23,6 +23,7 @@ order and proportion of what the service does.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
@@ -58,6 +59,8 @@ PYTHON_FILES = {
 FAKE_COMMANDS = {"ip": "/usr/bin/ip", "systemctl": "/bin/systemctl", "systemd-run": "/usr/bin/systemd-run",
                  "busctl": "/usr/bin/busctl"}
 WAIT = 10.0
+# Held while a test has Moonraker's fixed HTTP port (FakeMoonraker).
+PORTS_LOCK = Path(tempfile.gettempdir()) / "vo-services-interface-ports.lock"
 
 
 @dataclass(frozen=True)
@@ -98,6 +101,8 @@ class Printer:
 
     def __init__(self, *, time_scale: float | None = None) -> None:
         self.time_scale = time_scale
+        # More of the services' environment, such as VO_SERVICES_TEST_RESOLVE.
+        self.extra_env: dict[str, str] = {}
         # Short, so Unix socket paths under it stay within the 104-byte limit on macOS.
         self.root = Path(tempfile.mkdtemp(prefix="vo-if-", dir="/tmp"))
         self.fake_dir = self.root / ".fake"
@@ -111,6 +116,15 @@ class Printer:
                 target.write_text(script)
                 target.chmod(0o755)
         self.bin_dir = bin_dir
+
+    def add_fake(self, name: str, printer_path: str) -> Path:
+        """Put the fake command `name` (fakes.py) at a printer path, as an add-on's program is."""
+        target = self.path(printer_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(FAKES.parent)!r})\nimport fakes\n"
+                          f"fakes.main({name!r})\n")
+        target.chmod(0o755)
+        return target
 
     def path(self, printer_path: str) -> Path:
         """Where a printer path is under the root."""
@@ -166,6 +180,7 @@ class Printer:
         if self.time_scale is not None:
             env[TIME_SCALE_ENV] = repr(self.time_scale)
         env["PATH"] = f"{self.bin_dir}{os.pathsep}{env.get('PATH', '/usr/bin:/bin')}"
+        env.update(self.extra_env)
         return env
 
     def remove(self) -> None:
@@ -242,7 +257,7 @@ class FakeMoonraker:
     """Moonraker's HTTP API on 127.0.0.1:7125 and its Unix socket under a `Printer`'s root.
 
     `objects` answers /printer/objects/query; `routes` maps "GET /path" or "POST /path" to a JSON answer or a
-    (status, JSON) pair; `methods` maps a JSON-RPC method on the socket to its result, or to a function of the params
+    (status, JSON) pair, or to a function of the request's body that returns one; `methods` maps a JSON-RPC method on the socket to its result, or to a function of the params
     that returns it or raises `RpcFailure`. Every request is recorded in `requests` as (method, path or RPC method,
     body or params), and each RPC call also in `calls` as (time.monotonic(), method, params). With `http=False` only the
     socket is served.
@@ -281,6 +296,7 @@ class FakeMoonraker:
                 status, answer = 404, {"error": {"code": 404, "message": "Not Found"}}
                 if f"{method} {path}" in moonraker.routes:
                     answer = moonraker.routes[f"{method} {path}"]
+                    answer = answer(body) if callable(answer) else answer
                     status, answer = answer if isinstance(answer, tuple) else (200, answer)
                 elif method == "GET" and path == "/printer/objects/query":
                     names = [part.split("=", 1)[0] for part in query.split("&") if part]
@@ -301,7 +317,12 @@ class FakeMoonraker:
                 self._answer("POST")
 
         self.http = None
+        self._ports = None
         if http:
+            # Moonraker's port, and the services' own, are fixed, and the core tests and the rust check may run interface
+            # tests at once: one test at a time holds them, across processes.
+            self._ports = open(PORTS_LOCK, "a")
+            fcntl.flock(self._ports, fcntl.LOCK_EX)
             self.http = ThreadingHTTPServer(("127.0.0.1", port), Handler)
             self.http.daemon_threads = True
             threading.Thread(target=self.http.serve_forever, daemon=True).start()
@@ -440,10 +461,18 @@ class FakeMoonraker:
                     raise AssertionError(f"{message} not met within {timeout} s")
                 self._changed.wait(min(left, 0.05))
 
-    def close(self) -> None:
+    def stop_http(self) -> None:
+        """Stop answering HTTP, as a Moonraker that is down, keeping the port's lock until `close`."""
         if self.http is not None:
             self.http.shutdown()
             self.http.server_close()
+            self.http = None
+
+    def close(self) -> None:
+        self.stop_http()
         self.unix.close()
         for client in self.connected():
             client.close()
+        if self._ports is not None:
+            self._ports.close()
+            self._ports = None

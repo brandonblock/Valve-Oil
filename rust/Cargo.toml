@@ -25,7 +25,10 @@ sha1_smol = "1"
 tiny_http = "0.12"
 # libjpeg-turbo built from source with CMake and linked statically, with its SIMD code, never a system library.
 turbojpeg = { version = "1.5", default-features = false, features = ["cmake", "require-simd"] }
-ureq = { version = "3", default-features = false, features = ["json"] }
+# HTTPS through rustls with ring, trusting the printer's own CA store (vo-addons' OctoEverywhere calls and Spoolman
+# check), so no OpenSSL is linked.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3", default-features = false, features = ["json", "rustls-no-provider"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

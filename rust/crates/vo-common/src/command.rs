@@ -34,9 +34,34 @@ pub fn run(program: &Path, args: &[&str], timeout: Duration) -> io::Result<Outpu
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let pid = child.id() as libc::pid_t;
     let stdout = reader(child.stdout.take());
     let stderr = reader(child.stderr.take());
+    finish(child, stdout, stderr, timeout)
+}
+
+/// As [`run`], with its error output in `stdout` where it was written among the rest, as Python's
+/// `subprocess.run(..., stdout=PIPE, stderr=STDOUT)` gives it; `stderr` is empty.
+pub fn run_merged(program: &Path, args: &[&str], timeout: Duration) -> io::Result<Output> {
+    let (output, input) = io::pipe()?;
+    let child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(input.try_clone()?)
+        .stderr(input)
+        .spawn()?;
+    // The command line, and with it this side's copies of the pipe's input, is gone, so the output ends when the
+    // command's does.
+    let stdout = reader(Some(output));
+    finish(child, stdout, reader(None::<io::Empty>), timeout)
+}
+
+fn finish(
+    mut child: std::process::Child,
+    stdout: thread::JoinHandle<String>,
+    stderr: thread::JoinHandle<String>,
+    timeout: Duration,
+) -> io::Result<Output> {
+    let pid = child.id() as libc::pid_t;
     let (sender, receiver) = mpsc::channel();
     let waiter = thread::spawn(move || {
         let _ = sender.send(child.wait());
@@ -84,6 +109,19 @@ mod tests {
         assert_eq!(output.stdout, "out\n");
         assert_eq!(output.stderr, "err\n");
         assert!(!output.timed_out);
+    }
+
+    #[test]
+    fn merged_output_keeps_its_order() {
+        let output = run_merged(
+            Path::new("/bin/sh"),
+            &["-c", "echo out; echo err >&2; echo more; exit 1"],
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert_eq!(output.status, Some(1));
+        assert_eq!(output.stdout, "out\nerr\nmore\n");
+        assert_eq!(output.stderr, "");
     }
 
     #[test]

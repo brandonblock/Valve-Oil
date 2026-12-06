@@ -369,7 +369,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             # The screen runs from vo-services; no release's Python file is left to run.
             self.assertFalse(screen_server.exists())
             self.assertEqual(addons_unit.read_text(encoding="utf-8"), addons_service.UNIT_CONTENT)
-            self.assertEqual(addons_server.read_bytes(), addons_service.SERVER_PAYLOAD.read_bytes())
+            # So does the add-ons service.
+            self.assertFalse(addons_server.exists())
             self.assertEqual(status_unit.read_text(encoding="utf-8"), status_service.UNIT_CONTENT)
             self.assertEqual(status_server.read_bytes(), status_service.SERVER_PAYLOAD.read_bytes())
             # The update check is scheduled on every install; the operator didn't turn automatic updates on, and the

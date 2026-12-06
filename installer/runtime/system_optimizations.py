@@ -519,14 +519,16 @@ GUARDED_FILE_PATCHES = {
         create_if_missing=True,
         service_unit=addons_service.UNIT,
     ),
+    # The Python file releases before vo-services ran the add-ons service from, which install and update remove.
     addons_service.SERVER_OPERATION: _GuardedFilePatch(
-        label="Add-ons service",
+        label=addons_service.SERVER_LABEL,
         file=lambda spec: addons_service.SERVER_FILE,
         patch=addons_service.patch_server,
         restart_service=addons_service.UNIT,
         missing_message=None,
         skip_unrecognized=True,
         create_if_missing=True,
+        removes=True,
     ),
     status_service.UNIT_OPERATION: _GuardedFilePatch(
         label="Valve Oil status service unit",
@@ -2218,7 +2220,8 @@ def apply_system_optimizations(
                 klipper_tree.DROPIN_OPERATION: lambda: _klipper_launcher_current(root),
                 # A moved service's unit never runs, and its Python file never goes, without the program in place.
                 **{operation: lambda: _vo_services_current(root)
-                   for operation in (*qidi_agent.NEEDS_PROGRAM, *remote_screen.NEEDS_PROGRAM)},
+                   for operation in (*qidi_agent.NEEDS_PROGRAM, *remote_screen.NEEDS_PROGRAM,
+                                     *addons_service.NEEDS_PROGRAM)},
             }.get(operation_id)
             if env_ready is not None and not env_ready():
                 # Never point Moonraker or Klipper at packages or a module that aren't in place.

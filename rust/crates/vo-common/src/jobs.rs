@@ -119,13 +119,14 @@ pub fn write_json(path: &Path, value: &Value) -> io::Result<()> {
     fs::rename(&temporary, path)
 }
 
-/// The last `lines` lines of a text file, read with invalid UTF-8 replaced; empty when it can't be read.
+/// The last `lines` lines of a text file, read with invalid UTF-8 replaced and broken as Python's `splitlines` breaks
+/// them, so a progress line ended by `\r` is a line of its own; empty when it can't be read.
 pub fn tail(path: &Path, lines: usize) -> Vec<String> {
     let Ok(bytes) = fs::read(path) else {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&bytes);
-    let all: Vec<&str> = text.lines().collect();
+    let all = crate::pytext::splitlines(&text);
     all[all.len().saturating_sub(lines)..]
         .iter()
         .map(|line| line.to_string())
@@ -248,6 +249,8 @@ mod tests {
         let dir = scratch("tail");
         fs::write(dir.join("log"), "one\ntwo\nthree\n").unwrap();
         assert_eq!(tail(&dir.join("log"), 2), ["two", "three"]);
+        fs::write(dir.join("log"), "10%\r50%\r\ndone\n").unwrap();
+        assert_eq!(tail(&dir.join("log"), 3), ["10%", "50%", "done"]);
         assert!(tail(&dir.join("missing"), 2).is_empty());
         fs::remove_dir_all(dir).unwrap();
     }

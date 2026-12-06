@@ -12,10 +12,13 @@ libc.workspace = true
 miniz_oxide.workspace = true
 roxmltree.workspace = true
 rusqlite.workspace = true
+rustls.workspace = true
 serde_json.workspace = true
 sha1_smol.workspace = true
 turbojpeg.workspace = true
+ureq.workspace = true
 vo-common.workspace = true
+vo-http.workspace = true
 vo-moonraker.workspace = true
 
 [lints]

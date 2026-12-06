@@ -3,8 +3,10 @@
 //! - `vo-services qidi-block [clear]`: keeps the printer from reaching QIDI (vo-qidi-block.service).
 //! - `vo-services remote-screen`: serves the touchscreen to the Printer screen card (vo-remote-screen.service).
 //! - `vo-services qidi-agent`: does QIDI's touchscreen app's duties besides drawing the screen (vo-qidi-agent.service).
+//! - `vo-services addons`: lists, installs, and removes Valve Oil's add-ons for Valve Oil UI (vo-addons.service).
 //! - `vo-services --version`: the version and the package marker the installer recognizes this program by.
 
+mod addons;
 mod qidi_agent;
 mod qidi_block;
 mod remote_screen;
@@ -14,7 +16,7 @@ use std::process::ExitCode;
 /// What the installer looks for to know a file at the program's path is this package's build.
 pub const MARKER: &str = "vo:services-program";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const USAGE: &str = "usage: vo-services <qidi-block [clear] | remote-screen | qidi-agent | --version>";
+const USAGE: &str = "usage: vo-services <qidi-block [clear] | remote-screen | qidi-agent | addons | --version>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -26,6 +28,7 @@ fn main() -> ExitCode {
         Some("qidi-block") => qidi_block::main(&args[1..]),
         Some("remote-screen") => remote_screen::main(&args[1..]),
         Some("qidi-agent") => qidi_agent::main(&args[1..]),
+        Some("addons") => addons::main(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             2

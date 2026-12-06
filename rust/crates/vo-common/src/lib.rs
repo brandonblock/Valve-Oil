@@ -8,5 +8,6 @@ pub mod net;
 pub mod notify;
 pub mod paths;
 pub mod pyjson;
+pub mod pytext;
 pub mod root;
 pub mod signals;

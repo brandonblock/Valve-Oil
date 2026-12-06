@@ -1,12 +1,13 @@
-//! The printer's network interfaces.
+//! The printer's network interfaces, and name lookups.
 //!
 //! Under `VO_SERVICES_TEST_ROOT` (see [`crate::paths`]) an interface's address comes from the file
 //! `/sys/class/net/<interface>.ioctl-00008915` under the root, the `struct ifreq` that `SIOCGIFADDR` fills, and an
 //! interface without that file has none, as `installer/tests/interface/pylauncher.py` answers a Python service. The
-//! machine's own interfaces are never asked then.
+//! machine's own interfaces are never asked then. A lookup [`resolve`] makes is answered from
+//! `VO_SERVICES_TEST_RESOLVE` when it names the host and port, so a test leads a service's HTTPS to a local stand-in.
 
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
 
 use crate::paths::{self, TEST_ROOT_ENV};
 
@@ -33,6 +34,35 @@ pub fn ipv4_address(interface: &str) -> io::Result<Ipv4Addr> {
     }
     // struct ifreq: the name, then a struct sockaddr_in, whose address is 4 bytes in.
     Ok(Ipv4Addr::new(ifreq[20], ifreq[21], ifreq[22], ifreq[23]))
+}
+
+/// The environment variable that answers name lookups in the interface tests: `name:port=address:port` to answer with
+/// another address, or `name:port=wait` for a lookup that doesn't finish, separated by commas.
+pub const TEST_RESOLVE_ENV: &str = "VO_SERVICES_TEST_RESOLVE";
+
+/// The addresses `host` and `port` resolve to for a stream connection, in the resolver's order, as Python's
+/// `socket.getaddrinfo(host, port, type=SOCK_STREAM)` gives them. The lookup can take as long as the resolver does.
+pub fn resolve(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+    if std::env::var_os(TEST_ROOT_ENV).is_some_and(|root| !root.is_empty()) {
+        let wanted = format!("{host}:{port}");
+        let answers = std::env::var(TEST_RESOLVE_ENV).unwrap_or_default();
+        for answer in answers.split(',') {
+            match answer.split_once('=') {
+                Some((name, "wait")) if name == wanted => {
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    return Err(io::Error::other("Temporary failure in name resolution"));
+                }
+                Some((name, target)) if name == wanted => {
+                    return target
+                        .parse::<SocketAddr>()
+                        .map(|address| vec![address])
+                        .map_err(io::Error::other)
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok((host, port).to_socket_addrs()?.collect())
 }
 
 #[cfg(target_os = "linux")]

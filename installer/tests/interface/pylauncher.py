@@ -14,7 +14,11 @@ A network interface's `SIOCGIFADDR` is answered from `/sys/class/net/<interface>
 fails with ENODEV without it, never from the machine's own interfaces.
 
 With `VO_SERVICES_TEST_TIME_SCALE` set, `asyncio.sleep` waits that many times as long, as the program's
-`vo_common::clock` does.
+`vo_common::clock` does, and so do `time.sleep` and `time.monotonic` as the launched file and its neighbours see them,
+so a deadline the file counts down passes that much sooner; the standard library's own timeouts don't change.
+
+The machine's trust store is `etc/ssl/certs/ca-certificates.crt` under the root, as the program reads it, and `VO_SERVICES_TEST_RESOLVE` (`name:port=address:port` or `name:port=wait`, separated by commas) answers a name
+lookup with another address, or with one that never finishes, as `vo_common::net::resolve` does in the program.
 """
 import ast
 import asyncio
@@ -23,7 +27,9 @@ import fcntl
 import importlib.abc
 import importlib.util
 import os
+import socket
 import sys
+import time
 import types
 from pathlib import Path, PurePath
 
@@ -97,6 +103,57 @@ def scale_time():
     asyncio.sleep = sleep
 
 
+class ScaledTime(types.ModuleType):
+    """The `time` module as a launched file sees it under a time scale."""
+
+    def __init__(self, scale):
+        super().__init__("time")
+        self._scale, self._start = scale, time.monotonic()
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def sleep(self, seconds):
+        time.sleep(seconds * self._scale)
+
+    def monotonic(self):
+        # From a printer that booted long ago, as on the printer, whatever this machine's clock counts from.
+        return 1e6 + (time.monotonic() - self._start) / self._scale
+
+
+def fake_resolver():
+    entries = dict(entry.split("=", 1) for entry in os.environ.get("VO_SERVICES_TEST_RESOLVE", "").split(",") if entry)
+    real = socket.getaddrinfo
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        target = entries.get(f"{host}:{port}")
+        if target == "wait":
+            time.sleep(30)
+            raise socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+        if target:
+            host, port = target.rsplit(":", 1)
+            port = int(port)
+        return real(host, port, *args, **kwargs)
+
+    socket.getaddrinfo = getaddrinfo
+
+
+def trust_store():
+    """HTTPS trusts only the root's bundle, read at each connection, so a test can trust its stand-in after the service
+    started. (SSL_CERT_FILE would do, but macOS's LibreSSL ignores it.)"""
+    import ssl
+
+    bundle = Path(ROOT) / "etc/ssl/certs/ca-certificates.crt"
+
+    def context():
+        made = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        if bundle.is_file():
+            made.load_verify_locations(cafile=str(bundle))
+        return made
+
+    ssl._create_default_https_context = context
+
+
 def load(path, name):
     """The file at path as a module with its paths moved, and its `if __name__ == "__main__":` blocks."""
     tree = ast.fix_missing_locations(DevicePaths().visit(ast.parse(path.read_text(encoding="utf-8"), str(path))))
@@ -108,6 +165,8 @@ def load(path, name):
     sys.modules[name] = module
     exec(compile(tree, str(path), "exec"), module.__dict__)
     move_paths(module)
+    if TIME_SCALE and module.__dict__.get("time") is time:
+        module.time = ScaledTime(float(TIME_SCALE))
     return module, main_blocks
 
 
@@ -162,6 +221,8 @@ def main():
     path = Path(sys.argv[1]).resolve()
     fake_ioctls()
     scale_time()
+    fake_resolver()
+    trust_store()
     sys.meta_path.insert(0, Neighbours(path.parent))
     module, main_blocks = load(path, path.stem)
     sys.argv = [str(path), *sys.argv[2:]]
