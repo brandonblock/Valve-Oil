@@ -23,7 +23,7 @@ Each screen is drawn at 800×480 in VO UI's dark theme, shown at each printer's 
 
 ## 3. Build
 
-- [ ] 3.1 The `screen` subcommand in `vo-services`, on the workspace, build, checks, and install from `vo-services-in-rust` group 1.
+- [ ] 3.1 The `screen` subcommand in `vo-services`, on the workspace, build, checks, and install that the archived `2026-12-06-vo-services-in-rust` set up (its group 1, `rust/README.md`).
 - [ ] 3.2 Moonraker connection, status, the printer model from what Klipper reports, and drawing only where a frame changed; verify the budget on Home and Printing on a printer before building the other screens.
 - [ ] 3.3 Each approved screen, with VO UI's commands, guards, and confirmations; verify with tests that each command matches what VO UI sends.
 

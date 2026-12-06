@@ -8,7 +8,7 @@ from installer.runtime.errors import ActivePrintError, LockAcquisitionError, Pri
 from installer.runtime.locking import acquire, acquire_shared
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
-from installer.tests.helpers import MOONRAKER_QUERY_URL, moonraker_urlopen, load_source, REPO_ROOT
+from installer.tests.helpers import MOONRAKER_QUERY_URL, moonraker_urlopen
 from installer.tests.klipper_fakes import load_extra
 
 
@@ -122,17 +122,6 @@ class PrintGuardTests(unittest.TestCase):
             payload = {"result": {"status": {"print_stats": {"state": "standby"}, "virtual_sdcard": sd}}}
             with self.subTest(sd=sd), self.assertRaises(PrinterStateError):
                 safety.ensure_printer_idle(MOONRAKER_QUERY_URL, urlopen=moonraker_urlopen(raw_payload=payload))
-
-    def test_status_service_reports_extracting_and_scheduled_start_as_busy(self):
-        server = load_source("vo_status_print_guard", REPO_ROOT / "installer/system/vo_status.py")
-        for state, active, expected in (("extracting", False, ("printing",)),
-                                         ("standby", None, ("printer_state_unknown",)),
-                                         ("standby", True, ("printing",)),
-                                         ("standby", False, ())):
-            status = {"print_stats": {"state": state}, "virtual_sdcard": {"is_active": active},
-                      "webhooks": {"state": "ready"}, "heaters": {"available_heaters": []}}
-            with mock.patch.object(server, "_moonraker_objects", return_value=status):
-                self.assertEqual(server.live_printer(), expected)
 
 
 if __name__ == "__main__":

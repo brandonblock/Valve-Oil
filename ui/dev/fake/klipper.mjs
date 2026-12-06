@@ -1,5 +1,5 @@
-// Valve Oil's Klipper switch: the status service's klipper block and POST api/klipper (installer/system/vo_status.py),
-// the vo_klipper object and VO_KLIPPER (installer/klipper/extras/klipper_switch.py), and the printer warning when
+// Valve Oil's Klipper switch: the status service's klipper block and POST api/klipper
+// (rust/vo-services/src/status/klipper.rs), the vo_klipper object and VO_KLIPPER (installer/klipper/extras/klipper_switch.py), and the printer warning when
 // QIDI's Klipper runs although Valve Oil's is chosen.
 //
 // Pick the state with `--klipper <state>`, or switch at runtime with `VO_KLIPPER_STATE NAME=<state>`:

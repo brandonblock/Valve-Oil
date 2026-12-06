@@ -1,6 +1,6 @@
 // System → Diagnostics' fault check: Valve Oil's status service at /vo-status/api/diagnostics
-// (installer/system/vo_status.py Diagnostics, running installer/runtime/diagnostics.py). Pick what the check finds with
-// `--diagnostics <scenario>`, or switch at runtime with `VO_DIAGNOSTICS NAME=<scenario>`:
+// (rust/vo-services/src/status/jobs.rs Diagnostics, running installer/runtime/diagnostics.py). Pick what the check
+// finds with `--diagnostics <scenario>`, or switch at runtime with `VO_DIAGNOSTICS NAME=<scenario>`:
 //
 //   found     the last check found a step clock the release installed now fixes, and a QIDI error code (the default)
 //   clean     the last check found nothing
@@ -95,7 +95,7 @@ export function install(fake) {
     }
   }
 
-  // installer/runtime/diagnostics.py report(), with vo_status.py's printer details first.
+  // installer/runtime/diagnostics.py report(), with the status service's printer details first.
   const report = (r) => {
     const out = ['Printer details:', `Valve Oil: ${INSTALLED}`, 'mcu: 01.01.07.01-tltg.2 (mcu.bin)', 'USB Boxes in box.cfg: 2', 'Kernel: 5.10.160', 'Auto-updates: on', '', 'Valve Oil diagnostics', '']
     const c = r.checked

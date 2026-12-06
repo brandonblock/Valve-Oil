@@ -366,11 +366,14 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertIn(fluidd_patch.QIDIBOX_HIDDEN_PATCHED.encode(), fluidd.read_bytes())
             self.assertIn(b'{id:"vo-qidi-box-card",enabled:!0,collapsed:!1}', fluidd.read_bytes())
             self.assertEqual(screen_unit.read_text(encoding="utf-8"), remote_screen.UNIT_CONTENT)
-            self.assertEqual(screen_server.read_bytes(), remote_screen.SERVER_PAYLOAD.read_bytes())
+            # The screen runs from vo-services; no release's Python file is left to run.
+            self.assertFalse(screen_server.exists())
             self.assertEqual(addons_unit.read_text(encoding="utf-8"), addons_service.UNIT_CONTENT)
-            self.assertEqual(addons_server.read_bytes(), addons_service.SERVER_PAYLOAD.read_bytes())
+            # So does the add-ons service.
+            self.assertFalse(addons_server.exists())
             self.assertEqual(status_unit.read_text(encoding="utf-8"), status_service.UNIT_CONTENT)
-            self.assertEqual(status_server.read_bytes(), status_service.SERVER_PAYLOAD.read_bytes())
+            # And the status service.
+            self.assertFalse(status_server.exists())
             # The update check is scheduled on every install; the operator didn't turn automatic updates on, and the
             # install doesn't either.
             self.assertEqual(check_service.read_text(encoding="utf-8"), auto_update.SERVICE_CONTENT)
@@ -464,9 +467,11 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertEqual(fluidd.read_bytes(), fluidd_current)
             self.assertEqual(reconciled["restore_preimages"][FLUIDD_BOX_OPERATION], fluidd_preimage)
             self.assertEqual(os.readlink(filament_link), filament_config.target)
-            # Updates replace the screen service from an earlier package version.
+            # Updates remove the Python screen service an earlier package version installed.
             prior_server = remote_screen.SERVER_MARKER.encode() + b"print('earlier screen service')\n"
             screen_server.write_bytes(prior_server)
+            # As the earlier version recorded it: the package created the file.
+            reconciled["restore_preimages"][remote_screen.SERVER_OPERATION] = {"path": remote_screen.SERVER_FILE, "exists": False}
             reconciled["outcomes"][remote_screen.SERVER_OPERATION]["postflight"]["sha256"] = __import__("hashlib").sha256(prior_server).hexdigest()
             # An update that rolls back keeps recording the earlier version, so the next update replaces it instead of
             # preserving it as modified.
@@ -493,7 +498,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 source="auto_update_reconcile", block_qidi_updates=True, run=host_run,
                 urlopen=moonraker_urlopen(),
             )
-            self.assertEqual(screen_server.read_bytes(), remote_screen.SERVER_PAYLOAD.read_bytes())
+            self.assertFalse(screen_server.exists())
             self.assertFalse(reconciled["restore_preimages"][remote_screen.SERVER_OPERATION]["exists"])
 
         with self.subTest("package Fluidd build, speedups, and Valve Oil UI"):
@@ -575,6 +580,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             marker.write_text("0" * 64 + "\n", encoding="utf-8")
             speedups_marker.write_text("0" * 64 + "\n", encoding="utf-8")
             screen_server.write_bytes(prior_server)
+            reconciled["restore_preimages"][remote_screen.SERVER_OPERATION] = {"path": remote_screen.SERVER_FILE, "exists": False}
             reconciled["outcomes"][remote_screen.SERVER_OPERATION]["postflight"]["sha256"] = __import__("hashlib").sha256(prior_server).hexdigest()
             # A site that an earlier version switched to the build, before it served the build's gzip copies and with
             # the Printer screen at /vo-screen/.

@@ -57,6 +57,7 @@ from . import printer_disruption
 from . import boot_screen
 from . import box_config
 from . import qidi_agent
+from . import vo_services
 from .auto_update import current_auto_update_checksum
 from .errors import InstallerError
 from .firmware import detect_firmware, detect_supported_firmware_best_effort
@@ -209,13 +210,32 @@ class _GuardedFilePatch:
     # A file too large to hold in memory, patched in pieces instead of as text: a module with needs_patch(path),
     # write_patched(source, destination) and patched_sha256(source_sha256).
     binary: Any = None
+    # patch takes and returns bytes, for a package-built program; written durably, like a binary.
+    raw: bool = False
+    # The mode and root ownership a file the package creates always gets, whatever was there before.
+    mode: str | None = None
+    # The package's file is removed. patch returns empty content for the package's copy and refuses any other.
+    removes: bool = False
+    # Units besides restart_service that restart when the file changes, such as those running a program.
+    restarts_units: tuple[str, ...] = ()
+    # A directory the package created for the file, removed with the file when it is empty.
+    directory: str | None = None
 
-    def patched(self, text: str, *, spec: SystemOptimizationsSpec, root: Path) -> str:
+    def patched(self, text: str | bytes, *, spec: SystemOptimizationsSpec, root: Path) -> str | bytes:
         return self.patched_with(text, **(self.patch_options(spec, root) if self.patch_options is not None else {}))
 
-    def patched_with(self, text: str, **options: Any) -> str:
+    def patched_with(self, text: str | bytes, **options: Any) -> str | bytes:
+        if self.raw:
+            return self.patch(text, **options)
         # A release before 26.11.22.3 wrote the same changes under tltg names.
         return self.patch(earlier_names.current_text(text), **options)
+
+    def decoded(self, content: bytes) -> str | bytes:
+        """A file's content as patch takes it."""
+        return content if self.raw else content.decode("utf-8")
+
+    def encoded(self, content: str | bytes) -> bytes:
+        return content if isinstance(content, bytes) else content.encode("utf-8")
 
 
 # Patches admit only reviewed vendor sources; patch(text) returns text unchanged once applied.
@@ -478,14 +498,16 @@ GUARDED_FILE_PATCHES = {
         create_if_missing=True,
         service_unit=remote_screen.UNIT,
     ),
+    # The Python file releases before vo-services ran the screen from, which install and update remove.
     remote_screen.SERVER_OPERATION: _GuardedFilePatch(
-        label="Printer screen service",
+        label=remote_screen.SERVER_LABEL,
         file=lambda spec: remote_screen.SERVER_FILE,
         patch=remote_screen.patch_server,
         restart_service=remote_screen.UNIT,
         missing_message=None,
         skip_unrecognized=True,
         create_if_missing=True,
+        removes=True,
     ),
     addons_service.UNIT_OPERATION: _GuardedFilePatch(
         label="Add-ons service unit",
@@ -497,14 +519,16 @@ GUARDED_FILE_PATCHES = {
         create_if_missing=True,
         service_unit=addons_service.UNIT,
     ),
+    # The Python file releases before vo-services ran the add-ons service from, which install and update remove.
     addons_service.SERVER_OPERATION: _GuardedFilePatch(
-        label="Add-ons service",
+        label=addons_service.SERVER_LABEL,
         file=lambda spec: addons_service.SERVER_FILE,
         patch=addons_service.patch_server,
         restart_service=addons_service.UNIT,
         missing_message=None,
         skip_unrecognized=True,
         create_if_missing=True,
+        removes=True,
     ),
     status_service.UNIT_OPERATION: _GuardedFilePatch(
         label="Valve Oil status service unit",
@@ -516,14 +540,16 @@ GUARDED_FILE_PATCHES = {
         create_if_missing=True,
         service_unit=status_service.UNIT,
     ),
+    # The Python file releases before vo-services ran the status service from, which install and update remove.
     status_service.SERVER_OPERATION: _GuardedFilePatch(
-        label="Valve Oil status service",
+        label=status_service.SERVER_LABEL,
         file=lambda spec: status_service.SERVER_FILE,
         patch=status_service.patch_server,
         restart_service=status_service.UNIT,
         missing_message=None,
         skip_unrecognized=True,
         create_if_missing=True,
+        removes=True,
     ),
     # Played at boot only; installing it starts nothing.
     boot_screen.UNIT_OPERATION: _GuardedFilePatch(
@@ -576,6 +602,20 @@ GUARDED_FILE_PATCHES = {
         skip_unrecognized=True,
         create_if_missing=True,
     ),
+    # The program the moved services run, before the units that run it, so restoration takes their units back first.
+    vo_services.OPERATION: _GuardedFilePatch(
+        label=vo_services.LABEL,
+        file=lambda spec: vo_services.PROGRAM_FILE,
+        patch=vo_services.patch,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        raw=True,
+        mode=vo_services.MODE,
+        restarts_units=vo_services.UNITS,
+        directory=vo_services.DIRECTORY,
+    ),
     # Valve Oil's stand-in for the touchscreen app's other duties, and the LAN-only mode blocks. Each agent file acts
     # only for the patched app; each unit restarts for its own files, and udev reads the rules by itself. Valve Oil's
     # USB rule goes in before the file that switches QIDI's makerbase-automount rule off (qidi_agent.OPERATIONS).
@@ -590,6 +630,7 @@ GUARDED_FILE_PATCHES = {
         service_unit=qidi_agent.service_unit(operation),
         # The mount unit is a template udev starts instances of, so it is loaded rather than enabled.
         reloads_units=operation == qidi_agent.USB_UNIT_OPERATION,
+        removes=operation in qidi_agent.REMOVED,
     ) for operation in qidi_agent.OPERATIONS},
     # The update check runs on every install; enrollment alone decides whether it installs anything (auto_update.py).
     # Restarting the oneshot service would run a check, so only the timer is restarted.
@@ -1256,6 +1297,15 @@ def _klipper_launcher_current(root: Path) -> bool:
     try:
         return not launcher.is_symlink() and launcher.read_text(encoding="utf-8") == klipper_tree.launcher_source()
     except (OSError, UnicodeDecodeError, InstallerError):
+        return False
+
+
+def _vo_services_current(root: Path) -> bool:
+    """Whether the package's build of vo-services is in place."""
+    program = _map_path(root, vo_services.PROGRAM_FILE)
+    try:
+        return not program.is_symlink() and program.is_file() and program.read_bytes() == vo_services.bundled()
+    except (OSError, InstallerError):
         return False
 
 
@@ -2170,6 +2220,10 @@ def apply_system_optimizations(
                 moonraker_fixes.PATH_OPERATION: lambda: _moonraker_env_present(root) and _moonraker_fixes_module_current(root),
                 # Klipper never starts through a launcher that isn't in place.
                 klipper_tree.DROPIN_OPERATION: lambda: _klipper_launcher_current(root),
+                # A moved service's unit never runs, and its Python file never goes, without the program in place.
+                **{operation: lambda: _vo_services_current(root)
+                   for operation in (*qidi_agent.NEEDS_PROGRAM, *remote_screen.NEEDS_PROGRAM,
+                                     *addons_service.NEEDS_PROGRAM, *status_service.NEEDS_PROGRAM)},
             }.get(operation_id)
             if env_ready is not None and not env_ready():
                 # Never point Moonraker or Klipper at packages or a module that aren't in place.
@@ -2805,9 +2859,11 @@ def apply_system_optimizations(
             if guarded is not None:
                 if guarded.binary is not None:
                     expected = guarded.binary.patched_sha256(preimage["sha256"], block=block_qidi_updates)
+                elif guarded.removes:
+                    expected = None
                 else:
-                    original = Path(preimage["backup_path"]).read_bytes().decode("utf-8") if preimage.get("exists") else ""
-                    expected = hashlib.sha256(guarded.patched(original, spec=spec, root=root).encode("utf-8")).hexdigest()
+                    original = guarded.decoded(Path(preimage["backup_path"]).read_bytes() if preimage.get("exists") else b"")
+                    expected = hashlib.sha256(guarded.encoded(guarded.patched(original, spec=spec, root=root))).hexdigest()
                 if postflight.get("sha256") != expected:
                     raise SystemOptimizationError(f"{guarded.label} changed before postflight completed.")
             action = _action_record(
@@ -3119,6 +3175,16 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
             or (original is not None and original_sha256 != preimage.get("sha256"))
             or (original is None and not guarded.create_if_missing)):
         raise SystemOptimizationError(f"{guarded.label} changed after backup; refusing replacement.")
+    if guarded.removes:
+        # Recognized again, as it was when the transaction chose to remove it.
+        guarded.patched(guarded.decoded(original or b""), spec=spec, root=root)
+        if _is_fake_root(root):
+            target.unlink(missing_ok=True)
+        else:
+            run_sudo_or_raise(["rm", "-f", path], messages.SYSTEM_OPTIMIZATIONS_FAILED, run=run, password=sudo_password or "")
+        if guarded.restart_service:
+            restarts.request(guarded.restart_service, required=not guarded.restart_optional)
+        return
     staged_path = f"{path}.vo-{uuid.uuid4().hex}.tmp"
     staged = _map_path(root, staged_path)
     try:
@@ -3131,8 +3197,12 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
             # A power cut after the rename must not leave a truncated executable.
             _sync_host_path(staged_path, root=root, sudo_password=sudo_password, run=run)
         else:
-            patched = guarded.patched((original or b"").decode("utf-8"), spec=spec, root=root)
-            _write_file_preserving_preimage(staged_path, patched, preimage=preimage, root=root, sudo_password=sudo_password, run=run)
+            patched = guarded.patched(guarded.decoded(original or b""), spec=spec, root=root)
+            written = {**preimage, "mode": guarded.mode, "uid": 0, "gid": 0} if guarded.mode else preimage
+            _write_file_preserving_preimage(staged_path, patched, preimage=written, root=root, sudo_password=sudo_password, run=run)
+            if guarded.raw:
+                # A power cut after the rename must not leave a truncated program.
+                _sync_host_path(staged_path, root=root, sudo_password=sudo_password, run=run)
         _reject_symlink_path(target, root=root)
         if current() != original:
             raise SystemOptimizationError(f"{guarded.label} changed before replacement.")
@@ -3145,7 +3215,7 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
             os.replace(staged, target)
         else:
             run_sudo_or_raise(["mv", "-f", staged_path, path], messages.SYSTEM_OPTIMIZATIONS_FAILED, run=run, password=sudo_password or "")
-        if guarded.binary is not None:
+        if guarded.binary is not None or guarded.raw:
             _sync_host_path(str(PurePosixPath(path).parent), root=root, sudo_password=sudo_password, run=run)
     finally:
         if _is_fake_root(root):
@@ -3162,6 +3232,8 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
         restarts.reload_units()
     if guarded.restart_service:
         restarts.request(guarded.restart_service, required=not guarded.restart_optional)
+    for unit in guarded.restarts_units:
+        restarts.request(unit, required=not guarded.restart_optional)
 
 
 def _apply_moonraker_metadata_patch(
@@ -3372,32 +3444,59 @@ def _restore_guarded_file_preimage(operation_id: str, preimage: dict[str, Any], 
     original = Path(preimage["backup_path"]).read_bytes() if preimage.get("exists") else None
     if original is None and not target.exists():
         return
+    if guarded.removes and not target.exists() and not target.is_symlink():
+        # Removed by the transaction, as the package removes it.
+        _restore_guarded_file(guarded, preimage, paths=paths, root=root, sudo_password=sudo_password, run=run, restarts=restarts)
+        return
     expected = []
     for options in guarded.patch_variants:
         # A variant the package never makes from this original, such as a drop-in on an unrecognized unit.
         with suppress(InstallerError):
-            expected.append(guarded.patched_with((original or b"").decode("utf-8"), **options).encode("utf-8"))
+            expected.append(guarded.encoded(guarded.patched_with(guarded.decoded(original or b""), **options)))
     if not target.is_file() or target.read_bytes() not in (original, *expected):
         raise SystemOptimizationRecoveryError(f"{guarded.label} changed during the transaction; preserving it for recovery.")
     _restore_guarded_file(guarded, preimage, paths=paths, root=root, sudo_password=sudo_password, run=run, restarts=restarts)
 
 
 def _restore_guarded_file(guarded: _GuardedFilePatch, preimage: dict[str, Any], *, paths: RuntimePaths, root: Path, sudo_password: str | None, run, restarts: _ServiceRestarts) -> None:
-    if guarded.service_unit:
+    if guarded.service_unit and not preimage.get("exists"):
         run_sudo_ignore_failure(printer_disruption.systemctl(paths, "disable", "--now", "--no-reload", guarded.service_unit),
                                 run=run, password=sudo_password or "")
         restarts.unit_removed(guarded.service_unit)
-    _restore_file_preimage(preimage, paths=paths, root=root, sudo_password=sudo_password, run=run, durable=guarded.binary is not None)
+    _restore_file_preimage(preimage, paths=paths, root=root, sudo_password=sudo_password, run=run,
+                           durable=guarded.binary is not None or guarded.raw)
     unit = PurePosixPath(str(preimage.get("path", "")))
     if not preimage.get("exists") and unit.parent == PurePosixPath("/etc/systemd/system") and unit.suffix in {".service", ".timer"}:
         # A removed unit whose last run failed stays listed as failed until the next boot otherwise.
         run_sudo_ignore_failure(["systemctl", "reset-failed", unit.name], run=run, password=sudo_password or "")
+    if not preimage.get("exists") and guarded.directory:
+        _remove_empty_directory(guarded.directory, root=root, sudo_password=sudo_password, run=run)
     if guarded.service_unit:
         restarts.reload_units()
+        if preimage.get("exists"):
+            # An earlier release's unit put back by a rollback runs again, as that release left it.
+            run_sudo_ignore_failure(["systemctl", "enable", "--no-reload", guarded.service_unit], run=run,
+                                    password=sudo_password or "")
+            restarts.unit_installed(guarded.service_unit)
+            restarts.request(guarded.service_unit)
     elif guarded.restart_service:
         restarts.request(guarded.restart_service, required=not guarded.restart_optional)
+    for unit_name in guarded.restarts_units:
+        restarts.request(unit_name, required=not guarded.restart_optional)
     if guarded.reloads_units:
         restarts.reload_units()
+
+
+def _remove_empty_directory(directory: str, *, root: Path, sudo_password: str | None, run) -> None:
+    """Remove a directory the package created once nothing is left in it."""
+    mapped = _map_path(root, directory)
+    if mapped.is_symlink() or not mapped.is_dir():
+        return
+    if _is_fake_root(root):
+        with suppress(OSError):
+            mapped.rmdir()
+    else:
+        run_sudo_ignore_failure(["rmdir", "--ignore-fail-on-non-empty", directory], run=run, password=sudo_password or "")
 
 
 def _file_matches_preimage(preimage: dict[str, Any], *, root: Path) -> bool:
@@ -3637,15 +3736,15 @@ def _capture_file(path: str, *, paths: RuntimePaths, root: Path) -> dict[str, An
 
 def _write_file_preserving_preimage(
     path: str,
-    content: str,
+    content: str | bytes,
     *,
     preimage: dict[str, Any],
     root: Path,
     sudo_password: str | None,
     run,
 ) -> None:
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as handle:
-        handle.write(content)
+    with tempfile.NamedTemporaryFile("wb", delete=False) as handle:
+        handle.write(content if isinstance(content, bytes) else content.encode("utf-8"))
         tmp = handle.name
     try:
         _install_file_preserving_preimage(path, Path(tmp), preimage=preimage, root=root, sudo_password=sudo_password, run=run)
@@ -3767,8 +3866,10 @@ def _guarded_file_needs_patch(
 ) -> bool:
     if guarded.binary is not None:
         return guarded.binary.needs_patch(path, block=block_qidi_updates)
-    text = path.read_bytes().decode("utf-8")
-    return guarded.patched(text, spec=spec, root=root) != text
+    text = guarded.decoded(path.read_bytes())
+    patched = guarded.patched(text, spec=spec, root=root)
+    # A file the package removes needs it while it is there; patch has refused one that isn't the package's.
+    return guarded.removes or patched != text
 
 
 def _write_file(path: str, content: str, *, root: Path, sudo_password: str | None, run) -> None:
@@ -3917,7 +4018,8 @@ def _report_step(reporter, operation_id: str, spec: SystemOptimizationsSpec) -> 
         service = _service_for_operation(operation_id, spec)
         label = f"Turning off {SERVICE_STEP_NAMES.get(service, service)}"
     elif operation_id in GUARDED_FILE_PATCHES:
-        label = f"Updating the {GUARDED_FILE_PATCHES[operation_id].label}"
+        guarded = GUARDED_FILE_PATCHES[operation_id]
+        label = f"{'Removing' if guarded.removes else 'Updating'} the {guarded.label}"
     else:
         label = f"Applying {operation_id}"
     reporter.line(f"  {label}...")
@@ -4001,9 +4103,11 @@ def _operation_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, 
         guarded = GUARDED_FILE_PATCHES[operation_id]
         path = _map_path(root, guarded.file(spec))
         if not path.exists():
+            if guarded.removes:
+                return False
             if guarded.create_if_missing and guarded.binary is None:
                 # Raises for a file the package doesn't create on this host.
-                guarded.patched("", spec=spec, root=root)
+                guarded.patched(guarded.decoded(b""), spec=spec, root=root)
             return guarded.create_if_missing
         return _guarded_file_needs_patch(guarded, path, spec=spec, root=root, block_qidi_updates=block_qidi_updates)
     if operation_id == MOONRAKER_METADATA_OPERATION:
@@ -4415,6 +4519,8 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         FILAMENT_CONFIG_OPERATION,
         FLUIDD_BUILD_OPERATION,
         VALVE_OIL_UI_OPERATION,
+        # The services' program goes before the units that run it, so restoration takes those units back first.
+        vo_services.OPERATION,
         remote_screen.UNIT_OPERATION,
         remote_screen.SERVER_OPERATION,
         addons_service.UNIT_OPERATION,
@@ -4496,7 +4602,7 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         status_service.UNIT_OPERATION, status_service.SERVER_OPERATION,
         boot_screen.PLAYER_OPERATION, boot_screen.UNIT_OPERATION,
         box_config.MONITOR_OPERATION, box_config.UNIT_OPERATION, box_config.RULE_OPERATION,
-        *qidi_agent.OPERATIONS,
+        vo_services.OPERATION, *qidi_agent.OPERATIONS,
         auto_update.SERVICE_OPERATION, auto_update.TIMER_OPERATION,
         klipper_tree.LAUNCHER_OPERATION, klipper_tree.DROPIN_OPERATION,
     ):
@@ -4982,6 +5088,7 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             box_config.MONITOR_OPERATION,
             box_config.UNIT_OPERATION,
             box_config.RULE_OPERATION,
+            vo_services.OPERATION,
             *qidi_agent.OPERATIONS,
             auto_update.SERVICE_OPERATION,
             auto_update.TIMER_OPERATION,

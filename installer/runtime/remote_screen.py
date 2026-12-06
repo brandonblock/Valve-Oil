@@ -1,21 +1,26 @@
 from __future__ import annotations
 
 import re
-from functools import lru_cache
-from pathlib import Path
 
+from . import vo_services
 from .static_build import FLUIDD, VALVE_OIL_UI
 from .errors import InstallerError
 from .naming import earlier_marker
 
 
-# The Fluidd Printer screen card connects through nginx to a package-owned screen service.
+# The Fluidd Printer screen card connects through nginx to a package-owned screen service, which runs
+# `vo-services remote-screen` (vo_services.py). Releases before it moved into vo-services ran it from SERVER_FILE with
+# Moonraker's virtualenv, for Pillow; install and update remove the package's copy, and leave one an operator changed,
+# which nothing runs.
 UNIT_OPERATION = "remote_screen_unit"
 SERVER_OPERATION = "remote_screen_server"
 NGINX_OPERATION = "remote_screen_nginx"
 UNIT = "vo-remote-screen.service"
 UNIT_FILE = f"/etc/systemd/system/{UNIT}"
 SERVER_FILE = "/usr/local/lib/vo_remote_screen.py"
+SERVER_LABEL = "Valve Oil vo_remote_screen.py"
+# Changed only while the package's vo-services is in place, so the screen never runs from a program that isn't there.
+NEEDS_PROGRAM = frozenset({UNIT_OPERATION, SERVER_OPERATION})
 # The site operation also serves the package Fluidd build in place of QIDI's bundle, and Valve Oil UI beside it; the
 # operation keeps its original ID.
 NGINX_SITE = "/etc/nginx/sites-available/fluidd"
@@ -26,28 +31,27 @@ NGINX_BUILD_ROOT = f"\n    root {FLUIDD.destination};\n"
 EARLIER_NGINX_BUILD_ROOT = "\n    root /home/qidi/tltg-fluidd;\n"
 # The package Fluidd ships a gzip copy of each text asset, so nginx sends it instead of compressing every request.
 NGINX_GZIP_STATIC = "    gzip_static on;\n"
-SERVER_PAYLOAD = Path(__file__).resolve().parents[1] / "system/vo_remote_screen.py"
 # Package-created files start with a marker line so later package versions replace earlier ones.
 SERVER_MARKER = "# vo:remote-screen-server\n"
 UNIT_MARKER = "# vo:remote-screen-unit\n"
 
-# Restarting the unit without the server, before install or after restore, is a clean no-op.
+# Restarting the unit without the program, before install or after restore, is a clean no-op.
 UNIT_CONTENT = UNIT_MARKER + f"""\
 # Serves the touchscreen to the Fluidd Printer screen card. Installed by Valve Oil.
 [Unit]
 Description=Valve Oil printer screen for Fluidd
 After=network.target
-ConditionPathExists={SERVER_FILE}
+ConditionPathExists={vo_services.PROGRAM_FILE}
 
 [Service]
 Type=simple
 User=qidi
 SupplementaryGroups=video input
-ExecStart=/home/qidi/moonraker-env/bin/python3 {SERVER_FILE}
+ExecStart={vo_services.command("remote-screen")}
 Restart=on-failure
 RestartSec=10
 Nice=10
-# Off Klipper's CPUs, where QIDI's tuning script used to put it by matching moonraker-env in its command line.
+# Off Klipper's CPUs, where QIDI's tuning script used to put it when it ran from moonraker-env.
 CPUAffinity=0
 CPUQuota=60%
 NoNewPrivileges=yes
@@ -203,18 +207,6 @@ NGINX_UI_PREVIOUS = re.compile(
 )
 
 
-@lru_cache(maxsize=1)
-def server_source() -> str:
-    try:
-        source = SERVER_PAYLOAD.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise InstallerError(f"Printer screen service is missing from the package: {exc}") from exc
-    if not source.startswith(SERVER_MARKER):
-        raise InstallerError("Printer screen service payload lacks its package marker.")
-    compile(source, "vo_remote_screen.py", "exec")
-    return source
-
-
 def _patch_created(current: str, desired: str, marker: str, name: str) -> str:
     if current == "" or current.startswith(marker):
         return desired
@@ -222,7 +214,8 @@ def _patch_created(current: str, desired: str, marker: str, name: str) -> str:
 
 
 def patch_server(current: str) -> str:
-    return _patch_created(current, server_source(), SERVER_MARKER, SERVER_FILE)
+    """The earlier releases' Python file goes: "" for the package's copy, which is removed, and any other is refused."""
+    return _patch_created(current, "", SERVER_MARKER, SERVER_FILE)
 
 
 def patch_unit(current: str) -> str:

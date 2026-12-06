@@ -37,7 +37,7 @@ READY_FILE = ".vo_klipper_ready.json"
 LAUNCH_ID_ENV = "VO_KLIPPER_LAUNCH_ID"
 TREE_ROOT = "/home/qidi/vo-klipper"
 LAUNCHER = "/usr/local/lib/vo_klipper_launch.py"
-# Valve Oil's status service (installer/system/vo_status.py).
+# Valve Oil's status service (`vo-services status`, rust/vo-services/src/status/).
 SWITCH_URL = "http://127.0.0.1:7133/api/klipper"
 SWITCH_TIMEOUT = 30.
 POLL = 5.

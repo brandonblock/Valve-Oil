@@ -24,5 +24,5 @@ QIDI's touchscreen app is closed, hides Klipper's real errors behind codes, and 
 
 - A Rust program for the VO screen, cross-built for aarch64 Linux into the installer bundle, and its checks in `scripts/check_changed.py`.
 - `installer/runtime/` and `installer/system/`: the screen choice, both apps' start checks, the switch, the fallback, and every place that stops or starts the touchscreen.
-- `installer/system/vo_status.py` and `ui/`: the switch in VO UI and its status-service endpoint.
+- `rust/vo-services/src/status/` and `ui/`: the switch in VO UI and its status-service endpoint.
 - `docs/` (a VO screen page, `settings.md`, `under-the-hood.md`) and `CHANGELOG.md`.

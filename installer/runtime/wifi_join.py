@@ -1,4 +1,4 @@
-"""Joins a Wi-Fi network for Valve Oil's status service (installer/system/vo_status.py), which runs this from the
+"""Joins a Wi-Fi network for Valve Oil's status service (rust/vo-services/src/status/wifi.rs), which runs this from the
 installed bundle as root (systemd-run) and writes {"ssid": "...", "password": "..." | null} to its input.
 
 It works through the control socket of the wpa_supplicant QIDI's firmware runs on wlan0 (makerbase-wlan0.service), as
