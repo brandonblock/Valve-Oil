@@ -8,8 +8,9 @@ the app resumed from, box_count, the AI pause, the error list, and LAN discovery
 remote access are patched out and done by nothing.
 installer/system/vo_usb_mount.py mounts USB drives, started by Valve Oil's udev rule, and a rules file of the same name
 as QIDI's makerbase-automount rule switches that mounter off. The Box monitor (box_config.py) keeps MCU_ID.cfg.
-installer/system/vo_qidi_block.py, run as root by vo-qidi-block.service, keeps the printer from reaching QIDI and the
-third-party services QIDI's software uses, whichever app is on disk.
+vo-qidi-block.service runs `vo-services qidi-block` (vo_services.py) as root, which keeps the printer from reaching QIDI
+and the third-party services QIDI's software uses, whichever app is on disk. Releases before it moved into vo-services
+ran it from /usr/local/lib/vo_qidi_block.py, which install and update remove.
 
 While Valve Oil is installed, its patch is on QIDI's app, so these always do the app's duties.
 """
@@ -19,6 +20,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from . import vo_services
 from .errors import InstallerError
 
 SYSTEM = Path(__file__).resolve().parents[1] / "system"
@@ -70,9 +72,12 @@ HELPERS = (
     Payload("camera_keeper", "vo_camera_keeper", "# vo:camera-keeper\n"),
 )
 USB_MOUNT = Payload("usb_mount", "vo_usb_mount", "# vo:usb-mount\n")
-BLOCK = Payload("qidi_block", "vo_qidi_block", "# vo:qidi-block\n")
-PAYLOADS = (AGENT, *HELPERS, USB_MOUNT, BLOCK)
+PAYLOADS = (AGENT, *HELPERS, USB_MOUNT)
 PAYLOAD_BY_OPERATION = {payload.operation: payload for payload in PAYLOADS}
+# The Python file vo-qidi-block ran before it moved into vo-services. Install and update remove the package's copy once
+# the unit runs the program; a copy an operator changed is left in place, and nothing runs it.
+BLOCK_PYTHON = Payload("qidi_block", "vo_qidi_block", "# vo:qidi-block\n")
+REMOVED = {BLOCK_PYTHON.operation: BLOCK_PYTHON}
 
 # The service is a Moonraker client like the app it stands in for, so it runs as qidi, off Klipper's CPUs, below the
 # print-critical services, and within a memory ceiling.
@@ -123,13 +128,13 @@ BLOCK_UNIT_CONTENT = BLOCK_UNIT_MARKER + f"""\
 Description=Valve Oil block of QIDI's servers
 After=local-fs.target
 Before=moonraker.service qidi-client.service
-ConditionPathExists={BLOCK.file}
+ConditionPathExists={vo_services.PROGRAM_FILE}
 
 [Service]
 Type=notify
 NotifyAccess=main
 TimeoutStartSec=30
-ExecStart=/usr/bin/python3 -I -S {BLOCK.file}
+ExecStart={vo_services.command("qidi-block")}
 Restart=always
 RestartSec=5
 Nice=10
@@ -166,10 +171,14 @@ def _patch_created(current: str, desired: str, marker: str, name: str) -> str:
 
 
 def patcher(operation: str):
-    """patch(current) for one of this module's files."""
+    """patch(current) for one of this module's files. For a removed file it returns "" for the package's copy, which
+    is removed, and refuses any other."""
     payload = PAYLOAD_BY_OPERATION.get(operation)
     if payload is not None:
         return lambda current: _patch_created(current, _bundled(payload.name), payload.marker, payload.file)
+    removed = REMOVED.get(operation)
+    if removed is not None:
+        return lambda current: _patch_created(current, "", removed.marker, removed.file)
     content, marker, file = {
         UNIT_OPERATION: (UNIT_CONTENT, UNIT_MARKER, UNIT_FILE),
         USB_UNIT_OPERATION: (USB_UNIT_CONTENT, USB_UNIT_MARKER, USB_UNIT_FILE),
@@ -181,14 +190,17 @@ def patcher(operation: str):
 
 
 # Install order: the helpers before the service that imports them, the unit after its files, the mounter before its
-# unit and rule, and makerbase's rule switched off last, once Valve Oil's mounter is in place.
+# unit and rule, and makerbase's rule switched off last, once Valve Oil's mounter is in place. The block's old Python
+# file goes before its unit runs the program, so a rollback puts the old unit back before the file it runs.
 OPERATIONS = (*(payload.operation for payload in HELPERS), AGENT.operation, UNIT_OPERATION,
               USB_MOUNT.operation, USB_UNIT_OPERATION, USB_RULE_OPERATION, MAKERBASE_RULE_OPERATION,
-              BLOCK.operation, BLOCK_UNIT_OPERATION)
+              BLOCK_PYTHON.operation, BLOCK_UNIT_OPERATION)
+# Changed only while the package's vo-services is in place, so the block never runs from a program that isn't there.
+NEEDS_PROGRAM = frozenset({BLOCK_PYTHON.operation, BLOCK_UNIT_OPERATION})
 
 
 LABELS = {
-    **{payload.operation: f"Valve Oil {payload.name}.py" for payload in PAYLOADS},
+    **{payload.operation: f"Valve Oil {payload.name}.py" for payload in (*PAYLOADS, *REMOVED.values())},
     UNIT_OPERATION: "Valve Oil touchscreen-app duties unit",
     USB_UNIT_OPERATION: "Valve Oil USB drive mount unit",
     USB_RULE_OPERATION: "Valve Oil USB drive udev rule",
@@ -199,7 +211,7 @@ LABELS = {
 
 def restart_service(operation: str) -> str | None:
     """Each service restarts for its own files; the mounter runs per udev event, and udev reads rules itself."""
-    if operation in (BLOCK.operation, BLOCK_UNIT_OPERATION):
+    if operation in (BLOCK_PYTHON.operation, BLOCK_UNIT_OPERATION):
         return BLOCK_UNIT
     return UNIT if operation in (UNIT_OPERATION, AGENT.operation, *(payload.operation for payload in HELPERS)) else None
 
@@ -210,7 +222,7 @@ def service_unit(operation: str) -> str | None:
 
 
 def file_for(operation: str) -> str:
-    payload = PAYLOAD_BY_OPERATION.get(operation)
+    payload = PAYLOAD_BY_OPERATION.get(operation) or REMOVED.get(operation)
     if payload is not None:
         return payload.file
     return {UNIT_OPERATION: UNIT_FILE, USB_UNIT_OPERATION: USB_UNIT_FILE, USB_RULE_OPERATION: USB_RULE_FILE,

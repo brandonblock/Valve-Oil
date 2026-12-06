@@ -1,0 +1,29 @@
+//! `vo-services`: Valve Oil's background services, one subcommand each. Each runs as its own systemd unit.
+//!
+//! - `vo-services qidi-block [clear]`: keeps the printer from reaching QIDI (vo-qidi-block.service).
+//! - `vo-services --version`: the version and the package marker the installer recognizes this program by.
+
+mod qidi_block;
+
+use std::process::ExitCode;
+
+/// What the installer looks for to know a file at the program's path is this package's build.
+pub const MARKER: &str = "vo:services-program";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const USAGE: &str = "usage: vo-services <qidi-block [clear] | --version>";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let code = match args.first().map(String::as_str) {
+        Some("--version") if args.len() == 1 => {
+            println!("vo-services {VERSION} {MARKER}");
+            0
+        }
+        Some("qidi-block") => qidi_block::main(&args[1..]),
+        _ => {
+            eprintln!("{USAGE}");
+            2
+        }
+    };
+    ExitCode::from(code)
+}

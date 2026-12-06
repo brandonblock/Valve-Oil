@@ -61,13 +61,13 @@ The tests are written from the existing specs and the current tests in `installe
 - **JSON:** `serde_json`.
 - **HTTP client:** `ureq`. For HTTPS (the OctoEverywhere cloud API) it uses `rustls` with the printer's CA store from `/etc/ssl/certs`, as Python's `urllib` does. That avoids linking OpenSSL into a musl program.
 - **SQLite:** `rusqlite` with its bundled SQLite, opened read-only, for `vo-qidi-block`'s two rows.
-- **JPEG for the remote screen:** the pure-Rust `jpeg-encoder` crate. It needs no C toolchain in the musl build, is small, and is fast enough for an 800×480 frame sent only when the screen changes, at most about 8 a second. Pillow uses libjpeg-turbo with NEON, so the remote screen's watched-CPU scenario is measured against it. If the pure-Rust encoder misses it, the fallback is `turbojpeg` with a statically linked libjpeg-turbo, built in the same container.
+- **JPEG for the remote screen:** `turbojpeg` with libjpeg-turbo built from source and linked statically, with its NEON code, as Pillow's libjpeg-turbo has. The pure-Rust `jpeg-encoder` crate was planned first, since it needs no C toolchain. A contributor's musl prototype of the remote screen on a Max 4, sending about 3 screen updates a second for 15 s, used 48.5% of a core with `jpeg-encoder` 0.7 against 23.4% for the Python service with Pillow, close to the unit's 60% `CPUQuota`. Its PSS was 0.6 to 0.7 MB against 18.3 MB. The build container therefore carries a musl C toolchain and CMake, pinned (see Source, build, and checks).
 - **Allocator:** musl's allocator is slow under contention, but these services allocate little. It is measured, not replaced up front.
 
 ### Source, build, and checks
 
 - **Source:** a top-level `rust/` Cargo workspace with one binary crate (`vo-services`) and library crates for shared pieces. The shared pieces are the Moonraker client, the root helper, job files, and the header check. `Cargo.lock` is committed, and the toolchain is pinned in `rust-toolchain.toml`.
-- **Build:** `scripts/build_vo_services.py` builds the program for `aarch64-unknown-linux-musl` in a pinned Rust image by digest, the way `build_klipper_chelper.py` pins Debian's. It uses `--locked`, release profile, LTO, `panic=abort`, and stripped symbols, with `SOURCE_DATE_EPOCH` and remapped paths so the same source gives the same bytes.
+- **Build:** `scripts/build_vo_services.py` builds the program for `aarch64-unknown-linux-musl` in a pinned Rust image by digest, the way `build_klipper_chelper.py` pins Debian's. The image is Rust's Alpine image for arm64, whose native target is the printers', so its gcc and musl also build C dependencies such as libjpeg-turbo for that target, and the script adds CMake and make at pinned Alpine versions. It uses `--locked`, release profile, LTO, `panic=abort`, and stripped symbols, with `SOURCE_DATE_EPOCH` and remapped paths so the same source gives the same bytes. Docker runs the arm64 image natively on an Apple silicon Mac and on CI's arm64 runner.
 - **Committed build:** the build is committed under `installer/system/vo_services/` like `c_helper.so`. The bundle, the USB image, and `build_copy_dry_run.sh` then need no Rust toolchain. A check rebuilds it and fails when the committed file differs from the source's build, so a source change without a rebuild can't ship.
 - **Checks:** `scripts/check_changed.py` gains a `rust` check on `rust/` and the committed program. It runs `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test` on the host, then the reproducible build. CI sets up Rust for it as it sets up Node for the UI.
 - **Licenses:** `THIRD_PARTY_NOTICES.md` and `LICENSES/` gain the crates' licenses, generated from `Cargo.lock`.
@@ -101,5 +101,5 @@ Each move is its own release. A release can move more than one service if each h
 
 ## Open Questions
 
-- Whether `jpeg-encoder` meets the remote screen's CPU scenario on the Plus 5, or the `turbojpeg` fallback is needed. This is settled by measurement during the remote screen's move.
+- Settled: `jpeg-encoder` missed the remote screen's CPU scenario (48.5% of a core against Pillow's 23.4% on a Max 4), so the remote screen uses `turbojpeg` with a static libjpeg-turbo. Its watched CPU is still measured against the Python service on each printer during the move.
 - The program's size once all five services are in it, and so whether the committed-build approach stays.

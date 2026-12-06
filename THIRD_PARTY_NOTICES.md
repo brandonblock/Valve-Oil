@@ -136,6 +136,46 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 
 `installer/runtime/vendor/rich/_spinners.py` includes cli-spinners material under the MIT license.
 
+## Rust crates in vo-services
+
+`installer/system/vo_services/vo-services`, the program Valve Oil's services run from, is built from [`rust/`](rust/) by [`scripts/build_vo_services.py`](scripts/build_vo_services.py), with the crates below linked into it unmodified. Their license texts, as each crate ships them, are in [`LICENSES/vo-services-crates.txt`](LICENSES/vo-services-crates.txt). `libsqlite3-sys` includes SQLite, which is in the public domain.
+
+<!-- rust-crates:begin (scripts/rust_licenses.py writes this section) -->
+| Crate | Version | License | Source |
+|---|---|---|---|
+| ascii | 1.1.0 | Apache-2.0 OR MIT | <https://github.com/tomprogrammer/rust-ascii> |
+| base64 | 0.23.1 | MIT OR Apache-2.0 | <https://github.com/marshallpierce/rust-base64> |
+| bitflags | 2.13.2 | MIT OR Apache-2.0 | <https://github.com/bitflags/bitflags> |
+| bytes | 1.12.2 | MIT | <https://github.com/tokio-rs/bytes> |
+| chunked_transfer | 1.5.0 | MIT OR Apache-2.0 | <https://github.com/frewsxcv/rust-chunked-transfer> |
+| equivalent | 1.0.3 | Apache-2.0 OR MIT | <https://github.com/indexmap-rs/equivalent> |
+| fallible-iterator | 0.3.0 | MIT/Apache-2.0 | <https://github.com/sfackler/rust-fallible-iterator> |
+| fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 | <https://github.com/sfackler/fallible-streaming-iterator> |
+| foldhash | 0.2.0 | Zlib | <https://github.com/orlp/foldhash> |
+| hashbrown | 0.17.2 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
+| hashlink | 0.12.2 | MIT OR Apache-2.0 | <https://github.com/djc/hashlink> |
+| http | 1.6.0 | MIT OR Apache-2.0 | <https://github.com/hyperium/http> |
+| httparse | 1.10.1 | MIT OR Apache-2.0 | <https://github.com/seanmonstar/httparse> |
+| httpdate | 1.0.3 | MIT OR Apache-2.0 | <https://github.com/pyfisch/httpdate> |
+| indexmap | 2.14.2 | Apache-2.0 OR MIT | <https://github.com/indexmap-rs/indexmap> |
+| itoa | 1.0.19 | MIT OR Apache-2.0 | <https://github.com/dtolnay/itoa> |
+| libc | 0.2.191 | MIT OR Apache-2.0 | <https://github.com/rust-lang/libc> |
+| libsqlite3-sys | 0.40.0 | MIT | <https://github.com/rusqlite/rusqlite> |
+| log | 0.4.35 | MIT OR Apache-2.0 | <https://github.com/rust-lang/log> |
+| memchr | 2.8.4 | Unlicense OR MIT | <https://github.com/BurntSushi/memchr> |
+| percent-encoding | 2.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url/> |
+| rusqlite | 0.43.0 | MIT | <https://github.com/rusqlite/rusqlite> |
+| serde | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
+| serde_core | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
+| serde_json | 1.0.154 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
+| smallvec | 1.16.6 | MIT OR Apache-2.0 | <https://github.com/smallvec/smallvec> |
+| tiny_http | 0.12.0 | MIT OR Apache-2.0 | <https://github.com/tiny-http/tiny-http> |
+| ureq | 3.6.0 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq> |
+| ureq-proto | 0.7.2 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq-proto> |
+| utf8-zero | 0.8.1 | MIT OR Apache-2.0 | <https://github.com/algesten/utf8-zero> |
+| zmij | 1.0.23 | MIT | <https://github.com/dtolnay/zmij> |
+<!-- rust-crates:end -->
+
 ## Add-on files in release bundles
 
 Release bundles carry unmodified copies of the add-on files pinned under `addons:` in [`installer/package.yaml`](installer/package.yaml). The bundle builder downloads them; they are not part of this repository.

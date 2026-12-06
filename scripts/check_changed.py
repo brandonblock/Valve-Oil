@@ -40,7 +40,7 @@ class Check:
     command: tuple[str, ...]
     paths: tuple[str, ...] = ()  # "dir/" matches everything under it; anything else is an fnmatch pattern
     always: bool = False
-    needs: tuple[str, ...] = ()  # toolchains CI sets up first: node, openspec, firmware, bundle
+    needs: tuple[str, ...] = ()  # toolchains CI sets up first: node, openspec, firmware, bundle, rust
     cwd: str = "."
     lane: str = ""  # checks in the same lane run one after another; each other check runs alongside them
 
@@ -79,6 +79,12 @@ CHECKS = (
           # Building the bundle runs Valve Oil UI's npm ci, tests, typecheck, and build.
           needs=("node", "bundle")),
     Check("openspec", ("openspec", "validate", "--all", "--strict"), paths=("openspec/",), needs=("openspec",)),
+    # vo-services: its source, unit and interface tests, license notices, and the committed build of it. CI runs it on
+    # an arm64 runner of its own, where the build's container runs natively.
+    Check("rust", (PY, "scripts/check_vo_services.py"),
+          paths=("rust/", "installer/system/vo_services/", "installer/tests/interface/", "scripts/build_vo_services.py",
+                 "scripts/check_vo_services.py", "scripts/rust_licenses.py", "LICENSES/vo-services-crates.txt"),
+          needs=("rust",)),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_thr_flashing.py", "scripts/thr_bootloaders.py",
@@ -93,7 +99,7 @@ RUN_ALL = ("scripts/check_changed.py", ".github/workflows/check-changed.yml")
 UNCHECKED = (".agents/", ".claude/skills", ".github/", "kernel/", ".gitignore", ".gitattributes",
              # Checks every change runs, and tools run by hand or by a workflow of their own.
              "scripts/check_changed.py", "scripts/check_identifiers.py", "scripts/build_rescue_kit.py",
-             "scripts/support_bundle_reminder.py", "scripts/build_copy_dry_run.sh",
+             "scripts/support_bundle_reminder.py", "scripts/build_copy_dry_run.sh", "scripts/measure_vo_services.sh",
              # Needs a THR bootloader backup, so it's run by hand (AGENTS.md).
              "scripts/check_thr_recovery.py")
 
@@ -221,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
         needs = {need for name in chosen for need in by_name[name].needs}
         with open(args.github_output, "a", encoding="utf-8") as out:
             out.write(f"run={'true' if chosen else 'false'}\n")
-            for need in ("node", "openspec", "firmware", "bundle"):
+            for need in ("node", "openspec", "firmware", "bundle", "rust"):
                 out.write(f"{need}={'true' if need in needs else 'false'}\n")
     if args.plan:
         return 1 if uncovered else 0

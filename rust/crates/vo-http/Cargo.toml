@@ -1,0 +1,16 @@
+[package]
+name = "vo-http"
+description = "Valve Oil's services' HTTP servers: a thread per request over tiny_http, JSON answers, and the X-Valve-Oil check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+tiny_http.workspace = true
+vo-common.workspace = true
+
+[lints]
+workspace = true

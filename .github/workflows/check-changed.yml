@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Every chosen check but the core tests, which run alongside on a runner of their own.
+  # Every chosen check but the core tests and the Rust check, which run alongside on runners of their own.
   check-changed:
     runs-on: ubuntu-latest
     steps:
@@ -59,7 +59,7 @@ jobs:
           fi
       - name: Plan
         id: plan
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --plan --github-output "$GITHUB_OUTPUT"
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --plan --github-output "$GITHUB_OUTPUT"
       - if: steps.plan.outputs.node == 'true' || steps.plan.outputs.openspec == 'true'
         uses: actions/setup-node@v6
         with:
@@ -88,7 +88,7 @@ jobs:
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Run checks
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust
 
   core-tests:
     runs-on: ubuntu-latest
@@ -106,9 +106,42 @@ jobs:
         name: Run core tests
         run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only core-tests
 
+  # vo-services on arm64, where its pinned build container runs natively (scripts/build_vo_services.py).
+  rust:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - *checkout
+      - *setup-python
+      - *base
+      - name: Plan
+        id: plan
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust --plan --github-output "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.run == 'true'
+        name: Install the Rust toolchain rust/rust-toolchain.toml pins
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust/rust-toolchain.toml)
+          rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy
+      - if: steps.plan.outputs.run == 'true'
+        name: Restore crate downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cache/valve-oil/cargo
+          key: cargo-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: cargo-
+      - if: steps.plan.outputs.run == 'true'
+        name: Run the Rust check
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust
+
   # The dev prerelease, built once the checks for the push pass.
   publish-dev-installer:
-    needs: [check-changed, core-tests]
+    needs: [check-changed, core-tests, rust]
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     permissions:

@@ -1,0 +1,38 @@
+# Valve Oil's native programs: vo-services, whose subcommands are Valve Oil's background services, and the library
+# crates they share. scripts/build_vo_services.py builds the printer's program; rust/README.md describes the layout.
+[workspace]
+resolver = "2"
+members = ["vo-services", "crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+rust-version = "1.97"
+
+[workspace.dependencies]
+vo-common = { path = "crates/vo-common" }
+vo-http = { path = "crates/vo-http" }
+vo-moonraker = { path = "crates/vo-moonraker" }
+libc = "0.2"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tiny_http = "0.12"
+ureq = { version = "3", default-features = false, features = ["json"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# The printer's build: small, with no unwinding, and the same bytes from the same source.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+incremental = false

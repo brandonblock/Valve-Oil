@@ -1,5 +1,5 @@
 """Valve Oil's agent answers QIDI's file and filament requests and announces the printer on the LAN as QIDI's app
-did, and in LAN-only mode Valve Oil keeps the printer from reaching QIDI and the services QIDI's software uses."""
+did. installer/tests/interface/test_qidi_block.py covers how Valve Oil keeps the printer off QIDI's servers."""
 from __future__ import annotations
 
 import asyncio
@@ -8,9 +8,7 @@ import importlib.util
 import json
 import os
 import shutil
-import signal
 import socket
-import sqlite3
 import unittest
 import zipfile
 
@@ -407,122 +405,6 @@ class MkswifiTests(unittest.TestCase):
         with self.assertRaises(Stop):
             asyncio.run(responder.run())
         self.assertEqual(listening, [False, True, False])
-
-
-
-BLOCK = _load("vo_qidi_block")
-STOCK_HOSTS = "127.0.0.1\tlocalhost qidi-s5\n::1\t\tlocalhost ip6-localhost ip6-loopback\n127.0.1.1       qidi-s5\n"
-
-
-class FakeIp:
-    """The ip command's routes: prohibit routes by protocol, and one route of the printer's own."""
-
-    def __init__(self):
-        self.routes = {("192.168.1.0/24", "kernel")}
-
-    def __call__(self, family, _route, action, *args):
-        class Result:
-            returncode, stderr, stdout = 0, "", ""
-        result = Result()
-        if action == "show":
-            protocol = args[1]
-            result.stdout = "".join(f"prohibit {address} \n" for address, owner in sorted(self.routes)
-                                    if owner == protocol and (":" in address) == (family == "-6"))
-        elif action == "replace":
-            self.routes.add((args[1], args[3]))
-        elif action == "del":
-            self.routes.discard((args[1], args[3]))
-        return result
-
-    def blocked(self):
-        return {address for address, owner in self.routes if owner == BLOCK.ROUTE_PROTOCOL}
-
-
-class FakeSystemctl:
-    def __init__(self, state):
-        self.state, self.calls = state, []
-
-    def __call__(self, *args):
-        self.calls.append(args)
-
-        class Result:
-            stdout = self.state + "\n"
-        if args[0] == "stop":
-            self.state = "inactive"
-        return Result()
-
-
-class QidiBlockTests(unittest.TestCase):
-    def setUp(self):
-        root = temp_path("vo-qidi-block-")
-        self.database, self.hosts, self.frpc = root / "moonraker-sql.db", root / "hosts", root / "frpc.json"
-        self.hosts.write_text(STOCK_HOSTS)
-        self.frpc.write_text(json.dumps({"serverAddr": "TEST", "serverPort": 7080}))
-        with sqlite3.connect(self.database) as db:
-            db.execute("CREATE TABLE config (id INTEGER PRIMARY KEY AUTOINCREMENT, section TEXT NOT NULL, "
-                       "key TEXT NOT NULL, value TEXT, UNIQUE(section, key))")
-        self.ip = FakeIp()
-
-    def settings(self, **values):
-        with sqlite3.connect(self.database) as db:
-            for name, value in values.items():
-                section, key = name.split("__")
-                db.execute("INSERT OR REPLACE INTO config (section, key, value) VALUES (?, ?, ?)", (section, key, value))
-
-    def check(self):
-        settings = BLOCK.read_settings(str(self.database))
-        BLOCK.apply(*BLOCK.wanted(settings, BLOCK.frp_server(str(self.frpc))), hosts=str(self.hosts),
-                       run=self.ip)
-
-    def resolves_nowhere(self, name):
-        return f"0.0.0.0 {name}\n" in self.hosts.read_text() and f":: {name}\n" in self.hosts.read_text()
-
-    def test_qidi_and_third_parties_are_blocked_but_never_the_network(self):
-        self.settings(general__lan_mode="0", mqtt__ip="192.168.1.20", p2p__connect="47.88.1.2:7781",
-                      p2p__peer="relay7.qidi3dprinter.com:443")
-        self.check()
-        for name in ("api.qidimaker.com", "us-mqtt.qidimaker.com", "peershare.qidimaker.com",
-                     "download.na.qidi3dprinter.com", "u.peergine.com", "ip-api.com", "relay7.qidi3dprinter.com"):
-            self.assertTrue(self.resolves_nowhere(name), name)
-        self.assertTrue(self.hosts.read_text().startswith(STOCK_HOSTS))
-        # Never the public DNS servers QIDI's DHCP hook names, the printer's only ones on a network that names none.
-        self.assertEqual(self.ip.blocked(), {"8.149.135.149", "203.107.6.88", "183.232.231.100", "47.88.1.2"})
-        self.assertIn(("192.168.1.0/24", "kernel"), self.ip.routes)
-
-    def test_an_unreadable_database_still_blocks_from_the_start(self):
-        self.database.unlink()
-        self.run_once(FakeSystemctl("inactive"), seen := [])
-        self.assertEqual(seen, [(True, True)])
-
-    def test_stopping_the_service_unblocks_everything(self):
-        seen = []
-        self.run_once(FakeSystemctl("inactive"), seen)
-        self.assertEqual(seen, [(True, True)])
-        self.assertEqual(self.hosts.read_text(), STOCK_HOSTS)
-        self.assertEqual(self.ip.blocked(), set())
-        self.assertEqual(self.ip.routes, {("192.168.1.0/24", "kernel")})
-
-    def run_once(self, systemctl, seen=None):
-        """Runs the service for one round, noting whether QIDI's API resolved nowhere and routes were in place."""
-        previous = signal.getsignal(signal.SIGTERM)
-
-        def sleep(_seconds):
-            if seen is not None:
-                seen.append((self.resolves_nowhere("api.qidimaker.com"), bool(self.ip.blocked())))
-            os.kill(os.getpid(), signal.SIGTERM)
-
-        BLOCK.time.sleep, real_sleep = sleep, BLOCK.time.sleep
-        try:
-            BLOCK.run(database=str(self.database), hosts=str(self.hosts), frpc=str(self.frpc), ip=self.ip,
-                      systemctl=systemctl)
-        finally:
-            BLOCK.time.sleep = real_sleep
-            signal.signal(signal.SIGTERM, previous)
-
-    def test_qidis_frp_client_is_stopped_even_while_it_waits_to_restart(self):
-        systemctl = FakeSystemctl("activating")
-        self.run_once(systemctl)
-        self.assertIn(("stop", "frpc.service"), systemctl.calls)
 
 
 if __name__ == "__main__":

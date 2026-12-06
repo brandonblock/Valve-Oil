@@ -1,0 +1,15 @@
+[package]
+name = "vo-common"
+description = "What Valve Oil's services share: host paths, signals, systemd readiness, commands, the root helper, and job files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+libc.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

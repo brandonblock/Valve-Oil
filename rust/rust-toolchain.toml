@@ -1,0 +1,5 @@
+# The toolchain scripts/build_vo_services.py's image carries; cargo on the host uses the same one for the checks.
+[toolchain]
+channel = "1.97.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
