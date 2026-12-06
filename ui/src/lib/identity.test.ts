@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
-import { accentCss, accentVars, contrast, DEFAULT_TITLE, ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon, normalizeHex, pageTitle, PALETTE, TEXT_CONTRAST, tintedFavicon } from './identity'
+import { accentCss, accentVars, appTitle, contrast, DEFAULT_APP_TITLE, DEFAULT_TITLE, ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon, normalizeHex, pageTitle, PALETTE, TEXT_CONTRAST, tintedFavicon } from './identity'
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
@@ -16,6 +16,26 @@ describe('pageTitle', () => {
   ])('%j gives %j', (name, title) => expect(pageTitle(name)).toBe(title))
 
   it('matches the title index.html starts with', () => expect(read('../../index.html')).toContain(`<title>${DEFAULT_TITLE}</title>`))
+})
+
+describe('appTitle', () => {
+  it.each([
+    ['', DEFAULT_APP_TITLE],
+    [null, DEFAULT_APP_TITLE],
+    ['  Plus 5  ', 'Plus 5'],
+  ])('%j gives %j', (name, title) => expect(appTitle(name)).toBe(title))
+
+  it('matches index.html and the manifest', () => {
+    expect(read('../../index.html')).toContain(`<meta name="apple-mobile-web-app-title" content="${DEFAULT_APP_TITLE}" />`)
+    const manifest = JSON.parse(read('../../public/manifest.json'))
+    expect([manifest.name, manifest.short_name]).toEqual([DEFAULT_APP_TITLE, DEFAULT_APP_TITLE])
+  })
+
+  it('lists icons that are in public/', () => {
+    const manifest = JSON.parse(read('../../public/manifest.json'))
+    for (const icon of manifest.icons) expect(() => read(`../../public/${icon.src}`)).not.toThrow()
+    expect(() => read('../../public/apple-touch-icon.png')).not.toThrow()
+  })
 })
 
 describe('normalizeHex', () => {

@@ -31,6 +31,17 @@ With several printers open in one browser, **Settings → General** sets each on
 - **Color** replaces Valve Oil's amber on that printer's pages and tab icon. Text in the color is made darker or lighter where it needs to be readable. **Default** puts the amber back. The swatches beside the picker are suggested colors, starting with TubaMakes' orange and red, and the picker takes any other color.
 - **Icon** takes an SVG file of up to 64 KB and shows it in place of Valve Oil's logo, in the top left of the page and on the browser tab.
 
+## On a phone's home screen
+
+Valve Oil UI can go on a phone's home screen like an app. Open it in the phone's browser and add it to the home screen.
+
+- **iPhone and iPad.** In Safari, tap **Share**, then **Add to Home Screen**. It opens full screen, without Safari's address bar, and is named after the printer when it has a name.
+- **Android.** In Chrome, open the **⋮** menu, then **Add to Home screen**. It opens in a Chrome tab.
+
+Each printer is added on its own. The icon opens the address it was added from, so give the printer a fixed address on your router first, or the icon stops working when the printer's address changes. The icon is Valve Oil's, even when the printer has its own.
+
+Browsers don't offer to install it as an app, because the printer serves it over plain HTTP.
+
 ## Printer settings
 
 **Settings → Printer** has every Valve Oil [saved setting](settings.md#saved-settings), grouped as **Print start and end**, **Motion safety**, **QIDI Box**, **Calibration**, and **Diagnostics**. Each is saved on the printer as soon as you change it, as `SAVE_VARIABLE` does, so it applies to every browser and the touchscreen. It takes effect at once unless it says it waits for Klipper to restart.
