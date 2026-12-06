@@ -25,6 +25,10 @@ compare with the screen's mockup. `--repeat N` times a frame where nothing chang
 `--profile N` each kind of drawing step, and `--updates N` frames as a print's status changes them. Keep comparison
 output out of the repository.
 
+Every fixture in `tests/fixtures/` is also a test: `tests/redraw.rs` checks that each screen, drawn only where it
+changed as its status changes and after every other screen, gives the same pixels as drawing it whole. Add a fixture
+for each new screen or state.
+
 ## How a screen is written
 
 A screen is a function from the state (`src/data/state.rs`) to a frame. It lays out `Rect`s in CSS pixels, the
