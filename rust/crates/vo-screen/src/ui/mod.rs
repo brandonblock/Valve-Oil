@@ -8,5 +8,6 @@ pub mod picker;
 pub mod segments;
 pub mod slider;
 pub mod step;
+pub mod toast;
 pub mod toggle;
 pub mod widgets;

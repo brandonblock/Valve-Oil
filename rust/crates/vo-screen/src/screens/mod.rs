@@ -66,6 +66,8 @@ pub struct View {
     pub settings: settings::Local,
     /// The standby screen is up.
     pub standby: bool,
+    /// A message at the top of the content area for a few seconds, as VO UI's toasts.
+    pub toast: Option<crate::ui::toast::Toast>,
 }
 
 /// What a touch asks for.
@@ -78,6 +80,8 @@ pub enum Action {
     StopNow,
     /// Close the dialog.
     Dismiss,
+    /// Close the toast.
+    DismissToast,
     Pause,
     Resume,
     /// Ask whether to cancel the print.
@@ -282,6 +286,11 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
     }
     if home && view.dialog.is_none() {
         print_flow::overlay(&mut ui, s, &view.print);
+    }
+    if let Some(toast) = &view.toast {
+        // Over everything but the rail and the top bar, as VO UI's toasts are over its dialogs.
+        let area = Rect::new(frame::RAIL, frame::BAR, 800.0 - frame::RAIL, 480.0 - frame::BAR);
+        crate::ui::toast::toast(&mut ui, area, toast, Action::DismissToast);
     }
     ui.finish()
 }

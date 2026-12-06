@@ -21,6 +21,7 @@ use crate::panel::touch::{self, Gesture, Gestures, Touch};
 use crate::screens::qbox::{self, BoxAction, Effect};
 use crate::screens::{self, control, Action, Dialog, Look, Tab, View};
 use crate::ui::frame::{Panel, Renderer};
+use crate::ui::toast::Toast;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -237,6 +238,9 @@ impl App {
             if let Some(due) = self.view.control.due() {
                 wake = wake.min(due);
             }
+            if let Some(toast) = &self.view.toast {
+                wake = wake.min(toast.until);
+            }
             match rx.recv_timeout(wake.saturating_duration_since(now)) {
                 Ok(event) => {
                     self.handle(event);
@@ -256,6 +260,10 @@ impl App {
                 self.gesture(g);
             }
             self.print_tick(now);
+            if self.view.toast.as_ref().is_some_and(|t| now >= t.until) {
+                self.view.toast = None;
+                self.dirty = true;
+            }
             let (calls, changed) = self.view.control.flush(&self.state.printer, now);
             self.dirty |= changed;
             for call in calls {
@@ -357,6 +365,12 @@ impl App {
     fn request(&mut self, method: &str, params: Value, why: Req) {
         let id = self.mr.request(method, params);
         self.pending.insert(id, why);
+    }
+
+    /// Shows a message at the top of the content area for a few seconds, in place of any before it.
+    pub(crate) fn toast(&mut self, toast: Toast) {
+        self.view.toast = Some(toast);
+        self.dirty = true;
     }
 
     fn send(&mut self, call: Call) {
@@ -491,6 +505,7 @@ impl App {
                 self.send(commands::emergency_stop());
             }
             Action::Dismiss => self.view.dialog = None,
+            Action::DismissToast => self.view.toast = None,
             Action::Pause => self.send(commands::print("pause")),
             Action::Resume => self.resume(),
             Action::Cancel => self.view.dialog = Some(Dialog::Cancel),
@@ -520,6 +535,9 @@ impl App {
             Action::Control(a) => {
                 for call in control::act(&mut self.view.control, &self.state, a, Instant::now()) {
                     self.send(call);
+                }
+                if let Some(said) = self.view.control.say.take() {
+                    self.toast(Toast::error(said, Instant::now()));
                 }
             }
             Action::Klipper(a) => self.klipper_act(a),
@@ -758,7 +776,11 @@ impl App {
             Req::BoxSettings => {
                 self.loading.remove("box-settings");
             }
-            Req::Action => self.note(format_args!("refused: {message}")),
+            Req::Action => {
+                // As VO UI's `attempt` reports a command that failed.
+                self.note(format_args!("refused: {message}"));
+                self.toast(Toast::error(message, Instant::now()));
+            }
             Req::Files(r) => self.files_refused(r, message),
             Req::Print(why) => {
                 self.note(format_args!("refused: {message}"));

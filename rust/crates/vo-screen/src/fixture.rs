@@ -49,6 +49,7 @@ use crate::screens::files::{FilesView, Layout};
 use crate::screens::print_flow::{Knob, Overlay, Page, PauseDraft, Pending, PrintView};
 use crate::screens::print_setup::{self, Setup};
 use crate::screens::{Dialog, Tab, View};
+use crate::ui::toast::{Toast, Tone};
 use serde_json::Value;
 use std::path::Path;
 use std::time::Instant;
@@ -129,8 +130,13 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     s.system = crate::data::system::System::from_fixture(v);
     let settings = crate::screens::settings::Local::from_fixture(&v["view"]);
     let standby = v["view"]["standby"].as_bool().unwrap_or(false);
+    // `view.toast`: `{"text": "...", "tone": "ok" | "error"}`.
+    let toast = v["view"]["toast"]["text"].as_str().map(|text| {
+        let tone = if v["view"]["toast"]["tone"] == "error" { Tone::Error } else { Tone::Ok };
+        Toast::new(text, tone, Instant::now())
+    });
     let print = print_view(&v["view"]["print"]);
-    (s, View { tab, dialog, files, setup, print, qbox, control, settings, standby })
+    (s, View { tab, dialog, files, setup, print, qbox, control, settings, standby, toast })
 }
 
 /// Files and the print setup: `files` holds the folder as `server.files.get_directory` answers (with its `path`)

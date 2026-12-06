@@ -259,7 +259,17 @@ impl App {
                 match entry.parse::<f64>() {
                     Ok(v) if can_set => set(self, v.round()),
                     _ if entry.is_empty() => {}
-                    _ => self.view.print.overlay = Some(Overlay::Keypad { heater, entry, refused: true }),
+                    _ => {
+                        // The range in red, and why in VO UI's error toast.
+                        if let Ok(v) = entry.parse::<f64>() {
+                            let target = self.state.printer.num(&heater, "target").unwrap_or(0.0);
+                            let range = pf::heater_range(&self.state.printer, &heater, target);
+                            if let Some(why) = crate::data::heaters::target_error(v, range) {
+                                self.toast(crate::ui::toast::Toast::error(why, now));
+                            }
+                        }
+                        self.view.print.overlay = Some(Overlay::Keypad { heater, entry, refused: true });
+                    }
                 }
             }
             key => {

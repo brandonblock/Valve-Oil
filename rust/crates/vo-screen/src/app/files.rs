@@ -216,7 +216,9 @@ impl App {
 
     fn next_start_step(&mut self) {
         if self.files.start.is_empty() {
-            // Started: Home shows the print, as VO UI goes home.
+            // Started: Home shows the print, as VO UI goes home and says what it started.
+            let name = crate::data::format::display_name(&self.files.start_file);
+            self.toast(crate::ui::toast::Toast::ok(format!("Printing {name}"), std::time::Instant::now()));
             self.view.setup = None;
             self.view.tab = Tab::Home;
             self.files_drop();

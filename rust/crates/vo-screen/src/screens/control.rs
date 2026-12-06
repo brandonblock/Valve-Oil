@@ -110,6 +110,8 @@ pub struct ControlView {
     pub dragging: Option<(usize, f64, f64)>,
     /// Fan speeds sent and not yet reported: fan object, percent, when.
     pub fans_sent: Vec<(String, f64, Instant)>,
+    /// Why a touch did nothing, for the app to show as VO UI's error toast.
+    pub say: Option<String>,
 }
 
 impl Default for ControlView {
@@ -122,6 +124,7 @@ impl Default for ControlView {
             drafts: Vec::new(),
             dragging: None,
             fans_sent: Vec::new(),
+            say: None,
         }
     }
 }
@@ -243,6 +246,7 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
             if let Some(g) = control::jog(p, axis, dir as f64 * step) {
                 return gcode(g);
             }
+            view.say = Some(format!("{axis} is at the end of its travel."));
         }
         Act::ZEnd(top) if !busy && th.homed('Z') => {
             let (up, down) = control::z_ends(th.max[2]);
@@ -325,6 +329,11 @@ fn keypad_key(view: &mut ControlView, p: &Printer, key: Key, now: Instant) -> Ve
                 }
                 view.set_draft(&object, v, None, Some(now));
                 return vec![Call::gcode(heaters::heater_gcode(&object, v))];
+            }
+            // Set takes any entry and says why one can't be set, as VO UI's target field does.
+            if let Ok(v) = k.entry.parse::<f64>() {
+                let range = range_of(p, &k.object, klipper_target(p, &k.object));
+                view.say = heaters::target_error(v, range);
             }
         }
     }
@@ -705,7 +714,7 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
             entry: &entry,
             selected: k.fresh,
             error: false,
-            can_set: keypad_value(p, k).is_some(),
+            can_set: !k.entry.is_empty(),
         };
         keypad::keypad(ui, screen, &look, |key| ui_act(Act::Key(key)));
     }
