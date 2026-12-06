@@ -54,6 +54,10 @@ Objects a screen reads must be subscribed: add them to `SUBSCRIBE` in `src/data/
 that changes costs the printer a message, and the screen a frame. An object only one page needs, such as the
 toolhead's position on Objects, goes in `Printer::extra` while that page shows and comes out after.
 
+Memory has the least room of the budget. A screen drops what it holds when the operator leaves it (Files drops its
+listing and pictures), and two seconds after a screen is left, `panel::memory::trim_program` drops the program's pages
+the new screen doesn't run, which the other services' code and the start-up warm-up would otherwise keep counted.
+
 ## Measuring on a printer
 
 `bench/measure.sh` measures CPU, memory, time to the first frame, and tap-to-panel time for scripted taps on Home,
