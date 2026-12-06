@@ -124,14 +124,19 @@ def resolve_unique_option(text: str, section_name: str, option_name: str) -> Res
 
 
 def option_value(text: str, section_name: str, option_name: str, *, absent_ok: bool = False) -> str:
-    """The option's value; OPTION_ABSENT when absent_ok and its section, found once, doesn't have it."""
+    """The option's value; OPTION_ABSENT when absent_ok and its section, found once, doesn't have it. With absent_ok,
+    an option that is there holding OPTION_ABSENT itself raises TargetResolutionError("reserved"), so it is never
+    taken for an absent one."""
     try:
-        return resolve_unique_option(text, section_name, option_name).value
+        value = resolve_unique_option(text, section_name, option_name).value
     except TargetResolutionError as exc:
         if absent_ok and exc.reason == "missing":
             resolve_unique_section(text, section_name)
             return OPTION_ABSENT
         raise
+    if absent_ok and value == OPTION_ABSENT:
+        raise TargetResolutionError("reserved")
+    return value
 
 
 def set_option_value(text: str, section_name: str, option_name: str, desired_value: str, *,

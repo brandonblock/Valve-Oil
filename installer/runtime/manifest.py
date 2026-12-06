@@ -214,7 +214,7 @@ def parse_manifest(raw: Any) -> Manifest:
                 PatchVariantSpec(
                     firmwares=_require_unique_str_list(variant, "firmwares", non_empty=True),
                     expected=_patch_expected(variant, patch_id),
-                    desired=_require_str(variant, "desired"),
+                    desired=_patch_desired(variant, patch_id),
                     maximum=_optional_maximum(variant, patch_id),
                 )
                 for variant in _require_list_of_mapping(item, "variants")
@@ -1077,16 +1077,25 @@ def _require_str(mapping: dict[str, Any], key: str) -> str:
 
 
 def _patch_expected(variant: dict[str, Any], patch_id: str) -> str:
-    """A set_options variant's expected value. `expected: null` is an option QIDI's config doesn't have; the patch
-    adds it, and putting the expected value back removes it."""
-    if "expected" in variant and variant["expected"] is None:
+    """A set_options variant's expected value. OPTION_ABSENT is an option QIDI's config doesn't have; the patch adds
+    it, and putting the expected value back removes it.
+
+    package.yaml writes it as the string OPTION_ABSENT, not null. Every release's updater loads the newly installed
+    package.yaml with its own parser, and releases up to 26.12.03.2 reject a null expected value
+    (scripts/check_release_manifest_loads.py). null still means the same."""
+    if variant.get("expected", "") is None or variant.get("expected") == OPTION_ABSENT:
         if "maximum" in variant:
             raise ManifestValidationError(f"Patch {patch_id} can't have a maximum for an option it adds.")
         return OPTION_ABSENT
-    expected = _require_str(variant, "expected")
-    if expected == OPTION_ABSENT:
-        raise ManifestValidationError(f"Patch {patch_id} expected value is reserved.")
-    return expected
+    return _require_str(variant, "expected")
+
+
+def _patch_desired(variant: dict[str, Any], patch_id: str) -> str:
+    desired = _require_str(variant, "desired")
+    if desired == OPTION_ABSENT:
+        raise ManifestValidationError(f"Patch {patch_id} desired value is reserved for an option QIDI's config "
+                                      "doesn't have.")
+    return desired
 
 
 def _optional_maximum(item: dict[str, Any], patch_id: str) -> float | None:

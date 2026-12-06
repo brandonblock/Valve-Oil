@@ -11,6 +11,7 @@ from unittest import mock
 from dataclasses import replace
 from pathlib import Path
 
+from installer.runtime import klipper_cfg
 from installer.runtime.backup import requires_external_backup_manifest
 from installer.runtime.board_images import BOARD_MANIFESTS, managed_boards, pinned_board_image, validate_board_targets
 from installer.runtime.cli import resolve_runtime_paths
@@ -76,6 +77,27 @@ class InstallerCompatibilityTests(unittest.TestCase):
             with self.subTest(other=other["soc_file_prefix"]):
                 with self.assertRaises(ManifestValidationError):
                     parse_manifest({**raw, "printers": [max4, other]})
+
+    def test_absent_option_reads_alike_as_null_or_placeholder_and_is_never_a_desired_value(self) -> None:
+        # package.yaml writes an absent option as a string because releases up to 26.12.03.2 load the new
+        # package.yaml after an update and reject null; this release reads both as the same absent option.
+        raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
+        index = next(i for i, patch in enumerate(raw["patches"]["set_options"]) if patch["id"] == "crowsnest_slowdown")
+
+        def parsed(**change):
+            document = copy.deepcopy(raw)
+            document["patches"]["set_options"][index]["variants"][0].update(change)
+            return parse_manifest(document)
+
+        placeholder = parsed().patches.set_options[index].variants[0]
+        self.assertEqual(raw["patches"]["set_options"][index]["variants"][0]["expected"], klipper_cfg.OPTION_ABSENT)
+        self.assertEqual(parsed(expected=None).patches.set_options[index].variants[0], placeholder)
+        for case, change in {
+            "placeholder as the desired value": {"desired": klipper_cfg.OPTION_ABSENT},
+            "maximum for an added option": {"maximum": 10},
+        }.items():
+            with self.subTest(case=case), self.assertRaises(ManifestValidationError):
+                parsed(**change)
 
     def test_target_firmware_comes_only_from_the_mirror_and_updates_every_older_firmware(self) -> None:
         raw = yaml.safe_load((REPO_ROOT / "installer/package.yaml").read_text(encoding="utf-8"))
