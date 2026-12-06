@@ -232,11 +232,12 @@ class Jobs(StatusCase):
             "blocked_by": [{"code": "check_running", "message": "an update check is running"}]}))
         self.assertEqual(len(self.runs()), 1)
 
-        # It published what it found: done, and the status's check holds the result.
+        # It published what it found: done, and the status's check holds the result. Between the check's end and the
+        # service recording it, the dead process reads as failed, so wait for the record.
         status_file.record_check(self.paths(), enrolled=True, printer=status_file.PrinterInfo(), installed_release=None,
                                  pending=())
         self.release()
-        last = self.wait_until(lambda: (last := self.status()["check_now"]["last"])["state"] != "running" and last,
+        last = self.wait_until(lambda: (last := self.status()["check_now"]["last"])["finished_at"] and last,
                                "the check finishing")
         self.assertEqual((last["state"], last["error"]), ("done", None))
         status = self.status()
@@ -248,7 +249,7 @@ class Jobs(StatusCase):
         self.release(output=["Update check skipped because another installer run is in progress; the next check runs "
                              "after it.", "  "])
         self.post("/api/check-now")
-        last = self.wait_until(lambda: (last := self.status()["check_now"]["last"])["state"] != "running" and last,
+        last = self.wait_until(lambda: (last := self.status()["check_now"]["last"])["finished_at"] and last,
                                "the second check finishing")
         self.assertEqual(last["state"], "failed")
         self.assertIn("another installer run", last["error"])
@@ -256,7 +257,7 @@ class Jobs(StatusCase):
         # One that printed nothing stopped.
         self.release(output=[], status=1)
         self.post("/api/check-now")
-        last = self.wait_until(lambda: (last := self.status()["check_now"]["last"])["state"] != "running" and last,
+        last = self.wait_until(lambda: (last := self.status()["check_now"]["last"])["finished_at"] and last,
                                "the third check finishing")
         self.assertEqual((last["state"], last["error"]), ("failed", "The check stopped before it finished."))
         # Each through nice and ionice, as the printer has both.
@@ -274,7 +275,7 @@ class Jobs(StatusCase):
                                 "started": time.time() - 400, "finished_at": None, "error": None, "pid": check.pid,
                                 "boot_id": "boot-2", "previous": None})
         self.start()
-        last = self.wait_until(lambda: (last := self.status()["check_now"]["last"])["state"] != "running" and last,
+        last = self.wait_until(lambda: (last := self.status()["check_now"]["last"])["finished_at"] and last,
                                "the check stopped")
         self.assertEqual((last["state"], last["error"]), ("failed", TIMED_OUT))
         self.assertEqual(check.wait(timeout=10), -signal.SIGTERM)
@@ -298,7 +299,7 @@ class Jobs(StatusCase):
         self.start()
         self.assertEqual(self.status()["check_now"]["last"]["state"], "running")
         follow.wait()
-        last = self.wait_until(lambda: (last := self.status()["check_now"]["last"])["state"] != "running" and last,
+        last = self.wait_until(lambda: (last := self.status()["check_now"]["last"])["finished_at"] and last,
                                "the followed check")
         self.assertEqual(last["state"], "failed")
 
