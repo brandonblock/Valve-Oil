@@ -3,10 +3,13 @@
 
 pub mod commands;
 pub mod format;
+pub mod gcode;
+pub mod heaters;
 pub mod job;
 pub mod moonraker;
 pub mod printer;
 pub mod qbox;
+pub mod start_stages;
 pub mod state;
 pub mod status_service;
 pub mod thumbs;

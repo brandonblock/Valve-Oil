@@ -1,6 +1,8 @@
 //! The Moonraker calls and Klipper commands the VO screen sends, each as VO UI sends it (the source is named on
 //! each), so both UIs act the same.
 
+pub mod print;
+
 use super::printer::Printer;
 use super::qbox::EXTERNAL_SLOT;
 use serde_json::{json, Value};
