@@ -463,9 +463,14 @@ class FakeMoonraker:
 
     def close(self) -> None:
         self.stop_http()
+        # On Linux a socket closed while another thread waits in accept() or recv() stays open until that call
+        # returns. shutdown() wakes it.
+        try:
+            self.unix.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.unix.close()
-        for client in self.connected():
-            client.close()
+        self.disconnect()
         if self._ports is not None:
             self._ports.close()
             self._ports = None

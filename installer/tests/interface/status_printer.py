@@ -96,6 +96,12 @@ class FakeKlipper:
             client.sendall(json.dumps({"id": request["id"], "result": result}).encode() + b"\x03")
 
     def close(self) -> None:
+        # On Linux a listener closed while a thread waits in accept() keeps listening until that accept returns.
+        # shutdown() wakes the accept.
+        try:
+            self.listener.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.listener.close()
         self.path.unlink(missing_ok=True)
 
