@@ -28,7 +28,7 @@ Each is its own OpenSpec change, merged before the VO screen offers it.
 
 - [ ] 3.1 VO UI's target − and + step through off, the lowest target, each multiple of the step, and the highest target, so a step never lands off the grid at a limit.
 - [ ] 3.2 VO UI shows the print start's stages by name with the current one marked, from what Klipper reports, whichever UI started the print.
-- [ ] 3.3 VO UI's Settings sets the VO screen's brightness and how long it waits before standby between prints.
+- [x] 3.3 VO UI's Settings sets the VO screen's brightness and how long it waits before standby between prints.
 
 ## 4. Build
 
@@ -38,9 +38,9 @@ Each is its own OpenSpec change, merged before the VO screen offers it.
 
 ## 5. Choice and lifecycle
 
-- [ ] 5.1 The choice file, both apps' start checks with QIDI's drop-in restart settings, the `vo-screen.service` unit and fallback, the backlight udev rule, and every stop and start of the touchscreen through one helper, as guarded host patches with uninstall restore; the branch of PR #497 at `fa7092c7` has a working version to start from.
-- [ ] 5.2 The switch as an installer operation and a status-service endpoint with `blocked_by`, and in VO UI's Settings with en, es, and ru strings.
-- [ ] 5.3 The install prompt, `--use-vo-screen`, and `--keep-stock-screen`, and the docs: a VO screen page defining VO screen, VO UI, and VO remote screen, `docs/settings.md`, and `docs/under-the-hood.md`.
+- [x] 5.1 The choice file, both apps' start checks with QIDI's drop-in restart settings, the `vo-screen.service` unit and fallback, the backlight udev rule, and every stop and start of the touchscreen through one helper, as guarded host patches with uninstall restore; the branch of PR #497 at `fa7092c7` has a working version to start from.
+- [x] 5.2 The switch as an installer operation and a status-service endpoint with `blocked_by`, and in VO UI's Settings with en, es, and ru strings.
+- [x] 5.3 The install prompt, `--use-vo-screen`, and `--keep-stock-screen`, and the docs: a VO screen page defining VO screen, VO UI, and VO remote screen, `docs/settings.md`, and `docs/under-the-hood.md`.
 
 ## 6. On the printers
 

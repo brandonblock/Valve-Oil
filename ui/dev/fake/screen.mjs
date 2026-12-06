@@ -2,19 +2,19 @@
 // runs the installer's switch as a job (installer/runtime/screen_switch.py).
 //
 // Pick the state with `--screen <state>`, or switch at runtime with `VO_SCREEN_STATE NAME=<state>`:
-//   vo             the Valve Oil screen chosen and running (the default)
-//   qidi           the QIDI screen chosen and running, as after --keep-stock-screen
-//   fallback       the Valve Oil screen chosen, the QIDI screen running because the Valve Oil screen kept stopping
-//   unsupported    the same, because the Valve Oil screen doesn't support the panel
-//   not-installed  the QIDI screen chosen and running, the Valve Oil screen not installed
-//   switch-fails   the Valve Oil screen chosen and running; the next switch fails partway with its output
+//   vo             the VO screen chosen and running (the default)
+//   qidi           QIDI's app chosen and running, as after --keep-stock-screen
+//   fallback       the VO screen chosen, QIDI's app running because the VO screen kept stopping
+//   unsupported    the same, because the VO screen doesn't support the panel
+//   not-installed  QIDI's app chosen and running, the VO screen not installed
+//   switch-fails   the VO screen chosen and running; the next switch fails partway with its output
 //   absent         a status service without the screen block
 // A switch runs for 3 seconds and is refused during a print.
 
 const STATES = ['vo', 'qidi', 'fallback', 'unsupported', 'not-installed', 'switch-fails', 'absent']
 const ERRORS = {
   failed: "ConnectionRefusedError: [Errno 111] Connection refused: '/home/qidi/printer_data/comms/moonraker.sock'",
-  unsupported_panel: 'the panel is 1024x600, which the Valve Oil screen has no layout for',
+  unsupported_panel: 'the panel is 1024x600, which the VO screen has no layout for',
 }
 
 export function install(fake) {

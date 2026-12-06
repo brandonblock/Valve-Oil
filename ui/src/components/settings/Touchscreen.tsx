@@ -1,14 +1,19 @@
 import { Tablet } from 'lucide-react'
 import { useEffect } from 'react'
-import { Card, confirm, Spinner, Notice } from '../ui'
+import { Card, Choices, confirm, Spinner, Notice } from '../ui'
+import { Slider } from '../control/common'
+import { toast } from '../toast'
+import { errorText } from '../../lib/browser'
+import { BRIGHTNESS_MIN, SLEEP_CHOICES, useVoScreenBrightness, useVoScreenSleep } from '../../state/vo-screen-settings'
 import { clearScreenError, screenSwitchDisabled, screenSwitching, switchScreen, useValveOil, watchValveOil } from '../../state/valve-oil'
 import { VO_SCREEN_SWITCH_BLOCKERS, voSentence, type VoScreen, type VoScreenApp, type VoStatusBlocker } from '../../qidi/vo-status'
 import { t, type MessageKey } from '../../i18n'
-import { WaitingCard } from './common'
+import { Row, WaitingCard } from './common'
 
 // Which app owns the printer's touchscreen: the VO screen, Valve Oil's own, or QIDI's. The choice is the status
 // service's (POST api/screen), which runs the installer's switch: it stops the app that runs, records the choice, and
-// starts the chosen one. The VO screen offers the same switch; Fluidd and QIDI's app don't.
+// starts the chosen one. The VO screen offers the same switch; Fluidd and QIDI's app don't. Below it, the VO screen's
+// brightness and sleep, which it reads from Moonraker's database and changes there too (state/vo-screen-settings.ts).
 
 const APPS: VoScreenApp[] = ['valve_oil', 'qidi']
 const appName = (app: VoScreenApp) => t(`settings.touchscreen.name.${app}` as MessageKey)
@@ -35,6 +40,47 @@ async function choose(screen: VoScreen, use: VoScreenApp) {
     confirm: t('settings.touchscreen.confirm.button'),
   })
   if (ok) switchScreen(use)
+}
+
+/** Saves one of the VO screen's settings, and says so when the printer refuses it. */
+async function saveDisplay<T>(save: (v: T) => Promise<void>, value: T) {
+  try {
+    await save(value)
+  } catch (e) {
+    toast(t('settings.touchscreen.display_failed', { error: errorText(e) }), 'error')
+  }
+}
+
+function DisplaySettings() {
+  const [level, setLevel, levelLoaded] = useVoScreenBrightness()
+  const [sleep, setSleep, sleepLoaded] = useVoScreenSleep()
+  return (
+    <div className="grid divide-y divide-line border-t border-line pt-3">
+      <Row title={t('settings.touchscreen.brightness')} sub={t('settings.touchscreen.brightness_sub')} wide>
+        <Slider
+          value={level}
+          min={BRIGHTNESS_MIN}
+          max={100}
+          step={5}
+          disabled={!levelLoaded}
+          label={t('settings.touchscreen.brightness')}
+          format={(v) => `${v}%`}
+          onCommit={(v) => void saveDisplay(setLevel, v)}
+        />
+      </Row>
+      <Row title={t('settings.touchscreen.sleep')} sub={t('settings.touchscreen.sleep_sub')}>
+        <Choices
+          value={sleepLoaded ? sleep : null}
+          disabled={!sleepLoaded}
+          options={SLEEP_CHOICES.map((minutes) => ({
+            value: minutes,
+            label: minutes === 0 ? t('settings.touchscreen.sleep_never') : t('settings.touchscreen.sleep_minutes', { minutes }),
+          }))}
+          onChange={(v) => void saveDisplay(setSleep, v)}
+        />
+      </Row>
+    </div>
+  )
 }
 
 export function TouchscreenSettings() {
@@ -108,6 +154,8 @@ export function TouchscreenSettings() {
             {s.screenBlockedBy.length ? blockedText(s.screenBlockedBy) : t('settings.touchscreen.switch_failed', { error: s.screenError })}
           </Notice>
         )}
+
+        <DisplaySettings />
       </div>
       <div className="mt-3 border-t border-line pt-2.5 text-[12px] text-ink-3">{t('settings.touchscreen.footer')}</div>
     </Card>
