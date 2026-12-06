@@ -24,6 +24,7 @@ pub enum Icon {
     ChevronDown,
     ChevronRight,
     Circle,
+    CircleAlert,
     Delete,
     Droplets,
     Eye,
@@ -52,6 +53,7 @@ pub enum Icon {
     Scissors,
     SlidersHorizontal,
     Snowflake,
+    Square,
     Thermometer,
     Wifi,
     WifiHigh,
@@ -80,6 +82,10 @@ const DATA: &[(Icon, &str)] = &[
     (Icon::ChevronDown, r#"<path d="m6 9 6 6 6-6"/>"#),
     (Icon::ChevronRight, r#"<path d="m9 18 6-6-6-6"/>"#),
     (Icon::Circle, r#"<circle cx="12" cy="12" r="10"/>"#),
+    (
+        Icon::CircleAlert,
+        r#"<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>"#,
+    ),
     (
         Icon::Delete,
         r#"<path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/>"#,
@@ -170,6 +176,7 @@ const DATA: &[(Icon, &str)] = &[
         Icon::SlidersHorizontal,
         r#"<path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/>"#,
     ),
+    (Icon::Square, r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#),
     (
         Icon::Snowflake,
         r#"<path d="m10 20-1.25-2.5L6 18"/><path d="M10 4 8.75 6.5 6 6"/><path d="m14 20 1.25-2.5L18 18"/><path d="m14 4 1.25 2.5L18 6"/><path d="m17 21-3-6h-4"/><path d="m17 3-3 6 1.5 3"/><path d="M2 12h6.5L10 9"/><path d="m20 10-1.5 2 1.5 2"/><path d="M22 12h-6.5L14 15"/><path d="m4 10 1.5 2L4 14"/><path d="m7 21 3-6-1.5-3"/><path d="m7 3 3 6h4"/>"#,

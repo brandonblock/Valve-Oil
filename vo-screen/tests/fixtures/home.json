@@ -1,5 +1,6 @@
 {
  "now": 1796589120.0,
+ "box_dry": {"1": {"start": 1796566920.0, "hours": 8, "temp": 55}},
  "objects": [
   "webhooks",
   "print_stats",

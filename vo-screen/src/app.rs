@@ -8,7 +8,7 @@ use crate::data::format;
 use crate::data::job::{FileMeta, Job, PastJob};
 use crate::data::moonraker::{self, Incoming, Moonraker};
 use crate::data::printer::Klippy;
-use crate::data::qbox::{self, FilamentList};
+use crate::data::qbox::{self as data_qbox, FilamentList};
 use crate::data::state::{Spool, State, Thumb};
 use crate::data::status_service;
 use crate::data::thumbs::{self, Decoded};
@@ -16,6 +16,7 @@ use crate::gfx::geom::Rect;
 use crate::panel::backlight;
 use crate::panel::fb::Framebuffer;
 use crate::panel::touch::{self, Gesture, Gestures, Touch};
+use crate::screens::qbox::{self, BoxAction, Effect};
 use crate::screens::{self, Action, Dialog, Look, Tab, View};
 use crate::ui::frame::{Panel, Renderer};
 use serde_json::{json, Value};
@@ -40,6 +41,8 @@ pub enum Event {
     Thumb(String, Option<Decoded>),
     Model(String),
     FilamentList(Option<FilamentList>),
+    /// QIDI's firmware filament database: None when it couldn't be read or isn't JSON.
+    FilamentDb(Option<Vec<crate::data::filaments::Filament>>),
     /// A line from the control file (`VO_SCREEN_CONTROL`), for measuring: `tap X Y`.
     Control(String),
 }
@@ -60,6 +63,12 @@ enum Req {
     SpoolId,
     Spool,
     Action,
+    /// `valve_oil_ui` `box_dry`, the dries Valve Oil started.
+    BoxDry,
+    /// The Box heaters' configured limits.
+    BoxSettings,
+    /// Recent console lines.
+    GcodeStore,
 }
 
 /// Runs the VO screen on the touchscreen until it's stopped.
@@ -145,6 +154,8 @@ pub struct App {
     /// When the touch being answered was read, to log how long the panel took to show it.
     touch_at: Option<Instant>,
     log: Option<std::fs::File>,
+    /// Which Boxes were drying at the last status, to read Valve Oil's drying records again when one starts.
+    drying: Vec<bool>,
 }
 
 impl App {
@@ -176,6 +187,7 @@ impl App {
             first_ready: true,
             touch_at: None,
             log,
+            drying: Vec::new(),
         }
     }
 
@@ -278,7 +290,7 @@ impl App {
         let dialogs = [None, Some(Dialog::Estop), Some(Dialog::Cancel)];
         for tab in tabs {
             for dialog in dialogs.iter().cloned() {
-                let view = View { tab, dialog };
+                let view = View { tab, dialog, ..View::default() };
                 for pressed in [None, Some(Action::Tab(tab))] {
                     let frame = screens::build(&self.state, &self.look, &view, &self.renderer.fonts, pressed);
                     self.renderer.warm(&frame.items, self.look.theme.page);
@@ -318,7 +330,14 @@ impl App {
                 self.dirty = true;
             }
             Event::FilamentList(list) => {
+                self.loading.remove("filament-list");
                 self.state.filament_list = list;
+                self.dirty = true;
+            }
+            Event::FilamentDb(db) => {
+                self.loading.remove("filament-db");
+                self.state.filament_db_error = db.as_ref().is_none_or(|d| d.is_empty());
+                self.state.filament_db = db;
                 self.dirty = true;
             }
             Event::Control(line) => {
@@ -367,6 +386,10 @@ impl App {
             Action::Tab(tab) => {
                 self.view.tab = tab;
                 self.view.dialog = None;
+                if tab == Tab::Box {
+                    let effects = qbox::on_show(&self.state);
+                    self.box_effects(effects);
+                }
             }
             Action::Stop if self.state.confirm_estop => self.view.dialog = Some(Dialog::Estop),
             Action::Stop | Action::StopNow => {
@@ -381,13 +404,41 @@ impl App {
                 self.view.dialog = None;
                 self.send(commands::print("cancel"));
             }
+            // Home's Unload unloads as the Box tab does, then shows it there, where the Box's progress and any
+            // failure are.
             Action::Unload(slot) => {
-                let call = commands::unload(&self.state.printer, &self.state.commands, slot);
-                self.send(call);
+                let mut effects = qbox::act(&mut self.view, &mut self.state, BoxAction::Unload(slot));
+                effects.extend(qbox::act(&mut self.view, &mut self.state, BoxAction::Open(Some(slot))));
+                self.box_effects(effects);
+            }
+            Action::Box(a) => {
+                let effects = qbox::act(&mut self.view, &mut self.state, a);
+                self.box_effects(effects);
             }
             // Screens still to be built (add-vo-screen task 4.3).
             Action::Tune | Action::Temps | Action::PrintAgain(_) => {}
         }
+    }
+
+    fn box_effects(&mut self, effects: Vec<Effect>) {
+        for e in effects {
+            match e {
+                Effect::Send(call) => self.send(call),
+                Effect::HeaterSettings => {
+                    if self.loading.insert("box-settings".into()) {
+                        self.request(
+                            "printer.objects.query",
+                            json!({"objects": {"configfile": ["settings"]}}),
+                            Req::BoxSettings,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn request_box_dry(&mut self) {
+        self.request("server.database.get_item", json!({"namespace": "valve_oil_ui", "key": "box_dry"}), Req::BoxDry);
     }
 
     fn moonraker(&mut self, m: Incoming) {
@@ -472,6 +523,14 @@ impl App {
                 self.request("server.temperature_store", json!({"include_monitors": false}), Req::TempStore);
                 self.after_status();
                 self.load_filament_list();
+                if self.box_or_controller() {
+                    self.request_box_dry();
+                    self.request(
+                        "server.gcode_store",
+                        json!({"count": crate::data::box_model::CONSOLE_LINES}),
+                        Req::GcodeStore,
+                    );
+                }
             }
             Req::TempStore => self.state.printer.load_temperature_store(&v),
             Req::Commands => {
@@ -530,7 +589,37 @@ impl App {
                 });
             }
             Req::Action => {}
+            Req::BoxDry => self.state.box_dry = crate::data::box_model::dry_runs(&v["value"]),
+            Req::BoxSettings => {
+                self.loading.remove("box-settings");
+                qbox::take_settings(&mut self.state, &v);
+            }
+            Req::GcodeStore => {
+                let lines: Vec<String> = v["gcode_store"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|l| l["type"].as_str() != Some("command"))
+                    .filter_map(|l| l["message"].as_str().map(String::from))
+                    .collect();
+                self.state.console = lines;
+                self.trim_console();
+            }
         }
+    }
+
+    fn trim_console(&mut self) {
+        let n = self.state.console.len();
+        if n > crate::data::box_model::CONSOLE_LINES {
+            self.state.console.drain(..n - crate::data::box_model::CONSOLE_LINES);
+        }
+    }
+
+    /// A Box is connected or QIDI's controller is there (the external spool without a Box).
+    fn box_or_controller(&self) -> bool {
+        let count = self.state.printer.variable("box_count");
+        let count = count.as_f64().or_else(|| count.as_str().and_then(|v| v.parse().ok())).unwrap_or(0.0);
+        count > 0.0 || self.state.printer.has("multi_color_controller")
     }
 
     fn refused(&mut self, why: Req, code: i64, message: &str) {
@@ -544,6 +633,10 @@ impl App {
                 self.loading.remove(&format!("meta:{name}"));
             }
             Req::Objects | Req::Subscribe => self.listing = false,
+            Req::BoxDry => self.state.box_dry.clear(),
+            Req::BoxSettings => {
+                self.loading.remove("box-settings");
+            }
             Req::Action => self.note(format_args!("refused: {message}")),
             _ => self.note(format_args!("request failed ({code}): {message}")),
         }
@@ -573,12 +666,34 @@ impl App {
                 self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History)
             }
             "notify_active_spool_set" => self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId),
+            // Console lines, for a failed Box step's error; the next frame shows it.
+            "notify_gcode_response" => {
+                if let Some(line) = params[0].as_str() {
+                    self.state.console.push(line.to_string());
+                    self.trim_console();
+                }
+            }
             _ => {}
         }
     }
 
-    /// Reads what a status change makes necessary: the printing file's metadata.
+    /// Reads what a status change makes necessary: the printing file's metadata, and Valve Oil's drying records
+    /// when a Box starts drying (another browser may have started it, as VO UI reads them again then).
     fn after_status(&mut self) {
+        let drying: Vec<bool> = self
+            .state
+            .printer
+            .get("box_extras", "boxes")
+            .as_array()
+            .map(|a| a.iter().map(|b| b["dry_state"].as_f64() == Some(1.0)).collect())
+            .unwrap_or_default();
+        if drying != self.drying {
+            let started = drying.iter().enumerate().any(|(i, d)| *d && !self.drying.get(i).copied().unwrap_or(false));
+            self.drying = drying;
+            if started {
+                self.request_box_dry();
+            }
+        }
         let job = Job::read(&self.state.printer);
         if !job.filename.is_empty()
             && !self.state.meta.contains_key(&job.filename)
@@ -610,21 +725,36 @@ impl App {
             .ok();
     }
 
-    /// QIDI's filament list, which names slots on firmware before 01.01.07.01.
+    /// QIDI's filament list, which names slots on firmware before 01.01.07.01, and its firmware filament database,
+    /// which a slot's filament page offers on 01.01.07.01. Both are read from Moonraker's `config` root after every
+    /// Klipper start, as Klipper and QIDI's app read them then.
     fn load_filament_list(&mut self) {
-        let b = qbox::derive(&self.state.printer, None);
-        let Some(root) = self.roots.get("config") else { return };
-        if b.box_count == 0 || !self.loading.insert("filament-list".into()) {
+        let Some(root) = self.roots.get("config").cloned() else { return };
+        if !self.box_or_controller() {
             return;
         }
-        let (tx, path) = (self.tx.clone(), root.join("officiall_filas_list.cfg"));
-        std::thread::Builder::new()
-            .name("filament-list".into())
-            .stack_size(128 * 1024)
-            .spawn(move || {
-                let list = std::fs::read_to_string(path).ok().map(|t| qbox::parse_filament_list(&t));
-                let _ = tx.send(Event::FilamentList(list));
-            })
-            .ok();
+        if self.loading.insert("filament-list".into()) {
+            let (tx, path) = (self.tx.clone(), root.join(crate::data::filaments::LEGACY_LIST_PATH));
+            std::thread::Builder::new()
+                .name("filament-list".into())
+                .stack_size(128 * 1024)
+                .spawn(move || {
+                    let list = std::fs::read_to_string(path).ok().map(|t| data_qbox::parse_filament_list(&t));
+                    let _ = tx.send(Event::FilamentList(list));
+                })
+                .ok();
+        }
+        if self.state.printer.has("multi_color_controller") && self.loading.insert("filament-db".into()) {
+            let (tx, path) = (self.tx.clone(), root.join(crate::data::filaments::DATABASE_PATH));
+            std::thread::Builder::new()
+                .name("filament-db".into())
+                .stack_size(256 * 1024)
+                .spawn(move || {
+                    let text = std::fs::read_to_string(path).ok();
+                    let db = text.and_then(|t| crate::data::filaments::parse_database(&t));
+                    let _ = tx.send(Event::FilamentDb(db));
+                })
+                .ok();
+        }
     }
 }

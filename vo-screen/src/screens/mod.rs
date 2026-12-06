@@ -8,6 +8,7 @@
 pub mod frame;
 pub mod home;
 pub mod printing;
+pub mod qbox;
 
 use crate::data::format;
 use crate::data::job::{Job, JobState};
@@ -46,6 +47,8 @@ pub enum Dialog {
 pub struct View {
     pub tab: Tab,
     pub dialog: Option<Dialog>,
+    /// The Box tab's Box, slot, and page.
+    pub qbox: qbox::BoxView,
 }
 
 /// What a touch asks for.
@@ -71,6 +74,8 @@ pub enum Action {
     Unload(usize),
     /// The heaters' chart.
     Temps,
+    /// On the Box tab.
+    Box(qbox::BoxAction),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.
@@ -149,11 +154,16 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
     let mut ui = Ui::new(fonts, &look.theme, pressed);
     let job = Job::read(&s.printer);
     let printing = job.state.active() && s.printer.klippy == Klippy::Ready;
-    let bar = frame::Bar { status: status_line(s), progress: printing.then(|| job.progress()) };
+    let back = match view.tab {
+        Tab::Box => qbox::title(&view.qbox).map(|t| (t, Action::Box(qbox::BoxAction::Back))),
+        _ => None,
+    };
+    let bar = frame::Bar { status: status_line(s), progress: printing.then(|| job.progress()), back };
     frame::frame(&mut ui, s, look, view, &bar);
     match view.tab {
         Tab::Home if printing => printing::draw(&mut ui, s, &job),
         Tab::Home => home::draw(&mut ui, s),
+        Tab::Box => qbox::draw(&mut ui, s, &view.qbox),
         _ => not_built(&mut ui),
     }
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);

@@ -2,6 +2,8 @@
 //! thumbnails, and Spoolman's spool. The app fills it from Moonraker and the status service; screens only read it, so
 //! a screen can be drawn from a state loaded from a file (`vo-screen render`).
 
+use super::box_model::DryRun;
+use super::filaments::Filament;
 use super::job::{FileMeta, PastJob};
 use super::printer::Printer;
 use super::qbox::FilamentList;
@@ -63,6 +65,14 @@ pub struct State {
     /// Fluidd's "Confirm emergency stop", shared with VO UI.
     pub confirm_estop: bool,
     pub filament_list: Option<FilamentList>,
+    /// QIDI's firmware filament database (01.01.07.01), when read.
+    pub filament_db: Option<Vec<Filament>>,
+    /// The database was read and lists no filaments.
+    pub filament_db_error: bool,
+    /// Recent console lines, for a failed Box step's error.
+    pub console: Vec<String>,
+    /// The dries Valve Oil started, by Box number (`valve_oil_ui` `box_dry`).
+    pub box_dry: HashMap<usize, DryRun>,
     pub last_job: Option<PastJob>,
     /// File metadata by file name.
     pub meta: HashMap<String, FileMeta>,

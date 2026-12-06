@@ -31,6 +31,8 @@ const TABS: [(Tab, Icon, &str); 5] = [
 pub struct Bar {
     pub status: String,
     pub progress: Option<f64>,
+    /// A page's title with its back button, in place of the printer's name (mockup `Back`).
+    pub back: Option<(String, Action)>,
 }
 
 /// Draws the rail and top bar; screens draw in [`CONTENT`].
@@ -65,7 +67,21 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
     let title_w = clock_x - 12.0 - title_x;
     let name_h = 17.0 * 1.25;
     let name = s.identity.title();
-    if bar.status.is_empty() {
+    if let Some((title, action)) = &bar.back {
+        // A 44 by 38 button with the arrow, then the title in 18 px bold, 8 apart.
+        let back = Rect::new(title_x, mid - 19.0, 44.0, 38.0);
+        widgets::button(
+            ui,
+            back,
+            widgets::ButtonKind::Plain,
+            widgets::Label::new("", 15.0).icon(Icon::ArrowLeft, 20.0),
+            action.clone(),
+            true,
+        );
+        let x = back.right() + 8.0;
+        let style = TextStyle::new(18.0, BOLD);
+        widgets::text_fit(ui, x, mid - lh(18.0) / 2.0, lh(18.0), title, style, ink, clock_x - 12.0 - x);
+    } else if bar.status.is_empty() {
         widgets::text_fit(ui, title_x, mid - name_h / 2.0, name_h, name, TextStyle::new(17.0, BOLD), ink, title_w);
     } else {
         let top = mid - (name_h + lh(13.0)) / 2.0;

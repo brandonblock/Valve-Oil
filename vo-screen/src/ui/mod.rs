@@ -2,5 +2,6 @@
 
 pub mod damage;
 pub mod frame;
+pub mod segments;
 pub mod step;
 pub mod widgets;
