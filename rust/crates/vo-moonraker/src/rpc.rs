@@ -1,6 +1,7 @@
 //! JSON-RPC 2.0 over a Unix socket, each message ended by ETX (0x03), as Moonraker's and Klipper's sockets speak it.
 //!
-//! [`Connection::connect`] starts a reader thread. Answers go to the [`Connection::call`] waiting for them; a request
+//! [`Connection::connect`] starts a reader thread. Answers go to the [`Connection::call`] waiting for them, or to
+//! [`Connection::call_then`]'s function on the reader thread for a caller that doesn't wait; a request
 //! from Moonraker runs [`Handler::request`] on a thread of its own and its result or error is sent back, and a
 //! notification runs [`Handler::notification`] on the reader thread. Messages out are written as Python's
 //! `json.dumps(message, separators=(",", ":"))` writes them.
@@ -86,7 +87,13 @@ pub trait Handler: Send + Sync + 'static {
 pub struct NoHandler;
 impl Handler for NoHandler {}
 
-type Pending = HashMap<u64, mpsc::Sender<Result<Value, Error>>>;
+/// What takes a call's answer: the waiting [`Connection::call`], or [`Connection::call_then`]'s function.
+type Answer = Box<dyn FnOnce(Result<Value, Error>) + Send>;
+type Pending = HashMap<u64, Answer>;
+
+/// A large answer (Moonraker's temperature store, a long file list) grows the read buffer; past this, the buffer
+/// gives the memory back once the answer is read.
+const KEEP_BUFFER: usize = 1024 * 1024;
 
 struct Inner {
     writer: Mutex<UnixStream>,
@@ -123,8 +130,36 @@ impl Connection {
 
     /// Call `method` and wait up to `timeout` for its result.
     pub fn call(&self, method: &str, params: Option<Value>, timeout: Duration) -> Result<Value, Error> {
-        let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
         let (sender, receiver) = mpsc::channel();
+        let id = self.start_call(
+            method,
+            params,
+            Box::new(move |result| {
+                let _ = sender.send(result);
+            }),
+        )?;
+        let outcome = match receiver.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(Error::Timeout),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(Error::Closed),
+        };
+        self.take_pending(id);
+        outcome
+    }
+
+    /// Call `method` without waiting: `then` gets its result on the reader thread, or [`Error::Closed`] when the
+    /// connection closes first. An error sending the call is returned instead, and `then` never runs.
+    pub fn call_then(
+        &self,
+        method: &str,
+        params: Option<Value>,
+        then: impl FnOnce(Result<Value, Error>) + Send + 'static,
+    ) -> Result<(), Error> {
+        self.start_call(method, params, Box::new(then)).map(|_| ())
+    }
+
+    fn start_call(&self, method: &str, params: Option<Value>, answer: Answer) -> Result<u64, Error> {
+        let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
         {
             let mut pending = self
                 .inner
@@ -134,7 +169,7 @@ impl Connection {
             if self.is_closed() {
                 return Err(Error::Closed);
             }
-            pending.insert(id, sender);
+            pending.insert(id, answer);
         }
         let mut message = Map::new();
         message.insert("jsonrpc".into(), json!("2.0"));
@@ -143,20 +178,19 @@ impl Connection {
         if let Some(params) = params {
             message.insert("params".into(), params);
         }
-        let outcome = match self.send(&Value::Object(message)) {
-            Err(error) => Err(Error::Io(error)),
-            Ok(()) => match receiver.recv_timeout(timeout) {
-                Ok(result) => result,
-                Err(mpsc::RecvTimeoutError::Timeout) => Err(Error::Timeout),
-                Err(mpsc::RecvTimeoutError::Disconnected) => Err(Error::Closed),
-            },
-        };
+        if let Err(error) = self.send(&Value::Object(message)) {
+            self.take_pending(id);
+            return Err(Error::Io(error));
+        }
+        Ok(id)
+    }
+
+    fn take_pending(&self, id: u64) -> Option<Answer> {
         self.inner
             .pending
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&id);
-        outcome
+            .remove(&id)
     }
 
     /// Send a notification, which gets no answer.
@@ -219,31 +253,46 @@ impl Connection {
     fn read_loop(&self, mut reader: UnixStream, handler: Arc<dyn Handler>) {
         let mut buffer = Vec::new();
         let mut chunk = vec![0u8; 65536];
+        // Bytes at the buffer's start already searched for an ETX, so a long message isn't searched again with
+        // each piece of it that arrives.
+        let mut searched = 0;
         loop {
             match reader.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
                 Ok(count) => buffer.extend_from_slice(&chunk[..count]),
             }
-            while let Some(end) = buffer.iter().position(|byte| *byte == ETX) {
-                let raw: Vec<u8> = buffer.drain(..=end).collect();
-                let raw = &raw[..raw.len() - 1];
+            let mut start = 0;
+            while let Some(offset) = buffer[searched..].iter().position(|byte| *byte == ETX) {
+                let end = searched + offset;
+                let raw = &buffer[start..end];
                 if !raw.iter().all(u8::is_ascii_whitespace) {
                     self.dispatch(raw, &handler);
                 }
+                start = end + 1;
+                searched = start;
+            }
+            buffer.drain(..start);
+            searched = buffer.len();
+            if buffer.capacity() > KEEP_BUFFER && buffer.len() < chunk.len() {
+                buffer.shrink_to(chunk.len());
             }
         }
-        let mut pending = self
-            .inner
-            .pending
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *self
-            .inner
-            .closed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
-        for (_, sender) in pending.drain() {
-            let _ = sender.send(Err(Error::Closed));
+        let answers: Vec<Answer> = {
+            let mut pending = self
+                .inner
+                .pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *self
+                .inner
+                .closed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+            pending.drain().map(|(_, answer)| answer).collect()
+        };
+        // Outside the lock, so an answer's function may use the connection.
+        for answer in answers {
+            answer(Err(Error::Closed));
         }
         self.inner.closed_signal.notify_all();
     }
@@ -283,13 +332,7 @@ impl Connection {
         let Some(id) = message.get("id").and_then(Value::as_u64) else {
             return;
         };
-        let sender = self
-            .inner
-            .pending
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&id);
-        let Some(sender) = sender else {
+        let Some(answer) = self.take_pending(id) else {
             return;
         };
         let result = match message.remove("error") {
@@ -302,7 +345,7 @@ impl Connection {
             }
             None => Ok(message.remove("result").unwrap_or(Value::Null)),
         };
-        let _ = sender.send(result);
+        answer(result);
     }
 }
 
@@ -459,6 +502,33 @@ pub(crate) mod tests {
         ));
         let first = fake.received.lock().unwrap()[0].clone();
         assert_eq!(first, json!({"jsonrpc": "2.0", "method": "server.info", "id": 1}));
+    }
+
+    #[test]
+    fn calls_answered_later_reach_their_function() {
+        let fake = FakeMoonraker::start("then", echo);
+        let connection = Connection::connect(&fake.path, Arc::new(NoHandler)).unwrap();
+        let (sender, answers) = mpsc::channel();
+        for method in ["server.info", "fail", "silent"] {
+            let sender = sender.clone();
+            connection
+                .call_then(method, None, move |result| {
+                    sender
+                        .send((method, result.map_err(|error| error.to_string())))
+                        .unwrap()
+                })
+                .unwrap();
+        }
+        let wait = || answers.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(wait(), ("server.info", Ok(json!({"klippy_state": "ready"}))));
+        assert_eq!(wait(), ("fail", Err("-32601 Method not found".to_string())));
+        connection.close();
+        assert_eq!(wait(), ("silent", Err("Moonraker connection closed".to_string())));
+        connection.wait_closed();
+        assert!(matches!(
+            connection.call_then("server.info", None, |_| ()),
+            Err(Error::Closed)
+        ));
     }
 
     #[test]

@@ -1,0 +1,633 @@
+//! The event loop. Moonraker's thread, the touchscreen's thread, and short-lived workers (thumbnails, the status
+//! service) send [`Event`]s; the loop applies each to the state, carries out what touches ask, and draws a frame when
+//! something changed. Nothing animates: with nothing changing, the loop sleeps until the next second's temperature
+//! sample.
+
+use crate::data::commands::{self, Call};
+use crate::data::format;
+use crate::data::job::{FileMeta, Job, PastJob};
+use crate::data::moonraker::{self, Incoming, Moonraker};
+use crate::data::printer::Klippy;
+use crate::data::qbox::{self, FilamentList};
+use crate::data::state::{Spool, State, Thumb};
+use crate::data::status_service;
+use crate::data::thumbs::{self, Decoded};
+use crate::gfx::geom::Rect;
+use crate::panel::backlight;
+use crate::panel::fb::Framebuffer;
+use crate::panel::touch::{self, Gesture, Gestures, Touch};
+use crate::screens::{self, Action, Dialog, Look, Tab, View};
+use crate::ui::frame::{Panel, Renderer};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use vo_common::{notify, paths};
+
+/// Exit status for a panel the VO screen can't draw on: the service doesn't restart it, and QIDI's app takes the
+/// screen.
+pub const UNSUPPORTED_PANEL: u8 = 78;
+const SAMPLE: Duration = Duration::from_secs(1);
+/// How often the printer's name, accent, and icon are read again, since Moonraker doesn't announce changes to them.
+const IDENTITY_EVERY: Duration = Duration::from_secs(60);
+
+pub enum Event {
+    Moonraker(Incoming),
+    Touch(Touch, Instant),
+    Thumb(String, Option<Decoded>),
+    Model(String),
+    FilamentList(Option<FilamentList>),
+    /// A line from the control file (`VO_SCREEN_CONTROL`), for measuring: `tap X Y`.
+    Control(String),
+}
+
+/// What a request was for, so its reply goes to the right place.
+enum Req {
+    Info,
+    Objects,
+    Subscribe,
+    TempStore,
+    Commands,
+    History,
+    Meta(String),
+    Fluidd,
+    Identity,
+    Screen,
+    Roots,
+    SpoolId,
+    Spool,
+    Action,
+}
+
+/// Runs the VO screen on the touchscreen until it's stopped.
+pub fn run() -> ExitCode {
+    let started = Instant::now();
+    let fb_path = paths::host("/dev/fb0");
+    let fb = match Framebuffer::open(&fb_path) {
+        Ok(fb) => fb,
+        Err(e) => {
+            eprintln!("vo-screen: can't draw on {}: {e}", fb_path.display());
+            return ExitCode::from(UNSUPPORTED_PANEL);
+        }
+    };
+    let geometry = fb.geometry;
+    let (tx, rx) = mpsc::channel();
+    match touch::find(&paths::host("/sys/class/input")) {
+        Some(device) => {
+            if let Err(e) = touch::start(&device, geometry.width, geometry.height, tx.clone(), Event::Touch) {
+                eprintln!("vo-screen: no touches: {e}");
+            }
+        }
+        None => eprintln!("vo-screen: no touchscreen found"),
+    }
+    if let Some(path) = std::env::var_os("VO_SCREEN_CONTROL") {
+        control_reader(PathBuf::from(path), tx.clone());
+    }
+    let mr = Moonraker::start(moonraker::default_socket(), tx.clone(), Event::Moonraker);
+    let model_tx = tx.clone();
+    std::thread::Builder::new()
+        .name("status".into())
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            if let Ok(answer) = status_service::get("status") {
+                if let Some(name) = answer.body["printer"]["name"].as_str() {
+                    let _ = model_tx.send(Event::Model(name.to_string()));
+                }
+            }
+        })
+        .ok();
+    let mut app = App::new(Box::new(fb), mr, tx, started);
+    app.run(rx);
+    ExitCode::SUCCESS
+}
+
+/// Reads lines from a FIFO (or file) and passes them to the loop, for scripted taps while measuring.
+fn control_reader(path: PathBuf, tx: Sender<Event>) {
+    std::thread::Builder::new()
+        .name("control".into())
+        .stack_size(64 * 1024)
+        .spawn(move || loop {
+            let Ok(text) = std::fs::read_to_string(&path) else { return };
+            for line in text.lines() {
+                if tx.send(Event::Control(line.to_string())).is_err() {
+                    return;
+                }
+            }
+        })
+        .ok();
+}
+
+pub struct App {
+    state: State,
+    view: View,
+    look: Look,
+    look_key: (Option<crate::gfx::color::Color>, Option<String>),
+    renderer: Renderer,
+    panel: Box<dyn Panel>,
+    mr: Arc<Moonraker>,
+    tx: Sender<Event>,
+    pending: HashMap<u64, Req>,
+    gestures: Gestures,
+    pressed: Option<Action>,
+    hits: Vec<(Rect, Action)>,
+    dirty: bool,
+    loading: HashSet<String>,
+    roots: HashMap<String, PathBuf>,
+    started: Instant,
+    /// printer.objects.list is asked or answered on this connection.
+    listing: bool,
+    warmed: bool,
+    first_frame: bool,
+    first_ready: bool,
+    /// When the touch being answered was read, to log how long the panel took to show it.
+    touch_at: Option<Instant>,
+    log: Option<std::fs::File>,
+}
+
+impl App {
+    pub fn new(panel: Box<dyn Panel>, mr: Arc<Moonraker>, tx: Sender<Event>, started: Instant) -> App {
+        let state = State { now: format::now(), ..State::default() };
+        let look = Look::new(&state.identity);
+        let log = std::env::var_os("VO_SCREEN_LOG")
+            .and_then(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).ok());
+        App {
+            state,
+            view: View::default(),
+            look,
+            look_key: (None, None),
+            renderer: Renderer::new(),
+            panel,
+            mr,
+            tx,
+            pending: HashMap::new(),
+            gestures: Gestures::default(),
+            pressed: None,
+            hits: Vec::new(),
+            dirty: true,
+            loading: HashSet::new(),
+            roots: HashMap::new(),
+            started,
+            listing: false,
+            warmed: false,
+            first_frame: true,
+            first_ready: true,
+            touch_at: None,
+            log,
+        }
+    }
+
+    fn note(&mut self, line: std::fmt::Arguments) {
+        if let Some(log) = self.log.as_mut() {
+            let _ = writeln!(log, "{:.3} {line}", self.started.elapsed().as_secs_f64());
+        }
+    }
+
+    pub fn run(&mut self, rx: Receiver<Event>) {
+        let mut next_sample = Instant::now() + SAMPLE;
+        let mut next_identity = Instant::now() + IDENTITY_EVERY;
+        loop {
+            if self.dirty {
+                self.draw();
+            }
+            let now = Instant::now();
+            let mut wake = next_sample;
+            if let Some(due) = self.gestures.hold_due() {
+                wake = wake.min(due);
+            }
+            match rx.recv_timeout(wake.saturating_duration_since(now)) {
+                Ok(event) => {
+                    self.handle(event);
+                    // Everything that arrived meanwhile goes into the same frame.
+                    while let Ok(event) = rx.try_recv() {
+                        self.handle(event);
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            if !self.warmed && !self.first_ready && !self.dirty {
+                self.warm();
+            }
+            let now = Instant::now();
+            if let Some(g) = self.gestures.poll(now) {
+                self.gesture(g);
+            }
+            if now >= next_sample {
+                next_sample += SAMPLE;
+                if next_sample < now {
+                    next_sample = now + SAMPLE;
+                }
+                self.state.printer.sample();
+                self.state.now = format::now();
+                self.dirty = true;
+            }
+            if now >= next_identity {
+                next_identity = now + IDENTITY_EVERY;
+                self.request_identity();
+            }
+        }
+    }
+
+    fn draw(&mut self) {
+        self.dirty = false;
+        let key = (self.state.identity.accent, self.state.identity.icon.clone());
+        if key != self.look_key {
+            self.look = Look::new(&self.state.identity);
+            self.look_key = key;
+        }
+        let built = Instant::now();
+        let frame = screens::build(&self.state, &self.look, &self.view, &self.renderer.fonts, self.pressed.clone());
+        let recorded = built.elapsed();
+        self.hits = frame.hits;
+        let stats = self.renderer.draw(frame.items, self.look.theme.page, self.panel.as_mut());
+        if stats.areas == 0 {
+            return;
+        }
+        let since = self.started.elapsed().as_secs_f64() * 1000.0;
+        let touch = self.touch_at.take().map(|at| at.elapsed().as_secs_f64() * 1000.0);
+        let ready = self.state.printer.klippy == Klippy::Ready && self.state.printer.status.contains_key("print_stats");
+        let mark = if self.first_frame {
+            self.first_frame = false;
+            // The panel shows the VO screen: a notify unit is started.
+            notify::ready();
+            " first-frame"
+        } else if ready && self.first_ready {
+            self.first_ready = false;
+            " first-ready-frame"
+        } else {
+            ""
+        };
+        let touch_note = touch.map_or(String::new(), |ms| format!(" touch-to-panel {ms:.1} ms"));
+        self.note(format_args!(
+            "frame{mark} at {since:.0} ms: record {:.2} ms, draw {} areas {} px {:.2} ms (panel {:.2} ms){touch_note}",
+            recorded.as_secs_f64() * 1000.0,
+            stats.areas,
+            stats.pixels,
+            stats.micros as f64 / 1000.0,
+            stats.panel_micros as f64 / 1000.0
+        ));
+    }
+
+    /// Draws every tab and dialog once, unseen, after the first frame with Klipper's status, so a tap's first visit
+    /// to a screen doesn't wait for its glyphs and icons to be rasterized.
+    fn warm(&mut self) {
+        self.warmed = true;
+        let started = Instant::now();
+        let tabs = [Tab::Home, Tab::Files, Tab::Box, Tab::Control, Tab::Settings];
+        let dialogs = [None, Some(Dialog::Estop), Some(Dialog::Cancel)];
+        for tab in tabs {
+            for dialog in dialogs.iter().cloned() {
+                let view = View { tab, dialog };
+                for pressed in [None, Some(Action::Tab(tab))] {
+                    let frame = screens::build(&self.state, &self.look, &view, &self.renderer.fonts, pressed);
+                    self.renderer.warm(&frame.items, self.look.theme.page);
+                }
+            }
+        }
+        self.note(format_args!("warmed in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0));
+    }
+
+    fn request(&mut self, method: &str, params: Value, why: Req) {
+        let id = self.mr.request(method, params);
+        self.pending.insert(id, why);
+    }
+
+    fn send(&mut self, call: Call) {
+        self.request(call.method, call.params, Req::Action);
+    }
+
+    fn handle(&mut self, event: Event) {
+        match event {
+            Event::Moonraker(m) => self.moonraker(m),
+            Event::Touch(t, at) => {
+                if let Some(g) = self.gestures.touch(t, at) {
+                    self.touch_at = Some(at);
+                    self.gesture(g);
+                }
+            }
+            Event::Thumb(name, decoded) => {
+                self.loading.remove(&format!("thumb:{name}"));
+                if let Some(d) = decoded {
+                    self.state.thumbs.insert(name, Thumb::from(d));
+                    self.dirty = true;
+                }
+            }
+            Event::Model(name) => {
+                self.state.identity.model = name;
+                self.dirty = true;
+            }
+            Event::FilamentList(list) => {
+                self.state.filament_list = list;
+                self.dirty = true;
+            }
+            Event::Control(line) => {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                if let ["tap", x, y] = words[..] {
+                    if let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) {
+                        let at = Instant::now();
+                        self.handle(Event::Touch(Touch::Down(x, y), at));
+                        self.draw();
+                        self.handle(Event::Touch(Touch::Up(x, y), Instant::now()));
+                    }
+                }
+            }
+        }
+    }
+
+    fn gesture(&mut self, g: Gesture) {
+        let hit = |hits: &[(Rect, Action)], x: f32, y: f32| {
+            hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, a)| a.clone())
+        };
+        match g {
+            Gesture::Press(x, y) => {
+                self.pressed = hit(&self.hits, x, y);
+                self.dirty = true;
+            }
+            Gesture::Tap(x, y) => {
+                self.pressed = None;
+                self.dirty = true;
+                if let Some(action) = hit(&self.hits, x, y) {
+                    self.act(action);
+                }
+            }
+            Gesture::Hold(..) => {}
+            Gesture::Drag { .. } | Gesture::Release => {
+                if self.pressed.take().is_some() {
+                    self.dirty = true;
+                }
+            }
+        }
+    }
+
+    /// Carries out what a touch asked for, with VO UI's commands and confirmations.
+    fn act(&mut self, action: Action) {
+        self.dirty = true;
+        match action {
+            Action::Tab(tab) => {
+                self.view.tab = tab;
+                self.view.dialog = None;
+            }
+            Action::Stop if self.state.confirm_estop => self.view.dialog = Some(Dialog::Estop),
+            Action::Stop | Action::StopNow => {
+                self.view.dialog = None;
+                self.send(commands::emergency_stop());
+            }
+            Action::Dismiss => self.view.dialog = None,
+            Action::Pause => self.send(commands::print("pause")),
+            Action::Resume => self.send(commands::print("resume")),
+            Action::Cancel => self.view.dialog = Some(Dialog::Cancel),
+            Action::CancelNow => {
+                self.view.dialog = None;
+                self.send(commands::print("cancel"));
+            }
+            Action::Unload(slot) => {
+                let call = commands::unload(&self.state.printer, &self.state.commands, slot);
+                self.send(call);
+            }
+            // Screens still to be built (add-vo-screen task 4.3).
+            Action::Tune | Action::Temps | Action::PrintAgain(_) => {}
+        }
+    }
+
+    fn moonraker(&mut self, m: Incoming) {
+        match m {
+            Incoming::Connected => {
+                self.state.connected = true;
+                self.pending.clear();
+                // Klipper's objects first: the subscription is what the first real frame waits for. When Klipper
+                // isn't ready the request fails, and notify_klippy_ready asks again.
+                self.klippy_ready();
+                self.request("server.info", Value::Null, Req::Info);
+                self.request("server.files.roots", Value::Null, Req::Roots);
+                self.request_identity();
+                self.request(
+                    "server.database.get_item",
+                    json!({"namespace": "valve_oil_ui", "key": "vo_screen"}),
+                    Req::Screen,
+                );
+                self.dirty = true;
+            }
+            Incoming::Disconnected => {
+                self.state.connected = false;
+                self.listing = false;
+                self.pending.clear();
+                self.dirty = true;
+            }
+            Incoming::Notify { method, params } => self.notify(&method, &params),
+            Incoming::Reply { id, result } => {
+                if let Some(why) = self.pending.remove(&id) {
+                    match result {
+                        Ok(v) => self.reply(why, v),
+                        Err((code, message)) => self.refused(why, code, &message),
+                    }
+                }
+            }
+        }
+    }
+
+    fn request_identity(&mut self) {
+        self.request("server.database.get_item", json!({"namespace": "fluidd", "key": "uiSettings"}), Req::Fluidd);
+        self.request(
+            "server.database.get_item",
+            json!({"namespace": "valve_oil_ui", "key": "identity"}),
+            Req::Identity,
+        );
+    }
+
+    /// Klipper is ready: learn its objects and subscribe; the rest is read once the subscription is answered.
+    fn klippy_ready(&mut self) {
+        self.listing = true;
+        self.request("printer.objects.list", Value::Null, Req::Objects);
+    }
+
+    fn reply(&mut self, why: Req, v: Value) {
+        self.dirty = true;
+        match why {
+            Req::Info => {
+                let state = v["klippy_state"].as_str().unwrap_or("");
+                self.state.printer.klippy = Klippy::parse(state);
+                let components = v["components"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                self.state.spoolman = components.iter().any(|c| c == "spoolman");
+                if self.state.spoolman {
+                    self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId);
+                }
+                if self.state.printer.klippy == Klippy::Ready && !self.listing {
+                    self.klippy_ready();
+                }
+            }
+            Req::Objects => {
+                self.state.printer.set_objects(&v);
+                let sub = self.state.printer.subscription();
+                self.request("printer.objects.subscribe", sub, Req::Subscribe);
+            }
+            Req::Subscribe => {
+                self.state.printer.merge(&v["status"]);
+                self.state.printer.klippy = Klippy::Ready;
+                self.request("printer.gcode.help", Value::Null, Req::Commands);
+                self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History);
+                self.request("server.temperature_store", json!({"include_monitors": false}), Req::TempStore);
+                self.after_status();
+                self.load_filament_list();
+            }
+            Req::TempStore => self.state.printer.load_temperature_store(&v),
+            Req::Commands => {
+                self.state.commands =
+                    v.as_object().map(|o| o.keys().map(|k| k.to_uppercase()).collect()).unwrap_or_default()
+            }
+            Req::History => {
+                self.state.last_job = PastJob::from_history(&v);
+                if let Some(job) = self.state.last_job.clone() {
+                    self.load_thumbnail(&job.filename, &job.meta);
+                }
+            }
+            Req::Meta(name) => {
+                self.loading.remove(&format!("meta:{name}"));
+                let meta = FileMeta::parse(&name, &v);
+                self.load_thumbnail(&name, &meta);
+                self.state.meta.insert(name, meta);
+            }
+            Req::Fluidd => self.state.set_fluidd_settings(&v["value"]),
+            Req::Identity => self.state.set_identity(&v["value"]),
+            Req::Screen => {
+                let pct = backlight::percent(v["value"]["brightness"].as_f64());
+                if let Err(e) = backlight::set(Path::new(backlight::DEVICE), pct) {
+                    self.note(format_args!("backlight not set: {e}"));
+                }
+            }
+            Req::Roots => {
+                for root in v.as_array().into_iter().flatten() {
+                    if let (Some(name), Some(path)) = (root["name"].as_str(), root["path"].as_str()) {
+                        self.roots.insert(name.to_string(), paths::host(path));
+                    }
+                }
+                if let Some(job) = self.state.last_job.clone() {
+                    self.load_thumbnail(&job.filename, &job.meta);
+                }
+                let current: Vec<(String, FileMeta)> =
+                    self.state.meta.iter().map(|(k, m)| (k.clone(), m.clone())).collect();
+                for (name, meta) in current {
+                    self.load_thumbnail(&name, &meta);
+                }
+            }
+            Req::SpoolId => match v["spool_id"].as_u64() {
+                Some(id) => self.request(
+                    "server.spoolman.proxy",
+                    json!({"request_method": "GET", "path": format!("/v1/spool/{id}"), "use_v2_response": true}),
+                    Req::Spool,
+                ),
+                None => self.state.spool = None,
+            },
+            Req::Spool => {
+                let s = &v["response"];
+                self.state.spool = s["id"].as_u64().map(|id| Spool {
+                    id,
+                    remaining_weight: s["remaining_weight"].as_f64(),
+                    initial_weight: s["initial_weight"].as_f64(),
+                });
+            }
+            Req::Action => {}
+        }
+    }
+
+    fn refused(&mut self, why: Req, code: i64, message: &str) {
+        match why {
+            // A key that was never saved means the default (Moonraker answers -32601 over its socket, 404 over HTTP).
+            Req::Fluidd | Req::Identity => {}
+            Req::Screen => {
+                let _ = backlight::set(Path::new(backlight::DEVICE), backlight::percent(None));
+            }
+            Req::Meta(name) => {
+                self.loading.remove(&format!("meta:{name}"));
+            }
+            Req::Objects | Req::Subscribe => self.listing = false,
+            Req::Action => self.note(format_args!("refused: {message}")),
+            _ => self.note(format_args!("request failed ({code}): {message}")),
+        }
+    }
+
+    fn notify(&mut self, method: &str, params: &Value) {
+        match method {
+            "notify_status_update" => {
+                self.state.printer.merge(&params[0]);
+                self.after_status();
+                self.dirty = true;
+            }
+            "notify_klippy_ready" => {
+                self.state.printer.klippy = Klippy::Ready;
+                self.klippy_ready();
+                self.dirty = true;
+            }
+            "notify_klippy_shutdown" => {
+                self.state.printer.klippy = Klippy::Shutdown;
+                self.dirty = true;
+            }
+            "notify_klippy_disconnected" => {
+                self.state.printer.klippy = Klippy::Disconnected;
+                self.dirty = true;
+            }
+            "notify_history_changed" => {
+                self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History)
+            }
+            "notify_active_spool_set" => self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId),
+            _ => {}
+        }
+    }
+
+    /// Reads what a status change makes necessary: the printing file's metadata.
+    fn after_status(&mut self) {
+        let job = Job::read(&self.state.printer);
+        if !job.filename.is_empty()
+            && !self.state.meta.contains_key(&job.filename)
+            && self.loading.insert(format!("meta:{}", job.filename))
+        {
+            let name = job.filename.clone();
+            self.request("server.files.metadata", json!({ "filename": name }), Req::Meta(name));
+        }
+    }
+
+    fn load_thumbnail(&mut self, name: &str, meta: &FileMeta) {
+        if self.state.thumbs.contains_key(name) {
+            return;
+        }
+        let (Some(root), Some(thumb)) = (self.roots.get("gcodes"), meta.thumbnail_for(thumbs::SIZE as u32)) else {
+            return;
+        };
+        if !self.loading.insert(format!("thumb:{name}")) {
+            return;
+        }
+        let path = root.join(meta.thumbnail_path(thumb));
+        let (tx, name) = (self.tx.clone(), name.to_string());
+        std::thread::Builder::new()
+            .name("thumbnail".into())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let _ = tx.send(Event::Thumb(name, thumbs::decode_file(&path)));
+            })
+            .ok();
+    }
+
+    /// QIDI's filament list, which names slots on firmware before 01.01.07.01.
+    fn load_filament_list(&mut self) {
+        let b = qbox::derive(&self.state.printer, None);
+        let Some(root) = self.roots.get("config") else { return };
+        if b.box_count == 0 || !self.loading.insert("filament-list".into()) {
+            return;
+        }
+        let (tx, path) = (self.tx.clone(), root.join("officiall_filas_list.cfg"));
+        std::thread::Builder::new()
+            .name("filament-list".into())
+            .stack_size(128 * 1024)
+            .spawn(move || {
+                let list = std::fs::read_to_string(path).ok().map(|t| qbox::parse_filament_list(&t));
+                let _ = tx.send(Event::FilamentList(list));
+            })
+            .ok();
+    }
+}

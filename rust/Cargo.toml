@@ -15,7 +15,15 @@ rust-version = "1.97"
 vo-common = { path = "crates/vo-common" }
 vo-http = { path = "crates/vo-http" }
 vo-moonraker = { path = "crates/vo-moonraker" }
+vo-screen = { path = "crates/vo-screen" }
 libc = "0.2"
+# The VO screen's drawing: shapes and pictures, SVG, text shaping, glyph coverage, and PNG thumbnails.
+ab_glyph_rasterizer = "0.1"
+bytemuck = "1"
+png = "0.17"
+resvg = { version = "0.45", default-features = false }
+rustybuzz = "0.20"
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 # Inflates the .gcode.3mf members the QIDI agent reads; pure Rust, as Python's zlib does it.
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 roxmltree = { version = "0.20", default-features = false, features = ["std"] }
