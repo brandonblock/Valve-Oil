@@ -1,6 +1,7 @@
 //! The Moonraker calls and Klipper commands the VO screen sends, each as VO UI sends it (the source is named on
 //! each), so both UIs act the same.
 
+use super::files::PrintChoice;
 use super::printer::Printer;
 use super::qbox::EXTERNAL_SLOT;
 use serde_json::{json, Value};
@@ -52,9 +53,66 @@ pub fn unload(p: &Printer, commands: &[String], slot: usize) -> Call {
     Call::gcode(format!("UNLOAD_FILAMENT_CONTROL SLOT={slot}{cold}"))
 }
 
+/// A tool's Box slot for the print (`state/box-model.ts` `boxCommands.mapTool`).
+pub fn map_tool(tool: u32, slot: usize) -> String {
+    format!("SAVE_VARIABLE VARIABLE=value_t{tool} VALUE=\"'slot{slot}'\"")
+}
+
+/// The print setup's Use QIDI Box (`boxCommands.setting('enable_box', on)`), saved at once.
+pub fn use_box(on: bool) -> Call {
+    Call::gcode(format!("SAVE_VARIABLE VARIABLE=enable_box VALUE={}", on as u8))
+}
+
+/// Always quoted, so Klipper reads a name such as 1e5 or one with spaces as the text it is (`print-choice.ts`).
+fn quoted(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// `printChoiceCommand`: VO_PRINT_CHOICE for what `chosen` changes from `defaults`, or None when nothing changed.
+pub fn print_choice(filename: &str, chosen: &PrintChoice, defaults: &PrintChoice) -> Option<String> {
+    let mut words = Vec::new();
+    if chosen.mesh != defaults.mesh {
+        words.push(format!("MESH_PROFILE={}", quoted(&chosen.mesh)));
+    }
+    if let Some(on) = chosen.polar_cooler.filter(|on| Some(*on) != defaults.polar_cooler) {
+        words.push(format!("POLAR_COOLER={}", on as u8));
+    }
+    (!words.is_empty()).then(|| format!("VO_PRINT_CHOICE FILE={} {}", quoted(filename), words.join(" ")))
+}
+
+/// `PRINT_CHOICE_CLEAR`: drops a choice whose print didn't start.
+pub const PRINT_CHOICE_CLEAR: &str = "VO_PRINT_CHOICE CLEAR=1";
+
+/// Start print (`PrintDialog`): `client.print('start', { filename })`.
+pub fn print_start(filename: &str) -> Call {
+    Call::new("printer.print.start", json!({ "filename": filename }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn print_setup_matches_vo_ui() {
+        assert_eq!(map_tool(1, 2), "SAVE_VARIABLE VARIABLE=value_t1 VALUE=\"'slot2'\"");
+        assert_eq!(use_box(true), Call::gcode("SAVE_VARIABLE VARIABLE=enable_box VALUE=1".into()));
+        assert_eq!(use_box(false), Call::gcode("SAVE_VARIABLE VARIABLE=enable_box VALUE=0".into()));
+        let defaults = PrintChoice { mesh: String::new(), polar_cooler: Some(true) };
+        assert_eq!(print_choice("a.gcode", &defaults, &defaults), None, "nothing changed sends nothing");
+        let chosen = PrintChoice { mesh: "default".into(), polar_cooler: Some(false) };
+        assert_eq!(
+            print_choice(r#"sub/my "part".gcode"#, &chosen, &defaults).as_deref(),
+            Some(r#"VO_PRINT_CHOICE FILE="sub/my \"part\".gcode" MESH_PROFILE="default" POLAR_COOLER=0"#)
+        );
+        let fresh = PrintChoice { mesh: String::new(), polar_cooler: None };
+        let saved = PrintChoice { mesh: "1e5".into(), polar_cooler: None };
+        assert_eq!(
+            print_choice("a.gcode", &fresh, &saved).as_deref(),
+            Some(r#"VO_PRINT_CHOICE FILE="a.gcode" MESH_PROFILE="""#)
+        );
+        assert_eq!(print_start("a.gcode").params, json!({"filename": "a.gcode"}));
+        assert_eq!(print_start("a.gcode").method, "printer.print.start");
+    }
 
     #[test]
     fn unload_matches_vo_ui() {

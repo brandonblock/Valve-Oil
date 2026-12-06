@@ -2,6 +2,7 @@
 //! status service, and files on the printer (thumbnails, QIDI's filament list).
 
 pub mod commands;
+pub mod files;
 pub mod format;
 pub mod job;
 pub mod moonraker;

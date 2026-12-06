@@ -24,6 +24,8 @@
 use crate::data::job::{FileMeta, PastJob};
 use crate::data::state::{Spool, State, Thumb};
 use crate::data::thumbs;
+use crate::screens::files::{FilesView, Layout};
+use crate::screens::print_setup::{self, Setup};
 use crate::screens::{Dialog, Tab, View};
 use serde_json::Value;
 use std::path::Path;
@@ -83,5 +85,79 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         Some("cancel") => Some(Dialog::Cancel),
         _ => None,
     };
-    (s, View { tab, dialog })
+    let (files, setup) = files_fixture(&mut s, v, dir);
+    (s, View { tab, dialog, files, setup })
+}
+
+/// Files and the print setup: `files` holds the folder as `server.files.get_directory` answers (with its `path`)
+/// and the bed mesh `profiles`; results come from `history`, metadata from `metadata`, and pictures from
+/// `thumbnails`. `view.files` is `{path, layout: "grid" | "list", sort: "newest" | "name" | "time", scroll,
+/// sorting}`, and `view.setup` is `{filename, from, mapping: {"0": 1}, mesh, polar_cooler, choosing_mesh, starting,
+/// error, scroll}`; without a mapping the slots are matched as the print setup matches them.
+fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Setup>) {
+    use crate::data::files::{self, Sort};
+    let f = &v["files"];
+    if f["listing"].is_object() {
+        let path = f["listing"]["path"].as_str().unwrap_or("");
+        s.files.listing = Some(files::parse_listing(path, &f["listing"]));
+    }
+    s.files.history =
+        v["history"]["jobs"].as_array().into_iter().flatten().filter_map(files::PastPrint::parse).collect();
+    if let Some(meta) = v["metadata"].as_object() {
+        for (name, m) in meta {
+            s.files.meta.insert(name.clone(), Some(FileMeta::parse(name, m)));
+        }
+    }
+    s.files.profiles = f["profiles"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect());
+    if let Some(thumbs) = v["thumbnails"].as_object() {
+        for (name, p) in thumbs {
+            for size in [crate::screens::files::GRID_THUMB, crate::screens::files::LIST_THUMB, print_setup::THUMB] {
+                if let Some(img) = p.as_str().and_then(|p| files::decode_thumb(&dir.join(p), size)) {
+                    s.files.thumbs.insert((name.clone(), size), std::rc::Rc::new(img));
+                }
+            }
+        }
+    }
+    let fv = &v["view"]["files"];
+    let view = FilesView {
+        path: fv["path"].as_str().unwrap_or("").to_string(),
+        layout: if fv["layout"].as_str() == Some("list") { Layout::List } else { Layout::Grid },
+        sort: match fv["sort"].as_str() {
+            Some("name") => Sort::Name,
+            Some("time") => Sort::Time,
+            _ => Sort::Newest,
+        },
+        scroll: fv["scroll"].as_f64().unwrap_or(0.0) as f32,
+        sorting: fv["sorting"].as_bool().unwrap_or(false),
+    };
+    s.files.sort(view.sort);
+    let sv = &v["view"]["setup"];
+    let setup = sv["filename"].as_str().map(|name| {
+        let mut setup = Setup::new(name);
+        setup.from = if sv["from"].as_str() == Some("home") { Tab::Home } else { Tab::Files };
+        match sv["mapping"].as_object() {
+            Some(m) => {
+                for (tool, slot) in m {
+                    if let (Ok(tool), Some(slot)) = (tool.parse(), slot.as_u64()) {
+                        setup.mapping.insert(tool, slot as usize);
+                    }
+                }
+            }
+            None => {
+                let b = crate::data::qbox::derive(&s.printer, s.filament_list.as_ref());
+                if let Some(meta) = s.files.meta(name).filter(|_| b.box_count > 0) {
+                    setup.mapping = files::match_slots(&files::file_tools(meta).0, &b.slots);
+                }
+            }
+        }
+        setup.matched = true;
+        setup.mesh = sv["mesh"].as_str().map(String::from);
+        setup.polar_cooler = sv["polar_cooler"].as_bool();
+        setup.choosing_mesh = sv["choosing_mesh"].as_bool().unwrap_or(false);
+        setup.starting = sv["starting"].as_bool().unwrap_or(false);
+        setup.error = sv["error"].as_str().map(String::from);
+        setup.scroll = sv["scroll"].as_f64().unwrap_or(0.0) as f32;
+        setup
+    });
+    (view, setup)
 }

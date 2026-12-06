@@ -5,8 +5,10 @@
 //! [`frame::CONTENT`] with the widgets in [`crate::ui::widgets`], the [`Action`]s its controls send, and a case in
 //! [`build`]. The commands an action sends live in [`crate::app`], next to the Moonraker calls VO UI makes for them.
 
+pub mod files;
 pub mod frame;
 pub mod home;
+pub mod print_setup;
 pub mod printing;
 
 use crate::data::format;
@@ -46,6 +48,9 @@ pub enum Dialog {
 pub struct View {
     pub tab: Tab,
     pub dialog: Option<Dialog>,
+    pub files: files::FilesView,
+    /// The print setup, over Files, for the file in it.
+    pub setup: Option<print_setup::Setup>,
 }
 
 /// What a touch asks for.
@@ -71,6 +76,8 @@ pub enum Action {
     Unload(usize),
     /// The heaters' chart.
     Temps,
+    /// Files and the print setup.
+    Files(files::FilesAction),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.
@@ -149,12 +156,25 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
     let mut ui = Ui::new(fonts, &look.theme, pressed);
     let job = Job::read(&s.printer);
     let printing = job.state.active() && s.printer.klippy == Klippy::Ready;
-    let bar = frame::Bar { status: status_line(s), progress: printing.then(|| job.progress()) };
-    frame::frame(&mut ui, s, look, view, &bar);
+    let setup = view.setup.as_ref().filter(|_| view.tab == Tab::Files);
+    let back = setup.map(|p| (format::display_name(&p.filename), Action::Files(files::FilesAction::Back)));
+    let bar = frame::Bar { status: status_line(s), progress: printing.then(|| job.progress()), back };
+    // The screen, then the frame over anything of it scrolled under the top bar, then what opens over both.
     match view.tab {
         Tab::Home if printing => printing::draw(&mut ui, s, &job),
         Tab::Home => home::draw(&mut ui, s),
+        Tab::Files => match setup {
+            Some(p) => print_setup::draw(&mut ui, s, p),
+            None => files::draw(&mut ui, s, &view.files),
+        },
         _ => not_built(&mut ui),
+    }
+    frame::frame(&mut ui, s, look, view, &bar);
+    if view.tab == Tab::Files {
+        match setup {
+            Some(p) => print_setup::over(&mut ui, s, p),
+            None => files::over(&mut ui, &view.files),
+        }
     }
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     match view.dialog {

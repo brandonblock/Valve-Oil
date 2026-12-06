@@ -71,6 +71,8 @@ pub struct State {
     /// Moonraker has its Spoolman component.
     pub spoolman: bool,
     pub spool: Option<Spool>,
+    /// The Files screen's folder, results, and thumbnails, and the print setup's file.
+    pub files: super::files::Files,
     /// The time screens draw at, seconds since the epoch.
     pub now: f64,
 }

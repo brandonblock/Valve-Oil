@@ -43,6 +43,11 @@ Klipper command VO UI sends, kept in `src/data/commands.rs` with a test against 
 itself: the renderer compares each frame's steps with the last and redraws only what changed, so a screen rebuilds
 its whole frame whenever the state changes.
 
+The frame (rail and top bar) is drawn after the screen, so it covers anything a screen scrolls under the top bar; a
+scrolling screen covers the rest of what scrolled out with `screens::files::mask`, and a finger's drag reaches it as
+a `Gesture::Drag`. Pickers and other things that open over a screen are drawn after the frame. `ui::toggle` is VO
+UI's switch and `ui::picker` a list of choices over the screen, for what a `<select>` does in VO UI.
+
 Objects a screen reads must be subscribed: add them to `SUBSCRIBE` in `src/data/printer.rs`. Each subscribed field
 that changes costs the printer a message, and the screen a frame.
 
