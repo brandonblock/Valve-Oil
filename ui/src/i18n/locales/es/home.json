@@ -1,6 +1,23 @@
 {
   "job": {
     "now_printing": "Imprimiendo",
+    "starting": "Empezando",
+    "stages": "Inicio de la impresión",
+    "stage": {
+      "heat_bed": "Calentando la cama",
+      "heat_chamber": "Calentando el recinto",
+      "homing": "Haciendo home",
+      "load": "Cargando filamento",
+      "clean_nozzle": "Limpiando la boquilla",
+      "level": "Nivelando",
+      "home_z": "Haciendo home en Z",
+      "mesh": "Malla de la cama",
+      "heat_nozzle": "Calentando la boquilla",
+      "prime": "Línea de cebado"
+    },
+    "stage_temp": "{{temp}}°",
+    "stage_to": "A {{temp}}°",
+    "stage_adaptive": "Adaptativa",
     "paused": "En pausa",
     "finished": "Terminada",
     "cancelled": "Cancelada",

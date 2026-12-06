@@ -1,6 +1,23 @@
 {
   "job": {
     "now_printing": "Идёт печать",
+    "starting": "Подготовка",
+    "stages": "Подготовка к печати",
+    "stage": {
+      "heat_bed": "Нагрев стола",
+      "heat_chamber": "Нагрев термокамеры",
+      "homing": "Парковка",
+      "load": "Загрузка филамента",
+      "clean_nozzle": "Очистка сопла",
+      "level": "Выравнивание",
+      "home_z": "Парковка Z",
+      "mesh": "Сетка стола",
+      "heat_nozzle": "Нагрев сопла",
+      "prime": "Стартовая линия"
+    },
+    "stage_temp": "{{temp}}°",
+    "stage_to": "До {{temp}}°",
+    "stage_adaptive": "Адаптивная",
     "paused": "Пауза",
     "finished": "Завершено",
     "cancelled": "Отменено",

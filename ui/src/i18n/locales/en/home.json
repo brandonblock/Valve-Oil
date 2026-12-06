@@ -1,6 +1,23 @@
 {
   "job": {
     "now_printing": "Now printing",
+    "starting": "Starting",
+    "stages": "Print start",
+    "stage": {
+      "heat_bed": "Heating the bed",
+      "heat_chamber": "Heating the chamber",
+      "homing": "Homing",
+      "load": "Loading filament",
+      "clean_nozzle": "Cleaning the nozzle",
+      "level": "Leveling",
+      "home_z": "Homing Z",
+      "mesh": "Bed mesh",
+      "heat_nozzle": "Heating the nozzle",
+      "prime": "Prime line"
+    },
+    "stage_temp": "{{temp}}°",
+    "stage_to": "To {{temp}}°",
+    "stage_adaptive": "Adaptive",
     "paused": "Paused",
     "finished": "Finished",
     "cancelled": "Cancelled",
