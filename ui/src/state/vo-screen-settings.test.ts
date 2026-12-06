@@ -6,7 +6,8 @@ import { BRIGHTNESS_DEFAULT, BRIGHTNESS_MIN, SLEEP_DEFAULT, brightness, sleepMin
 // The VO screen reads the same keys; a value it wrote, or one left by hand, never leaves the touchscreen dark or
 // sleeping on a time VO UI can't show.
 describe('the VO screen settings read from the database', () => {
-  it('never reads a brightness too dark to use', () => {
+  it('never reads a brightness below 50%', () => {
+    expect(brightness(30)).toBe(50)
     expect(brightness(0)).toBe(BRIGHTNESS_MIN)
     expect(brightness(-20)).toBe(BRIGHTNESS_MIN)
     expect(brightness(140)).toBe(100)

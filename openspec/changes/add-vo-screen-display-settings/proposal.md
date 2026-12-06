@@ -4,7 +4,7 @@ The VO screen's Settings has its brightness and how long it waits before its sta
 
 ## What Changes
 
-- VO UI's **Settings → Touchscreen**, beside the switch between the VO screen and QIDI's app, gets the VO screen's brightness as a slider and **Sleep when idle** as Never, 5, 10, or 30 minutes.
+- VO UI's **Settings → Touchscreen**, beside the switch between the VO screen and QIDI's app, gets the VO screen's brightness as a slider from 50% to 100% and **Sleep when idle** as Never, 5, 10, or 30 minutes.
 - Both are kept in Moonraker's database in VO UI's `valve_oil_ui` namespace, where the VO screen reads and changes them too, so a change on either shows on the other.
 - VO UI's **Reset preferences** leaves them, as it leaves the printer's name and colors, since they are the printer's, not one browser's.
 

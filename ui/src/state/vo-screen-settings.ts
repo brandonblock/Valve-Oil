@@ -7,8 +7,8 @@ import { VALVE_OIL_UI, useDbItem } from './database'
 
 export const BRIGHTNESS_KEY = 'vo_screen.brightness'
 export const SLEEP_KEY = 'vo_screen.sleep_minutes'
-/** The lowest brightness offered, so a setting never leaves the touchscreen too dark to use. */
-export const BRIGHTNESS_MIN = 10
+/** The lowest brightness offered, so a setting never leaves the touchscreen too dark to read. */
+export const BRIGHTNESS_MIN = 50
 export const BRIGHTNESS_DEFAULT = 100
 /** Never, then the minutes offered. */
 export const SLEEP_CHOICES = [0, 5, 10, 30] as const

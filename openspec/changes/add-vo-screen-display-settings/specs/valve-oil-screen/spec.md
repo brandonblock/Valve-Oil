@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: The VO screen's brightness and sleep are set from either UI
-VO UI and the VO screen SHALL each set the VO screen's brightness and its standby time between prints (never, 5, 10, or 30 minutes), kept on the printer, so a change made on either SHALL show on the other and SHALL hold across restarts and updates. A stored brightness SHALL never leave the touchscreen too dark to use. Resetting VO UI's preferences in a browser SHALL leave both settings as they are.
+VO UI and the VO screen SHALL each set the VO screen's brightness and its standby time between prints (never, 5, 10, or 30 minutes), kept on the printer, so a change made on either SHALL show on the other and SHALL hold across restarts and updates. The brightness SHALL run from 50% to 100%, and a stored brightness below 50% SHALL be used as 50%. Resetting VO UI's preferences in a browser SHALL leave both settings as they are.
 
 #### Scenario: Brightness set in VO UI
 - **WHEN** an operator changes the VO screen's brightness in VO UI

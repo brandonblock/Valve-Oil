@@ -16,10 +16,10 @@ Both values live under one object, `vo_screen`, in the `valve_oil_ui` namespace:
 
 | Key | Value | Default |
 |---|---|---|
-| `vo_screen.brightness` | The backlight in percent, a whole number from 10 to 100 | 100 |
+| `vo_screen.brightness` | The backlight in percent, a whole number from 50 to 100 | 100 |
 | `vo_screen.sleep_minutes` | Minutes without a touch before the standby screen: 0 (never), 5, 10, or 30 | 10 |
 
-A missing key reads as its default. A brightness below 10 or above 100 reads as the nearest end, so a stored 0 never leaves the touchscreen too dark to use, and any other sleep value reads as the default. VO UI writes only values in range, and the VO screen does the same when it reads and writes them. The defaults are full brightness and the sleep time the approved mockup shows chosen.
+A missing key reads as its default. A brightness below 50 or above 100 reads as the nearest end, so a stored 0 never leaves the touchscreen too dark to read, and any other sleep value reads as the default. VO UI writes only values in range, and the VO screen does the same when it reads and writes them. The defaults are full brightness and the sleep time the approved mockup shows chosen.
 
 ### Where in VO UI
 
