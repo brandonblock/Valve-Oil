@@ -52,11 +52,22 @@
 # list read after it arrived. A walk runs in a thread only when QIDI's code
 # for it uses nothing beyond what this fix was reviewed with.
 #
+# QIDI's moonraker_status_update component reads the status of Moonraker's
+# database and timelapse components once a second and keeps a deep copy of
+# each, since the database's status is its live config table, which QIDI's
+# handlers change in place. It compares the copies with the last ones it
+# kept and sends the touchscreen app what changed. Here a copy is made only
+# when the status differs from a copy already made. An unchanged status gets
+# that copy back, which holds the same types, values, and key order as a new
+# copy would, so every comparison, message, and log line stays QIDI's. This
+# applies only to the QIDI files listed in STATUS_UPDATE_SHA256.
+#
 # The .pth file imports this module in every Python started from Moonraker's
 # virtualenv, so importing it only registers import hooks for Moonraker's
 # MQTT component and for moonraker.components.database,
-# moonraker.components.extensions, moonraker.components.dbus_manager, and
-# moonraker.components.file_manager.file_manager, and the modules the fixes
+# moonraker.components.extensions, moonraker.components.dbus_manager,
+# moonraker.components.file_manager.file_manager, and
+# moonraker.components.moonraker_status_update, and the modules the fixes
 # use are imported when Moonraker loads those components.
 
 import sys
@@ -66,6 +77,16 @@ DATABASE_MODULE = "moonraker.components.database"
 EXTENSIONS_MODULE = "moonraker.components.extensions"
 DBUS_MODULE = "moonraker.components.dbus_manager"
 FILE_MANAGER_MODULE = "moonraker.components.file_manager.file_manager"
+STATUS_UPDATE_MODULE = "moonraker.components.moonraker_status_update"
+# QIDI's moonraker_status_update.py, by sha256: Max 4 01.01.06.03 and both
+# 01.01.06.04 builds; Max 4 01.01.06.05, 01.01.07.01, and 01.01.07.02, Plus 5
+# 01.01.02.01 and 01.01.02.02, and Smart 5 01.01.02.01.
+STATUS_UPDATE_SHA256 = frozenset({
+    "e971bb825f7efae15d4363bc0aecfa85679d46eabd375647f1be6d75dddada5c",
+    "399cdf24df802630d62c33be9430f7a5bdee1a047c9cc5cf9ce3463425bef586",
+})
+# Copies kept for reuse; QIDI's component has two status providers.
+STATUS_COPIES_KEPT = 8
 FILE_LIST_GAP_FACTOR = 2.
 FILE_LIST_GAP_MAX = 15.
 # A walk at least this long is logged, at most once per FILE_LIST_LOG_EVERY.
@@ -100,10 +121,11 @@ DBUS_STARTUP_CALL_TIMEOUT = 5.
 
 
 def _imports():
-    global asyncio, inspect, logging, os, time
+    global asyncio, inspect, logging, math, os, time
     import asyncio
     import inspect
     import logging
+    import math
     import os
     import time
 
@@ -350,6 +372,90 @@ def apply_extensions(module):
     return False
 
 
+# ---- Status copies ----------------------------------------------------------
+
+# Types copy.deepcopy returns as they are, compared by value.
+_COPY_VALUES = frozenset({str, int, bool, type(None), bytes})
+
+
+def _same_copy(kept, status):
+    """Whether copy.deepcopy(status) would hold the same types, values, and
+    key order as kept, an earlier copy. A part that is the very object in
+    status is one deepcopy returned as it is. A float counts only when equal
+    with the same sign, so NaN and -0.0 always get a new copy."""
+    if kept is status:
+        return True
+    kind = type(status)
+    if type(kept) is not kind:
+        return False
+    if kind is dict:
+        if len(kept) != len(status):
+            return False
+        for (key, value), (status_key, status_value) in zip(kept.items(),
+                                                            status.items()):
+            if key is not status_key and not _same_copy(key, status_key):
+                return False
+            if value is not status_value \
+                    and not _same_copy(value, status_value):
+                return False
+        return True
+    if kind is list or kind is tuple:
+        return len(kept) == len(status) and all(
+            _same_copy(*pair) for pair in zip(kept, status))
+    if kind is float:
+        return kept == status \
+            and math.copysign(1., kept) == math.copysign(1., status)
+    return kind in _COPY_VALUES and kept == status
+
+
+class _StatusCopies:
+    """Stands in for the copy module in QIDI's moonraker_status_update, whose
+    only use of it is copy.deepcopy(component.get_status(eventtime)). Copies
+    are handed out, kept in its state, and sent, and never changed, so one
+    can be handed out again."""
+
+    def __init__(self, deepcopy):
+        self._deepcopy = deepcopy
+        self.kept = []
+
+    def deepcopy(self, status):
+        for kept in self.kept:
+            try:
+                if _same_copy(kept, status):
+                    return kept
+            except Exception:
+                break
+        made = self._deepcopy(status)
+        self.kept.insert(0, made)
+        del self.kept[STATUS_COPIES_KEPT:]
+        return made
+
+
+def apply_status_update(module):
+    """Patch QIDI's moonraker.components.moonraker_status_update after it is
+    imported."""
+    _imports()
+    import copy
+    import hashlib
+    if isinstance(getattr(module, "copy", None), _StatusCopies):
+        return True
+    try:
+        with open(module.__file__, "rb") as source:
+            digest = hashlib.sha256(source.read()).hexdigest()
+    except Exception:
+        digest = None
+    if digest not in STATUS_UPDATE_SHA256 \
+            or getattr(module, "copy", None) is not copy:
+        logging.info("vo_moonraker_fixes: Moonraker's status copies left as "
+                     "they are; moonraker_status_update.py differs from the "
+                     "versions this fix is for")
+        return False
+    module.copy = _StatusCopies(copy.deepcopy)
+    logging.info("vo_moonraker_fixes: Moonraker's status copied only when "
+                 "it changes")
+    return True
+
+
 # ---- Import hooks -----------------------------------------------------------
 
 def _walks_in_thread(component_class):
@@ -498,7 +604,8 @@ def install():
     for module_name, patch in ((DATABASE_MODULE, apply_database),
                                (EXTENSIONS_MODULE, apply_extensions),
                                (DBUS_MODULE, apply_dbus),
-                               (FILE_MANAGER_MODULE, apply_file_manager)):
+                               (FILE_MANAGER_MODULE, apply_file_manager),
+                               (STATUS_UPDATE_MODULE, apply_status_update)):
         if module_name not in installed:
             sys.meta_path.insert(0, _Finder(module_name, patch))
 
