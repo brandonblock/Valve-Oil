@@ -113,6 +113,17 @@ pub fn warm_views() -> Vec<View> {
     views
 }
 
+/// The status-service request a confirmed question sends, as VO UI sends it: Update now (`state/valve-oil.ts`
+/// `updateNow`), Uninstall (`state/uninstall.ts` `startUninstall`, keeping the OS optimizations unless they're to be
+/// undone), and the touchscreen switch (`switchScreen`, said to come from the screen).
+pub fn answer(ask: &Ask, undo_os: bool) -> (Call, &'static str, Value) {
+    match ask {
+        Ask::UpdateNow => (Call::UpdateNow, "update-now", json!({})),
+        Ask::Uninstall => (Call::Uninstall, "uninstall", json!({ "keep_system_optimizations": !undo_os })),
+        Ask::Screen(app) => (Call::Screen, "screen", json!({ "use": app, "source": "screen" })),
+    }
+}
+
 fn ok(a: &Answer) -> bool {
     (200..300).contains(&a.status)
 }
@@ -206,7 +217,7 @@ impl App {
             || klipper::shown(&self.state)
             || u.expect_update
             || u.running()
-            || u.uninstall().is_some_and(|j| j.state == "running");
+            || u.uninstall_job.as_ref().is_some_and(|j| j.state == "running");
         if wanted && !self.sys.status_wanted {
             self.state.system.updates.fresh = false;
             self.poll_status();
@@ -460,24 +471,25 @@ impl App {
                 let u = &mut self.state.system.updates;
                 u.error.clear();
                 u.blocked_by.clear();
-                match ask {
-                    Ask::UpdateNow if !u.update_now_disabled() => {
-                        u.update_now_pending = true;
-                        self.status_call(Call::UpdateNow, "update-now", Some(json!({})));
-                    }
-                    Ask::Uninstall if !u.uninstall_disabled() => {
-                        u.uninstall_pending = true;
-                        let body = json!({ "keep_system_optimizations": !undo });
-                        self.status_call(Call::Uninstall, "uninstall", Some(body));
-                    }
-                    Ask::Screen(app) if !u.screen_disabled() => {
+                let allowed = match &ask {
+                    Ask::UpdateNow => !u.update_now_disabled(),
+                    Ask::Uninstall => !u.uninstall_disabled(),
+                    Ask::Screen(_) => !u.screen_disabled(),
+                };
+                if !allowed {
+                    return;
+                }
+                match &ask {
+                    Ask::UpdateNow => u.update_now_pending = true,
+                    Ask::Uninstall => u.uninstall_pending = true,
+                    Ask::Screen(app) => {
                         u.screen_request = Some(app.clone());
                         u.screen_error.clear();
                         u.screen_blocked_by.clear();
-                        self.status_call(Call::Screen, "screen", Some(json!({ "use": app, "source": "screen" })));
                     }
-                    _ => {}
                 }
+                let (call, route, body) = answer(&ask, undo);
+                self.status_call(call, route, Some(body));
             }
         }
     }
@@ -769,5 +781,41 @@ impl App {
                 versions.moonraker = v["moonraker_version"].as_str().map(String::from).or(versions.moonraker.take());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn questions_send_what_vo_ui_sends() {
+        assert_eq!(answer(&Ask::UpdateNow, true), (Call::UpdateNow, "update-now", json!({})));
+        assert_eq!(answer(&Ask::Uninstall, true).2, json!({"keep_system_optimizations": false}));
+        assert_eq!(answer(&Ask::Uninstall, false).2, json!({"keep_system_optimizations": true}));
+        assert_eq!(
+            answer(&Ask::Screen("qidi".into()), true),
+            (Call::Screen, "screen", json!({"use": "qidi", "source": "screen"}))
+        );
+    }
+
+    #[test]
+    fn refusals_carry_the_printers_reasons() {
+        let refused = Ok(Answer {
+            status: 409,
+            body: json!({"error": "Update now can't start: a heater is on.", "blocked_by": [{"code": "heaters_on", "message": "a heater is on"}]}),
+        });
+        let (text, reasons) = refusal(&refused);
+        assert_eq!(text, "Update now can't start: a heater is on.");
+        assert_eq!(reasons.len(), 1);
+        assert_eq!(refusal(&Err("status service: refused".into())).0, "status service: refused");
+    }
+
+    #[test]
+    fn warms_every_settings_tab_and_the_keyboard() {
+        let views = warm_views();
+        assert_eq!(views.len(), 5);
+        assert!(views.iter().all(|v| v.tab == Tab::Settings));
+        assert!(views.last().unwrap().settings.edit.is_some());
     }
 }
