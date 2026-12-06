@@ -138,3 +138,32 @@ The VO screen SHALL use VO UI's dark theme: its colors, type, spacing, corner ra
 #### Scenario: Smaller glass
 - **WHEN** the VO screen runs on a Smart 5
 - **THEN** every screen fits its panel, its text is readable, and its buttons are large enough to tap with a finger
+
+### Requirement: The printer's identity on the VO screen
+The VO screen SHALL show the printer's name, accent color, and icon as VO UI sets them: the name in the top bar, the icon at the top of the navigation rail in place of Valve Oil's oil can, and the accent wherever VO UI uses its accent. The operator SHALL be able to change the printer's name and choose its accent from VO UI's palette on the VO screen, and SHALL change the icon only in VO UI. A change made on either SHALL show on the other.
+
+#### Scenario: Accent chosen on the touchscreen
+- **WHEN** an operator chooses an accent color in the VO screen's Settings
+- **THEN** the VO screen and VO UI both use that accent
+
+#### Scenario: Icon set in VO UI
+- **WHEN** an operator sets the printer's icon in VO UI
+- **THEN** the VO screen shows that icon at the top of its rail and offers no control to change it
+
+### Requirement: Standby only between prints
+After the idle time the operator sets, the VO screen SHALL show a standby screen with the clock, the printer's name and icon, and the heater temperatures, but only while no print is running, paused, or starting. A touch on the standby screen SHALL wake the VO screen without acting on what was under the finger.
+
+#### Scenario: Idle printer
+- **WHEN** no print is running, paused, or starting and nobody touches the screen for the set idle time
+- **THEN** the VO screen shows the standby screen
+
+#### Scenario: Long print
+- **WHEN** a print runs longer than the set idle time without a touch
+- **THEN** the VO screen keeps showing the print
+
+### Requirement: Setting a target on the touchscreen
+The VO screen's − and + SHALL step a heater's target through off, its lowest allowed target, every multiple of the step between, and its highest allowed target, and SHALL be disabled at off and at the highest target. The new target SHALL show on the panel at the tap, and a quick run of taps SHALL send one command. Touching the target SHALL open a keypad that accepts only the heater's allowed range or off.
+
+#### Scenario: At the highest target
+- **WHEN** a chamber heater's highest target is 68 °C and its target is 65 °C, and an operator touches + and then −
+- **THEN** the target becomes 68 °C and then 65 °C
