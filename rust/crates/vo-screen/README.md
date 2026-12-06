@@ -56,8 +56,8 @@ toolhead's position on Objects, goes in `Printer::extra` while that page shows a
 
 ## Measuring on a printer
 
-`bench/measure.sh` measures CPU idle and with a print's status stream (`bench/print_relay.py`, which passes
-Moonraker through and replaces Klipper's status with a print's, so nothing moves or heats), memory, time to the first
-frame, and tap-to-panel time for scripted taps. It stops QIDI's touchscreen app while it runs and starts it after.
-Copy `installer/system/vo_services/vo-services` and both files to a folder in `/tmp` on the printer and run
-`sh measure.sh <folder>`.
+`bench/measure.sh` measures CPU, memory, time to the first frame, and tap-to-panel time for scripted taps on Home,
+Home with a print's status stream (`bench/print_relay.py`, which passes Moonraker through and replaces Klipper's
+status with a print's, so nothing moves or heats), Files, Box, Settings, and standby. It stops QIDI's touchscreen app
+while it runs and starts it after. Copy `installer/system/vo_services/vo-services` and both files to a folder in
+`/tmp` on the printer and run `sh measure.sh <folder> [seconds] [screens]`.

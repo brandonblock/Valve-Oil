@@ -51,6 +51,8 @@ run() {
   VO_PID=$!
   i=0
   while ! grep -q first-ready-frame "run-$name.log" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  # After the screen has drawn every screen once, as an operator's first touch would come.
+  sleep 3
   y=$(rail_y "$name")
   if [ "$name" = standby ]; then
     echo standby > ctl
@@ -74,9 +76,11 @@ run() {
       n=$((n + 1))
     done
   else
-    [ "$y" = 98 ] && y=170
+    # Away from the screen and back, so every tap changes what's shown: Home and Files from Home.
+    away=98
+    [ "$y" = 98 ] && away=170
     while [ $n -lt 10 ]; do
-      echo "tap 41 98" > ctl
+      echo "tap 41 $away" > ctl
       sleep 1.5
       echo "tap 41 $y" > ctl
       sleep 1.5

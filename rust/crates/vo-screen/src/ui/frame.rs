@@ -161,14 +161,21 @@ impl Renderer {
 impl Renderer {
     /// Draws `items` without showing them, so the glyphs and icons they use are ready before a tap needs them.
     pub fn warm(&mut self, items: &[Item], background: Color) {
-        let size = (SCREEN.w * SCREEN.h) as usize;
-        if self.scratch.len() < size {
-            self.scratch.resize(size, 0);
-        }
-        let mut canvas = Canvas::new(&mut self.scratch[..size], SCREEN, &self.fonts, &self.icons);
-        canvas.clear(background);
-        for item in items {
-            item.step.draw(&mut canvas);
+        // In the drawing's bands, so the scratch buffer stays a band's size rather than the screen's.
+        let rows = (BAND_PIXELS / SCREEN.w.max(1)).max(1);
+        let mut y = SCREEN.y;
+        while y < SCREEN.bottom() {
+            let band = IRect::new(SCREEN.x, y, SCREEN.w, rows.min(SCREEN.bottom() - y));
+            y += band.h;
+            let size = (band.w * band.h) as usize;
+            if self.scratch.len() < size {
+                self.scratch.resize(size, 0);
+            }
+            let mut canvas = Canvas::new(&mut self.scratch[..size], band, &self.fonts, &self.icons);
+            canvas.clear(background);
+            for item in items.iter().filter(|item| item.bounds.intersects(&band)) {
+                item.step.draw(&mut canvas);
+            }
         }
     }
 }

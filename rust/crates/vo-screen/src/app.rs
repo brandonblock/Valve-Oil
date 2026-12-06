@@ -147,6 +147,9 @@ fn control_reader(path: PathBuf, tx: Sender<Event>) {
         .ok();
 }
 
+/// How long after leaving a screen, or after drawing every screen once, the program's unused pages are dropped.
+const TRIM_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub struct App {
     state: State,
     view: View,
@@ -167,6 +170,8 @@ pub struct App {
     /// printer.objects.list is asked or answered on this connection.
     listing: bool,
     warmed: bool,
+    /// When to drop the program's pages the screen on show doesn't run (`panel::memory`).
+    trim_at: Option<Instant>,
     first_frame: bool,
     first_ready: bool,
     /// When the touch being answered was read, to log how long the panel took to show it.
@@ -204,6 +209,7 @@ impl App {
             started,
             listing: false,
             warmed: false,
+            trim_at: None,
             first_frame: true,
             first_ready: true,
             touch_at: None,
@@ -241,6 +247,9 @@ impl App {
             if let Some(toast) = &self.view.toast {
                 wake = wake.min(toast.until);
             }
+            if let Some(at) = self.trim_at {
+                wake = wake.min(at);
+            }
             match rx.recv_timeout(wake.saturating_duration_since(now)) {
                 Ok(event) => {
                     self.handle(event);
@@ -260,6 +269,12 @@ impl App {
                 self.gesture(g);
             }
             self.print_tick(now);
+            if self.trim_at.is_some_and(|at| now >= at) {
+                // A screen left behind, or every screen drawn once: what it ran no longer needs to stay mapped.
+                self.trim_at = None;
+                let kb = crate::panel::memory::trim_program();
+                self.note(format_args!("dropped {kb} kB of the program's pages"));
+            }
             if self.view.toast.as_ref().is_some_and(|t| now >= t.until) {
                 self.view.toast = None;
                 self.dirty = true;
@@ -360,6 +375,7 @@ impl App {
             self.renderer.warm(&frame.items, self.look.theme.page);
         }
         self.note(format_args!("warmed in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0));
+        self.trim_at = Some(Instant::now() + TRIM_AFTER);
     }
 
     fn request(&mut self, method: &str, params: Value, why: Req) {
@@ -492,6 +508,9 @@ impl App {
         self.dirty = true;
         match action {
             Action::Tab(tab) => {
+                if tab != self.view.tab {
+                    self.trim_at = Some(Instant::now() + TRIM_AFTER);
+                }
                 self.view.tab = tab;
                 self.view.dialog = None;
                 self.files_tab();

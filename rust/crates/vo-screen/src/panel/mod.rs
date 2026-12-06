@@ -2,4 +2,5 @@
 
 pub mod backlight;
 pub mod fb;
+pub mod memory;
 pub mod touch;
