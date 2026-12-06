@@ -12,7 +12,7 @@ QIDI's touchscreen app stays on the printer, so you can go back to it at any tim
 
 ## Which app is on the touchscreen
 
-A new install puts the VO screen on the touchscreen. To keep QIDI's app instead, answer **Keep QIDI's app** when the installer asks **Use the VO screen?**, or install with `--keep-stock-screen`. An installed printer that has never chosen is asked at its next install or update over SSH, and keeps QIDI's app when nobody answers, as with an automatic update. The USB installer's **Change settings** asks again, and `--use-vo-screen` or `--keep-stock-screen` answers without asking. After that, updates, automatic updates, and QIDI firmware updates keep the app you chose.
+A new install puts the VO screen on the touchscreen. To keep QIDI's app instead, answer **Keep QIDI's app** when the installer asks **Use the VO screen?**, or install with `--keep-stock-screen`. A printer that had Valve Oil before the VO screen gets it too, at its next update of any kind, without being asked. To keep QIDI's app there, update with `~/valve-oil/install.sh --keep-stock-screen`, or switch back afterwards. The USB installer's **Change settings** asks again, and `--use-vo-screen` or `--keep-stock-screen` answers without asking. After that, updates, automatic updates, and QIDI firmware updates keep the app you chose.
 
 A Valve Oil package without the VO screen keeps QIDI's app on the touchscreen, and the installer refuses `--use-vo-screen` with `this Valve Oil package has no VO screen`.
 
@@ -28,7 +28,7 @@ Switching isn't possible while a print is running, paused, or starting, while Va
 
 ## Brightness and sleep
 
-Set the VO screen's brightness and **Sleep when idle** in Valve Oil UI's **Settings → Touchscreen** or on the VO screen's **Settings → Screen**. A change on either shows on the other. They don't change QIDI's app.
+Set the VO screen's brightness, from 50% to 100%, and **Sleep when idle** in Valve Oil UI's **Settings → Touchscreen** or on the VO screen's **Settings → Screen**. A change on either shows on the other. They don't change QIDI's app.
 
 After the time chosen in **Sleep when idle** without a touch (10 minutes unless you change it), the VO screen shows a standby screen with the clock, the printer's name and icon, and the temperatures. It only does that between prints, never while a print is running, starting, or paused. A touch wakes it and does nothing else, so the touch that wakes it can't press a button. **Never** keeps it awake.
 

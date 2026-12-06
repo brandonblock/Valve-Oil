@@ -118,9 +118,9 @@ def plan_install(paths, manifest, *, environ, admission=None, kind: str = INSTAL
     """Look at the printer and return what the install found and asks. Changes nothing.
 
     kind CHANGE_SETTINGS asks about automatic updates whatever they are now; an install asks only while they are off.
-    Which touchscreen app to use is asked by a new install, a change of settings, and the first update of an install
-    that never chose one, unless a flag answered it (screen_flag, touchscreen.VALVE_OIL or QIDI) or the bundle has no
-    VO screen; an update keeps the app chosen.
+    Which touchscreen app to use is asked by a new install and a change of settings, unless a flag answered it
+    (screen_flag, touchscreen.VALVE_OIL or QIDI) or the bundle has no VO screen; an update keeps the app chosen, and
+    an install from before the VO screen, which has none recorded, gets the VO screen (screen_choice).
     """
     from .board_firmware import NEEDS_IMAGE, existing_installation
     from .firmware import detect_supported_firmware
@@ -150,7 +150,7 @@ def plan_install(paths, manifest, *, environ, admission=None, kind: str = INSTAL
         questions.append(QUESTIONS[AUTO_UPDATES])
     recorded = touchscreen.choice_recorded(paths.printer_data_root)
     available = vo_screen_service.bundled(paths.bundle_root)
-    if available and screen_flag is None and (kind == CHANGE_SETTINGS or new_install or not recorded):
+    if available and screen_flag is None and (kind == CHANGE_SETTINGS or new_install):
         questions.append(QUESTIONS[VO_SCREEN])
     return Overview(
         printer_id=printer.id,
@@ -229,16 +229,16 @@ def vo_screen_after(overview: Overview, answers: Answers) -> bool:
 
 
 def screen_choice(overview: Overview | None, answers: Answers) -> str | None:
-    """The touchscreen app to record for this install: a flag's, or the operator's answer. Without either, a new
-    install records the VO screen, and an install from before the VO screen, which has none recorded, keeps QIDI's
-    app; both record QIDI's app when the bundle has no VO screen. None leaves the recorded choice."""
+    """The touchscreen app to record for this install: a flag's, or the operator's answer. Without either, an install
+    with none recorded, new or from before the VO screen, records the VO screen when the bundle has it. None leaves
+    the recorded choice, or, with none recorded, the VO screen for the first bundle that has it."""
     if overview is not None and overview.screen_flag is not None:
         return overview.screen_flag
     if answers.vo_screen is not None:
         return touchscreen.VALVE_OIL if answers.vo_screen else touchscreen.QIDI
-    if overview is None or overview.screen_recorded:
+    if overview is None or overview.screen_recorded or not overview.vo_screen_available:
         return None
-    return touchscreen.VALVE_OIL if overview.new_install and overview.vo_screen_available else touchscreen.QIDI
+    return touchscreen.VALVE_OIL
 
 
 def ask_in_terminal(overview: Overview, *, reporter, input_stream) -> Answers:

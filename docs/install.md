@@ -23,7 +23,7 @@ On an older QIDI firmware this release updates from, it updates the QIDI firmwar
 The installer asks all its questions first, shows a summary of what it will do, and asks `Install now?`. Answer `N` and nothing changes. After `Y`, it needs nothing more from you. It asks about:
 
 - **Automatic updates**, while they're off. See [Automatic updates](#automatic-updates).
-- **Using the VO screen**, Valve Oil's touchscreen app, on a new install or a printer that hasn't chosen yet. See [The VO screen](vo-screen.md).
+- **Using the VO screen**, Valve Oil's touchscreen app, on a new install. A printer that had Valve Oil before the VO screen gets it at its next update without being asked. See [The VO screen](vo-screen.md).
 
 It doesn't ask about the rest:
 

@@ -136,9 +136,12 @@ class ChoiceTests(unittest.TestCase):
         self.assertIn(f"OnFailure={vo_screen_service.FALLBACK_UNIT}\n", unit)
         check = touchscreen.check_program()
         self.assertIn(f"RestartPreventExitStatus={check.UNSUPPORTED_PANEL}\n", unit)
-        for status, reason in (("1", "failed"), (str(check.UNSUPPORTED_PANEL), "unsupported_panel")):
-            with self.subTest(reason=reason):
-                printer = Printer(touchscreen.VALVE_OIL)
+        for status, reason, choice in (("1", "failed", touchscreen.VALVE_OIL),
+                                       (str(check.UNSUPPORTED_PANEL), "unsupported_panel", touchscreen.VALVE_OIL),
+                                       ("1", "failed", None)):
+            with self.subTest(reason=reason, choice=choice):
+                # None: updated from a release without the VO screen, with no choice on record.
+                printer = Printer(choice)
                 printer.boot()
                 printer.set(VO, "failed")
                 (printer.root / "run").mkdir()
@@ -238,6 +241,30 @@ class ChoiceTests(unittest.TestCase):
                 self.assertEqual(printer.running(), [])
                 self.assertEqual(printer.boot(), [chosen])
 
+    def test_an_update_puts_the_vo_screen_on_only_while_no_print_is_running(self):
+        # Updated from a release without the VO screen: no choice on record, QIDI's app on the screen. A switch at the
+        # end of the update waits for a printer with no print running, paused, or starting; the next boot then puts
+        # the VO screen on.
+        printing = {"print_stats": {"state": "printing"}, "virtual_sdcard": {"is_active": True},
+                    "pause_resume": {"is_paused": False}}
+        paused = {"print_stats": {"state": "paused"}, "virtual_sdcard": {"is_active": False},
+                  "pause_resume": {"is_paused": True}}
+        starting = {"print_stats": {"state": "standby"}, "virtual_sdcard": {"is_active": True},
+                    "pause_resume": {"is_paused": False}}
+        for case, status, after in (("printing", printing, [QIDI]), ("paused", paused, [QIDI]),
+                                    ("starting", starting, [QIDI]), ("idle", None, [VO])):
+            with self.subTest(case):
+                printer = Printer(None, running=QIDI)
+                if status is not None:
+                    klipper = FakeKlipperSocket(status=status)
+                    self.addCleanup(klipper.close)
+                    (printer.paths.config_root / "moonraker.conf").write_text(
+                        f"[server]\nklippy_uds_address: {klipper.path}\n")
+                touchscreen.restart(printer.paths, run=printer.run, sudo=printer.run, root=printer.root,
+                                    units=(VO,))
+                self.assertEqual(printer.running(), after)
+                self.assertEqual(printer.boot(), [VO])
+
     def test_restarts_an_install_asks_for_act_on_the_chosen_app(self):
         # After Moonraker restarts, the app on the screen reconnects; a change to one app's files restarts it only
         # while it is the one running; an app running that isn't chosen gives way to the chosen one.
@@ -279,10 +306,10 @@ class InstallChoiceTests(unittest.TestCase):
     def asked(self, **kwargs) -> bool:
         return install_flow.VO_SCREEN in [question.id for question in self.overview(**kwargs).questions]
 
-    def test_a_new_install_a_change_of_settings_and_a_first_update_ask_which_app_and_a_later_update_keeps_it(self):
+    def test_a_new_install_and_a_change_of_settings_ask_which_app_and_an_update_doesnt(self):
         self.assertTrue(self.asked(new_install=True))
-        # An install from before the VO screen has no choice recorded; its first update asks.
-        self.assertTrue(self.asked(new_install=False))
+        # An install from before the VO screen has no choice recorded; its update takes the VO screen unasked.
+        self.assertFalse(self.asked(new_install=False))
         touchscreen.write_choice(self.paths.printer_data_root, touchscreen.QIDI, "install")
         self.assertTrue(self.asked(new_install=False, kind=install_flow.CHANGE_SETTINGS))
         self.assertFalse(self.asked(new_install=False))
@@ -298,13 +325,17 @@ class InstallChoiceTests(unittest.TestCase):
                          touchscreen.QIDI)
         self.assertEqual(choice(self.overview(new_install=True, screen_flag=touchscreen.VALVE_OIL),
                                 answers(vo_screen=False)), touchscreen.VALVE_OIL)
-        # Unasked (--yes), a new install takes the VO screen, and an install from before it keeps QIDI's app.
+        # Unasked (--yes, Update now, an automatic update), a new install and an install from before the VO screen
+        # both take the VO screen; only a recorded choice, an answer, or --keep-stock-screen keeps QIDI's app.
         self.assertEqual(choice(new, answers()), touchscreen.VALVE_OIL)
-        self.assertEqual(choice(self.overview(new_install=False), answers()), touchscreen.QIDI)
-        # A bundle without the VO screen records QIDI's app and asks nothing.
+        self.assertEqual(choice(self.overview(new_install=False), answers()), touchscreen.VALVE_OIL)
+        self.assertEqual(choice(self.overview(new_install=False, screen_flag=touchscreen.QIDI), answers()),
+                         touchscreen.QIDI)
+        # A bundle without the VO screen records nothing, so a later one with it still puts it on, and asks nothing.
         self.assertFalse(self.asked(new_install=True, bundled=False))
         without = self.overview(new_install=True, bundled=False)
-        self.assertEqual(choice(without, answers()), touchscreen.QIDI)
+        self.assertIsNone(choice(without, answers()))
+        self.assertIsNone(choice(self.overview(new_install=False, bundled=False), answers()))
         self.assertIn(("Touchscreen", "QIDI's app"), install_flow.summary_rows(without, answers()))
         self.assertIn(("Touchscreen", "VO screen"), install_flow.summary_rows(new, answers()))
         self.assertIn(("Touchscreen", "QIDI's app"), install_flow.summary_rows(
@@ -314,6 +345,8 @@ class InstallChoiceTests(unittest.TestCase):
         self.assertIsNone(choice(self.overview(new_install=False), answers()))
         self.assertIsNone(choice(self.overview(new_install=False, bundled=False), answers()))
         self.assertIsNone(choice(None, answers()))
+        touchscreen.write_choice(self.paths.printer_data_root, touchscreen.QIDI, "ui")
+        self.assertIsNone(choice(self.overview(new_install=False), answers()))
 
     def test_the_screen_flags_go_only_with_install(self):
         from installer.runtime.cli import parse_args
@@ -499,6 +532,18 @@ class LifecycleTests(unittest.TestCase):
         return [self.root / path.lstrip("/") for path in (
             vo_screen_service.UNIT_FILE, vo_screen_service.FALLBACK_UNIT_FILE, vo_screen_service.CHECK_FILE,
             vo_screen_service.QIDI_DROPIN_FILE, vo_screen_service.BACKLIGHT_RULE_FILE, vo_screen_service.APP_MARKER)]
+
+    def test_an_update_from_before_the_vo_screen_puts_it_on(self):
+        # The first install stands in for a release without the VO screen: its copy and choice are taken away, and
+        # QIDI's app runs. The update, with no question asked, gives the touchscreen to the VO screen.
+        self.install()
+        shutil.rmtree(self.root / vo_screen_service.APP_DIR.lstrip("/"))
+        for printer_data in (self.paths.printer_data_root, self.root / "home/qidi/printer_data"):
+            touchscreen.choice_path(printer_data).unlink(missing_ok=True)
+        self.assertEqual(self.boot(), [QIDI])
+        self.install()
+        self.assertEqual(self.running(), [VO])
+        self.assertEqual(self.boot(), [VO])
 
     def test_an_install_puts_the_vo_screen_on_and_uninstall_leaves_only_qidis_app(self):
         for keep in (False, True):

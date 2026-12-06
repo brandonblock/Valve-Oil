@@ -147,6 +147,17 @@ def running(run, root: Path = Path("/")) -> tuple[str, ...]:
     return tuple(found)
 
 
+def idle(paths) -> bool:
+    """No print is running, paused, or starting, as Klipper says now; the apps are switched only then."""
+    from .errors import ActivePrintError, PrinterStateError
+
+    try:
+        printer_disruption.ensure_no_print(paths, action="switch the touchscreen app")
+    except (ActivePrintError, PrinterStateError):
+        return False
+    return True
+
+
 def stop(paths, *, run, sudo: Sudo, root: Path = Path("/")) -> tuple[str, ...]:
     """Stop whichever touchscreen app runs, for work that needs the screen; the apps that were running.
     TouchscreenError when one wouldn't stop."""
@@ -171,8 +182,10 @@ def start(paths, *, sudo: Sudo, root: Path = Path("/"), was_running: Iterable[st
 
 def restart(paths, *, run, sudo: Sudo, root: Path = Path("/"), units: Iterable[str] = UNITS) -> str | None:
     """Restart the chosen app if it runs and is one of `units`, whose files or connections changed. An app running
-    that isn't chosen gives way to the chosen one whatever `units` holds. Nothing starts when no app runs. Returns the
-    unit (re)started, or None. TouchscreenError when a command fails."""
+    that isn't chosen gives way to the chosen one whatever `units` holds, unless a print is running, paused, or
+    starting, or Klipper can't say: then the app on the screen stays, and the start checks put the chosen one on at
+    the next boot. Nothing starts when no app runs. Returns the unit (re)started, or None. TouchscreenError when a
+    command fails."""
     now = running(run, root)
     if not now:
         return None
@@ -184,6 +197,8 @@ def restart(paths, *, run, sudo: Sudo, root: Path = Path("/"), units: Iterable[s
         if sudo(printer_disruption.systemctl(paths, "restart", chosen)).returncode:
             raise TouchscreenError(f"Could not restart {chosen}.")
         return chosen
+    if not idle(paths):
+        return None
     for unit in others:
         if sudo(printer_disruption.systemctl(paths, "stop", unit)).returncode:
             raise TouchscreenError(f"Could not stop {unit}.")
