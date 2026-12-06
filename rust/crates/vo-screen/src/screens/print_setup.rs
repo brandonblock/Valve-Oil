@@ -579,6 +579,8 @@ mod tests {
         assert!(!info(&s, &setup).can_start, "a named tool without a slot");
         s.printer.merge(&json!({"save_variables": {"variables": {"box_count": 1, "enable_box": 0}}}));
         assert!(info(&s, &setup).can_start, "the external spool needs no slots");
+        s.printer.merge(&json!({"filament_switch_sensor filament_switch_sensor": {"filament_detected": false}}));
+        assert!(info(&s, &setup).can_start, "nothing at the toolhead warns, as VO UI does, and still starts");
         assert_eq!(start_scripts(&s, &setup).0, None, "no slots saved with the Box off");
         s.printer.merge(&json!({"print_stats": {"state": "printing"}}));
         assert!(!info(&s, &setup).can_start, "a print is running");

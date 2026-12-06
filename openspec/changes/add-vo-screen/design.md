@@ -92,7 +92,7 @@ The VO screen's unit restarts on failure with a start limit. When the limit is h
 
 ### Runs without root
 
-The VO screen runs as `qidi` with the `video` and `input` groups, from a copy of its binary that only root can change, installed and restarted only after the bundle settles. A udev rule gives the `video` group the backlight's brightness file. The unit sets `Nice=`, a CPU quota, a memory ceiling, and CPU affinity off Klipper's cores.
+The VO screen runs as `qidi` with the `video` and `input` groups, as `vo-services screen` from the program the installer puts at `/usr/local/lib/valve-oil/vo-services`, which only root can change, and restarts with the other services when the program changes. A udev rule gives the `video` group the backlight's brightness file. The unit sets `Nice=`, a CPU quota, a memory ceiling, and CPU affinity off Klipper's cores.
 
 ### Same ownership as VO UI
 

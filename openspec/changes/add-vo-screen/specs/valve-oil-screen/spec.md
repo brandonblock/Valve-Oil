@@ -14,7 +14,6 @@ While Valve Oil is installed, exactly one of QIDI's app and the VO screen SHALL 
 #### Scenario: Updated from a version without the VO screen
 - **WHEN** a printer with no touchscreen app on record updates to a release with the VO screen, over SSH, with `--yes`, from Update now, or as an automatic update, without `--keep-stock-screen`
 - **THEN** the VO screen is recorded as chosen without asking and takes the touchscreen when the update ends, never while a print is running, paused, or starting, and it falls back to QIDI's app like any other VO screen that can't run
-- **AND** a release without the VO screen records nothing and leaves QIDI's app on the touchscreen
 
 #### Scenario: Switched from either UI
 - **WHEN** an operator switches the touchscreen from the VO screen or from VO UI while no print is running
@@ -88,7 +87,7 @@ Before starting a file, the VO screen SHALL offer the same one-print choices as 
 
 #### Scenario: Box slots or the external spool
 - **WHEN** an operator starts a file from the VO screen with each filament matched to a Box slot or the external spool
-- **THEN** the screen saves each tool's slot and whether the print uses the Box before the print starts, as QIDI's app does, and refuses to start when a filament is matched to an external spool with no filament detected
+- **THEN** the screen saves each tool's slot and whether the print uses the Box before the print starts, as QIDI's app does, and shows VO UI's warning when a filament is matched to an external spool with no filament detected at the toolhead, still allowing the start as VO UI does
 
 #### Scenario: Mesh chosen for one print
 - **WHEN** an operator picks a saved mesh on the VO screen and starts the print
