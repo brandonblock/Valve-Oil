@@ -5,8 +5,9 @@
 #
 # Reads /proc and the services' cgroups on the printer as root, through systemd-run, which QIDI's firmware lets the
 # qidi user run without a password; it starts, stops, and changes nothing. Each service is the processes in its unit's
-# cgroup, whether it runs from Python or from vo-services. The budget (openspec/changes/vo-services-in-rust) is
-# measured at idle, with Klipper ready, nothing printing, and no browser connected, which the header lines show.
+# cgroup, whether it runs from Python or from vo-services. The budget (the installer-lifecycle spec's "Valve Oil's
+# services stay within a resource budget") is measured at idle, with Klipper ready, nothing printing, and no browser
+# connected, which the header lines show.
 set -euo pipefail
 
 host=""
