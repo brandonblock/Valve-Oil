@@ -8,7 +8,7 @@ The checks hold the project's rules, and a failing check says what to fix. Branc
 - Klipper macros and modules: `installer/klipper/` (read its `README.md`). Installer and runtime: `installer/`. Tests: `installer/tests/` (`README.md`).
 - Slicer G-code: `orcaslicer_gcode/<printer>/` and `qidistudio_gcode/<printer>/`.
 - Valve Oil UI at `/valve-oil/`: `ui/` (read `ui/README.md` for translations and the `ui/src/qidi/` port of the Fluidd fork).
-- VO screen, the touchscreen app: `vo-screen/`, in Rust (read its `README.md`).
+- Valve Oil's Rust programs: `rust/` (read its `README.md`). The VO screen, the touchscreen app, is `rust/crates/vo-screen/` (read its `README.md`).
 - Fluidd: the fork `https://github.com/thelegendtubaguy/fluidd`, branch `qidi`, rebased onto `fluidd-core/fluidd` and pinned by `installer/package.yaml` `system_optimizations.fluidd_build`. `installer/runtime/fluidd_box_filaments.py` patches QIDI's own Fluidd only when the fork can't be served, and takes fixes only. Fluidd's own UI is documented in the fork.
 - Agent skills: `.agents/skills/`, which `.claude/skills` links to. If that link is a plain file (a Windows checkout without symlinks), read the matching `.agents/skills/*/SKILL.md` before OpenSpec work or a new QIDI firmware release.
 - Docs: `README.md` and `docs/`, for operators. Read `DEVELOPMENT.md` "Writing docs" first. Internals, timings, and edge cases nobody acts on stay out.

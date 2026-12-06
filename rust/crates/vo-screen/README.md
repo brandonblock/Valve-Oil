@@ -1,27 +1,23 @@
 # VO screen
 
-The VO screen is Valve Oil's touchscreen app, one Rust program for the Max 4, Plus 5, and Smart 5. The plan, the
+The VO screen is Valve Oil's touchscreen app for the Max 4, Plus 5, and Smart 5. It is this library crate, run as
+`vo-services screen` (`vo_screen::run`), so it ships in the program Valve Oil's services run from. The plan, the
 approved mockups, and the performance budget are in `openspec/changes/add-vo-screen/`. Every screen is built from its
 approved mockup (React source in the mockup page, drawn with VO UI's `ui/src/styles.css`), and does only what VO UI
 does, with VO UI's commands.
 
 ## Build and check
 
-Rust comes from [rustup](https://rustup.rs), with the printers' target added once:
-
-```sh
-rustup target add aarch64-unknown-linux-musl
-python3 scripts/build_vo_screen.py check   # cargo fmt --check, clippy with warnings as errors, cargo test
-python3 scripts/build_vo_screen.py build   # vo-screen/target/aarch64-unknown-linux-musl/release/vo-screen
-```
-
-`scripts/check_changed.py` runs the check for any change here, and the installer bundle builds the binary into
-`bin/vo-screen`.
+It builds and checks with the rest of `rust/` (`rust/README.md`). In `rust/`, `cargo test -p vo-screen` runs its
+tests, and `python3 scripts/build_vo_services.py --install` rebuilds the printers' program, which is committed. The
+crate keeps its own `rustfmt.toml`. It talks to Moonraker through `vo_moonraker` (`src/data/moonraker.rs` adapts it to
+the app's events) and names printer paths and devices through `vo_common`, so the interface tests can stand files in
+for the framebuffer, touchscreen, and backlight.
 
 ## Drawing a screen without a printer
 
 ```sh
-cargo run --release -- render tests/fixtures/printing.json /tmp/printing.png
+cargo run --release -p vo-services -- screen render crates/vo-screen/tests/fixtures/printing.json /tmp/printing.png
 ```
 
 `render` draws a state saved as JSON (see `src/fixture.rs` for what it holds) to a PNG at the panel's 800x480, to
@@ -51,4 +47,5 @@ that changes costs the printer a message, and the screen a frame.
 `bench/measure.sh` measures CPU idle and with a print's status stream (`bench/print_relay.py`, which passes
 Moonraker through and replaces Klipper's status with a print's, so nothing moves or heats), memory, time to the first
 frame, and tap-to-panel time for scripted taps. It stops QIDI's touchscreen app while it runs and starts it after.
-Copy the binary and both files to a folder in `/tmp` on the printer and run `sh measure.sh <folder>`.
+Copy `installer/system/vo_services/vo-services` and both files to a folder in `/tmp` on the printer and run
+`sh measure.sh <folder>`.

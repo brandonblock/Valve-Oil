@@ -7,9 +7,10 @@ use crate::ui::frame::Panel;
 use std::fs::{File, OpenOptions};
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
+use vo_common::device;
 
-const FBIOGET_VSCREENINFO: libc::c_ulong = 0x4600;
-const FBIOGET_FSCREENINFO: libc::c_ulong = 0x4602;
+const FBIOGET_VSCREENINFO: u64 = 0x4600;
+const FBIOGET_FSCREENINFO: u64 = 0x4602;
 
 /// Where a framebuffer's pixels are and how they're laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,20 +78,15 @@ impl Geometry {
     }
 }
 
-/// Reads a framebuffer device's geometry.
-pub fn geometry(file: &File) -> Result<Geometry, String> {
-    let fd = file.as_raw_fd();
+/// Reads the geometry of the framebuffer device opened from `path`.
+pub fn geometry(file: &File, path: &Path) -> Result<Geometry, String> {
     let mut var = [0u32; 40];
     let mut fix = [0u8; 80];
-    // SAFETY: each ioctl writes at most the size of the kernel struct, which the buffers exceed (160 and 80 bytes).
-    unsafe {
-        if libc::ioctl(fd, FBIOGET_VSCREENINFO as _, var.as_mut_ptr()) != 0 {
-            return Err(format!("FBIOGET_VSCREENINFO: {}", std::io::Error::last_os_error()));
-        }
-        if libc::ioctl(fd, FBIOGET_FSCREENINFO as _, fix.as_mut_ptr()) != 0 {
-            return Err(format!("FBIOGET_FSCREENINFO: {}", std::io::Error::last_os_error()));
-        }
-    }
+    // Each buffer is as large as the kernel struct its ioctl fills (160 and 80 bytes, on a 64-bit kernel).
+    device::ioctl(file, path, FBIOGET_VSCREENINFO, bytemuck::cast_slice_mut(&mut var))
+        .map_err(|e| format!("FBIOGET_VSCREENINFO: {}", device::strerror(&e)))?;
+    device::ioctl(file, path, FBIOGET_FSCREENINFO, &mut fix)
+        .map_err(|e| format!("FBIOGET_FSCREENINFO: {}", device::strerror(&e)))?;
     parse(&var, &fix)
 }
 
@@ -122,7 +118,7 @@ impl Framebuffer {
     pub fn open(path: &Path) -> Result<Framebuffer, String> {
         let file =
             OpenOptions::new().read(true).write(true).open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let geometry = geometry(&file)?;
+        let geometry = geometry(&file, path)?;
         geometry.supported()?;
         let len = geometry.start + geometry.stride * geometry.height;
         // SAFETY: a shared mapping of the device's first `len` bytes, which the kernel checks against its memory.

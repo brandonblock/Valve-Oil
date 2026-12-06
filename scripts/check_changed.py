@@ -31,7 +31,7 @@ PY = sys.executable
 FIRMWARE_VENV_PY = REPO_ROOT / ".venv-thr/bin/python"
 FIRMWARE_PY = str(FIRMWARE_VENV_PY) if FIRMWARE_VENV_PY.exists() else PY
 # What the release bundle is built from (check_installer_known_versions.py's BUNDLE_SOURCES).
-BUNDLE_SOURCES = (*ALLOWED_FILES, *(f"{directory}/" for directory in ALLOWED_DIRECTORIES), "ui/", "vo-screen/")
+BUNDLE_SOURCES = (*ALLOWED_FILES, *(f"{directory}/" for directory in ALLOWED_DIRECTORIES), "ui/")
 
 
 @dataclass(frozen=True)
@@ -78,18 +78,17 @@ CHECKS = (
                  "scripts/smoke_test_installer_bundle.py", "scripts/usb_drive_image.py",
                  "scripts/render_touchscreen_images.py", "scripts/fonts/", "scripts/thr_bootloaders.py",
                  "scripts/klipper_debug_read.py", "scripts/build_kernel_modules.py", "scripts/build_klipper_chelper.py",
-                 "scripts/lock_addon.py", "scripts/vo_cache.py", "scripts/build_vo_screen.py"),
-          # Building the bundle runs Valve Oil UI's npm ci, tests, typecheck, and build, and builds the VO screen.
-          needs=("node", "bundle", "rust")),
+                 "scripts/lock_addon.py", "scripts/vo_cache.py"),
+          # Building the bundle runs Valve Oil UI's npm ci, tests, typecheck, and build.
+          needs=("node", "bundle")),
     Check("openspec", ("openspec", "validate", "--all", "--strict"), paths=("openspec/",), needs=("openspec",)),
     # vo-services: its source, unit and interface tests, license notices, and the committed build of it. CI runs it on
     # an arm64 runner of its own, where the build's container runs natively.
     Check("rust", (PY, "scripts/check_vo_services.py"),
           paths=("rust/", "installer/system/vo_services/", "installer/tests/interface/", "scripts/build_vo_services.py",
-                 "scripts/check_vo_services.py", "scripts/rust_licenses.py", "LICENSES/vo-services-crates.txt"),
-          needs=("rust",)),
-    # The VO screen's Rust: formatting, lints, and tests, on the computer running the checks.
-    Check("vo-screen", (PY, "scripts/build_vo_screen.py", "check"), paths=("vo-screen/", "scripts/build_vo_screen.py"),
+                 "scripts/check_vo_services.py", "scripts/rust_licenses.py", "LICENSES/vo-services-crates.txt",
+                 # Built into the VO screen.
+                 "scripts/fonts/Montserrat-VF.ttf", "ui/public/favicon.svg"),
           needs=("rust",)),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",

@@ -21,14 +21,18 @@
 //! - [`data`]: Moonraker, the status service, and the printer state the screens read.
 //! - [`screens`]: the frame around every screen and the screens themselves.
 //! - [`app`]: the event loop that ties them together.
+//! - [`cli`]: `vo-services screen` and its `render` command; [`run`] runs it.
 
 // Widgets take a box, content, colors, and an action; layouts are clearer with them spelled out than bundled.
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 pub mod app;
+pub mod cli;
 pub mod data;
 pub mod fixture;
 pub mod gfx;
 pub mod panel;
 pub mod screens;
 pub mod ui;
+
+pub use cli::run;

@@ -10,4 +10,3 @@ build/
 dist/
 .pi-subagents/
 vo-local/
-vo-screen/target/

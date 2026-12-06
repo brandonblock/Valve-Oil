@@ -26,7 +26,6 @@ from installer.runtime.manifest import load_manifest
 from scripts.vo_cache import cache_dir
 from installer.runtime.mirror import managed_tree_source_files
 from scripts import usb_drive_image
-from scripts import build_vo_screen
 from installer.runtime.naming import (
     ARCHIVE_NAME,
     ARCHIVE_NAME_PREFIX,
@@ -82,8 +81,6 @@ ALLOWED_DIRECTORIES = [
 # Release downloads are cached by checksum outside the checkout (scripts/vo_cache.py).
 DOWNLOAD_CACHE = cache_dir("downloads")
 VALVE_OIL_UI_BUILD = REPO_ROOT / "build/valve-oil-ui"
-# The VO screen's binary in the bundle.
-VO_SCREEN_BINARY = "bin/vo-screen"
 # Fixed entry metadata keeps the Valve Oil UI archive identical for identical build output.
 ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 
@@ -119,7 +116,6 @@ def main(argv: list[str] | None = None) -> int:
     ui_archive, ui_sha256 = build_valve_oil_ui(manifest, ui_version)
     speedup_wheels = fetch_moonraker_speedups(manifest)
     addon_files = fetch_addon_files(manifest)
-    vo_screen = build_vo_screen.build()
 
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -149,11 +145,6 @@ def main(argv: list[str] | None = None) -> int:
     shutil.copy2(fluidd_archive, bundle_root / "installer" / manifest.system_optimizations.fluidd_build.archive)
     shutil.copy2(ui_archive, bundle_root / "installer" / manifest.system_optimizations.valve_oil_ui.archive)
     pin_valve_oil_ui(bundle_root / "installer/package.yaml", ui_sha256)
-    # The VO screen, Valve Oil's touchscreen app, built from vo-screen/ for the printers, with its licenses.
-    (bundle_root / "bin").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(vo_screen, bundle_root / VO_SCREEN_BINARY)
-    os.chmod(bundle_root / VO_SCREEN_BINARY, 0o755)
-    shutil.copy2(build_vo_screen.LICENSES, bundle_root / "bin" / build_vo_screen.LICENSES.name)
     for wheel, cached in speedup_wheels:
         destination = bundle_root / "installer" / wheel.archive
         destination.parent.mkdir(parents=True, exist_ok=True)

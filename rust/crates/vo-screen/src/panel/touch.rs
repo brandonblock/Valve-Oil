@@ -6,10 +6,10 @@
 
 use std::fs::File;
 use std::io::Read;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::time::Instant;
+use vo_common::{device, paths};
 
 const EV_SYN: u16 = 0;
 const EV_KEY: u16 = 1;
@@ -123,7 +123,7 @@ pub fn find(root: &Path) -> Option<PathBuf> {
         })
         .collect();
     nodes.sort();
-    let device = |node: &Path| PathBuf::from("/dev/input").join(node.file_name().unwrap_or_default());
+    let device = |node: &Path| paths::host("/dev/input").join(node.file_name().unwrap_or_default());
     for (_, node) in &nodes {
         if std::fs::read_to_string(node.join("device/name")).is_ok_and(|n| n.to_lowercase().contains("goodix")) {
             return Some(device(node));
@@ -139,14 +139,11 @@ pub fn find(root: &Path) -> Option<PathBuf> {
     None
 }
 
-/// An axis's (minimum, maximum) through EVIOCGABS.
-fn axis_range(file: &File, code: u16) -> std::io::Result<(i32, i32)> {
+/// An axis's (minimum, maximum) through EVIOCGABS on the device opened from `path`.
+fn axis_range(file: &File, path: &Path, code: u16) -> std::io::Result<(i32, i32)> {
+    // EVIOCGABS fills one struct input_absinfo, six ints.
     let mut info = [0i32; 6];
-    let request = 0x8018_4540u64 + code as u64;
-    // SAFETY: EVIOCGABS writes one struct input_absinfo (six ints) into the buffer.
-    if unsafe { libc::ioctl(file.as_raw_fd(), request as _, info.as_mut_ptr()) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
+    device::ioctl(file, path, 0x8018_4540u64 + code as u64, bytemuck::cast_slice_mut(&mut info))?;
     Ok((info[1], info[2]))
 }
 
@@ -160,8 +157,8 @@ pub fn start<E: Send + 'static>(
     wrap: fn(Touch, Instant) -> E,
 ) -> Result<(), String> {
     let mut file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let x = axis_range(&file, ABS_MT_POSITION_X).map_err(|e| format!("{}: {e}", path.display()))?;
-    let y = axis_range(&file, ABS_MT_POSITION_Y).map_err(|e| format!("{}: {e}", path.display()))?;
+    let x = axis_range(&file, path, ABS_MT_POSITION_X).map_err(|e| format!("{}: {e}", path.display()))?;
+    let y = axis_range(&file, path, ABS_MT_POSITION_Y).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut decoder = Decoder::new(Axes { x, y, fb_width, fb_height });
     std::thread::Builder::new()
         .name("touch".into())

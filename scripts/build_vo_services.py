@@ -2,7 +2,8 @@
 """Build vo-services, Valve Oil's services' program, for the printers and check it against the committed build.
 
 The printers run `installer/system/vo_services/vo-services`, a static aarch64-unknown-linux-musl program built from
-`rust/`. This script builds it in Rust's Alpine image for arm64, pinned by digest, whose toolchain is the one
+`rust/`, which also builds in two files from elsewhere in the checkout, `scripts/fonts/Montserrat-VF.ttf` and
+`ui/public/favicon.svg`, for the VO screen. This script builds it in Rust's Alpine image for arm64, pinned by digest, whose toolchain is the one
 `rust/rust-toolchain.toml` names and whose native target is the printers'. The image's gcc and musl build C
 dependencies for the same target, and the script adds cmake and make at pinned versions for those built with CMake,
 such as libjpeg-turbo, in a local image named for its recipe. The build is `--locked`, in a fresh target directory,
@@ -46,7 +47,7 @@ RUN apk add --no-cache {' '.join(BUILD_PACKAGES)}
 
 BUILD_SCRIPT = r"""
 set -eu
-cd /src
+cd /repo/rust
 cargo build --release --locked --target "$TARGET" -p "$PACKAGE"
 cp "$CARGO_TARGET_DIR/$TARGET/release/$PACKAGE" "/out/$PACKAGE"
 """
@@ -71,7 +72,7 @@ def build_image() -> str:
     return tag
 
 
-def build(output_dir: Path, workspace: Path = WORKSPACE, package: str = "vo-services") -> Path:
+def build(output_dir: Path, repo: Path = REPO_ROOT, package: str = "vo-services") -> Path:
     """Build the program into output_dir and return its path."""
     if shutil.which("docker") is None:
         raise SystemExit("docker is required")
@@ -82,7 +83,7 @@ def build(output_dir: Path, workspace: Path = WORKSPACE, package: str = "vo-serv
     cargo_home.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
     rustflags = " ".join((
-        "--remap-path-prefix=/src=rust",
+        "--remap-path-prefix=/repo/rust=rust",
         "--remap-path-prefix=/cargo=cargo",
         "--remap-path-prefix=/tmp/target=target",
     ))
@@ -90,7 +91,8 @@ def build(output_dir: Path, workspace: Path = WORKSPACE, package: str = "vo-serv
         [
             "docker", "run", "--rm", "--platform", "linux/arm64",
             "--user", f"{os.getuid()}:{os.getgid()}",
-            "-v", f"{workspace}:/src:ro",
+            # The checkout, read-only, for the files the VO screen builds in from outside rust/.
+            "-v", f"{repo}:/repo:ro",
             "-v", f"{cargo_home}:/cargo",
             "-v", f"{output_dir.resolve()}:/out",
             "-e", "CARGO_HOME=/cargo",

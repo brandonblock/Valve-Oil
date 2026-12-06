@@ -10,7 +10,7 @@ use rustybuzz::{script, Direction, Face, Feature, ShapePlan, UnicodeBuffer, Vari
 use std::cell::RefCell;
 use std::rc::Rc;
 
-static MONTSERRAT: &[u8] = include_bytes!("../../../scripts/fonts/Montserrat-VF.ttf");
+static MONTSERRAT: &[u8] = include_bytes!("../../../../../scripts/fonts/Montserrat-VF.ttf");
 const UNITS_PER_EM: f32 = 1000.0;
 /// Montserrat's ascender and descender (hhea and typo, which it uses for line boxes), in em.
 pub const ASCENT: f32 = 0.968;

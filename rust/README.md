@@ -1,6 +1,6 @@
 # Valve Oil's Rust workspace
 
-`vo-services` is the program Valve Oil's background services run from, one subcommand per service, each as its own systemd unit. The installer puts it at `/usr/local/lib/valve-oil/vo-services` (`installer/runtime/vo_services.py`). It runs all five, `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, and `vo-status`, which were Python files before the OpenSpec change `vo-services-in-rust`.
+`vo-services` is the program Valve Oil's background services run from, one subcommand per service, each as its own systemd unit. The installer puts it at `/usr/local/lib/valve-oil/vo-services` (`installer/runtime/vo_services.py`). It runs all five, `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, and `vo-status`, which were Python files before the OpenSpec change `vo-services-in-rust`. The `screen` subcommand is the VO screen, Valve Oil's touchscreen app (`crates/vo-screen/`), whose unit the OpenSpec change `add-vo-screen` adds.
 
 | Crate | What it is |
 |---|---|
@@ -8,6 +8,7 @@
 | `crates/vo-common/` | What every service shares: host paths, test-scaled waits, device ioctls, interface addresses, signals, readiness, commands, the root helper, job files, Python-style JSON. |
 | `crates/vo-http/` | The HTTP server for the services that listen, and the `X-Valve-Oil` check. |
 | `crates/vo-moonraker/` | Moonraker's Unix socket (JSON-RPC) and its HTTP API. |
+| `crates/vo-screen/` | The VO screen, `vo-services screen` (read its `README.md`). |
 
 There is no async runtime. Each service is a few threads with blocking I/O, as the Python services were.
 
@@ -18,6 +19,7 @@ There is no async runtime. Each service is a few threads with blocking I/O, as t
 - `python3 scripts/rust_licenses.py` rewrites the crates' notices in `THIRD_PARTY_NOTICES.md` and `LICENSES/vo-services-crates.txt` after a dependency change.
 - `python3 scripts/check_vo_services.py` is the `rust` check in `scripts/check_changed.py`: the above, plus the interface tests against a host build.
 - The build container has a musl C toolchain and CMake, so a crate that builds C, such as libjpeg-turbo for `turbojpeg`, needs nothing more. A CMake build follows its crate's `opt-level`, so `Cargo.toml` gives `turbojpeg-sys` level 3 instead of the program's `s`, which would build libjpeg-turbo as `MinSizeRel`. `scripts/rust_licenses.py` takes a bundled C library's license files from `BUNDLED_LICENSES`.
+- The container reads the whole checkout, since the VO screen builds in `scripts/fonts/Montserrat-VF.ttf` and `ui/public/favicon.svg`. The `rust` check runs when either changes.
 
 ## Interface tests
 
@@ -58,7 +60,7 @@ The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common:
 
 ### `vo_moonraker`
 
-- `rpc::Connection::connect(path, handler)`: a JSON-RPC connection with a reader thread. `call(method, params, timeout)`, `notify(method, params)`, `wait_closed()`, `close()`. A `Handler` answers Moonraker's requests (`request`, each on its own thread) and takes its notifications (`notification`). `NoHandler` makes calls only.
+- `rpc::Connection::connect(path, handler)`: a JSON-RPC connection with a reader thread. `call(method, params, timeout)`, `call_then(method, params, then)` for a caller that doesn't wait (`then` gets the result on the reader thread), `notify(method, params)`, `wait_closed()`, `close()`. A `Handler` answers Moonraker's requests (`request`, each on its own thread) and takes its notifications (`notification`). `NoHandler` makes calls only.
 - `rpc::request_once(path, method, params, timeout)`: one question on a socket, as vo-status asks Klipper's.
 - `http::Client::new(vo_moonraker::URL)`: `get_json(path, timeout)` and `post_json(path, body, timeout)`; a status outside 2xx is `Error::Status`, no answer `Error::Transport`, and an answer that isn't JSON `Error::Invalid`, as Python's `HTTPError`, `OSError`, and `ValueError` were told apart.
 

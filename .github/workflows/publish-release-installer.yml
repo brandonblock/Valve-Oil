@@ -80,8 +80,6 @@ jobs:
           path: ~/.cache/valve-oil/downloads
           key: installer-downloads-${{ hashFiles('installer/package.yaml') }}
           restore-keys: installer-downloads-
-      - name: Add the VO screen's Rust target
-        run: rustup target add aarch64-unknown-linux-musl
       - name: Build release installer bundle and USB drive image
         run: python3 scripts/build_installer_bundle.py --output-dir dist --channel release --smoke-test --usb-image
       - name: Create draft release and upload assets

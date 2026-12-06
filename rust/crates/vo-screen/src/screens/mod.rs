@@ -79,7 +79,7 @@ pub struct Look {
     pub logo: Option<Rc<Image>>,
 }
 
-static FAVICON: &str = include_str!("../../../ui/public/favicon.svg");
+static FAVICON: &str = include_str!("../../../../../ui/public/favicon.svg");
 
 impl Look {
     pub fn new(identity: &Identity) -> Look {

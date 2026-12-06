@@ -32,7 +32,7 @@ Each is its own OpenSpec change, merged before the VO screen offers it.
 
 ## 4. Build
 
-- [x] 4.1 The Rust program's source, its cross-build for `aarch64-unknown-linux-musl` into the installer bundle, and its tests and lints in `scripts/check_changed.py`.
+- [x] 4.1 The VO screen as the `screen` subcommand of `vo-services`, in the `rust/` workspace (`rust/crates/vo-screen/`), with its tests, lints, and interface tests in the `rust` check of `scripts/check_changed.py` and the program rebuilt by `scripts/build_vo_services.py --install`.
 - [x] 4.2 Moonraker connection, status, the printer model from what Klipper reports, and drawing only where a frame changed; verify the budget on Home and Printing on a printer before building the other screens.
 - [ ] 4.3 Each approved screen, with VO UI's commands, guards, and confirmations; verify with tests that each command matches what VO UI sends.
 

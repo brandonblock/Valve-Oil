@@ -17,7 +17,7 @@ from scripts.build_installer_bundle import ALLOWED_DIRECTORIES, ALLOWED_FILES
 
 
 # What the release bundle is built from: a change to any of it ships under a new package version.
-BUNDLE_SOURCES = [*ALLOWED_FILES, *ALLOWED_DIRECTORIES, "ui", "vo-screen"]
+BUNDLE_SOURCES = [*ALLOWED_FILES, *ALLOWED_DIRECTORIES, "ui"]
 VERSION_HEADING = re.compile(r"^## (\S+)\s*$", re.MULTILINE)
 
 README_OFFICIAL = "## Supported printers"

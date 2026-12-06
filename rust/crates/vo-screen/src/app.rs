@@ -26,6 +26,7 @@ use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use vo_common::{notify, paths};
 
 /// Exit status for a panel the VO screen can't draw on: the service doesn't restart it, and QIDI's app takes the
 /// screen.
@@ -65,7 +66,7 @@ enum Req {
 /// Runs the VO screen on the touchscreen until it's stopped.
 pub fn run() -> ExitCode {
     let started = Instant::now();
-    let fb_path = std::env::var_os("VO_SCREEN_FB").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/dev/fb0"));
+    let fb_path = paths::host("/dev/fb0");
     let fb = match Framebuffer::open(&fb_path) {
         Ok(fb) => fb,
         Err(e) => {
@@ -75,7 +76,7 @@ pub fn run() -> ExitCode {
     };
     let geometry = fb.geometry;
     let (tx, rx) = mpsc::channel();
-    match touch::find(Path::new("/sys/class/input")) {
+    match touch::find(&paths::host("/sys/class/input")) {
         Some(device) => {
             if let Err(e) = touch::start(&device, geometry.width, geometry.height, tx.clone(), Event::Touch) {
                 eprintln!("vo-screen: no touches: {e}");
@@ -251,6 +252,8 @@ impl App {
         let ready = self.state.printer.klippy == Klippy::Ready && self.state.printer.status.contains_key("print_stats");
         let mark = if self.first_frame {
             self.first_frame = false;
+            // The panel shows the VO screen: a notify unit is started.
+            notify::ready();
             " first-frame"
         } else if ready && self.first_ready {
             self.first_ready = false;
@@ -501,7 +504,7 @@ impl App {
             Req::Roots => {
                 for root in v.as_array().into_iter().flatten() {
                     if let (Some(name), Some(path)) = (root["name"].as_str(), root["path"].as_str()) {
-                        self.roots.insert(name.to_string(), PathBuf::from(path));
+                        self.roots.insert(name.to_string(), paths::host(path));
                     }
                 }
                 if let Some(job) = self.state.last_job.clone() {

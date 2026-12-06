@@ -78,9 +78,6 @@ jobs:
         with:
           path: ~/.cache/valve-oil/qidi
           key: stock-max4-${{ hashFiles('firmware/max4-thr-valve-oil-v1.json') }}
-      - if: steps.plan.outputs.rust == 'true'
-        name: Add the VO screen's Rust target and lints
-        run: rustup target add aarch64-unknown-linux-musl && rustup component add clippy rustfmt
       - if: steps.plan.outputs.bundle == 'true'
         name: Restore download cache
         uses: actions/cache@v4
@@ -170,8 +167,6 @@ jobs:
           restore-keys: installer-downloads-
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
-      - name: Add the VO screen's Rust target
-        run: rustup target add aarch64-unknown-linux-musl
       - name: Build dev installer bundle and USB drive image
         run: python3 scripts/build_installer_bundle.py --output-dir dist --channel dev --build-id '${{ steps.sha.outputs.short_sha }}' --usb-image
       - name: Update prerelease tag

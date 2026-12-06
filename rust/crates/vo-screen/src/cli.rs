@@ -1,27 +1,30 @@
-//! The VO screen.
+//! `vo-services screen`, the VO screen's subcommand.
 //!
 //! ```text
-//! vo-screen                          run on the touchscreen (the service runs this)
-//! vo-screen render STATE.json OUT.png [--repeat N] [--whole N] [--profile N] [--updates N]
+//! vo-services screen                 run on the touchscreen (vo-screen.service runs this)
+//! vo-services screen render STATE.json OUT.png [--repeat N] [--whole N] [--profile N] [--updates N]
 //!                                    draw the state in a JSON file to a PNG, without a printer
 //! ```
 //!
 //! Exits with status 78 when the panel isn't one it can draw on, so the service gives the screen to QIDI's app.
 
+use crate::app;
+use crate::fixture;
+use crate::screens::{self, Look};
+use crate::ui::frame::{MemoryPanel, Renderer};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use vo_screen::app;
-use vo_screen::fixture;
-use vo_screen::screens::{self, Look};
-use vo_screen::ui::frame::{MemoryPanel, Renderer};
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+/// Runs the subcommand with the arguments after `screen`.
+pub fn run(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
         None | Some("run") => app::run(),
         Some("render") if args.len() >= 3 => render(&args[1..]),
         _ => {
-            eprintln!("usage: vo-screen [run] | vo-screen render STATE.json OUT.png [--repeat N] [--whole N] [--profile N] [--updates N]");
+            eprintln!(
+                "usage: vo-services screen [run] | vo-services screen render STATE.json OUT.png [--repeat N] \
+                 [--whole N] [--profile N] [--updates N]"
+            );
             ExitCode::from(2)
         }
     }
@@ -29,7 +32,7 @@ fn main() -> ExitCode {
 
 /// Frames as a print's status changes them, four a second: readings, power, speed, flow, and filament.
 fn updates(
-    state: &mut vo_screen::data::state::State,
+    state: &mut crate::data::state::State,
     look: &Look,
     view: &screens::View,
     renderer: &mut Renderer,
@@ -67,9 +70,9 @@ fn updates(
 }
 
 /// How long each kind of drawing step takes, drawing the whole frame `n` times.
-fn profile(state: &vo_screen::data::state::State, look: &Look, view: &screens::View, renderer: &Renderer, n: u32) {
-    use vo_screen::gfx::canvas::Canvas;
-    use vo_screen::ui::frame::SCREEN;
+fn profile(state: &crate::data::state::State, look: &Look, view: &screens::View, renderer: &Renderer, n: u32) {
+    use crate::gfx::canvas::Canvas;
+    use crate::ui::frame::SCREEN;
     let frame = screens::build(state, look, view, &renderer.fonts, None);
     let mut data = vec![0u32; (SCREEN.w * SCREEN.h) as usize];
     let mut totals: Vec<(String, f64, usize)> = Vec::new();

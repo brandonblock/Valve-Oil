@@ -12,8 +12,10 @@ pub fn percent(stored: Option<f64>) -> f64 {
     stored.filter(|v| v.is_finite()).unwrap_or(100.0).clamp(MIN_PERCENT, 100.0)
 }
 
-/// Sets the backlight to `percent` of its maximum. Err when it can't (no backlight, or no permission to write it).
+/// Sets the backlight at `dir`, a printer path such as [`DEVICE`], to `percent` of its maximum. Err when it can't (no
+/// backlight, or no permission to write it).
 pub fn set(dir: &Path, percent: f64) -> Result<u32, String> {
+    let dir = &vo_common::paths::host(&dir.to_string_lossy());
     let max: u32 = std::fs::read_to_string(dir.join("max_brightness"))
         .map_err(|e| e.to_string())?
         .trim()

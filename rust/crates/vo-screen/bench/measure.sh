@@ -5,7 +5,7 @@
 #
 #   sh measure.sh DIR [SECONDS]
 #
-# DIR holds vo-screen and print_relay.py and gets the logs. Nothing is sent to Klipper; nothing moves or heats.
+# DIR holds vo-services and print_relay.py and gets the logs. Nothing is sent to Klipper; nothing moves or heats.
 set -u
 DIR=$1
 SECONDS_EACH=${2:-60}
@@ -33,7 +33,7 @@ run() {
   name=$1
   rm -f "run-$name.log" ctl
   mkfifo ctl
-  VO_SCREEN_LOG="$DIR/run-$name.log" VO_SCREEN_CONTROL="$DIR/ctl" ./vo-screen &
+  VO_SCREEN_LOG="$DIR/run-$name.log" VO_SCREEN_CONTROL="$DIR/ctl" ./vo-services screen &
   VO_PID=$!
   i=0
   while ! grep -q first-ready-frame "run-$name.log" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
@@ -52,13 +52,14 @@ run() {
   done
   rss=$(awk '/VmRSS/ {print $2}' "/proc/$VO_PID/status")
   hwm=$(awk '/VmHWM/ {print $2}' "/proc/$VO_PID/status")
+  file=$(awk '/RssFile/ {print $2}' "/proc/$VO_PID/status")
   kill "$VO_PID"
   wait "$VO_PID" 2>/dev/null
   VO_PID=""
   first=$(grep -m1 ' first-frame' "run-$name.log" | sed 's/.* at \([0-9]*\) ms.*/\1/')
   ready=$(grep -m1 'first-ready-frame' "run-$name.log" | sed 's/.* at \([0-9]*\) ms.*/\1/')
   taps=$(grep -o 'touch-to-panel [0-9.]*' "run-$name.log" | awk '{print $2}' | sort -n | awk '{a[NR]=$1} END {printf "median %.1f ms, max %.1f ms over %d", a[int((NR+1)/2)], a[NR], NR}')
-  echo "$name: CPU ${cpu}% over ${SECONDS_EACH} s, RSS ${rss} kB (peak ${hwm} kB), first frame ${first} ms, first frame with Klipper ${ready} ms, tap to panel ${taps}"
+  echo "$name: CPU ${cpu}% over ${SECONDS_EACH} s, RSS ${rss} kB (peak ${hwm} kB, program pages ${file} kB), first frame ${first} ms, first frame with Klipper ${ready} ms, tap to panel ${taps}"
 }
 
 systemctl --no-ask-password stop qidi-client || exit 1
