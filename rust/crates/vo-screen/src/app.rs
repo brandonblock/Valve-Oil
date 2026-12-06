@@ -343,6 +343,10 @@ impl App {
             stats.micros as f64 / 1000.0,
             stats.panel_micros as f64 / 1000.0
         ));
+        if !mark.is_empty() {
+            // Starting maps most of the program, the other services' code too; only what drawing runs stays.
+            crate::panel::memory::trim_program();
+        }
     }
 
     /// Draws every tab and dialog once, unseen, after the first frame with Klipper's status, so a tap's first visit
@@ -365,6 +369,9 @@ impl App {
                     self.renderer.warm(&frame.items, self.look.theme.page);
                 }
             }
+            // Each screen's code is mapped as it is drawn; dropped again before the next, so the warm-up never holds
+            // every screen's pages at once (panel::memory).
+            crate::panel::memory::trim_program();
         }
         let mut ui = crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None);
         screens::print_flow::warm(&mut ui, &self.state);
@@ -373,6 +380,7 @@ impl App {
         for view in system::warm_views() {
             let frame = screens::build(&self.state, &self.look, &view, &self.renderer.fonts, None);
             self.renderer.warm(&frame.items, self.look.theme.page);
+            crate::panel::memory::trim_program();
         }
         self.note(format_args!("warmed in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0));
         self.trim_at = Some(Instant::now() + TRIM_AFTER);

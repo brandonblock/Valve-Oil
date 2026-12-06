@@ -56,7 +56,8 @@ run() {
   y=$(rail_y "$name")
   if [ "$name" = standby ]; then
     echo standby > ctl
-  else
+  elif [ "$y" != 98 ]; then
+    # Home is already on the screen, and a tap that changes nothing would count the next second's frame.
     echo "tap 41 $y" > ctl
   fi
   sleep 10
