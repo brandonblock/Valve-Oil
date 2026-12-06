@@ -1,5 +1,5 @@
 // Settings → Network and Password: Valve Oil's status service at /vo-status/api/wifi, /vo-status/api/wifi-scan,
-// /vo-status/api/wifi-join, and /vo-status/api/password (installer/system/vo_status.py Wifi, running
+// /vo-status/api/wifi-join, and /vo-status/api/password (rust/vo-services/src/status/wifi.rs Wifi, running
 // installer/runtime/wifi_scan.py and wifi_join.py as root, and change_password). Pick the printer's network with `--wifi <scenario>`, or switch at runtime with
 // `VO_WIFI NAME=<scenario>`:
 //

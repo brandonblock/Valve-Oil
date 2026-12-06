@@ -2,8 +2,8 @@
 //!
 //! Under `VO_SERVICES_TEST_ROOT` (see [`crate::paths`]) an interface's address comes from the file
 //! `/sys/class/net/<interface>.ioctl-00008915` under the root, the `struct ifreq` that `SIOCGIFADDR` fills, and an
-//! interface without that file has none, as `installer/tests/interface/pylauncher.py` answers a Python service. The
-//! machine's own interfaces are never asked then. A lookup [`resolve`] makes is answered from
+//! interface without that file has none. The machine's own interfaces are never asked then. A lookup [`resolve`]
+//! makes is answered from
 //! `VO_SERVICES_TEST_RESOLVE` when it names the host and port, so a test leads a service's HTTPS to a local stand-in.
 
 use std::io;

@@ -236,8 +236,6 @@ class RemoteScreen:
     implementation = None
 
     def setUp(self) -> None:
-        if self.implementation.name == "python" and Image is None:
-            self.skipTest("the Python service needs Pillow")
         self.printer = Printer()
         self.addCleanup(self.printer.remove)
 

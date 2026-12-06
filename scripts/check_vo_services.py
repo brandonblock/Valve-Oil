@@ -3,8 +3,7 @@
 
 1. `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test` in rust/, on this machine's toolchain, which
    rust/rust-toolchain.toml pins.
-2. The interface tests in installer/tests/interface/ against a build of the program for this machine, and against
-   the Python files of the services not yet moved.
+2. The interface tests in installer/tests/interface/ against a build of the program for this machine.
 3. scripts/rust_licenses.py --check.
 4. scripts/build_vo_services.py, which builds the printers' program in its pinned container and fails when the
    committed installer/system/vo_services/vo-services isn't that build, as after a source change without a rebuild.

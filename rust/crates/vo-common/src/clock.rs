@@ -2,8 +2,8 @@
 //!
 //! Under `VO_SERVICES_TEST_ROOT` (see [`crate::paths`]), `VO_SERVICES_TEST_TIME_SCALE` multiplies every wait a service
 //! makes of its own, its intervals, retries, and settling times, so a test of a 40 s wait takes a fraction of it and
-//! still sees what the service does in order and proportion. `installer/tests/interface/pylauncher.py` scales a Python
-//! service's `asyncio.sleep` the same way. On the printer neither is set and a wait is as long as it says.
+//! still sees what the service does in order and proportion. On the printer it isn't set and a wait is as long as it
+//! says.
 
 use std::sync::OnceLock;
 use std::time::Duration;

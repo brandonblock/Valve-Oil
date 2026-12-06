@@ -53,7 +53,7 @@ BLOCK_UNIT_MARKER = "# vo:qidi-block-unit\n"
 @dataclass(frozen=True)
 class Payload:
     operation: str
-    name: str  # the file's name in installer/system and /usr/local/lib, without .py
+    name: str  # the file's name in installer/system (USB_MOUNT) or /usr/local/lib, without .py
     marker: str
 
     @property

@@ -1,6 +1,6 @@
 # Valve Oil's Rust workspace
 
-`vo-services` is the program Valve Oil's background services run from, one subcommand per service, each as its own systemd unit. The installer puts it at `/usr/local/lib/valve-oil/vo-services` (`installer/runtime/vo_services.py`). The OpenSpec change `vo-services-in-rust` moves the Python services into it one at a time; all five, `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, and `vo-status`, have moved.
+`vo-services` is the program Valve Oil's background services run from, one subcommand per service, each as its own systemd unit. The installer puts it at `/usr/local/lib/valve-oil/vo-services` (`installer/runtime/vo_services.py`). It runs all five, `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, and `vo-status`, which were Python files before the OpenSpec change `vo-services-in-rust`.
 
 | Crate | What it is |
 |---|---|
@@ -21,7 +21,7 @@ There is no async runtime. Each service is a few threads with blocking I/O, as t
 
 ## Interface tests
 
-`installer/tests/interface/` runs a service as a process against a temporary printer and checks what it does from outside: files, commands, HTTP, sockets, readiness. `harness.implementations(service)` gives the Python file while it is still in `installer/system/`, and the program when `VO_SERVICES_BIN` names a host build (`rust/target/debug/vo-services`). `for_each_implementation` makes a test class for each, so a service's tests run green against Python before it moves and against the program after.
+`installer/tests/interface/` runs a service as a process against a temporary printer and checks what it does from outside: files, commands, HTTP, sockets, readiness. `harness.implementations(service)` gives the program when `VO_SERVICES_BIN` names a host build (`rust/target/debug/vo-services`), and `for_each_implementation` makes a module's test class for it, skipped without one. The tests were written against the Python services and ran green against them before each moved.
 
 - `Printer()`: a temporary root with fake `ip`, `systemctl`, `systemd-run`, `busctl`, `sudo`, `chpasswd`, `nice`, and `ionice` first on `PATH` and at their printer paths. `printer.calls("systemctl")` lists their calls; `printer.fake_state("ip")` and `set_fake_state` read and set what they hold (routes, unit states, `refuse`, `busctl` answers). `printer.write("/etc/hosts", text)` and `printer.path(...)` work in printer paths. `printer.set_ipv4("wlan0", "127.0.0.1")` gives an interface an address (None takes it away). `printer.add_fake("tailscale", path)` puts another fake from `fakes.py` (`addons.sh`, `tailscale`, `zerotier-one`) at a printer path, and `printer.extra_env` adds to the services' environment. `Printer(time_scale=0.05)` makes every wait a service makes of its own that much shorter (`VO_SERVICES_TEST_TIME_SCALE`), so a test of a 40 s wait takes 2 s.
 - `FakeMoonraker(printer, objects=..., routes=..., methods=..., http=True)`: Moonraker's HTTP API on 127.0.0.1:7125 and its socket under the root. A method's answer is a value, or a function of the params that returns one or raises `RpcFailure(code, message)`; a route's is a value, a (status, value) pair, or a function of the request's body returning one. `requests` records every call, and `calls` each socket call with its time. For an agent on the socket: `notify(method, params)`, `status_update(changes)`, `request(method)` for its answer and the bytes it sent, `disconnect()`, `called(method)`, and `wait_for(method, count)`.
@@ -30,7 +30,7 @@ There is no async runtime. Each service is a few threads with blocking I/O, as t
 - `status_printer.StatusCase`: a printer for vo-status with the bundle's `bootstrap.py`, `wifi_scan.py`, and `wifi_join.py` as fakes (`set_fake_state("bootstrap", {"hold": True})` holds an update, check, or uninstall), Klipper's Python answering the launcher's `--check`, `install_diagnostics()` for the repository's Diagnostics checker, the boot's ID and uptime, and the zone files. `FakeKlipper(path, status, state)` is Klipper's API socket, and `FakeMoonraker.drop` makes Moonraker close connections without answering, for the socket fallback.
 - `Service(implementation, printer, *args)`: `start()`, `wait_ready()` for `READY=1`, `stop()` with SIGTERM, or `run()` for a one-shot command.
 
-The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common::paths::host`). `pylauncher.py` does the same for a Python file's constants (in tuples, lists, and dicts too, and the function defaults that hold them, but not D-Bus object paths), for `/dev/...`, `/sys/...`, and `/proc/...` literals anywhere in it, and for the modules it imports from its own folder, so neither needs changing to be tested. Under a time scale it also scales the file's `time.sleep` and `time.monotonic`, and it trusts only the root's `etc/ssl/certs/ca-certificates.crt` and answers `VO_SERVICES_TEST_RESOLVE` lookups, as the program does. A fake device is a regular file under the root. Its answer to an ioctl is the file beside it named `<device>.ioctl-<request as 8 hex digits>` (`vo_common::device::ioctl`, and `pylauncher.py` for Python), as `test_remote_screen.py` stands in a framebuffer and a touchscreen.
+The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common::paths::host`), so it needs no change to be tested. A fake device is a regular file under the root. Its answer to an ioctl is the file beside it named `<device>.ioctl-<request as 8 hex digits>` (`vo_common::device::ioctl`), as `test_remote_screen.py` stands in a framebuffer and a touchscreen.
 
 ## Shared APIs
 
@@ -66,7 +66,7 @@ HTTPS to anything else goes through `ureq` with `rustls` and ring, trusting the 
 
 ## Adding a service
 
-1. Write its interface tests in `installer/tests/interface/` and run them green against the Python file.
+1. Write its interface tests in `installer/tests/interface/`.
 2. Add a module to `vo-services/src/` and its subcommand to `main.rs`; run the tests green against the program.
-3. Point its unit's `ExecStart` at `vo_services.command("<subcommand>")`, add the unit to `vo_services.UNITS`, and remove its Python files through the installer as `qidi_agent.BLOCK_PYTHON` does.
+3. Give its unit an `ExecStart` of `vo_services.command("<subcommand>")` and add the unit to `vo_services.UNITS`. A service that replaces a Python file on the printer removes it through the installer as `qidi_agent.BLOCK_PYTHON` does.
 4. Rebuild with `scripts/build_vo_services.py --install` and commit the program.

@@ -2,8 +2,8 @@
 //!
 //! The interface tests stand a regular file in for a device such as `/dev/fb0`, which answers no ioctl. Under
 //! `VO_SERVICES_TEST_ROOT` (see [`crate::paths`]), [`ioctl`] answers a request the file refuses from the file beside
-//! it named `<device>.ioctl-<request as 8 hex digits>`, as `installer/tests/interface/pylauncher.py` does for a
-//! Python service.
+//! it named `<device>.ioctl-<request as 8 hex digits>`. A request with no such file fails as the device refused it,
+//! and outside the tests every request goes to the device.
 
 use std::io;
 use std::os::fd::AsRawFd;

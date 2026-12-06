@@ -1,5 +1,5 @@
-"""Runs a Valve Oil service as a process against a temporary printer, so one test describes it whether it is the Python
-file in installer/system/ or a subcommand of the vo-services program.
+"""Runs a Valve Oil service, a subcommand of the vo-services program, as a process against a temporary printer, so a
+test describes it from outside.
 
 - `Printer` is the temporary printer: a root directory standing for `/`, with fake `ip`, `systemctl`, `systemd-run`,
   `busctl`, `sudo`, `chpasswd`, `nice`, and `ionice` commands in it and first on `PATH`. Each fake records its calls
@@ -7,15 +7,14 @@ file in installer/system/ or a subcommand of the vo-services program.
 - `FakeMoonraker` stands in for Moonraker's HTTP API on 127.0.0.1:7125 and its Unix socket at
   `home/qidi/printer_data/comms/moonraker.sock` under the root.
 - `Service` runs one service under the root, with `NOTIFY_SOCKET` pointing at a socket the test reads `READY=1` from.
-- `implementations(name)` lists what can run a service here: the Python file while it is still in installer/system/,
-  and the program when `VO_SERVICES_BIN` names a build of `rust/` for this machine (the `rust` check sets it). A test
-  module makes one test class per implementation with `for_each_implementation`.
+- `implementations(name)` lists what can run a service here: the program, when `VO_SERVICES_BIN` names a build of
+  `rust/` for this machine (the `rust` check sets it). A test module makes its test class with
+  `for_each_implementation`, which skips it without a build.
 
-The program moves every absolute path under `VO_SERVICES_TEST_ROOT`. A Python file is run by `pylauncher.py`, which
-moves the absolute paths in the file's constants and defaults under the same root, so the file itself stays as the
-printer runs it. A device is a regular file under the root; its answer to an ioctl request is the file beside it named
-`<device>.ioctl-<request as 8 hex digits>`. A network interface's address is the answer to `SIOCGIFADDR` from
-`/sys/class/net/<interface>.ioctl-00008915` (`Printer.set_ipv4`), and an interface without that file has none.
+The program moves every absolute path under `VO_SERVICES_TEST_ROOT`. A device is a regular file under the root; its
+answer to an ioctl request is the file beside it named `<device>.ioctl-<request as 8 hex digits>`. A network
+interface's address is the answer to `SIOCGIFADDR` from `/sys/class/net/<interface>.ioctl-00008915`
+(`Printer.set_ipv4`), and an interface without that file has none.
 
 `Printer(time_scale=0.05)` sets `VO_SERVICES_TEST_TIME_SCALE`, which multiplies every wait a service makes of its own
 (intervals, retries, settling times, not answers it waits for), so a test of a 40 s wait takes 2 s and still sees the
@@ -42,21 +41,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SYSTEM = REPO_ROOT / "installer/system"
-LAUNCHER = Path(__file__).resolve().parent / "pylauncher.py"
 FAKES = Path(__file__).resolve().parent / "fakes.py"
 PROGRAM_ENV = "VO_SERVICES_BIN"
 ROOT_ENV = "VO_SERVICES_TEST_ROOT"
 TIME_SCALE_ENV = "VO_SERVICES_TEST_TIME_SCALE"
 SIOCGIFADDR = 0x8915
-# Each service's Python file and its subcommand of vo-services.
-PYTHON_FILES = {
-    "qidi-block": "vo_qidi_block.py",
-    "remote-screen": "vo_remote_screen.py",
-    "qidi-agent": "vo_qidi_agent.py",
-    "addons": "vo_addons.py",
-    "status": "vo_status.py",
-}
 FAKE_COMMANDS = {"ip": "/usr/bin/ip", "systemctl": "/bin/systemctl", "systemd-run": "/usr/bin/systemd-run",
                  "busctl": "/usr/bin/busctl", "sudo": "/usr/bin/sudo", "chpasswd": "/usr/sbin/chpasswd",
                  "nice": "/usr/bin/nice", "ionice": "/usr/bin/ionice"}
@@ -67,19 +56,15 @@ PORTS_LOCK = Path(tempfile.gettempdir()) / "vo-services-interface-ports.lock"
 
 @dataclass(frozen=True)
 class Implementation:
-    name: str  # "python" or "program"
-    service: str
+    name: str  # "program"
+    service: str  # its subcommand of vo-services
 
     def command(self, args: tuple[str, ...] = ()) -> list[str]:
-        if self.name == "python":
-            return [sys.executable, "-I", str(LAUNCHER), str(SYSTEM / PYTHON_FILES[self.service]), *args]
         return [os.environ[PROGRAM_ENV], self.service, *args]
 
 
 def implementations(service: str) -> list[Implementation]:
     found = []
-    if (SYSTEM / PYTHON_FILES[service]).is_file():
-        found.append(Implementation("python", service))
     program = os.environ.get(PROGRAM_ENV)
     if program and Path(program).is_file():
         found.append(Implementation("program", service))
@@ -94,7 +79,7 @@ def for_each_implementation(service: str, namespace: dict, base: type) -> None:
         name = f"{base.__name__}_{implementation.name}"
         namespace[name] = type(name, (base, unittest.TestCase), {"implementation": implementation})
     if not found:
-        reason = f"no implementation of {service} here: its Python file is gone and {PROGRAM_ENV} isn't set"
+        reason = f"no implementation of {service} here: {PROGRAM_ENV} isn't set"
         namespace[f"{base.__name__}_none"] = unittest.skip(reason)(type(f"{base.__name__}_none", (unittest.TestCase,), {}))
 
 

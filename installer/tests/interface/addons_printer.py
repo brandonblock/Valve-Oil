@@ -148,7 +148,7 @@ class AddonsCase:
         self.service: Service | None = None
 
     def start(self, *, resolve: dict | None = None) -> Service:
-        """Start the service and wait until it listens. `resolve` answers name lookups (pylauncher.py)."""
+        """Start the service and wait until it listens. `resolve` answers name lookups (`VO_SERVICES_TEST_RESOLVE`)."""
         if resolve:
             self.printer.extra_env["VO_SERVICES_TEST_RESOLVE"] = ",".join(f"{k}={v}" for k, v in resolve.items())
         service = Service(self.implementation, self.printer).start()

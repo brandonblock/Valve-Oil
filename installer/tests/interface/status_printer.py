@@ -192,7 +192,7 @@ class StatusCase:
         return go
 
     def python_command(self, argv: list[str]) -> list[str]:
-        """`argv` with the printer's Python, which the Python file names by its own path, as /usr/bin/python3."""
+        """`argv` with the printer's Python as /usr/bin/python3 and the root taken off the paths."""
         root = str(self.printer.root)
         python = argv[0]
         if python in (sys.executable, root + "/usr/bin/python3"):

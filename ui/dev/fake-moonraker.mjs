@@ -805,21 +805,21 @@ setInterval(() => {
   }
 }, 1000)
 
-// ---------- Valve Oil status service (/vo-status/api, installer/system/vo_status.py) ----------
+// ---------- Valve Oil status service (/vo-status/api, rust/vo-services/src/status/) ----------
 // Pick a starting state with --updates, or switch at runtime with `VO_UPDATES NAME=<scenario>`. Update now runs a
 // simulated update; with QIDI or board firmware waiting it takes Moonraker and this API away for a while, as the real
 // one restarts them.
 const UPDATE_SCENARIOS = ['none', 'release-off', 'firmware-printing', 'boards', 'running', 'failed', 'interrupted', 'refused', 'firmware-failed', 'firmware-rescue', 'closed-loop', 'thr-waiting', 'reinstall', 'dev', 'absent', 'uninstall-fails', 'check-finds', 'check-fails']
 const ISSUE_URL =
   'https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml&title=Box+1+bootloader+not+supported&printer=QIDI+Max+4&firmware=01.01.07.01&board=box1'
-// vo_status.py support_issue_url: the bug report form with what the printer knows filled in.
+// status/support.rs issue_url: the bug report form with what the printer knows filled in.
 const SUPPORT_ISSUE_URL =
   'https://github.com/thelegendtubaguy/valve-oil/issues/new?template=bug-report.yml&printer=QIDI%20Max%204&install_source=Release%20install%20command%20from%20the%20README&printer_details=Valve%20Oil%3A%2026.11.11.3'
 // An empty zip archive stands in for the support bundle.
 const SUPPORT_BUNDLE = Buffer.concat([Buffer.from('PK\x05\x06'), Buffer.alloc(18)])
 const iso = (secondsAgo = 0) => new Date(Date.now() - secondsAgo * 1000).toISOString().replace(/\.\d+Z$/, 'Z')
 const board = (id, state, firmware, build, extra = {}) => ({ id, state, name: { thr: 'THR', mcu: 'Mainboard', closed_loop: 'Closed-loop drivers' }[id] ?? `Box ${id.slice(3)}`, firmware, build, pinned: firmware, bootloader: null, issue_url: null, report: null, detail: null, checked_at: iso(3600), waiting_for_firmware_update: false, ...extra })
-// installer/runtime/valve_oil_status.py BLOCKERS and installer/system/vo_status.py UPDATE_NOW_BLOCKERS.
+// installer/runtime/valve_oil_status.py BLOCKERS and rust/vo-services/src/status/body.rs blockers.
 const BLOCKERS = {
   printing: 'a print is running or paused',
   heaters_on: 'a heater is set to a temperature',
@@ -877,9 +877,9 @@ function applyUpdates(name) {
     absent: name === 'absent',
     auto: true,
     experimental: false,
-    // The feed the last check read, as vo_status.py's source_checked compares it with the switch.
+    // The feed the last check read, as status/settings.rs update_builds' source_checked compares it with the switch.
     checkedExperimental: false,
-    // vo_status.py: the update window and its timezone, as the install looked it up.
+    // status/body.rs: the update window and its timezone, as the install looked it up.
     window: null,
     timezone: 'America/Chicago',
     timezoneSource: 'lookup',
@@ -904,7 +904,7 @@ function applyUpdates(name) {
     // Uninstall: the next one stops partway (uninstall-fails); once one finishes, Valve Oil UI and the service are gone.
     failUninstall: false,
     uninstalled: false,
-    // Check now (vo_status.py CheckNow): the check it started last, and what the next one finds (check-finds) or
+    // Check now (status/jobs.rs CheckNow): the check it started last, and what the next one finds (check-finds) or
     // whether it ends without publishing (check-fails).
     checkNow: null,
     checkFinds: name === 'check-finds',
@@ -1048,9 +1048,9 @@ function voStatusBody() {
   if (vo.run?.state === 'failed') blockers.push('last_run_failed')
   const running = vo.run?.state === 'running' || vo.job?.state === 'running'
   const checking = vo.checkNow?.state === 'running'
-  // vo_status.py _update_now: every reason POST api/update-now would refuse, read live.
+  // status/body.rs update_now: every reason POST api/update-now would refuse, read live.
   const refusal = [running ? 'run_in_progress' : Date.now() < vo.installerBusyUntil ? 'installer_busy' : checking ? 'check_running' : null, ...live, vo.recovery ? 'recovery_required' : null].filter(Boolean)
-  // vo_status.py _check_now: a check running, an update running, or the installer lock held.
+  // status/body.rs check_now_block: a check running, an update running, or the installer lock held.
   const checkRefusal = [checking ? 'check_running' : null, running ? 'run_in_progress' : Date.now() < vo.installerBusyUntil ? 'installer_busy' : null].filter(Boolean)
   return {
     schema: 1,
@@ -1069,7 +1069,7 @@ function voStatusBody() {
     busy: running || vo.progress?.state === 'running',
     printer_busy: voPrinterBusy(),
     update_now: { allowed: refusal.length === 0, blocked_by: refusal.map((code) => ({ code, message: BLOCKERS[code] })) },
-    // vo_status.py _uninstall: Update now's reasons, and a QIDI firmware update that hasn't finished.
+    // status/body.rs uninstall: Update now's reasons, and a QIDI firmware update that hasn't finished.
     uninstall: voUninstallOffer(running, live),
     support: { issue_url: SUPPORT_ISSUE_URL },
   }
@@ -1306,7 +1306,7 @@ async function statusApi(req, res, path) {
   }
   await new Promise((r) => setTimeout(r, 400))
   if (route === 'auto-update') {
-    // vo_status.py Handler._auto_update: any of enabled, experimental, window, and timezone.
+    // status/mod.rs auto_update: any of enabled, experimental, window, and timezone.
     const keys = Object.keys(body)
     if (!keys.length || keys.some((key) => !['enabled', 'experimental', 'window', 'timezone'].includes(key)))
       return send(400, { error: 'Expected any of "enabled", "experimental", "window", and "timezone", such as {"enabled": true}.' })

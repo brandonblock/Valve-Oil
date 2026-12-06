@@ -1,6 +1,6 @@
 // Settings → Network: the printer's network links, the Wi-Fi networks it sees, and the last join, from Valve Oil's
-// status service (GET api/wifi, POST api/wifi-scan, and POST api/wifi-join in installer/system/vo_status.py, which ask
-// the wpa_supplicant QIDI's firmware runs). This file reads what the service sends, defensively, as src/qidi/vo-status.ts does: a body it doesn't
+// status service (GET api/wifi, POST api/wifi-scan, and POST api/wifi-join in rust/vo-services/src/status/wifi.rs,
+// which ask the wpa_supplicant QIDI's firmware runs). This file reads what the service sends, defensively, as src/qidi/vo-status.ts does: a body it doesn't
 // understand is no answer, and a network without a name is left out. Network names are shown as they arrive.
 //
 // Kept free of the printer store, so its tests don't load src/state/printer.ts.

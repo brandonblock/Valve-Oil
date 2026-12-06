@@ -76,5 +76,13 @@
 
 ## 7. All five together
 
-- [ ] 7.1 With all five moved, run `scripts/measure_vo_services.sh` on a Max 4, a Plus 5, and a Smart 5 and verify the budget: at most 15 MB summed PSS, and less idle CPU than the Python services measured on the same printer. Record the numbers in this change.
+- [x] 7.1 With all five moved, run `scripts/measure_vo_services.sh` on a Max 4, a Plus 5, and a Smart 5 and verify the budget: at most 15 MB summed PSS, and less idle CPU than the Python services measured on the same printer. Record the numbers in this change. Done 2026-12-06, 18:09 to 18:12 UTC, each printer on this branch's build with all five units running `vo-services`, Klipper ready, standby, over 60 s. The Python services were measured the same way on the same printers at 13:24 to 13:28 UTC, before the first move. The summed PSS is 3.2 to 3.4 MB against the 15 MB budget, and the idle CPU is about a quarter of Python's. The Max 4 showed one remote TCP connection to Moonraker or nginx in both measurements, and the others none. Summed over the five services (CPU % of one core, then RSS, PSS, and swap in kB):
+
+  | Printer | Python | vo-services |
+  |---|---|---|
+  | Max 4 | 0.48%, 53,288 RSS, 28,651 PSS + 34,640 swap | 0.12%, 8,200 RSS, 3,274 PSS + 168 swap |
+  | Plus 5 | 0.50%, 42,332 RSS, 13,658 PSS + 53,560 swap | 0.14%, 8,176 RSS, 3,234 PSS + 188 swap |
+  | Smart 5 | 0.46%, 39,312 RSS, 12,825 PSS + 55,652 swap | 0.15%, 8,388 RSS, 3,446 PSS + 0 swap |
+
+  `vo-qidi-agent` uses most of what is left (0.10 to 0.13%), and `vo-qidi-block` holds the largest PSS (1.3 MB).
 - [ ] 7.2 Auto-update from the last all-Python release to the all-Rust release and roll it back on one printer. Verify every service answers after each step.

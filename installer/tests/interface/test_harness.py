@@ -1,6 +1,6 @@
 """The interface harness runs Valve Oil's HTTP services as the printer does, against a temporary printer, a fake
-Moonraker, and fake root commands, so their interface tests can run against the Python file and the vo-services
-program alike. These check the harness against the Python services not yet moved."""
+Moonraker, and fake root commands, so their interface tests describe the vo-services program from outside. These check the
+harness itself."""
 from __future__ import annotations
 
 import json
@@ -45,9 +45,9 @@ class HarnessTests(unittest.TestCase):
         self.addCleanup(self.moonraker.close)
 
     def started(self, service_name: str, port: int) -> Service:
-        found = [item for item in implementations(service_name) if item.name == "python"]
+        found = implementations(service_name)
         if not found:
-            self.skipTest(f"{service_name} has no Python file any more")
+            self.skipTest("VO_SERVICES_BIN isn't set")
         service = Service(found[0], self.printer).start()
         self.addCleanup(lambda: service.process.poll() is None and service.stop())
         wait_listening(service, port)
