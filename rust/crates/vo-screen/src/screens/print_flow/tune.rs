@@ -1,9 +1,10 @@
 //! Tune (mockup `tune`, approved 2026-12-06): VO UI's Tune panel as − value + rows. The heater targets the printer
 //! has, speed, flow, and Z offset on the left; the fans it has, Objects and Pause at layer when the print offers them,
-//! and the Z offset's step on the right. Touching a heater's target opens the keypad.
+//! and the temperature and Z offset steps on the right. Touching a heater's target opens the keypad.
 
 use super::super::frame::CONTENT;
-use super::{heater_range, next, objects, pause_layer, shown, value_text, Knob, PrintAction, PrintView, Z_STEPS};
+use super::{heater_range, next, objects, pause_layer, shown, value_text, Knob, PrintAction, PrintView};
+use super::{TEMP_STEPS, Z_STEPS};
 use crate::data::commands::print::tune_fans;
 use crate::data::heaters;
 use crate::data::printer::heater_name;
@@ -46,7 +47,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
         step_row(ui, r, s, view, knob, name, sub.as_deref(), *color, i > 0);
     }
 
-    // Fans, Objects and Pause at layer, and the Z step.
+    // Fans, Objects and Pause at layer, and the temperature and Z steps.
     let mut y = right.y;
     let fans = tune_fans(p);
     if !fans.is_empty() {
@@ -77,16 +78,30 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
         two_line_button(ui, r, title, &sub, Action::Print(action));
     }
 
-    let row = Rect::new(right.x, right.bottom() - 48.0, right.w, 48.0);
-    let label_w = widgets::section_label(ui, row.x, row.center_y() - lh(11.0) / 2.0, "Z step");
-    let x0 = row.x + label_w + 8.0;
-    let w = (row.right() - x0 - 8.0 * (Z_STEPS.len() as f32 - 1.0)) / Z_STEPS.len() as f32;
-    for (i, step) in Z_STEPS.iter().enumerate() {
-        let kind = if i == view.z_step { ButtonKind::On } else { ButtonKind::Plain };
-        let text = format!("{step}");
-        let r = Rect::new(x0 + i as f32 * (w + 8.0), row.y, w, row.h);
-        widgets::button(ui, r, kind, Label::new(&text, 15.0), Action::Print(PrintAction::ZStep(i)), true);
-    }
+    // Two rows of chips, 48 tall and 8 apart, their chips starting after the longer label, as VO UI's Tune puts
+    // Temp step beside Z step.
+    let style = widgets::SECTION_LABEL;
+    let label_w = ui.measure("TEMP STEP", &style).max(ui.measure("Z STEP", &style));
+    let x0 = right.x + label_w + 8.0;
+    let chips = |ui: &mut Ui<Action>,
+                 y: f32,
+                 label: &str,
+                 texts: &[String],
+                 chosen: usize,
+                 act: &dyn Fn(usize) -> PrintAction| {
+        let row = Rect::new(right.x, y, right.w, 48.0);
+        widgets::section_label(ui, row.x, row.center_y() - lh(11.0) / 2.0, label);
+        let w = (row.right() - x0 - 8.0 * (Z_STEPS.len() as f32 - 1.0)) / Z_STEPS.len() as f32;
+        for (i, text) in texts.iter().enumerate() {
+            let kind = if i == chosen { ButtonKind::On } else { ButtonKind::Plain };
+            let r = Rect::new(x0 + i as f32 * (w + 8.0), row.y, w, row.h);
+            widgets::button(ui, r, kind, Label::new(text, 15.0), Action::Print(act(i)), true);
+        }
+    };
+    let temps: Vec<String> = TEMP_STEPS.iter().map(|s| format!("{s}°")).collect();
+    let zs: Vec<String> = Z_STEPS.iter().map(|s| format!("{s}")).collect();
+    chips(ui, right.bottom() - 104.0, "Temp step", &temps, view.temp_step, &PrintAction::TempStep);
+    chips(ui, right.bottom() - 48.0, "Z step", &zs, view.z_step, &PrintAction::ZStep);
 }
 
 /// The mockup's `StepRow`: an optional swatch, the name over a line, and − value +. A row after the first has a line

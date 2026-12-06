@@ -207,7 +207,7 @@ fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Set
 }
 
 /// The print screens' view: `{"page": "tune"|"objects", "overlay": "temps"|"leave_out NAME"|"keypad OBJECT ENTRY"|
-/// "pause_at_layer", "z_step": 0, "pending": {"speed": 105}}` (pending knobs: `speed`, `flow`, `z_offset`, or a
+/// "pause_at_layer", "z_step": 0, "temp_step": 0, "pending": {"speed": 105}}` (pending knobs: `speed`, `flow`, `z_offset`, or a
 /// heater or fan object).
 fn print_view(v: &Value) -> PrintView {
     let page = match v["page"].as_str() {
@@ -260,6 +260,7 @@ fn print_view(v: &Value) -> PrintView {
         page,
         overlay,
         z_step: v["z_step"].as_u64().unwrap_or(0) as usize,
+        temp_step: v["temp_step"].as_u64().unwrap_or(0) as usize,
         pending,
         list_top: v["list_top"].as_u64().unwrap_or(0) as usize,
         ..PrintView::default()
