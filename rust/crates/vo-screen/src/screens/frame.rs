@@ -36,10 +36,20 @@ pub struct Bar {
     pub warn: bool,
     /// A page's title with a back button that sends the action, in place of the name and status (mockup `Back`).
     pub back: Option<(String, Action)>,
+    /// The screen draws its own title (tabs, or a back button and a title) in the area [`frame`] returns.
+    pub own_title: bool,
 }
 
-/// Draws the rail and top bar; screens draw in [`CONTENT`].
-pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar) {
+/// The top bar's title area, left of the clock, which a screen with its own title draws in.
+pub fn title_area(ui: &Ui<Action>, s: &State) -> Rect {
+    let stop_w = widgets::estop_width(ui, "Stop", 15.0);
+    let clock_w = ui.measure(&format::clock(s.now), &TextStyle::new(15.0, SEMIBOLD));
+    let title_x = RAIL + 16.0;
+    Rect::new(title_x, 0.0, 800.0 - 16.0 - stop_w - 12.0 - clock_w - 12.0 - title_x, BAR - 1.0)
+}
+
+/// Draws the rail and top bar; screens draw in [`CONTENT`]. Returns the top bar's title area, left of the clock.
+pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar) -> Rect {
     let t = ui.theme;
     let (rail_color, line, ink, ink_2, inset, accent) = (t.rail, t.line, t.ink, t.ink_2, t.inset, t.accent);
 
@@ -73,7 +83,21 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
     let title_w = clock_x - 12.0 - title_x;
     let name_h = 17.0 * 1.25;
     let name = s.identity.title();
-    let status_color = if bar.warn { t.warn } else { ink_2 };
+    // Klipper stopped is said in red, as the Klipper stopped mockup has it, and a runout in the warning color.
+    let klippy_down = s.connected
+        && matches!(
+            s.printer.klippy,
+            crate::data::printer::Klippy::Shutdown
+                | crate::data::printer::Klippy::Error
+                | crate::data::printer::Klippy::Disconnected
+        );
+    let status_color = if klippy_down {
+        t.bad
+    } else if bar.warn {
+        t.warn
+    } else {
+        ink_2
+    };
     if let Some((title, action)) = &bar.back {
         // A 44 by 38 button with the arrow, 8 px, and the title in 18 px bold.
         let button = Rect::new(title_x, mid - 19.0, 44.0, 38.0);
@@ -84,6 +108,7 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
         widgets::text_fit(ui, x, mid - lh(18.0) / 2.0, lh(18.0), title, style, ink, clock_x - 12.0 - x);
     } else if view.tab == Tab::Control {
         super::control::title(ui, &view.control, title_x);
+    } else if bar.own_title {
     } else if bar.status.is_empty() {
         widgets::text_fit(ui, title_x, mid - name_h / 2.0, name_h, name, TextStyle::new(17.0, BOLD), ink, title_w);
     } else {
@@ -100,4 +125,5 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
             ui.push(Step::Box { r: Rect::new(track.x, track.y, w, track.h), radius: 0.0, fill: accent, ring: None });
         }
     }
+    Rect::new(title_x, 0.0, title_w, BAR - 1.0)
 }

@@ -21,12 +21,24 @@
 //!   "filament_database": {"QIDI PLA Matte": {"filament_id": "QFA02", "type": "PLA", "filament_vendor": "QIDI"}},
 //!   "filament_list": "[fila1]\nfilament = PLA Rapido\n",
 //!   "box_dry": {"1": {"start": 1796890000, "hours": 8, "temp": 55}},
-//!   "console": ["!! Code:QDE_004_006; Message:Extruder loading failure."]
+//!   "console": ["!! Code:QDE_004_006; Message:Extruder loading failure."],
+//!   "vo_status": {"schema": 1, "release": {"installed": "26.12.06.1"}},
+//!   "wifi": {"adapter": true, "scan": {"state": "done", "networks": []}},
+//!   "vo_screen": {"brightness": 85, "sleep_minutes": 10},
+//!   "versions": {"klipper": "v0.13.0", "moonraker": "v0.9.3", "hostname": "max4"}
 //! }
 //! ```
 //!
 //! The Box tab's page goes in `view.box`: `{"selected": 1, "page": "edit", "slot": 1}` or
 //! `{"page": "heater", "box": 1, "temp": 55, "hours": 8}` (see `screens::qbox::view_from_json`).
+//!
+//! `view` may also hold Settings' `pane` (`screen`, `updates`, `network`, `about`), an `edit` on the keyboard
+//! (`{"what": "name"}` or `{"what": "password", "ssid": "..."}`, with `text`, `show`, and `message`), an `ask`
+//! (`update_now`, `uninstall`, `screen:qidi`), and `standby`. As JSON, the fields above look like:
+//!
+//! ```json
+//! {"view": {"tab": "settings", "pane": "network", "edit": {"what": "password", "ssid": "Guest", "text": "abc"}}}
+//! ```
 //!
 //! Thumbnail paths are relative to the file; an `.svg` thumbnail is drawn as a PNG one would be.
 
@@ -114,7 +126,11 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     let (files, setup) = files_fixture(&mut s, v, dir);
     let qbox = crate::screens::qbox::view_from_json(&v["view"]["box"], &s);
     let control = crate::screens::control::from_fixture(&v["view"]["control"]);
-    (s, View { tab, dialog, files, setup, print: print_view(&v["view"]["print"]), qbox, control })
+    s.system = crate::data::system::System::from_fixture(v);
+    let settings = crate::screens::settings::Local::from_fixture(&v["view"]);
+    let standby = v["view"]["standby"].as_bool().unwrap_or(false);
+    let print = print_view(&v["view"]["print"]);
+    (s, View { tab, dialog, files, setup, print, qbox, control, settings, standby })
 }
 
 /// Files and the print setup: `files` holds the folder as `server.files.get_directory` answers (with its `path`)

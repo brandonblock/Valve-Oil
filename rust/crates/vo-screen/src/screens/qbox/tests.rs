@@ -22,7 +22,7 @@ fn scripts(effects: &[Effect]) -> Vec<String> {
 /// The actions a frame offers, to check what's enabled.
 fn targets(s: &State, v: &View) -> Vec<Action> {
     let fonts = Fonts::new();
-    let look = Look { theme: Theme::dark(None), logo: None };
+    let look = Look { theme: Theme::dark(None), logo: None, mark: None };
     build(s, &look, v, &fonts, None).hits.into_iter().map(|(_, a)| a).collect()
 }
 

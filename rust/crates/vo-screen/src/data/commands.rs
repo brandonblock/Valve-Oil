@@ -90,6 +90,39 @@ pub fn print_start(filename: &str) -> Call {
     Call::new("printer.print.start", json!({ "filename": filename }))
 }
 
+/// Klipper stopped's restarts (`App.tsx` `KlippyStrip`): `printer.firmware_restart` and `printer.restart`.
+pub fn firmware_restart() -> Call {
+    Call::new("printer.firmware_restart", Value::Null)
+}
+
+pub fn restart_klipper() -> Call {
+    Call::new("printer.restart", Value::Null)
+}
+
+/// A value saved to Moonraker's database, as VO UI's `postItem` saves it.
+pub fn post_item(namespace: &str, key: &str, value: Value) -> Call {
+    Call::new("server.database.post_item", json!({ "namespace": namespace, "key": key, "value": value }))
+}
+
+/// The printer's name (`components/settings/General.tsx`): Fluidd's `general.instanceName`, trimmed.
+pub fn printer_name(name: &str) -> Call {
+    post_item("fluidd", "uiSettings.general.instanceName", json!(name.trim()))
+}
+
+/// The accent (`state/identity.ts` `useAccentColor`): `identity.color` in `valve_oil_ui`, as `#rrggbb`.
+pub fn accent(rgb: u32) -> Call {
+    post_item("valve_oil_ui", "identity.color", json!(format!("#{rgb:06x}")))
+}
+
+/// The VO screen's brightness and sleep (`state/vo-screen-settings.ts`): whole percent from 50 to 100, and minutes.
+pub fn screen_brightness(percent: f64) -> Call {
+    post_item("valve_oil_ui", "vo_screen.brightness", json!(percent.round().clamp(50.0, 100.0) as u32))
+}
+
+pub fn screen_sleep(minutes: u32) -> Call {
+    post_item("valve_oil_ui", "vo_screen.sleep_minutes", json!(minutes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +147,26 @@ mod tests {
         );
         assert_eq!(print_start("a.gcode").params, json!({"filename": "a.gcode"}));
         assert_eq!(print_start("a.gcode").method, "printer.print.start");
+    }
+
+    #[test]
+    fn settings_match_vo_ui() {
+        assert_eq!(
+            printer_name(" Garage Max "),
+            Call::new(
+                "server.database.post_item",
+                json!({"namespace": "fluidd", "key": "uiSettings.general.instanceName", "value": "Garage Max"})
+            )
+        );
+        assert_eq!(accent(0x30a6a6).params["value"], json!("#30a6a6"));
+        assert_eq!(accent(0x30a6a6).params["key"], json!("identity.color"));
+        assert_eq!(screen_brightness(20.0).params["value"], json!(50));
+        assert_eq!(
+            screen_sleep(30).params,
+            json!({"namespace": "valve_oil_ui", "key": "vo_screen.sleep_minutes", "value": 30})
+        );
+        assert_eq!(firmware_restart().method, "printer.firmware_restart");
+        assert_eq!(restart_klipper().method, "printer.restart");
     }
 
     #[test]

@@ -9,10 +9,13 @@ pub mod control;
 pub mod files;
 pub mod frame;
 pub mod home;
+pub mod klipper;
 pub mod print_flow;
 pub mod print_setup;
 pub mod printing;
 pub mod qbox;
+pub mod settings;
+pub mod standby;
 
 use crate::data::format;
 use crate::data::job::{Job, JobState};
@@ -59,6 +62,10 @@ pub struct View {
     /// The Box tab's Box, slot, and page.
     pub qbox: qbox::BoxView,
     pub control: control::ControlView,
+    /// Settings' tab, the keyboard, and its questions.
+    pub settings: settings::Local,
+    /// The standby screen is up.
+    pub standby: bool,
 }
 
 /// What a touch asks for.
@@ -92,12 +99,18 @@ pub enum Action {
     Box(qbox::BoxAction),
     /// A touch on Control.
     Control(control::Act),
+    /// Klipper stopped's restarts.
+    Klipper(klipper::Act),
+    /// Something in Settings.
+    Settings(settings::Act),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.
 pub struct Look {
     pub theme: Theme,
     pub logo: Option<Rc<Image>>,
+    /// The printer's icon at 34 by 34, or the oil can at 18 by 32, for Settings and standby.
+    pub mark: Option<Rc<Image>>,
 }
 
 static FAVICON: &str = include_str!("../../../../../ui/public/favicon.svg");
@@ -107,24 +120,29 @@ impl Look {
         let theme = Theme::dark(identity.accent);
         // The printer's icon at 40 by 40 when VO UI has one, as VO UI's logo shows it; else Valve Oil's oil can at
         // 22 by 40 in the accent color, as `tintedFavicon` colors it.
-        let own =
-            identity.icon.as_deref().and_then(|svg| crate::gfx::svg::render(svg, 40, 40).map(|p| (svg.to_string(), p)));
-        let (svg, pixmap) = match own {
-            Some(found) => found,
-            None => {
-                let svg = match identity.accent {
-                    Some(_) => FAVICON.replace("#F2B05A", &hex(theme.accent)).replace("#E39A3E", &hex(theme.accent_2)),
-                    None => FAVICON.to_string(),
-                };
-                let pixmap = crate::gfx::svg::render(&svg, 22, 40);
-                match pixmap {
-                    Some(p) => (svg, p),
-                    None => return Look { theme, logo: None },
-                }
-            }
+        let can = || match identity.accent {
+            Some(_) => FAVICON.replace("#F2B05A", &hex(theme.accent)).replace("#E39A3E", &hex(theme.accent_2)),
+            None => FAVICON.to_string(),
         };
-        let logo = Some(Rc::new(Image::from_pixmap(&pixmap, image_id(&svg))));
-        Look { theme, logo }
+        // (own icon size, oil can size).
+        let draw = |own: (u32, u32), oil: (u32, u32)| {
+            let found = identity
+                .icon
+                .as_deref()
+                .and_then(|svg| crate::gfx::svg::render(svg, own.0, own.1).map(|p| (svg.to_string(), p)));
+            let (svg, pixmap) = match found {
+                Some(found) => found,
+                None => {
+                    let svg = can();
+                    let pixmap = crate::gfx::svg::render(&svg, oil.0, oil.1)?;
+                    (svg, pixmap)
+                }
+            };
+            Some(Rc::new(Image::from_pixmap(&pixmap, image_id(&(svg, own, oil)))))
+        };
+        let logo = draw((40, 40), (22, 40));
+        let mark = draw((34, 34), (18, 32));
+        Look { theme, logo, mark }
     }
 }
 
@@ -193,6 +211,10 @@ fn printing_line(s: &State, job: &Job, pct: f64) -> String {
 /// The frame for the state and view.
 pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option<Action>) -> Frame<Action> {
     let mut ui = Ui::new(fonts, &look.theme, pressed);
+    if view.standby {
+        standby::draw(&mut ui, s, look);
+        return ui.finish();
+    }
     let job = Job::read(&s.printer);
     let printing = job.state.active() && s.printer.klippy == Klippy::Ready;
     let setup = view.setup.as_ref().filter(|_| view.tab == Tab::Files);
@@ -206,10 +228,16 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
         status: status_line(s),
         progress: printing.then(|| job.progress()),
         back,
+        own_title: view.tab == Tab::Settings,
         ..frame::Bar::default()
     });
-    // The screen, then the frame over anything of it scrolled under the top bar, then what opens over both.
+    // Files scrolls under the top bar, so its frame goes over it; every other screen draws over the frame, as its
+    // keypads and questions cover the whole screen.
+    let files_tab = view.tab == Tab::Files;
+    let title = if files_tab { frame::title_area(&ui, s) } else { frame::frame(&mut ui, s, look, view, &bar) };
     match view.tab {
+        Tab::Settings => settings::draw(&mut ui, s, look, &view.settings, title),
+        _ if klipper::shown(s) => klipper::draw(&mut ui, s),
         Tab::Home if print_flow::draw(&mut ui, s, &view.print, &job) => {}
         Tab::Home if printing => printing::draw(&mut ui, s, &job, &view.print),
         Tab::Home => home::draw(&mut ui, s),
@@ -219,10 +247,9 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
         },
         Tab::Box => qbox::draw(&mut ui, s, &view.qbox),
         Tab::Control => control::draw(&mut ui, s, &view.control),
-        _ => not_built(&mut ui),
     }
-    frame::frame(&mut ui, s, look, view, &bar);
-    if view.tab == Tab::Files {
+    if files_tab {
+        frame::frame(&mut ui, s, look, view, &bar);
         match setup {
             Some(p) => print_setup::over(&mut ui, s, p),
             None => files::over(&mut ui, &view.files),
@@ -257,17 +284,6 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
         print_flow::overlay(&mut ui, s, &view.print);
     }
     ui.finish()
-}
-
-/// Screens still to be built show where they will be.
-fn not_built(ui: &mut Ui<Action>) {
-    let r = frame::CONTENT;
-    widgets::card(ui, r);
-    let ink_3 = ui.theme.ink_3;
-    let style = crate::gfx::text::TextStyle::new(16.0, widgets::SEMIBOLD);
-    let msg = "This screen isn't built yet.";
-    let w = ui.measure(msg, &style);
-    widgets::text(ui, r.center_x() - w / 2.0, r.center_y() - 10.0, 20.0, msg, style, ink_3);
 }
 
 #[cfg(test)]

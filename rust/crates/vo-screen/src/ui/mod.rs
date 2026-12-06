@@ -2,6 +2,7 @@
 
 pub mod damage;
 pub mod frame;
+pub mod keyboard;
 pub mod keypad;
 pub mod picker;
 pub mod segments;

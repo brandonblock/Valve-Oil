@@ -1,6 +1,7 @@
 //! A slider as the mockups draw one: a 10 px track in the inset color filled with the accent up to the value, and a
 //! 34 px round thumb with a 3 px accent border centred on the value. The value is changed by dragging (the app turns a
-//! drag into a value with [`slider_value`]) and is sent when the finger lifts, as VO UI's sliders send theirs.
+//! drag into a value with [`slider_value`], or a touch along it with [`value_at`]) and is sent when the finger lifts,
+//! as VO UI's sliders send theirs.
 
 use super::frame::Ui;
 use super::step::Step;
@@ -41,6 +42,17 @@ pub fn slider_value(from: f32, dx: f32, width: f32, min: f32, max: f32, step: f3
     snapped.clamp(min, max)
 }
 
+/// The touch target over a slider in `r`: its height, and half the thumb past either end, where the thumb can hang.
+pub fn target(r: Rect) -> Rect {
+    Rect::new(r.x - THUMB / 2.0, r.y, r.w + THUMB, r.h)
+}
+
+/// Where along a slider's [`target`] `x` is, from 0 to 1.
+pub fn value_at(target: Rect, x: f32) -> f32 {
+    let track = target.inset_xy(THUMB / 2.0, 0.0);
+    ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,5 +63,13 @@ mod tests {
         assert_eq!(slider_value(40.0, 164.0, 328.0, 0.0, 100.0, 1.0), 90.0);
         assert_eq!(slider_value(40.0, 400.0, 328.0, 0.0, 100.0, 1.0), 100.0);
         assert_eq!(slider_value(40.0, -400.0, 328.0, 0.0, 100.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn values_along_the_track() {
+        let target = Rect::new(483.0, 75.0, 284.0, 44.0);
+        assert_eq!(value_at(target, 500.0), 0.0);
+        assert_eq!(value_at(target, 750.0), 1.0);
+        assert_eq!(value_at(target, 625.0), 0.5);
     }
 }

@@ -85,6 +85,8 @@ pub struct State {
     pub spool: Option<Spool>,
     /// The Files screen's folder, results, and thumbnails, and the print setup's file.
     pub files: super::files::Files,
+    /// Valve Oil's status, the Wi-Fi, the VO screen's own settings, and versions, for Settings and Klipper stopped.
+    pub system: super::system::System,
     /// The time screens draw at, seconds since the epoch.
     pub now: f64,
 }

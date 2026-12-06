@@ -1,0 +1,10 @@
+{
+ "now": 1796589120.0,
+ "objects": ["webhooks", "print_stats", "extruder", "heater_bed"],
+ "identity": {"name": "", "model": "QIDI Max 4", "color": null, "icon": null},
+ "view": {"tab": "home"},
+ "status": {
+  "webhooks": {"state": "shutdown", "state_message": "MCU 'mcu' shutdown: Timer too close\nThis often indicates the host computer is overloaded. Check\nfor other processes consuming excessive CPU time, high swap\nusage, disk errors, overheating, unstable voltage, or\nsimilar system problems on the host computer.\nOnce the underlying issue is corrected, use the\n\"FIRMWARE_RESTART\" command to reset the firmware, reload the\nconfig, and restart the host software.\nPrinter is shutdown"},
+  "print_stats": {"state": "standby", "filename": ""}
+ }
+}
