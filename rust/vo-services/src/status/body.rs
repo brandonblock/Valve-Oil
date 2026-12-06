@@ -9,6 +9,7 @@ use serde_json::{json, Map, Value};
 use super::jobs::{CheckNow, Jobs};
 use super::klipper;
 use super::live::{self, installer_lock_held, Live};
+use super::screen;
 use super::settings::{self, UpdateSettings};
 use super::support;
 use super::timer;
@@ -235,6 +236,7 @@ pub fn status_body(jobs: &Jobs, checks: &CheckNow) -> Value {
     body.insert("update_now".into(), update_now(run_busy, &live, checking));
     body.insert("uninstall".into(), uninstall(run_busy, &live, checking));
     body.insert("klipper".into(), klipper::body(&live, run_busy, None));
+    body.insert("screen".into(), screen::body(&live, run_busy, checking));
     let mut body = Value::Object(body);
     let url = support::issue_url(&body);
     body["support"] = json!({ "issue_url": url });
