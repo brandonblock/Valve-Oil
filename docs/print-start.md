@@ -26,6 +26,12 @@ A calibration you've just run counts before `SAVE_CONFIG`. If `printer.cfg` has 
 
 QIDI's calibration is close on most printers but not tuned to yours, so run [input shaper calibration](tools.md#input-shaper-calibration). Run it on its own, since the touchscreen's calibration page runs bed leveling first when both are checked. Accelerations your slicer sets during a print aren't limited.
 
+## Following the start
+
+While the start runs, the print card on Valve Oil UI's Home lists its stages in the order this start runs them, with the current one marked, whether the print came from Valve Oil UI, a slicer, Fluidd, or the touchscreen. Done stages are ticked. The heating stages show their targets, and **Loading filament** shows the Box slot. The list depends on the start. A Box print loads its slot first. With filament kept loaded, the bed heats before the nozzle is cleaned. [Staggered heating](#staggered-heating) heats the bed and chamber before homing. The Max 4 and Plus 5 level the bed and home Z again before the mesh.
+
+The prime line shows as its own stage with the start G-code from this release. With start G-code imported before it, the card shows **Heating the nozzle** until the print begins.
+
 ## Reuse a saved bed mesh
 
 By default, each print start measures a fresh adaptive mesh over the area being printed. To load a saved Klipper bed-mesh profile instead, save its exact name:

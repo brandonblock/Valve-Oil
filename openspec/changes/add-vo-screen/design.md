@@ -40,7 +40,9 @@ The spike that measured the numbers above used `serde_json` and `flate2` and pla
 
 ### Looks like VO UI
 
-The VO screen takes VO UI's look, not its own: the colors, type, spacing, corner radii, and components of VO UI's dark theme (`ui/src/styles.css`), and the same layout of a thing that appears in both, such as a Box slot, a heater, or the print card. A mockup of each screen is drawn at 800×480 and shown at the size of each printer's glass, and nothing is built until the operator has approved it. Touch targets are sized in millimetres on the smallest glass, not in pixels.
+The VO screen takes VO UI's look, not its own: the colors, type, spacing, corner radii, and components of VO UI's dark theme (`ui/src/styles.css`), and the same layout of a thing that appears in both, such as a Box slot, a heater, or the print card. A mockup of each screen is drawn at 800×480 and shown at the size of each printer's glass, and nothing is built until the operator has approved it. Touch targets are sized in millimetres on the smallest glass, not in pixels. The approved mockups are the page `ui/dev/vo-screen/`, drawn with VO UI's stylesheet and its components, such as the spool, so the build copies one source of truth.
+
+A screen that needs something VO UI doesn't have yet waits for VO UI to get it in its own change: the start's stages, the fixed target stepping, and the VO screen's brightness and standby settings. The printer's identity is VO UI's. The name is Fluidd's `general.instanceName`, and the accent and icon are `identity.color` and `identity.icon` in the `valve_oil_ui` namespace. The VO screen writes the name and the accent there and only reads the icon, since a touchscreen can't pick an SVG file.
 
 ### Performance budget
 
@@ -68,7 +70,7 @@ The VO screen runs as `qidi` with the `video` and `input` groups, from a copy of
 
 ### Same ownership as VO UI
 
-The VO screen calls the same Moonraker methods, Klipper commands, and status-service actions as VO UI, with the same guards: moves, homing, motors off, and SAVE_CONFIG refused while printing, cancel and cool-down confirmed. It builds heater, fan, and tool controls from what Klipper reports, not from printer models. Updates, uninstall, the switch, and Wi-Fi go through the status service. Print-start and runout stages come from `print_stats_manager.sub_status`. The VO screen's own settings (brightness, sleep) are kept in Moonraker's database in VO UI's `valve_oil_ui` namespace.
+The VO screen calls the same Moonraker methods, Klipper commands, and status-service actions as VO UI, with the same guards: moves, homing, motors off, and SAVE_CONFIG refused while printing, cancel and cool-down confirmed. It builds heater, fan, and tool controls from what Klipper reports, not from printer models. Updates, uninstall, the switch, and Wi-Fi go through the status service. Print-start stages come from `vo_start_stages`, as on VO UI's print card (`add-print-start-stages`), and runout from `print_stats_manager.sub_status`. The VO screen's own settings (brightness, sleep) are kept in Moonraker's database in VO UI's `valve_oil_ui` namespace.
 
 ### USB installs
 
