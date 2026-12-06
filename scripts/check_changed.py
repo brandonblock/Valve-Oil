@@ -61,6 +61,9 @@ CHECKS = (
     Check("known-versions", (PY, "scripts/check_installer_known_versions.py"),
           paths=(*BUNDLE_SOURCES, "CHANGELOG.md", "README.md", "scripts/check_installer_known_versions.py",
                  "scripts/bump_installer_version.py", "scripts/build_installer_bundle.py")),
+    # Earlier releases' updaters load the new package.yaml with their own parsers.
+    Check("release-manifests", (PY, "scripts/check_release_manifest_loads.py"),
+          paths=("installer/package.yaml", "scripts/check_release_manifest_loads.py")),
     Check("stock-config", (PY, "scripts/check_stock_config.py"),
           paths=("config/", "installer/stock/", "openspec/contracts/stock-config.json",
                  "scripts/check_stock_config.py")),

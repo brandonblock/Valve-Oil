@@ -652,6 +652,19 @@ The update check SHALL be scheduled on every installation. Installing a release,
 - **THEN** it records a hold that ends 3 hours later, and while it lasts every Klipper start turns the chamber light off again
 - **AND** an ended hold is removed at the next Klipper start, a light that is on or can't be read gets no hold, and a check that holds the light and then changes nothing removes the hold it wrote
 
+### Requirement: An earlier release's updater can read a newer release's package description
+A release's package description (`installer/package.yaml`) SHALL load with the package description parser of every published release from 26.11.11.2 on, because an earlier release's update check and Update now load the newly installed package description with their own parser once the install ends. Releases before 26.11.11.2 already reject fields that later releases need.
+
+#### Scenario: An update from an earlier release finishes
+- **WHEN** an earlier release's update check or Update now installs a newer release
+- **THEN** the run ends successfully, with the newer release's version recorded as installed
+- **AND** a reboot the install left pending is handled in that run, as the reboot after host tuning requires
+
+#### Scenario: A description an earlier release can't read fails the checks
+- **WHEN** a change gives `installer/package.yaml` a value or field that a published release's parser rejects
+- **THEN** `scripts/check_release_manifest_loads.py` fails, naming each such release and its parser's error
+- **AND** a set_options patch for an option QIDI's config doesn't have writes its expected value as a string those parsers accept, which this release reads as the option being absent and never writes into a config file
+
 ### Requirement: THR transfer is admitted and byte-verified
 The THR transfer SHALL require supported firmware, idle ready state, zero heater targets, exclusive service ownership, and exact known THR application/bootloader identities with validated recovery timing. It MUST preserve stock recovery files before erase, run in recovery mode with a journal, and verify the complete resulting application and unchanged bootloader before success. It MUST NOT change `printer.cfg`.
 
