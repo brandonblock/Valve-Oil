@@ -422,13 +422,15 @@ def run_auto_update_check(
         return AutoUpdateRunResult(action="skipped-outside-window", checksum=checksum)
 
     if found.release_waiting:
-        if found.printer_blockers:
+        repair = _repairs_failed_update(paths, found, urlopen=urlopen)
+        if found.printer_blockers and not repair:
             return _skipped(reporter, found, checksum)
         update_window.hold_lights_if_off(paths, urlopen=urlopen)
         # A new build or release, or the current one installed again: drifted installation state.
         updating = changed or found.newer_release
-        reporter.line(messages.AUTO_UPDATE_AVAILABLE if updating else messages.AUTO_UPDATE_RECONCILING)
-        record = valve_oil_status.begin_run(paths, kind="automatic", step="install",
+        reporter.line(messages.AUTO_UPDATE_REPAIRING if repair else
+                      messages.AUTO_UPDATE_AVAILABLE if updating else messages.AUTO_UPDATE_RECONCILING)
+        record = valve_oil_status.begin_run(paths, kind="automatic", step=REPAIR_STEP if repair else "install",
                                             step_label=f"Installing Valve Oil {found.latest_version or ''}".strip())
         try:
             run_latest_installer(
@@ -494,6 +496,30 @@ def _release_changed(state: dict[str, object], *, channel: UpdateChannel, checks
     if previous is None and channel == UpdateChannel.STABLE:
         previous = state.get("latest_checksum")
     return previous not in (None, checksum)
+
+
+# The step of an automatic run that installs a release once more over a Klipper halted after an update failed.
+REPAIR_STEP = "repair"
+
+
+def _repairs_failed_update(paths: RuntimePaths, found, *, urlopen: UrlOpenFn) -> bool:
+    """Whether this check installs the waiting release although Klipper is halted on an error.
+
+    Only once, after an update's install (an automatic one or Update now's) failed or stopped without finishing, as a
+    power cut stops it: what it left may be what halts Klipper, and an install over an existing installation repairs a
+    halted Klipper or puts every file back (runner._execute_install). A halt with any other cause, a Klipper shut down
+    or not answering, and a retry that failed too, are left to the operator."""
+    from . import valve_oil_status
+
+    if [blocker.code for blocker in found.printer_blockers] != ["klipper_not_ready"]:
+        return False
+    run = valve_oil_status.load_status(paths).run
+    if run is None or run.kind not in ("automatic", "update_now") or run.step != "install":
+        return False
+    if run.state != valve_oil_status.FAILED and not (run.state == valve_oil_status.RUNNING
+                                                     and not valve_oil_status.run_active(run)):
+        return False
+    return safety.klipper_halted(paths.moonraker_url, urlopen=urlopen)
 
 
 def _skipped(reporter, found, checksum: str) -> AutoUpdateRunResult:

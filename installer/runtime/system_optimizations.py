@@ -722,7 +722,10 @@ def maybe_apply_system_optimizations(
     block_qidi_updates: bool | None,
     run=subprocess.run,
     urlopen=urllib.request.urlopen,
+    applied: Callable[[], None] = lambda: None,
 ) -> InstalledState:
+    """Apply the host changes of an install or update and record them in its installed state. `applied` runs as soon as
+    the host transaction has committed, before anything else can fail."""
     spec = manifest.system_optimizations
     if spec is None:
         return state
@@ -733,37 +736,40 @@ def maybe_apply_system_optimizations(
         write_installed_state(state_path, updated)
         keep_system_ledger_copy(paths, updated.system_ledger, environ=environ)
         return updated
-    try:
-        ledger = apply_system_optimizations(
-            paths=paths,
-            spec=spec,
-            ledger=ledger,
-            reporter=reporter,
-            input_stream=input_stream,
-            environ=environ,
-            source="auto_update_child" if auto_update_child else "yes_install" if input_stream is None else "interactive_install",
-            package_version=manifest.package.version,
-            manifest=manifest,
-            block_qidi_updates=block_qidi_updates,
-            run=run,
-            urlopen=urlopen,
-        )
-    except SystemOptimizationRecoveryError as exc:
-        recovery_ledger = exc.ledger or ledger
-        updated = _replace_system_ledger(state, recovery_ledger)
-        write_installed_state(state_path, updated)
-        keep_system_ledger_copy(paths, updated.system_ledger, environ=environ)
-        raise
-    except SystemOptimizationApplyError as exc:
-        ledger = exc.ledger
-        reporter.line(f"{messages.SYSTEM_OPTIMIZATIONS_FAILED} {exc.message}")
-    except InstallerError as exc:
-        reporter.line(f"{messages.SYSTEM_OPTIMIZATIONS_FAILED} {getattr(exc, 'message', str(exc))}")
+    # A failure raises, after this transaction put back what it changed on the host; the install then puts its
+    # configuration back too (runner._execute_install), so the printer stays on one release.
+    ledger = apply_system_optimizations(
+        paths=paths,
+        spec=spec,
+        ledger=ledger,
+        reporter=reporter,
+        input_stream=input_stream,
+        environ=environ,
+        source="auto_update_child" if auto_update_child else "yes_install" if input_stream is None else "interactive_install",
+        package_version=manifest.package.version,
+        manifest=manifest,
+        block_qidi_updates=block_qidi_updates,
+        run=run,
+        urlopen=urlopen,
+    )
+    applied()
     updated = _replace_system_ledger(state, ledger)
     write_installed_state(state_path, updated)
     keep_system_ledger_copy(paths, updated.system_ledger, environ=environ)
     _clear_committed_rockchip_journal(paths, ledger)
     return updated
+
+
+def record_unfinished_host_rollback(paths: RuntimePaths, *, state_path: Path, prior_state: InstalledState | None,
+                                    ledger: dict[str, Any] | None, environ: dict[str, str]) -> None:
+    """An install's host rollback that couldn't finish, after the install put its configuration back: record what the
+    rollback still owns in the installed state put back, if there is one, and in the copy kept beside it, so uninstall
+    can undo it if the next runs can't finish the rollback either."""
+    if not isinstance(ledger, dict):
+        return
+    if prior_state is not None:
+        write_installed_state(state_path, _replace_system_ledger(prior_state, ledger))
+    keep_system_ledger_copy(paths, ledger, environ=environ)
 
 
 def recover_pending_system_optimization(

@@ -104,6 +104,7 @@ from .preflight import run_install_config_preflight, run_install_environment_pre
 from .rollback import RollbackJournal
 from .state_file import StateValidationError, load_installed_state, write_installed_state
 from .system_optimizations import (
+    SystemOptimizationRecoveryError,
     discard_legacy_system_ledger_migration,
     earlier_system_ledgers,
     finalize_legacy_system_ledger_migration,
@@ -112,6 +113,7 @@ from .system_optimizations import (
     maybe_apply_system_optimizations,
     maybe_emit_system_dry_run,
     migrate_legacy_system_ledger,
+    record_unfinished_host_rollback,
     recover_pending_legacy_system_ledger_migration,
     system_ledger_needs_migration,
     validate_legacy_system_ledger,
@@ -556,6 +558,8 @@ def _execute_install(
     active_section_patches = _active_install_section_patches(manifest, detected_firmware)
     install_counters = _install_counters_template(manifest, detected_firmware)
     saved_variables_written: dict[str, str] = {}
+    klipper_before = _klipper_process(paths, urlopen=urlopen)
+    host_started = False
     try:
         if prior_state is not None and system_ledger_needs_migration(prior_state.system_ledger):
             prior_state = _replace_legacy_system_ledger(
@@ -728,10 +732,6 @@ def _execute_install(
         )
         journal.note_write()
         write_installed_state(state_path, state)
-        clear_install_started(paths)
-        migration_committed = True
-        finalize_legacy_system_ledger_migration(paths)
-        journal.commit()
         install_counters["state_write"][0] = 1
         reporter.emit_install_counters(**_freeze_counters(install_counters))
 
@@ -740,6 +740,10 @@ def _execute_install(
         # The printer's clock runs in UTC: the update window needs the operator's timezone (update_window.py).
         update_window.ensure_timezone(paths, reporter=reporter, urlopen=urlopen)
         progress.step(progress.SYSTEM_CHANGES, reporter)
+        host_started = True
+        # The configuration commits only with the host changes. Valve Oil's Klipper and QIDI's Klipper files the host
+        # changes replace belong to the release whose configuration is installed: a host change that fails puts every
+        # file back below, so Klipper never starts one release's configuration on another release's Klipper.
         state = maybe_apply_system_optimizations(
             paths=paths,
             manifest=manifest,
@@ -753,7 +757,12 @@ def _execute_install(
             block_qidi_updates=block_qidi_updates,
             run=run,
             urlopen=urlopen,
+            applied=journal.commit,
         )
+        journal.commit()
+        clear_install_started(paths)
+        migration_committed = True
+        finalize_legacy_system_ledger_migration(paths)
         boot_logo.install(paths, reporter=reporter, environ=environ, input_stream=input_stream, run=run)
     except BaseException as exc:
         reporter.debug(
@@ -768,15 +777,19 @@ def _execute_install(
                 exc, backup_label=plan.backup_label, backup_zip_path=backup_zip_path
             )
             _note_outcome(exc, errors.OUTCOME_PUT_BACK)
-            if isinstance(exc, HaltedKlipperDidNotStartError):
-                # The failed process loaded the files that were just put back; start one with the files on disk.
-                try:
-                    request_klipper_restart(paths, urlopen=urlopen)
-                except InstallerError:
-                    pass
+            if host_started:
+                reporter.line(messages.SYSTEM_CHANGES_FAILED_PUT_BACK)
+            if isinstance(exc, SystemOptimizationRecoveryError):
+                # The host rollback couldn't finish, and the next run finishes it from its journal. What that rollback
+                # still owns stays recorded, in the state just put back and in the copy kept beside it.
+                record_unfinished_host_rollback(paths, state_path=state_path, prior_state=prior_state,
+                                                ledger=exc.ledger, environ=environ)
+                migration_committed = True
+                finalize_legacy_system_ledger_migration(paths)
+            _restart_klipper_on_put_back_files(paths, started=klipper_before, urlopen=urlopen)
         else:
-            # Once the state is committed, Valve Oil's files stay installed: the system changes and boot logo that
-            # come after aren't undone by the journal, and a later run finishes them.
+            # Once the state is committed with the host changes, Valve Oil's files stay installed: the boot logo that
+            # comes after isn't undone by the journal, and a later run finishes it.
             _note_outcome(exc, errors.OUTCOME_INSTALLED if journal.committed else errors.OUTCOME_UNCHANGED)
         if not journal.committed and not migration_committed:
             discard_legacy_system_ledger_migration(paths, migrated_paths)
@@ -868,6 +881,30 @@ def _update_saved_variables(*, paths, reporter, new_install, journal, written, u
     maybe_write_required_tool_slot_variables(
         paths=paths, reporter=reporter, journal=journal, written=written, urlopen=urlopen
     )
+
+
+def _klipper_process(paths, *, urlopen) -> tuple[int, str] | None:
+    """Klipper's process id and state, or None when Moonraker can't say."""
+    try:
+        return read_printer_info(paths.moonraker_url, urlopen=urlopen)
+    except ProcessRestartError:
+        return None
+
+
+def _restart_klipper_on_put_back_files(paths, *, started: tuple[int, str] | None, urlopen) -> None:
+    """After a run put its files back, Klipper must run the files on disk.
+
+    A Klipper still the ready process it was when the run began keeps what it loaded before the run. Any other was
+    started during the run, by the run's own restart or a host change's, on files that are no longer there, or isn't
+    ready, so it starts again. While the run holds QIDI's Klipper, run_install restarts Klipper as it drops the hold."""
+    if (paths.printer_data_root / klipper_tree.HOLD_FILE).exists():
+        return
+    if started is not None and started[1] == "ready" and _klipper_process(paths, urlopen=urlopen) == started:
+        return
+    try:
+        request_klipper_restart(paths, urlopen=urlopen)
+    except InstallerError:
+        pass
 
 
 def _restart_halted_klipper(*, paths, manifest: Manifest, reporter, urlopen) -> None:
