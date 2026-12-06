@@ -221,6 +221,13 @@ ZeroTier is not carried in release bundles either. When the operator installs th
 - Paths:
   - `scripts/fonts/Montserrat-VF.ttf` (unmodified, renamed; used to build, not shipped)
   - `installer/system/touchscreen/touch-ui.bin`, `installer/system/touchscreen/installing.png`, and `installer/system/touchscreen/updating.png`, which carry glyphs that [`scripts/render_touchscreen_images.py`](scripts/render_touchscreen_images.py) rasterizes from it
+  - the VO screen's binary (`bin/vo-screen` in release bundles), which carries the font unmodified and draws text from it
+
+## VO screen
+
+- Source: [`vo-screen/`](vo-screen/), built by [`scripts/build_vo_screen.py`](scripts/build_vo_screen.py) into release bundles as `bin/vo-screen`
+- The binary is built from Rust crates under the MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, Zlib, and Unicode-3.0 licenses and similar, pinned in `vo-screen/Cargo.lock`. Each build writes their license texts, with Montserrat's and lucide's, to `bin/vo-screen-licenses.md` beside the binary in the bundle.
+- It carries Montserrat (above) and the path data of the lucide icons in [`vo-screen/src/gfx/icons.rs`](vo-screen/src/gfx/icons.rs), from lucide-react 1.71.0 under the ISC license (some icons MIT, from Feather), with the license text in [`LICENSES/lucide-ISC.txt`](LICENSES/lucide-ISC.txt).
 
 ## Valve Oil UI
 

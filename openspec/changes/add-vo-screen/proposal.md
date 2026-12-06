@@ -6,6 +6,7 @@ QIDI's touchscreen app is closed, hides Klipper's real errors behind codes, and 
 
 - Add the VO screen, Valve Oil's touchscreen app, for the Max 4, Plus 5, and Smart 5, as one Rust program. VO UI is the web UI; VO remote screen is the stream of the physical screen into VO UI and Fluidd. The three names mean those three things everywhere in the code and docs.
 - Every screen is drawn as a mockup at each printer's screen size, in VO UI's look, and approved before it is built. The VO screen reads as the same product as VO UI.
+- The VO screen shows the printer's name, accent color, and icon from VO UI, and the operator can change the name and accent from it.
 - The VO screen meets a performance budget on the printer, set from a Rust spike measured on the Plus 5.
 - The operator switches the touchscreen between QIDI's app and the VO screen from the VO screen or VO UI. Exactly one of the two runs, the choice holds across reboots, updates, QIDI firmware updates, and power cuts, and when the VO screen can't run QIDI's app takes the screen until the next boot.
 - The VO screen is a UI like VO UI with the same ownership. It reads and controls the printer only through Moonraker, Klipper commands, and Valve Oil's status service, with VO UI's commands, guards, and confirmations, and offers only what VO UI offers.
@@ -24,5 +25,5 @@ QIDI's touchscreen app is closed, hides Klipper's real errors behind codes, and 
 
 - A Rust program for the VO screen, cross-built for aarch64 Linux into the installer bundle, and its checks in `scripts/check_changed.py`.
 - `installer/runtime/` and `installer/system/`: the screen choice, both apps' start checks, the switch, the fallback, and every place that stops or starts the touchscreen.
-- `rust/vo-services/src/status/` and `ui/`: the switch in VO UI and its status-service endpoint.
+- `installer/system/vo_status.py` and `ui/`: the switch in VO UI and its status-service endpoint.
 - `docs/` (a VO screen page, `settings.md`, `under-the-hood.md`) and `CHANGELOG.md`.

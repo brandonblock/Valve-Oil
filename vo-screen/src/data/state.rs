@@ -1,0 +1,91 @@
+//! Everything the screens read, in one place: the printer, the printer's identity, the last print, file metadata,
+//! thumbnails, and Spoolman's spool. The app fills it from Moonraker and the status service; screens only read it, so
+//! a screen can be drawn from a state loaded from a file (`vo-screen render`).
+
+use super::job::{FileMeta, PastJob};
+use super::printer::Printer;
+use super::qbox::FilamentList;
+use crate::gfx::color::Color;
+use crate::gfx::image::Image;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// The printer's identity as VO UI sets it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Identity {
+    /// Fluidd's `uiSettings.general.instanceName`.
+    pub name: String,
+    /// The model the installer detected (the status service's `printer.name`), shown when there is no name.
+    pub model: String,
+    /// `valve_oil_ui` `identity.color`.
+    pub accent: Option<Color>,
+    /// `valve_oil_ui` `identity.icon`, an SVG document.
+    pub icon: Option<String>,
+}
+
+impl Identity {
+    /// What the top bar calls the printer.
+    pub fn title(&self) -> &str {
+        if !self.name.trim().is_empty() {
+            self.name.trim()
+        } else {
+            &self.model
+        }
+    }
+}
+
+/// A G-code file's thumbnail at the size the screens draw it, its faded copy, and where the part sits in it
+/// (top and bottom as fractions of its height).
+#[derive(Clone, Debug)]
+pub struct Thumb {
+    pub image: Rc<Image>,
+    pub faded: Rc<Image>,
+    pub part: (f32, f32),
+}
+
+/// The active Spoolman spool.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Spool {
+    pub id: u64,
+    pub remaining_weight: Option<f64>,
+    pub initial_weight: Option<f64>,
+}
+
+#[derive(Default)]
+pub struct State {
+    /// Moonraker's socket is connected.
+    pub connected: bool,
+    pub printer: Printer,
+    pub identity: Identity,
+    /// The G-code commands Klipper knows (`printer.gcode.help`), for what VO UI checks before offering a control.
+    pub commands: Vec<String>,
+    /// Fluidd's "Confirm emergency stop", shared with VO UI.
+    pub confirm_estop: bool,
+    pub filament_list: Option<FilamentList>,
+    pub last_job: Option<PastJob>,
+    /// File metadata by file name.
+    pub meta: HashMap<String, FileMeta>,
+    /// Thumbnails by file name.
+    pub thumbs: HashMap<String, Thumb>,
+    /// Moonraker has its Spoolman component.
+    pub spoolman: bool,
+    pub spool: Option<Spool>,
+    /// The time screens draw at, seconds since the epoch.
+    pub now: f64,
+}
+
+impl State {
+    /// Takes Fluidd's `uiSettings` (`server.database.get_item` namespace `fluidd`, key `uiSettings`).
+    pub fn set_fluidd_settings(&mut self, v: &Value) {
+        let general = &v["general"];
+        self.identity.name = general["instanceName"].as_str().unwrap_or("").to_string();
+        self.confirm_estop = general["confirmOnEstop"].as_bool().unwrap_or(false);
+    }
+
+    /// Takes VO UI's `identity` (namespace `valve_oil_ui`, key `identity`): `{color, icon}`.
+    pub fn set_identity(&mut self, v: &Value) {
+        self.identity.accent = v["color"].as_str().and_then(Color::parse);
+        self.identity.icon = v["icon"].as_str().filter(|s| s.len() <= crate::gfx::svg::MAX_BYTES).map(String::from);
+    }
+}
