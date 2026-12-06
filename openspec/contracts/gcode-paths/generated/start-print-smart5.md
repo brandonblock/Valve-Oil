@@ -24,7 +24,6 @@ Ordered invariants:
 - `G1 X{first_layer_print_min[0]+45} Y{first_layer_print_min[1]-10} F20000`
 - `G1 X110 Y0 F20000`
 - `M109 S[nozzle_temperature_initial_layer]`
-- `_VO_START_STAGE STAGE=prime`
 - `G1 F{min(300, filament_max_volumetric_speed[initial_tool]/(filament_diameter[initial_tool]*filament_diameter[initial_tool]*3.14159/4)*60)}`
 - `G1 E6`
 - `G1 F{min(1200, filament_max_volumetric_speed[initial_tool]/(filament_diameter[initial_tool]*filament_diameter[initial_tool]*3.14159/4)*60*2)}`
@@ -34,7 +33,6 @@ Ordered invariants:
 - `G1 X70 E20`
 - `G1 X65 E0.8`
 - `_VO_PRIME_RETRACT`
-- `_VO_START_STAGE DONE=1`
 - `SET_PRINT_MAIN_STATUS MAIN_STATUS=printing`
 - `M106 P3 S0`
 
@@ -75,7 +73,6 @@ Ordered invariants:
 - `G1 X{first_layer_print_min[0]+45} Y{first_layer_print_min[1]-10} F20000`
 - `G1 X110 Y0 F20000`
 - `M109 S[nozzle_temperature_initial_layer]`
-- `_VO_START_STAGE STAGE=prime`
 - `G1 F{min(300, filament_max_volumetric_speed[initial_tool]/(filament_diameter[initial_tool]*filament_diameter[initial_tool]*3.14159/4)*60)}`
 - `G1 E6`
 - `G1 F{min(1200, filament_max_volumetric_speed[initial_tool]/(filament_diameter[initial_tool]*filament_diameter[initial_tool]*3.14159/4)*60*2)}`
@@ -85,7 +82,6 @@ Ordered invariants:
 - `G1 X70 E20`
 - `G1 X65 E0.8`
 - `_VO_PRIME_RETRACT`
-- `_VO_START_STAGE DONE=1`
 - `SET_PRINT_MAIN_STATUS MAIN_STATUS=printing`
 
 Forbidden patterns:
@@ -208,7 +204,7 @@ Ordered invariants:
 - `M104 S0`
 - `SET_HEATER_TEMPERATURE HEATER=chamber TARGET=0`
 - `_VO_START_STAGE STAGE=heat_bed`
-- `VO_WAIT_BED S={bed_target}`
+- `VO_WAIT_BED S={bed_target} STATUS=wait_bed_temp`
 - `G4 P{dwell_ms}`
 - `_VO_START_STAGE STAGE=heat_chamber`
 - `VO_WAIT_CHAMBER S={chamber_target} MINIMUM={params.CHAMBER_MIN_TEMP|default(0)|float}`
@@ -249,6 +245,8 @@ Forbidden patterns:
 - `VO_WAIT_BED`
 - `VO_WAIT_CHAMBER`
 - `G28`
+- `SUB_STATUS=bed_heating`
+- `SUB_STATUS=chamber_heating`
 
 ### chamber_start_wait_threshold
 
@@ -278,7 +276,7 @@ Forbidden patterns:
 
 Condition: `all Valve Oil starts: print start's homing plans with the filament prep's branch as it would go, and the filament prep plans the branch it takes`
 
-Source: `installer/klipper/macros/start_stages.cfg:14-30`
+Source: `installer/klipper/macros/start_stages.cfg:14-32`
 
 Direct visible macro calls in branch slice:
 
@@ -530,7 +528,7 @@ Ordered invariants:
 - `_VO_PRINT_POLAR_COOLER`
 - `M1002 A1`
 - `ENABLE_ALL_SENSOR`
-- `_VO_START_STAGE STAGE=heat_nozzle DETAIL={first_layer_temp}`
+- `_VO_START_STAGE STAGE=prime DETAIL={first_layer_temp}`
 
 Forbidden patterns:
 

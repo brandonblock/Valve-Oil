@@ -106,8 +106,10 @@ class PrintStartTests(checks.FlowTestCase):
         homing = next(i for i, line in enumerate(lines) if line == "G28")
         self.assertEqual(trace.current[homing], "homing")
         prime = names.index("_VO_PRIME_RETRACT")
+        # The wait for the first layer's temperature and the line after it are one stage: Klipper can't tell them
+        # apart without new start G-code.
         heat = max(i for i in range(prime) if names[i] == "M109")
-        self.assertEqual(trace.current[heat], "heat_nozzle")
+        self.assertEqual(trace.current[heat], "prime")
         for i in (i for i, n in enumerate(names) if n in ("VO_WAIT_BED", "TEMPERATURE_WAIT")
                   and "heater_bed" in lines[i] or n == "VO_WAIT_BED"):
             self.assertIn("heat_bed", trace.lists[i][:trace.lists[i].index(trace.current[i]) + 1], lines[i])
@@ -118,14 +120,17 @@ class PrintStartTests(checks.FlowTestCase):
         self.assertEqual(ran, expected)
         prep = names.index("OPTIMIZED_START_PRINT_FILAMENT_PREP")
         self.assertTrue(all(stages == expected for stages in trace.lists[prep + 1:prime]))
-        self.assertEqual(trace.current[lines.index("SET_PRINT_MAIN_STATUS MAIN_STATUS=printing")], None)
+        # The prime line's retract ends the start.
+        self.assertEqual(set(trace.current[prime + 1:]), {None})
         self.assertEqual(printer.status("vo_start_stages")["stages"], [])
+        self.assertEqual([line for line in printer.responses.lines if "not valid for main status" in line], [])
 
     def test_the_start_reports_each_stage_as_it_runs(self):
         """Valve Oil UI lists the start's stages and marks the current one, whichever UI started the print, so the
         stages come from what the printer runs: Box loads, kept filament, heating before homing, a chamber, and the
-        Z home after leveling on a printer that levels. QIDI's own sub status takes 8 values in a start and refuses
-        homing and heating."""
+        Z home after leveling on a printer that levels, from the start G-code already shipped. QIDI's own sub status
+        takes 8 values in a start and refused the homing, heating, and mesh values Valve Oil's and QIDI's macros set,
+        with a console line each time on every start."""
         one_slot = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
         kept = {"vo_keep_loaded_between_prints": 1, "retained_tool_ready": 1, "retained_slot": "slot0",
                 "slot_sync": "slot0", "filament_slot0": "QFA94", "retained_filament_id": "QFA94",
@@ -154,7 +159,34 @@ class PrintStartTests(checks.FlowTestCase):
                         self.assertEqual(printer.status("print_stats")["state"], "complete")
                         leveling = ["level", "home_z"] if printer.lookup_object("z_tilt", None) else []
                         self.assert_stages_follow_the_start(printer, trace,
-                                                            head + leveling + ["mesh", "heat_nozzle", "prime"])
+                                                            head + leveling + ["mesh", "prime"])
+
+    def test_a_resumed_start_keeps_its_stages_until_the_prime_line_ends(self):
+        """QIDI's PAUSE sets its main status to pausing and its RESUME to printing while the start carries on, so the
+        start G-code's own change to printing at the end changes nothing. The stages stay through the pause and end
+        at the prime line."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, box=BoxSetup())
+                printer.set_filament_detected(True)
+                homing = printer.lookup_object("homing")
+                paused = []
+
+                def pause_and_resume(touch):
+                    status = printer.status("vo_start_stages")
+                    if not paused and status["stages"][status["current"]] == "mesh":
+                        paused.append(touch)
+                        printer.gcode.run_script_from_command("SET_PRINT_MAIN_STATUS MAIN_STATUS=pausing\n"
+                                                              "SET_PRINT_MAIN_STATUS MAIN_STATUS=printing")
+                homing.on_probing_move = pause_and_resume
+                printer.trace = trace = StageTrace(printer)
+                job = slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()], tool=0)
+                printer.print_file(job.text)
+                checks.assert_no_errors(self, printer)
+                self.assertTrue(paused)
+                names = [command.name for command in trace]
+                self.assertEqual(trace.current[names.index("_VO_PRIME_RETRACT")], "prime")
+                self.assertEqual(printer.status("vo_start_stages")["stages"], [])
 
     def test_a_start_that_fails_leaves_no_stages(self):
         """A start stopped by an error, here a probe that fails during the bed mesh, ends the print; Valve Oil UI

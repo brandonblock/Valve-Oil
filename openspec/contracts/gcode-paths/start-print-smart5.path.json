@@ -20,7 +20,6 @@
         "G1 X{first_layer_print_min[0]+45} Y{first_layer_print_min[1]-10} F20000",
         "G1 X110 Y0 F20000",
         "M109 S[nozzle_temperature_initial_layer]",
-        "_VO_START_STAGE STAGE=prime",
         "G1 F{min(300, filament_max_volumetric_speed[initial_tool]/(filament_diameter[initial_tool]*filament_diameter[initial_tool]*3.14159/4)*60)}",
         "G1 E6",
         "G1 F{min(1200, filament_max_volumetric_speed[initial_tool]/(filament_diameter[initial_tool]*filament_diameter[initial_tool]*3.14159/4)*60*2)}",
@@ -30,7 +29,6 @@
         "G1 X70 E20",
         "G1 X65 E0.8",
         "_VO_PRIME_RETRACT",
-        "_VO_START_STAGE DONE=1",
         "SET_PRINT_MAIN_STATUS MAIN_STATUS=printing",
         "M106 P3 S0"
       ],
@@ -69,7 +67,6 @@
         "G1 X{first_layer_print_min[0]+45} Y{first_layer_print_min[1]-10} F20000",
         "G1 X110 Y0 F20000",
         "M109 S[nozzle_temperature_initial_layer]",
-        "_VO_START_STAGE STAGE=prime",
         "G1 F{min(300, filament_max_volumetric_speed[initial_tool]/(filament_diameter[initial_tool]*filament_diameter[initial_tool]*3.14159/4)*60)}",
         "G1 E6",
         "G1 F{min(1200, filament_max_volumetric_speed[initial_tool]/(filament_diameter[initial_tool]*filament_diameter[initial_tool]*3.14159/4)*60*2)}",
@@ -79,7 +76,6 @@
         "G1 X70 E20",
         "G1 X65 E0.8",
         "_VO_PRIME_RETRACT",
-        "_VO_START_STAGE DONE=1",
         "SET_PRINT_MAIN_STATUS MAIN_STATUS=printing"
       ],
       "must_not_include": [
@@ -190,7 +186,7 @@
         "M104 S0",
         "SET_HEATER_TEMPERATURE HEATER=chamber TARGET=0",
         "_VO_START_STAGE STAGE=heat_bed",
-        "VO_WAIT_BED S={bed_target}",
+        "VO_WAIT_BED S={bed_target} STATUS=wait_bed_temp",
         "G4 P{dwell_ms}",
         "_VO_START_STAGE STAGE=heat_chamber",
         "VO_WAIT_CHAMBER S={chamber_target} MINIMUM={params.CHAMBER_MIN_TEMP|default(0)|float}",
@@ -225,7 +221,9 @@
       "must_not_include": [
         "VO_WAIT_BED",
         "VO_WAIT_CHAMBER",
-        "G28"
+        "G28",
+        "SUB_STATUS=bed_heating",
+        "SUB_STATUS=chamber_heating"
       ]
     },
     {
@@ -438,7 +436,7 @@
         "_VO_PRINT_POLAR_COOLER",
         "M1002 A1",
         "ENABLE_ALL_SENSOR",
-        "_VO_START_STAGE STAGE=heat_nozzle DETAIL={first_layer_temp}"
+        "_VO_START_STAGE STAGE=prime DETAIL={first_layer_temp}"
       ],
       "must_not_include": [
         "BOX_PRINT_START",

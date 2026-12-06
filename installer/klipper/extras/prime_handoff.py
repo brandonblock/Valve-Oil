@@ -72,6 +72,9 @@ class PrimeHandoff:
     def cmd_VO_PRIME_RETRACT(self, gcmd):
         length = gcmd.get_float("LENGTH", DEFAULT_LENGTH, minval=0.,
                                 maxval=MAX_LENGTH)
+        # The prime line is done, and with it the print start
+        # (vo_start_stages).
+        self.printer.send_event("vo_prime_handoff:retract")
         if self.pending or not length:
             return
         self._move_extruder(-length)

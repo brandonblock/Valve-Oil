@@ -38,8 +38,6 @@ G1 X180 Y0 F20000
 {endif}
 ; Wait for nozzle to be fully back at first-layer temperature at the prime start.
 M109 S[nozzle_temperature_initial_layer]
-; Tell Valve Oil UI the prime line is next.
-_VO_START_STAGE STAGE=prime
 ; Use relative extrusion for the prime line.
 M83
 ; Reset extruder position before priming.
@@ -101,7 +99,5 @@ M106 S0
 G92 E0
 ; Restore absolute extrusion mode for sliced moves.
 M82
-; Tell Valve Oil UI the start is over.
-_VO_START_STAGE DONE=1
 ; Mark printer status as actively printing after startup completes.
 SET_PRINT_MAIN_STATUS MAIN_STATUS=printing
