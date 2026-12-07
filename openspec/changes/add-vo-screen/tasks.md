@@ -1,7 +1,3 @@
-## 1. Panels
-
-- [ ] 1.1 Measure the visible screen area of the Max 4, Plus 5, and Smart 5 and record it, with each framebuffer's size and orientation, in `openspec/observations/qidi-platform.md`; set the smallest touch target in millimetres from the smallest glass.
-
 ## 2. Mockups
 
 Each screen is drawn at 800×480 in VO UI's dark theme, shown at each printer's glass size, and built only after the operator approves it. The mockups are the page `ui/dev/vo-screen/` (`npm run dev`, then `/dev/vo-screen/#<screen>`), drawn with VO UI's own stylesheet and components.
@@ -44,11 +40,8 @@ Each is its own OpenSpec change, merged before the VO screen offers it.
 
 ## 6. On the printers
 
-- [ ] 6.1 Measure CPU, memory, tap latency, and start time against the budget on a Max 4, a Plus 5, and a Smart 5, idle and during a print.
-- [ ] 6.2 Print from the VO screen on each, including pause, runout, cancel, and a Klipper stop.
-- [ ] 6.3 Connect and remove a Box with the VO screen on the touchscreen.
-- [ ] 6.4 Switch both ways from the VO screen and from VO UI; reboot, update Valve Oil, let an automatic update run, and apply a QIDI firmware update with each app chosen; confirm the chosen app returns each time and never both run.
-- [ ] 6.5 Make the VO screen fail to start and confirm QIDI's app takes the screen and VO UI shows why; uninstall and confirm QIDI's app returns.
+- [ ] 6.1 Switch both ways from the VO screen and from VO UI; reboot, update Valve Oil, let an automatic update run, and apply a QIDI firmware update with each app chosen; confirm the chosen app returns each time and never both run.
+- [ ] 6.2 Make the VO screen fail to start and confirm QIDI's app takes the screen and VO UI shows why; uninstall and confirm QIDI's app returns.
 
 ## 7. Release
 
