@@ -1,0 +1,405 @@
+//! What the screensavers show beyond the printer's status: recent finished prints with their pictures (Gallery), the
+//! printer's history in numbers (Stats), and lines of the last print's G-code (Rain). They are read when the VO screen
+//! goes to sleep with a screensaver that needs them, from Moonraker's history and the printer's own files.
+
+use super::format;
+use super::job::FileMeta;
+use crate::gfx::color::Color;
+use crate::gfx::image::{image_id, Image};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+use std::rc::Rc;
+
+/// The most recent finished prints the Gallery goes through.
+pub const GALLERY_JOBS: usize = 12;
+/// How many jobs to read to find that many finished ones.
+pub const HISTORY_READ: usize = 40;
+/// A slicer thumbnail is drawn this many pixels square.
+pub const THUMB_SIDE: usize = 340;
+/// A timelapse's last frame is drawn inside this box, keeping its shape.
+pub const PHOTO_BOX: (usize, usize) = (440, 330);
+/// How much of the last print's G-code Rain reads, from the middle of the file.
+const RAIN_READ: u64 = 48 * 1024;
+/// The most lines Rain keeps.
+const RAIN_LINES: usize = 600;
+/// The longest line Rain draws, in characters, so a line fits its column.
+pub const RAIN_CHARS: usize = 24;
+/// A timelapse picture belongs to a print when it was written this long after the print ended, or less.
+const TIMELAPSE_AFTER: f64 = 3.0 * 3600.0;
+/// Larger pictures are refused rather than decoded.
+const MAX_PICTURE: u64 = 8 * 1024 * 1024;
+
+/// A finished print for the Gallery.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GalleryItem {
+    pub filename: String,
+    pub end_time: f64,
+    pub print_duration: f64,
+    /// The slicer's filament name ("QIDI PLA Matte White"), else its type.
+    pub filament: Option<String>,
+    pub color: Option<Color>,
+    /// Grams, as the slicer estimated them.
+    pub weight: Option<f64>,
+    pub meta: FileMeta,
+}
+
+/// Moonraker's job totals (`server.history.totals`).
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Totals {
+    pub jobs: u64,
+    /// Seconds spent printing.
+    pub print_time: f64,
+    /// Millimetres of filament.
+    pub filament: f64,
+}
+
+/// The lines Rain lets fall and the file they come from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rain {
+    pub file: String,
+    pub lines: Vec<String>,
+}
+
+/// Everything the screensavers read, with the time it was read.
+#[derive(Clone, Debug, Default)]
+pub struct SaverData {
+    pub gallery: Vec<GalleryItem>,
+    /// Each print's picture, by file name: its timelapse's last frame when there is one, else its thumbnail.
+    pub pictures: HashMap<String, Rc<Image>>,
+    pub totals: Option<Totals>,
+    /// When the first print in the history started.
+    pub since: Option<f64>,
+    /// Seconds printed on each of the last seven local days, today last.
+    pub week: Option<[f64; 7]>,
+    pub rain: Option<Rain>,
+    /// Each screensaver drawn small for Settings' screensaver page, and smaller for its row on Settings → Screen.
+    pub previews: Vec<(crate::data::system::Saver, Rc<Image>, Rc<Image>)>,
+    /// When the data was last asked for.
+    pub asked_at: Option<f64>,
+}
+
+/// The finished prints of a `server.history.list` answer, newest first.
+pub fn gallery(result: &Value) -> Vec<GalleryItem> {
+    let jobs = result.get("jobs").and_then(Value::as_array).cloned().unwrap_or_default();
+    jobs.iter()
+        .filter(|j| j.get("status").and_then(Value::as_str) == Some("completed"))
+        .filter_map(|j| {
+            let filename = j.get("filename")?.as_str()?.to_string();
+            let m = j.get("metadata").cloned().unwrap_or(Value::Null);
+            let meta = FileMeta::parse(&filename, &m);
+            let first = |v: &Value| -> Option<String> {
+                let s = match v {
+                    Value::String(s) => s.split(';').next()?.to_string(),
+                    Value::Array(a) => a.first()?.as_str()?.to_string(),
+                    _ => return None,
+                };
+                let s = s.trim().trim_matches('"').trim().to_string();
+                (!s.is_empty()).then_some(s)
+            };
+            let filament = first(&m["filament_name"]).or_else(|| meta.filament_type.clone());
+            let color = meta.filament_colors.first().and_then(|c| super::qbox::color(&Value::String(c.clone())));
+            Some(GalleryItem {
+                end_time: j.get("end_time").and_then(Value::as_f64)?,
+                print_duration: j.get("print_duration").and_then(Value::as_f64).unwrap_or(0.0),
+                filament,
+                color,
+                weight: meta.filament_weight_total.filter(|w| *w > 0.0),
+                filename,
+                meta,
+            })
+        })
+        .take(GALLERY_JOBS)
+        .collect()
+}
+
+/// `server.history.totals`.
+pub fn totals(result: &Value) -> Option<Totals> {
+    let t = result.get("job_totals")?;
+    Some(Totals {
+        jobs: t.get("total_jobs")?.as_u64()?,
+        print_time: t.get("total_print_time").and_then(Value::as_f64).unwrap_or(0.0),
+        filament: t.get("total_filament_used").and_then(Value::as_f64).unwrap_or(0.0),
+    })
+}
+
+/// The first job's start time, from `server.history.list` in ascending order.
+pub fn first_start(result: &Value) -> Option<f64> {
+    result.get("jobs")?.as_array()?.first()?.get("start_time")?.as_f64()
+}
+
+/// Days since 1970-01-01 for a civil date (Howard Hinnant's `days_from_civil`).
+pub fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y } as i64;
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m as i64 + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// The local day an epoch time falls on, as days since 1970-01-01.
+pub fn local_day(epoch: f64) -> i64 {
+    let (y, m, d, _, _) = format::local_time(epoch);
+    days_from_civil(y, m, d)
+}
+
+/// The weekday's letter for a day since 1970-01-01, a Thursday.
+pub fn weekday_letter(day: i64) -> &'static str {
+    ["T", "F", "S", "S", "M", "T", "W"][day.rem_euclid(7) as usize]
+}
+
+/// Seconds printed on each of the seven local days up to `now`'s, today last, from `server.history.list` (each job's
+/// print time counts on the day it started).
+pub fn week(result: &Value, now: f64) -> [f64; 7] {
+    let today = local_day(now);
+    let mut out = [0.0; 7];
+    for j in result.get("jobs").and_then(Value::as_array).into_iter().flatten() {
+        let (Some(start), Some(secs)) = (j["start_time"].as_f64(), j["print_duration"].as_f64()) else { continue };
+        let back = today - local_day(start);
+        if (0..7).contains(&back) {
+            out[6 - back as usize] += secs.max(0.0);
+        }
+    }
+    out
+}
+
+/// The month and year an epoch time falls in: "March 2026".
+pub fn month_year(epoch: f64) -> String {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let (y, m, _, _, _) = format::local_time(epoch);
+    format!("{} {y}", MONTHS[(m.clamp(1, 12) - 1) as usize])
+}
+
+/// The lines Rain shows from a piece of G-code: moves, the slicer's feature and layer comments, and fan and
+/// acceleration changes, without trailing comments, cut to [`RAIN_CHARS`]. The first line is skipped, as the piece
+/// may start mid-line.
+pub fn rain_lines(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines().skip(1) {
+        let line = line.trim();
+        let keep = if let Some(comment) = line.strip_prefix(';') {
+            comment.starts_with("TYPE:") || comment.starts_with("LAYER_CHANGE") || comment.starts_with("LAYER:")
+        } else {
+            ["G0 ", "G1 ", "G2 ", "G3 ", "M106", "M204", "G92"].iter().any(|p| line.starts_with(p))
+        };
+        if !keep {
+            continue;
+        }
+        let code = if line.starts_with(';') { line } else { line.split(';').next().unwrap_or("").trim_end() };
+        if code.is_empty() {
+            continue;
+        }
+        out.push(cut(code));
+        if out.len() >= RAIN_LINES {
+            break;
+        }
+    }
+    out
+}
+
+/// A line cut to [`RAIN_CHARS`] at the last whole word that fits, or at the limit when one word is longer.
+fn cut(line: &str) -> String {
+    if line.chars().count() <= RAIN_CHARS {
+        return line.to_string();
+    }
+    let head: String = line.chars().take(RAIN_CHARS + 1).collect();
+    match head.rfind(' ') {
+        Some(at) if at > 0 => head[..at].to_string(),
+        _ => line.chars().take(RAIN_CHARS).collect(),
+    }
+}
+
+/// Reads Rain's lines from the middle of a G-code file. None when it can't be read or holds no moves.
+pub fn read_rain(path: &Path, file: &str) -> Option<Rain> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let at = (len / 2).saturating_sub(RAIN_READ / 2);
+    f.seek(SeekFrom::Start(at)).ok()?;
+    let mut buf = Vec::with_capacity(RAIN_READ as usize);
+    f.take(RAIN_READ).read_to_end(&mut buf).ok()?;
+    let lines = rain_lines(&String::from_utf8_lossy(&buf));
+    (lines.len() >= 20).then(|| Rain { file: file.to_string(), lines })
+}
+
+/// The timelapse picture moonraker-timelapse wrote for a print, in `dir`: `timelapse_<file>_<date>.jpg`, written
+/// within [`TIMELAPSE_AFTER`] of the print's end. The newest such picture wins.
+pub fn timelapse_picture(dir: &Path, filename: &str, end_time: f64) -> Option<std::path::PathBuf> {
+    let stem = format::display_name(filename);
+    let prefix = format!("timelapse_{stem}_");
+    let mut best: Option<(f64, std::path::PathBuf)> = None;
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with(&prefix) || !name.to_ascii_lowercase().ends_with(".jpg") {
+            continue;
+        }
+        let Some(written) = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64())
+        else {
+            continue;
+        };
+        if written + 60.0 < end_time || written > end_time + TIMELAPSE_AFTER {
+            continue;
+        }
+        if best.as_ref().is_none_or(|(t, _)| written > *t) {
+            best = Some((written, entry.path()));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Fits `w` by `h` inside `bw` by `bh`, keeping its shape.
+pub fn fit(w: usize, h: usize, bw: usize, bh: usize) -> (usize, usize) {
+    if w == 0 || h == 0 {
+        return (bw, bh);
+    }
+    let k = (bw as f64 / w as f64).min(bh as f64 / h as f64);
+    (((w as f64 * k).round() as usize).max(1), ((h as f64 * k).round() as usize).max(1))
+}
+
+/// A timelapse JPEG decoded and fitted inside [`PHOTO_BOX`].
+pub fn decode_photo(path: &Path) -> Option<Image> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > MAX_PICTURE {
+        return None;
+    }
+    let data = std::fs::read(path).ok()?;
+    let img: turbojpeg::Image<Vec<u8>> = turbojpeg::decompress(&data, turbojpeg::PixelFormat::RGBA).ok()?;
+    let (w, h) = (img.width, img.height);
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for row in 0..h {
+        rgba.extend_from_slice(&img.pixels[row * img.pitch..row * img.pitch + w * 4]);
+    }
+    let id = image_id(&(path, meta.len(), meta.modified().ok()));
+    let full = Image::new(id, w, h, rgba);
+    let (fw, fh) = fit(w, h, PHOTO_BOX.0, PHOTO_BOX.1);
+    Some(full.resized(fw, fh))
+}
+
+/// A slicer thumbnail decoded at [`THUMB_SIDE`] (or, for test fixtures, an SVG).
+pub fn decode_thumbnail(path: &Path) -> Option<Image> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > MAX_PICTURE {
+        return None;
+    }
+    let data = std::fs::read(path).ok()?;
+    let id = image_id(&(path, meta.len(), meta.modified().ok(), THUMB_SIDE));
+    if path.extension().is_some_and(|e| e == "svg") {
+        let pixmap = crate::gfx::svg::render(std::str::from_utf8(&data).ok()?, THUMB_SIDE as u32, THUMB_SIDE as u32)?;
+        return Some(Image::from_pixmap(&pixmap, id));
+    }
+    let img = Image::from_png(&data, id, 1024)?;
+    Some(img.resized(THUMB_SIDE, THUMB_SIDE))
+}
+
+/// A print's picture: its timelapse's last frame when one was saved, else its slicer thumbnail.
+pub fn picture(gcodes: Option<&Path>, timelapse: Option<&Path>, item: &GalleryItem) -> Option<Image> {
+    if let Some(photo) = timelapse.and_then(|dir| timelapse_picture(dir, &item.filename, item.end_time)) {
+        if let Some(img) = decode_photo(&photo) {
+            return Some(img);
+        }
+    }
+    let thumb = item.meta.thumbnail_for(THUMB_SIDE as u32)?;
+    decode_thumbnail(&gcodes?.join(item.meta.thumbnail_path(thumb)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_gallery_takes_finished_prints_with_their_filament() {
+        let v = json!({"jobs": [
+            {"filename": "a.gcode", "status": "cancelled", "end_time": 5.0},
+            {"filename": "stand.gcode", "status": "completed", "end_time": 4.0, "print_duration": 8040.0,
+             "metadata": {"filament_name": "\"QIDI PLA Matte White\";\"QIDI PLA\"", "filament_colors": ["#F2F2F2"], "filament_weight_total": 18.4}},
+            {"filename": "b.gcode", "status": "completed", "end_time": 3.0, "metadata": {"filament_type": "PETG"}}
+        ]});
+        let g = gallery(&v);
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[0].filament.as_deref(), Some("QIDI PLA Matte White"));
+        assert_eq!(g[0].color, Color::parse("#f2f2f2"));
+        assert_eq!(g[0].weight, Some(18.4));
+        assert_eq!(g[1].filament.as_deref(), Some("PETG"));
+    }
+
+    #[test]
+    fn rain_keeps_moves_and_feature_comments() {
+        let text = "1.2 E0.5\nG1 X10.5 Y20.25 E0.0312 ; perimeter\n;TYPE:Outer wall\nM73 P50\n; some note\nG0 F21000 X1 Y2\nM106 S255\n";
+        assert_eq!(rain_lines(text), ["G1 X10.5 Y20.25 E0.0312", ";TYPE:Outer wall", "G0 F21000 X1 Y2", "M106 S255"]);
+        let long = format!("x\nG1 X{}", "1".repeat(60));
+        assert_eq!(rain_lines(&long)[0], "G1");
+        assert_eq!(rain_lines("x\nG1 X243.834 Y165.531 E.05034"), ["G1 X243.834 Y165.531"]);
+    }
+
+    #[test]
+    fn days_and_letters() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(2026, 12, 7), 20794);
+        assert_eq!(weekday_letter(0), "T");
+        assert_eq!(weekday_letter(days_from_civil(2026, 12, 7)), "M");
+    }
+
+    #[test]
+    fn totals_and_fit() {
+        let t = totals(
+            &json!({"job_totals": {"total_jobs": 612, "total_print_time": 4622400.0, "total_filament_used": 8.2e6}}),
+        );
+        assert_eq!(t, Some(Totals { jobs: 612, print_time: 4622400.0, filament: 8.2e6 }));
+        assert_eq!(fit(1920, 1080, 440, 330), (440, 248));
+        assert_eq!(fit(640, 480, 440, 330), (440, 330));
+    }
+
+    #[test]
+    fn a_print_takes_its_timelapse_picture_written_after_it_ended() {
+        let dir = std::env::temp_dir().join(format!("vo-saver-timelapse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A 64 by 36 frame, mid grey.
+        let pixels = vec![128u8; 64 * 36 * 3];
+        let image = turbojpeg::Image {
+            pixels: pixels.as_slice(),
+            width: 64,
+            pitch: 64 * 3,
+            height: 36,
+            format: turbojpeg::PixelFormat::RGB,
+        };
+        let jpeg = turbojpeg::compress(image, 80, turbojpeg::Subsamp::Sub2x2).unwrap();
+        let end = 1_796_000_000.0;
+        let at = |secs: f64| std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(secs);
+        let write = |name: &str, written: f64| {
+            let path = dir.join(name);
+            std::fs::write(&path, &jpeg[..]).unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(at(written)).unwrap();
+        };
+        // An earlier print of the same file, another file's, and this print's.
+        write("timelapse_stand_20261101_0900.jpg", end - 30.0 * 86400.0);
+        write("timelapse_planter_20261205_1431.jpg", end + 60.0);
+        write("timelapse_stand_20261205_1430.jpg", end + 90.0);
+        let found = timelapse_picture(&dir, "stand.gcode", end).unwrap();
+        assert_eq!(found.file_name().unwrap(), "timelapse_stand_20261205_1430.jpg");
+        assert!(timelapse_picture(&dir, "stand.gcode", end - 10.0 * 86400.0).is_none());
+        let img = decode_photo(&found).unwrap();
+        assert_eq!((img.width, img.height), (440, 248));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

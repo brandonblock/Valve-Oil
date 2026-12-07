@@ -6,6 +6,7 @@
 pub mod about;
 pub mod edit;
 pub mod network;
+pub mod saver;
 pub mod screen;
 pub mod updates;
 
@@ -66,6 +67,8 @@ pub struct Local {
     /// Uninstall's "Also undo the OS optimizations", on until unticked.
     pub undo_os: bool,
     pub page: usize,
+    /// The screensaver page is open, over Screen.
+    pub picker: bool,
 }
 
 impl Local {
@@ -96,7 +99,7 @@ impl Local {
             Some(s) => s.strip_prefix("screen:").map(|app| Ask::Screen(app.to_string())),
             None => None,
         };
-        Local { pane, edit, ask, undo_os: true, page: 0 }
+        Local { pane, edit, ask, undo_os: true, page: 0, picker: v["picker"].as_bool().unwrap_or(false) }
     }
 }
 
@@ -107,6 +110,10 @@ pub enum Act {
     /// The brightness slider; the app reads where along it from the touch.
     Brightness,
     Sleep(u32),
+    /// Open or close the screensaver page.
+    SaverPicker(bool),
+    /// Choose the screensaver.
+    Saver(crate::data::system::Saver),
     /// Ask to put this app on the touchscreen.
     ScreenApp(String),
     EditName,
@@ -155,6 +162,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local, title: R
     if let Some(edit) = &local.edit {
         edit::title(ui, title, edit);
         edit::draw(ui, s, edit);
+        return;
+    }
+    if local.picker {
+        saver::title(ui, title);
+        saver::draw(ui, s);
         return;
     }
     let tabs = PANES

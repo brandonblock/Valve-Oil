@@ -4,7 +4,8 @@ import { Card, Choices, confirm, Spinner, Notice } from '../ui'
 import { Slider } from '../control/common'
 import { toast } from '../toast'
 import { errorText } from '../../lib/browser'
-import { BRIGHTNESS_MIN, SLEEP_CHOICES, useVoScreenBrightness, useVoScreenSleep } from '../../state/vo-screen-settings'
+import { BRIGHTNESS_MIN, SCREENSAVERS, SLEEP_CHOICES, useVoScreenBrightness, useVoScreenSaver, useVoScreenSleep } from '../../state/vo-screen-settings'
+import { useBox } from '../../state/box'
 import { clearScreenError, screenSwitchDisabled, screenSwitching, switchScreen, useValveOil, watchValveOil } from '../../state/valve-oil'
 import { VO_SCREEN_SWITCH_BLOCKERS, voSentence, type VoScreen, type VoScreenApp, type VoStatusBlocker } from '../../qidi/vo-status'
 import { t, type MessageKey } from '../../i18n'
@@ -13,7 +14,8 @@ import { Row, WaitingCard } from './common'
 // Which app owns the printer's touchscreen: the VO screen, Valve Oil's own, or QIDI's. The choice is the status
 // service's (POST api/screen), which runs the installer's switch: it stops the app that runs, records the choice, and
 // starts the chosen one. The VO screen offers the same switch; Fluidd and QIDI's app don't. Below it, the VO screen's
-// brightness and sleep, which it reads from Moonraker's database and changes there too (state/vo-screen-settings.ts).
+// brightness, sleep, and screensaver, which it reads from Moonraker's database and changes there too
+// (state/vo-screen-settings.ts).
 
 const APPS: VoScreenApp[] = ['valve_oil', 'qidi']
 const appName = (app: VoScreenApp) => t(`settings.touchscreen.name.${app}` as MessageKey)
@@ -54,6 +56,9 @@ async function saveDisplay<T>(save: (v: T) => Promise<void>, value: T) {
 function DisplaySettings() {
   const [level, setLevel, levelLoaded] = useVoScreenBrightness()
   const [sleep, setSleep, sleepLoaded] = useVoScreenSleep()
+  const [saver, setSaver, saverLoaded] = useVoScreenSaver()
+  // Spools shows the Box's spools, so it's offered only with a Box, as the VO screen offers it.
+  const boxes = useBox().boxCount > 0
   return (
     <div className="grid divide-y divide-line border-t border-line pt-3">
       <Row title={t('settings.touchscreen.brightness')} sub={t('settings.touchscreen.brightness_sub')} wide>
@@ -77,6 +82,17 @@ function DisplaySettings() {
             label: minutes === 0 ? t('settings.touchscreen.sleep_never') : t('settings.touchscreen.sleep_minutes', { minutes }),
           }))}
           onChange={(v) => void saveDisplay(setSleep, v)}
+        />
+      </Row>
+      <Row title={t('settings.touchscreen.screensaver')} sub={t('settings.touchscreen.screensaver_sub')}>
+        <Choices
+          value={saverLoaded ? saver : null}
+          disabled={!saverLoaded}
+          options={SCREENSAVERS.filter((s) => s !== 'spools' || boxes || saver === 'spools').map((s) => ({
+            value: s,
+            label: t(`settings.touchscreen.screensaver_name.${s}` as MessageKey),
+          }))}
+          onChange={(v) => void saveDisplay(setSaver, v)}
         />
       </Row>
     </div>

@@ -15,6 +15,7 @@ pub mod print_flow;
 pub mod print_setup;
 pub mod printing;
 pub mod qbox;
+pub mod saver;
 pub mod settings;
 pub mod standby;
 
@@ -123,6 +124,8 @@ pub struct Look {
     pub logo: Option<Rc<Image>>,
     /// The printer's icon at 34 by 34, or the oil can at 18 by 32, for Settings and standby.
     pub mark: Option<Rc<Image>>,
+    /// The printer's icon, or the oil can, at 56 by 56, for the Logo screensaver.
+    pub big_mark: Option<Rc<Image>>,
 }
 
 static FAVICON: &str = include_str!("../../../../../ui/public/favicon.svg");
@@ -154,7 +157,8 @@ impl Look {
         };
         let logo = draw((40, 40), (22, 40));
         let mark = draw((34, 34), (18, 32));
-        Look { theme, logo, mark }
+        let big_mark = draw((56, 56), (56, 56));
+        Look { theme, logo, mark, big_mark }
     }
 }
 
@@ -228,7 +232,7 @@ pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option
 /// [`build`], recorded into `ui`, such as one reusing the last frame's lists ([`Ui::reusing`]).
 pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Frame<Action> {
     if view.standby {
-        standby::draw(&mut ui, s, look);
+        saver::draw(&mut ui, s, look);
         return ui.finish();
     }
     let job = Job::read(&s.printer);

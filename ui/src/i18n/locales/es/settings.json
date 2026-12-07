@@ -518,11 +518,22 @@
     "brightness": "Brillo",
     "brightness_sub": "El brillo de la VO screen.",
     "sleep": "Reposo sin uso",
-    "sleep_sub": "Muestra una pantalla de reposo tras este tiempo sin tocarla, solo entre impresiones.",
+    "sleep_sub": "Muestra el salvapantallas tras este tiempo sin tocarla, solo entre impresiones.",
     "sleep_never": "Nunca",
     "sleep_minutes": "{{minutes}} min",
+    "screensaver": "Salvapantallas",
+    "screensaver_sub": "Lo que muestra la VO screen cuando entra en reposo. Apagado apaga su retroiluminación. Los demás se mueven para que nada quede encendido en el mismo sitio.",
+    "screensaver_name": {
+      "off": "Apagado",
+      "clock": "Reloj",
+      "logo": "Logo",
+      "gallery": "Galería",
+      "spools": "Bobinas",
+      "stats": "Estadísticas",
+      "rain": "Lluvia"
+    },
     "display_failed": "No se guardó el ajuste de la VO screen: {{error}}",
-    "footer": "No se puede cambiar durante una impresión. La elección se mantiene tras reinicios y actualizaciones. Para instalar Valve Oil desde una memoria USB, cambia primero a la app de QIDI. El brillo y el reposo son de la VO screen y no cambian la app de QIDI."
+    "footer": "No se puede cambiar durante una impresión. La elección se mantiene tras reinicios y actualizaciones. Para instalar Valve Oil desde una memoria USB, cambia primero a la app de QIDI. El brillo, el reposo y el salvapantallas son de la VO screen y no cambian la app de QIDI."
   },
   "klipper": {
     "title": "Klipper",
