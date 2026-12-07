@@ -152,57 +152,68 @@ impl Drop for Framebuffer {
 }
 
 impl Panel for Framebuffer {
-    fn write(&mut self, region: IRect, rgba: &[u8]) {
+    fn write(&mut self, region: IRect, bgra: &[u8]) {
         let g = self.geometry;
-        blit(&g, self.memory(), region, rgba);
+        blit(&g, self.memory(), region, bgra);
     }
 }
 
-/// Copies an upright region (premultiplied opaque RGBA) into framebuffer memory, turning it when the panel is turned.
-pub fn blit(g: &Geometry, memory: &mut [u8], region: IRect, rgba: &[u8]) {
+/// The printers' 32-bit pixel format: red at bit 16, green at 8, blue at 0, so B, G, R, X bytes in memory, as the
+/// canvas keeps its pixels.
+const BGRX: [(u32, u32); 3] = [(16, 8), (8, 8), (0, 8)];
+
+/// The canvas's fourth byte is 255 and the framebuffer's is left 0, as QIDI's app writes it.
+const RGB: u32 = u32::from_ne_bytes([255, 255, 255, 0]);
+
+/// [`RGB`] for four pixels.
+const MASK: u128 = u128::from_ne_bytes([255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0]);
+
+/// `dst` from `src`, less each pixel's fourth byte, four pixels at a time.
+#[inline]
+fn copy_rgb(dst: &mut [u8], src: &[u8]) {
+    let (mut d16, mut s16) = (dst.chunks_exact_mut(16), src.chunks_exact(16));
+    for (d, s) in (&mut d16).zip(&mut s16) {
+        let v = u128::from_ne_bytes(s.try_into().expect("16 bytes")) & MASK;
+        d.copy_from_slice(&v.to_ne_bytes());
+    }
+    for (d, s) in d16.into_remainder().chunks_exact_mut(4).zip(s16.remainder().chunks_exact(4)) {
+        d.copy_from_slice(&[s[0], s[1], s[2], 0]);
+    }
+}
+
+/// Copies an upright region (premultiplied opaque B, G, R, A bytes) into framebuffer memory, turning it when the
+/// panel is turned.
+pub fn blit(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8]) {
     let (rw, rh) = (region.w as usize, region.h as usize);
     let pb = g.pixel_bytes;
+    let bgrx = pb == 4 && g.channels == BGRX;
     if !g.turned() {
         for y in 0..rh {
             let row = g.start + (region.y as usize + y) * g.stride + region.x as usize * pb;
-            let src = &rgba[y * rw * 4..(y + 1) * rw * 4];
+            let src = &bgra[y * rw * 4..(y + 1) * rw * 4];
             let dst = &mut memory[row..row + rw * pb];
-            if pb == 4 && g.channels == [(16, 8), (8, 8), (0, 8)] {
-                // RGBA to BGRX a pixel at a time, as u32s when the row is aligned for them.
-                match (bytemuck::try_cast_slice_mut::<u8, u32>(dst), bytemuck::try_cast_slice::<u8, u32>(src)) {
-                    (Ok(d), Ok(s)) => {
-                        for (d, s) in d.iter_mut().zip(s) {
-                            let v = u32::from_le(*s);
-                            *d = ((v & 0xff) << 16 | (v & 0xff00) | (v >> 16) & 0xff).to_le();
-                        }
-                    }
-                    _ => {
-                        for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-                            d.copy_from_slice(&[s[2], s[1], s[0], 0]);
-                        }
-                    }
-                }
+            if bgrx {
+                // The canvas's own order: a row is a copy, less the fourth byte.
+                copy_rgb(dst, src);
             } else {
                 for (d, s) in dst.chunks_exact_mut(pb).zip(src.chunks_exact(4)) {
-                    g.pack(s[0], s[1], s[2], d);
+                    g.pack(s[2], s[1], s[0], d);
                 }
             }
         }
         return;
     }
     // Turned: each upright column becomes a framebuffer row, read bottom to top.
-    if pb == 4 && g.channels == [(16, 8), (8, 8), (0, 8)] {
-        if let Ok(src) = bytemuck::try_cast_slice::<u8, u32>(rgba) {
-            blit_turned_bgrx(g, memory, region, src);
-            return;
-        }
+    if bgrx && rh > 0 {
+        blit_turned_bgrx(g, memory, region, bgra);
+        return;
     }
     let mut line = vec![0u8; rh * pb];
     for x in 0..rw {
         let ux = region.x as usize + x;
         for y in 0..rh {
-            let s = &rgba[(y * rw + x) * 4..][..4];
-            g.pack(s[0], s[1], s[2], &mut line[y * pb..(y + 1) * pb]);
+            let s = &bgra[(y * rw + x) * 4..][..4];
+            g.pack(s[2], s[1], s[0], &mut line[y * pb..(y + 1) * pb]);
         }
         let (fx, fy) = g.to_fb(ux, region.y as usize);
         let at = g.start + fy * g.stride + fx * pb;
@@ -210,28 +221,38 @@ pub fn blit(g: &Geometry, memory: &mut [u8], region: IRect, rgba: &[u8]) {
     }
 }
 
-/// The turned copy for 32-bit BGRX, the Plus 5's and Smart 5's: columns a tile at a time, so each upright row's
-/// pixels are read together rather than one cache line per pixel, and each framebuffer row is written in one run.
-fn blit_turned_bgrx(g: &Geometry, memory: &mut [u8], region: IRect, src: &[u32]) {
-    const TILE: usize = 16;
+/// The turned copy for 32-bit BGRX, the Plus 5's and Smart 5's: four upright columns at a time, each upright row's four
+/// pixels read in one 16-byte load and spread over four lines, and each line written to its framebuffer row in one run.
+fn blit_turned_bgrx(g: &Geometry, memory: &mut [u8], region: IRect, src: &[u8]) {
     let (rw, rh) = (region.w as usize, region.h as usize);
-    let mut lines = vec![0u32; TILE * rh];
-    let mut x0 = 0;
-    while x0 < rw {
-        let n = TILE.min(rw - x0);
-        for y in 0..rh {
-            let row = &src[y * rw + x0..y * rw + x0 + n];
-            for (k, v) in row.iter().enumerate() {
-                let v = u32::from_le(*v);
-                lines[k * rh + y] = ((v & 0xff) << 16 | (v & 0xff00) | (v >> 16) & 0xff).to_le();
+    let mut lines = vec![0u32; 4 * rh];
+    let mut x = 0;
+    while x < rw {
+        let n = 4.min(rw - x);
+        let (l0, rest) = lines.split_at_mut(rh);
+        let (l1, rest) = rest.split_at_mut(rh);
+        let (l2, l3) = rest.split_at_mut(rh);
+        if n == 4 {
+            let rows = src.chunks_exact(rw * 4).map(|row| &row[x * 4..x * 4 + 16]);
+            let lines = l0.iter_mut().zip(l1.iter_mut()).zip(l2.iter_mut()).zip(l3.iter_mut());
+            for (px, (((a, b), c), d)) in rows.zip(lines) {
+                let v = u128::from_ne_bytes(px.try_into().expect("16 bytes")) & MASK;
+                [*a, *b, *c, *d] = bytemuck::cast::<u128, [u32; 4]>(v);
+            }
+        } else {
+            for (k, line) in [l0, l1, l2].into_iter().take(n).enumerate() {
+                for (y, p) in line.iter_mut().enumerate() {
+                    let at = (y * rw + x + k) * 4;
+                    *p = u32::from_ne_bytes(src[at..at + 4].try_into().expect("4 bytes")) & RGB;
+                }
             }
         }
-        for k in 0..n {
-            let (fx, fy) = g.to_fb(region.x as usize + x0 + k, region.y as usize);
+        for (k, line) in lines.chunks_exact(rh).take(n).enumerate() {
+            let (fx, fy) = g.to_fb(region.x as usize + x + k, region.y as usize);
             let at = g.start + fy * g.stride + fx * 4;
-            memory[at..at + rh * 4].copy_from_slice(bytemuck::cast_slice(&lines[k * rh..(k + 1) * rh]));
+            memory[at..at + rh * 4].copy_from_slice(bytemuck::cast_slice(line));
         }
-        x0 += n;
+        x += n;
     }
 }
 
@@ -274,19 +295,22 @@ mod tests {
     #[test]
     fn the_turned_copy_by_tiles_matches_a_pixel_at_a_time() {
         let g = parse(&var(480, 800), &fix(1920)).unwrap();
-        let region = IRect::new(37, 11, 41, 23);
-        let rgba: Vec<u8> = (0..41 * 23 * 4).map(|i| (i * 7 % 251) as u8).collect();
-        let mut tiled = vec![0u8; 1920 * 800];
-        blit(&g, &mut tiled, region, &rgba);
-        let mut reference = vec![0u8; 1920 * 800];
-        for y in 0..23 {
-            for x in 0..41 {
-                let s = &rgba[(y * 41 + x) * 4..][..4];
-                let (fx, fy) = g.to_fb(37 + x, 11 + y);
-                g.pack(s[0], s[1], s[2], &mut reference[fy * 1920 + fx * 4..][..4]);
+        // Widths that leave none to three columns over from the copy's groups of four.
+        for w in 40..44 {
+            let region = IRect::new(37, 11, w as i32, 23);
+            let bgra: Vec<u8> = (0..w * 23 * 4).map(|i| (i * 7 % 251) as u8).collect();
+            let mut tiled = vec![0u8; 1920 * 800];
+            blit(&g, &mut tiled, region, &bgra);
+            let mut reference = vec![0u8; 1920 * 800];
+            for y in 0..23 {
+                for x in 0..w {
+                    let s = &bgra[(y * w + x) * 4..][..4];
+                    let (fx, fy) = g.to_fb(37 + x, 11 + y);
+                    g.pack(s[2], s[1], s[0], &mut reference[fy * 1920 + fx * 4..][..4]);
+                }
             }
+            assert!(tiled == reference, "{w} wide");
         }
-        assert!(tiled == reference);
     }
 
     #[test]
@@ -297,8 +321,8 @@ mod tests {
         assert_eq!(g.to_fb(799, 0), (0, 0));
         assert_eq!(g.to_fb(799, 479), (479, 0));
         let mut memory = vec![0u8; 1920 * 800];
-        // A 2x1 region at upright (10, 20): red then green.
-        blit(&g, &mut memory, IRect::new(10, 20, 2, 1), &[255, 0, 0, 255, 0, 255, 0, 255]);
+        // A 2x1 region at upright (10, 20): red then green, as the canvas keeps them.
+        blit(&g, &mut memory, IRect::new(10, 20, 2, 1), &[0, 0, 255, 255, 0, 255, 0, 255]);
         let px = |x: usize, y: usize| &memory[y * 1920 + x * 4..][..4];
         assert_eq!(px(20, 789), &[0, 0, 255, 0], "red at bit 16: B G R X bytes");
         assert_eq!(px(20, 788), &[0, 255, 0, 0]);
@@ -309,10 +333,51 @@ mod tests {
         let g = parse(&var(800, 480), &fix(3200)).unwrap();
         let mut memory = vec![0u8; 3200 * 480];
         blit(&g, &mut memory, IRect::new(1, 2, 1, 1), &[1, 2, 3, 255]);
-        assert_eq!(&memory[2 * 3200 + 4..][..4], &[3, 2, 1, 0]);
+        assert_eq!(&memory[2 * 3200 + 4..][..4], &[1, 2, 3, 0]);
         let rgb565 = Geometry { pixel_bytes: 2, channels: [(11, 5), (5, 6), (0, 5)], ..g };
         let mut out = [0u8; 2];
         rgb565.pack(255, 255, 255, &mut out);
         assert_eq!(out, [0xff, 0xff]);
+    }
+
+    /// Colors drawn on the canvas every way it draws (a fill, tiny-skia's paths, a decoded picture) land in each
+    /// panel's bytes as themselves, with red and blue where the panel keeps them.
+    #[test]
+    fn canvas_colors_land_in_the_framebuffer_unswapped() {
+        use crate::gfx::canvas::{rrect_path, Canvas};
+        use crate::gfx::color::Color;
+        use crate::gfx::geom::Rect;
+        use crate::gfx::icons::Icons;
+        use crate::gfx::image::Image;
+        use crate::gfx::text::Fonts;
+
+        let (fonts, icons) = (Fonts::new(), Icons::default());
+        let region = IRect::new(100, 40, 30, 10);
+        let mut data = vec![0u32; 30 * 10];
+        let mut c = Canvas::new(&mut data, region, &fonts, &icons);
+        // #123456 everywhere, #c81e0a from tiny-skia over x 110 to 119, and #0a64f0 from a picture over x 120 on.
+        c.clear(Color::hex(0x123456));
+        let path = rrect_path(Rect::new(110.0, 40.0, 10.0, 10.0), [0.0; 4]).unwrap();
+        c.fill_path(&path, Color::hex(0xc81e0a), tiny_skia::FillRule::Winding);
+        let picture = Image::new(1, 10, 10, [10, 100, 240, 255].repeat(100));
+        c.image(&picture, 120, 40, Rect::new(120.0, 40.0, 10.0, 10.0), [0.0; 4], 1.0);
+        let bgra: &[u8] = bytemuck::cast_slice(&data);
+        let expect = [(105, [0x56, 0x34, 0x12, 0]), (115, [0x0a, 0x1e, 0xc8, 0]), (125, [0xf0, 0x64, 0x0a, 0])];
+
+        let max4 = parse(&var(800, 480), &fix(3200)).unwrap();
+        let plus5 = parse(&var(480, 800), &fix(1920)).unwrap();
+        for g in [max4, plus5] {
+            let mut memory = vec![0u8; g.stride * g.height];
+            blit(&g, &mut memory, region, bgra);
+            for (x, bytes) in expect {
+                let (fx, fy) = g.to_fb(x, 45);
+                assert_eq!(&memory[fy * g.stride + fx * 4..][..4], &bytes, "upright x {x}, turned {}", g.turned());
+            }
+        }
+        // A 16-bit panel packs red at the top.
+        let rgb565 = Geometry { pixel_bytes: 2, channels: [(11, 5), (5, 6), (0, 5)], stride: 1600, ..max4 };
+        let mut memory = vec![0u8; 1600 * 480];
+        blit(&rgb565, &mut memory, IRect::new(0, 0, 1, 1), &[0, 0, 255, 255]);
+        assert_eq!(&memory[..2], &0xf800u16.to_le_bytes(), "pure red in RGB565");
     }
 }

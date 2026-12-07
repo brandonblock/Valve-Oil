@@ -75,18 +75,18 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, job: &Job, stages: &[Stage]) {
 /// The mockup's `opacity-40 grayscale` picture from a thumbnail already laid over the inset color: the part in gray
 /// at 40% over the inset color, the background left as it is.
 fn gray(image: &Image, inset: crate::gfx::color::Color) -> Image {
-    let mut rgba = image.rgba().to_vec();
-    let bg = [inset.r, inset.g, inset.b];
-    for px in rgba.chunks_exact_mut(4) {
+    let mut bgra = image.bgra().to_vec();
+    let bg = [inset.b, inset.g, inset.r];
+    for px in bgra.chunks_exact_mut(4) {
         if px[..3] == bg {
             continue;
         }
-        let l = 0.2126 * px[0] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[2] as f32;
+        let l = 0.2126 * px[2] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[0] as f32;
         for (c, b) in px.iter_mut().zip(bg) {
             *c = (l * 0.4 + b as f32 * 0.6).round() as u8;
         }
     }
-    Image::new(crate::gfx::image::image_id(&(image.id, "start")), image.width, image.height, rgba)
+    Image::from_bgra(crate::gfx::image::image_id(&(image.id, "start")), image.width, image.height, bgra)
 }
 
 /// The rows' height and how many of the first stages are left off, so the list fits `height`.

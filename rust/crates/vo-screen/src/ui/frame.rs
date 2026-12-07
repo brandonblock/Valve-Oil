@@ -21,8 +21,9 @@ pub const SCREEN: IRect = IRect::new(0, 0, 800, 480);
 
 /// Where finished pixels go: a framebuffer, or memory for tests and previews.
 pub trait Panel {
-    /// Writes `rgba` (premultiplied, opaque, `region.w * region.h` pixels) to `region` of the upright screen.
-    fn write(&mut self, region: IRect, rgba: &[u8]);
+    /// Writes `bgra` (premultiplied, opaque, `region.w * region.h` pixels of blue, green, red, alpha bytes) to
+    /// `region` of the upright screen.
+    fn write(&mut self, region: IRect, bgra: &[u8]);
 }
 
 /// A frame being recorded: drawing steps in paint order and touch targets, topmost last.
@@ -181,41 +182,43 @@ impl Renderer {
     }
 }
 
-/// A panel in memory: the whole upright screen as RGBA, for tests and the headless renderer.
+/// A panel in memory: the whole upright screen as B, G, R, A bytes, for tests and the headless renderer.
 pub struct MemoryPanel {
     pub width: usize,
     pub height: usize,
-    pub rgba: Vec<u8>,
+    pub bgra: Vec<u8>,
     /// Every region written, in order.
     pub writes: Vec<IRect>,
 }
 
 impl MemoryPanel {
     pub fn new(width: usize, height: usize) -> MemoryPanel {
-        MemoryPanel { width, height, rgba: vec![0; width * height * 4], writes: Vec::new() }
+        MemoryPanel { width, height, bgra: vec![0; width * height * 4], writes: Vec::new() }
     }
 
     /// The screen as a PNG.
     pub fn png(&self) -> Vec<u8> {
+        let mut rgba = self.bgra.clone();
+        rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
         let mut out = Vec::new();
         {
             let mut enc = png::Encoder::new(&mut out, self.width as u32, self.height as u32);
             enc.set_color(png::ColorType::Rgba);
             enc.set_depth(png::BitDepth::Eight);
             let mut w = enc.write_header().expect("png header");
-            w.write_image_data(&self.rgba).expect("png data");
+            w.write_image_data(&rgba).expect("png data");
         }
         out
     }
 }
 
 impl Panel for MemoryPanel {
-    fn write(&mut self, region: IRect, rgba: &[u8]) {
+    fn write(&mut self, region: IRect, bgra: &[u8]) {
         self.writes.push(region);
         let row = region.w as usize * 4;
         for y in 0..region.h as usize {
             let dst = ((region.y as usize + y) * self.width + region.x as usize) * 4;
-            self.rgba[dst..dst + row].copy_from_slice(&rgba[y * row..(y + 1) * row]);
+            self.bgra[dst..dst + row].copy_from_slice(&bgra[y * row..(y + 1) * row]);
         }
     }
 }
@@ -261,7 +264,7 @@ mod tests {
         let mut whole = Renderer::new();
         let mut reference = MemoryPanel::new(800, 480);
         whole.draw(frame(&fonts, "42°"), bg, &mut reference);
-        assert!(panel.rgba == reference.rgba, "partial redraw differs from a whole redraw");
+        assert!(panel.bgra == reference.bgra, "partial redraw differs from a whole redraw");
     }
 
     #[test]

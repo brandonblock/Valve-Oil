@@ -42,7 +42,7 @@ fn updates_match_whole_frames(name: &str) -> i64 {
         let mut reference = MemoryPanel::new(800, 480);
         let frame = screens::build(&state, &look, &view, &whole.fonts, None);
         whole.draw(frame.items, look.theme.page, &mut reference);
-        assert!(panel.rgba == reference.rgba, "{name}: update {i} redrawn in part differs from drawing it whole");
+        assert!(panel.bgra == reference.bgra, "{name}: update {i} redrawn in part differs from drawing it whole");
     }
     most
 }
@@ -97,6 +97,6 @@ fn every_screen_redraws_exactly_after_the_one_before() {
         let mut reference = MemoryPanel::new(800, 480);
         let frame = screens::build(&state, &look, &view, &whole.fonts, None);
         whole.draw(frame.items, look.theme.page, &mut reference);
-        assert!(panel.rgba == reference.rgba, "{name}: drawn over the screen before it differs from drawing it whole");
+        assert!(panel.bgra == reference.bgra, "{name}: drawn over the screen before it differs from drawing it whole");
     }
 }

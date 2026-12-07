@@ -71,7 +71,7 @@ mod tests {
         assert!((d.part.0 - 0.2).abs() < 0.01 && (d.part.1 - 0.8).abs() < 0.01, "{:?}", d.part);
         // The faded copy is gray at 16% over the inset color, and both are opaque.
         let i = (75 * SIZE + 75) * 4;
-        assert_eq!(&d.faded.rgba()[i..i + 4], &[56, 63, 72, 255]);
+        assert_eq!(&d.faded.bgra()[i..i + 4], &[72, 63, 56, 255], "#383f48 as B G R A");
         assert!(d.image.opaque && d.faded.opaque);
     }
 }

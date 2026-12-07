@@ -1,15 +1,17 @@
-//! Pictures: G-code thumbnails decoded from PNG and the printer's rasterized icon, kept at the size they are drawn.
+//! Pictures: G-code thumbnails decoded from PNG and the printer's rasterized icon, kept at the size they are drawn
+//! and in the canvas's byte order (blue, green, red, alpha), so drawing an opaque one is a copy.
 
 use std::hash::{Hash, Hasher};
 
-/// Premultiplied RGBA pixels with an id that tells one picture from another for frame diffs.
+/// Premultiplied pixels with an id that tells one picture from another for frame diffs.
 pub struct Image {
     pub id: u64,
     pub width: usize,
     pub height: usize,
     /// Every pixel is opaque, so drawing it can copy instead of blend.
     pub opaque: bool,
-    pixmap: tiny_skia::Pixmap,
+    /// Blue, green, red, alpha bytes, row by row.
+    bgra: Vec<u8>,
 }
 
 impl PartialEq for Image {
@@ -32,29 +34,24 @@ pub fn image_id<T: Hash>(source: &T) -> u64 {
 }
 
 impl Image {
-    /// From premultiplied RGBA rows; an empty size makes a 1 by 1 transparent picture.
-    pub fn new(id: u64, width: usize, height: usize, rgba: Vec<u8>) -> Image {
-        let size = tiny_skia::IntSize::from_wh(width as u32, height as u32);
-        let opaque = rgba.chunks_exact(4).all(|p| p[3] == 255);
-        match size.and_then(|size| tiny_skia::Pixmap::from_vec(rgba, size)) {
-            Some(pixmap) => Image { id, width, height, opaque, pixmap },
-            None => Image {
-                id,
-                width: 1,
-                height: 1,
-                opaque: false,
-                pixmap: tiny_skia::Pixmap::new(1, 1).expect("1x1 pixmap"),
-            },
+    /// From premultiplied RGBA rows, as decoders give them; an empty size makes a 1 by 1 transparent picture.
+    pub fn new(id: u64, width: usize, height: usize, mut rgba: Vec<u8>) -> Image {
+        rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+        Image::from_bgra(id, width, height, rgba)
+    }
+
+    /// From premultiplied rows already in the canvas's byte order.
+    pub fn from_bgra(id: u64, width: usize, height: usize, bgra: Vec<u8>) -> Image {
+        if width == 0 || height == 0 || bgra.len() != width * height * 4 {
+            return Image { id, width: 1, height: 1, opaque: false, bgra: vec![0; 4] };
         }
+        let opaque = bgra.chunks_exact(4).all(|p| p[3] == 255);
+        Image { id, width, height, opaque, bgra }
     }
 
-    /// Premultiplied RGBA, row by row.
-    pub fn rgba(&self) -> &[u8] {
-        self.pixmap.data()
-    }
-
-    pub fn pixmap(&self) -> &tiny_skia::Pixmap {
-        &self.pixmap
+    /// Premultiplied blue, green, red, alpha bytes, row by row.
+    pub fn bgra(&self) -> &[u8] {
+        &self.bgra
     }
 
     /// Decodes a PNG of up to `max_side` pixels a side; None when it isn't one.
@@ -163,7 +160,7 @@ impl Image {
     pub fn resized(&self, w: usize, h: usize) -> Image {
         let mut out = vec![0u8; w * h * 4];
         if self.width == 0 || self.height == 0 || w == 0 || h == 0 {
-            return Image::new(self.id ^ 0x5157, w, h, out);
+            return Image::from_bgra(self.id ^ 0x5157, w, h, out);
         }
         let sx = self.width as f32 / w as f32;
         let sy = self.height as f32 / h as f32;
@@ -178,7 +175,7 @@ impl Image {
                         for xx in x0..x1.max(x0 + 1) {
                             let i = (yy * self.width + xx) * 4;
                             for (c, a) in acc.iter_mut().enumerate() {
-                                *a += self.rgba()[i + c] as f32;
+                                *a += self.bgra[i + c] as f32;
                             }
                             weight += 1.0;
                         }
@@ -197,7 +194,7 @@ impl Image {
                         let (xx, yy) = ((ix + dx).min(self.width - 1), (iy + dy).min(self.height - 1));
                         let i = (yy * self.width + xx) * 4;
                         for (c, a) in acc.iter_mut().enumerate() {
-                            *a += self.rgba()[i + c] as f32 * wgt;
+                            *a += self.bgra[i + c] as f32 * wgt;
                         }
                         weight += wgt;
                     }
@@ -208,41 +205,41 @@ impl Image {
                 }
             }
         }
-        Image::new(image_id(&(self.id, w, h)), w, h, out)
+        Image::from_bgra(image_id(&(self.id, w, h)), w, h, out)
     }
 
     /// CSS `grayscale(1)` with `opacity`, as VO UI's faded thumbnail behind the part printed so far.
     pub fn grayscale(&self, opacity: f32) -> Image {
-        let mut rgba = self.rgba().to_vec();
-        for px in rgba.chunks_exact_mut(4) {
-            let l = 0.2126 * px[0] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[2] as f32;
+        let mut bgra = self.bgra.clone();
+        for px in bgra.chunks_exact_mut(4) {
+            let l = 0.2126 * px[2] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[0] as f32;
             let v = (l * opacity).round() as u8;
             px[0] = v;
             px[1] = v;
             px[2] = v;
             px[3] = (px[3] as f32 * opacity).round() as u8;
         }
-        Image::new(image_id(&(self.id, "gray", (opacity * 1000.0) as u32)), self.width, self.height, rgba)
+        Image::from_bgra(image_id(&(self.id, "gray", (opacity * 1000.0) as u32)), self.width, self.height, bgra)
     }
 
     /// This picture drawn over an opaque `background`, so drawing it is a copy.
     pub fn over(&self, background: crate::gfx::color::Color) -> Image {
-        let mut rgba = self.rgba().to_vec();
-        let bg = [background.r, background.g, background.b];
-        for px in rgba.chunks_exact_mut(4) {
+        let mut bgra = self.bgra.clone();
+        let bg = [background.b, background.g, background.r];
+        for px in bgra.chunks_exact_mut(4) {
             let ia = 255 - px[3] as u32;
             for (c, b) in px.iter_mut().zip(bg) {
                 *c = (*c as u32 + (b as u32 * ia + 127) / 255).min(255) as u8;
             }
             px[3] = 255;
         }
-        Image::new(image_id(&(self.id, "over", background)), self.width, self.height, rgba)
+        Image::from_bgra(image_id(&(self.id, "over", background)), self.width, self.height, bgra)
     }
 
     /// The rows from `top` to `bottom` (exclusive) of the picture whose bottom-most non-transparent row is found,
     /// as the slicer's picture of a part sits in its thumbnail. None for an empty picture.
     pub fn opaque_rows(&self) -> Option<(usize, usize)> {
-        let row_has_ink = |y: usize| (0..self.width).any(|x| self.rgba()[(y * self.width + x) * 4 + 3] > 16);
+        let row_has_ink = |y: usize| (0..self.width).any(|x| self.bgra[(y * self.width + x) * 4 + 3] > 16);
         let top = (0..self.height).find(|&y| row_has_ink(y))?;
         let bottom = (0..self.height).rev().find(|&y| row_has_ink(y))? + 1;
         Some((top, bottom))
@@ -266,7 +263,7 @@ mod tests {
     fn decodes_and_premultiplies() {
         let data = png_of(2, 1, &[255, 0, 0, 255, 255, 255, 255, 128]);
         let img = Image::from_png(&data, 1, 300).unwrap();
-        assert_eq!(img.rgba(), vec![255, 0, 0, 255, 128, 128, 128, 128]);
+        assert_eq!(img.bgra(), vec![0, 0, 255, 255, 128, 128, 128, 128], "red, then half-covered white, as B G R A");
         assert!(Image::from_png(&data, 1, 1).is_none(), "too large");
         assert!(Image::from_png(b"not a png", 1, 300).is_none());
     }
@@ -279,7 +276,7 @@ mod tests {
             rgba.extend([255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255]);
         }
         let img = Image::from_png_fit(&png_of(4, 4, &rgba), 1, 2, 2, 300).unwrap();
-        assert_eq!(img.rgba(), [255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255]);
+        assert_eq!(img.bgra(), [255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255]);
         // A smaller one is enlarged.
         assert_eq!(Image::from_png_fit(&png_of(1, 1, &[9, 9, 9, 255]), 1, 2, 2, 300).unwrap().width, 2);
     }
@@ -289,7 +286,7 @@ mod tests {
         let img =
             Image::new(1, 2, 2, [[0, 0, 0, 255], [255, 255, 255, 255], [0, 0, 0, 255], [255, 255, 255, 255]].concat());
         let one = img.resized(1, 1);
-        assert_eq!(one.rgba(), vec![128, 128, 128, 255]);
+        assert_eq!(one.bgra(), vec![128, 128, 128, 255]);
     }
 
     #[test]

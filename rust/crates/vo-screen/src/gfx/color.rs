@@ -72,10 +72,6 @@ impl Color {
     pub fn luma(self) -> f32 {
         (self.r as f32 * 299.0 + self.g as f32 * 587.0 + self.b as f32 * 114.0) / 255000.0
     }
-
-    pub fn to_skia(self) -> tiny_skia::Color {
-        tiny_skia::Color::from_rgba8(self.r, self.g, self.b, self.a)
-    }
 }
 
 /// VO UI's dark theme tokens. Field names follow the CSS variables (`--ink-2` is `ink_2`); `good`, `warn`, and `bad`

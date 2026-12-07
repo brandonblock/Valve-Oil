@@ -1,5 +1,8 @@
 //! A canvas over one region of the upright 800x480 screen. Drawing calls take screen coordinates; whatever falls
 //! outside the region is cut off, so drawing a frame region by region gives the same pixels as drawing it whole.
+//!
+//! A pixel is blue, green, red, and 255 in memory, the printers' framebuffers' order, so a finished region goes to
+//! the panel without converting it.
 
 use crate::gfx::color::Color;
 use crate::gfx::geom::{IRect, Rect};
@@ -127,17 +130,19 @@ pub fn circle_path(cx: f32, cy: f32, r: f32) -> Option<Path> {
     PathBuilder::from_circle(cx, cy, r.max(0.01))
 }
 
+/// tiny-skia's paint for a color. It writes red, green, blue, alpha, so it is given the color with red and blue
+/// changed over, and what it draws lands in the canvas's order.
 fn paint(color: Color) -> Paint<'static> {
     let mut p = Paint::default();
-    p.set_color(color.to_skia());
+    p.set_color(tiny_skia::Color::from_rgba8(color.b, color.g, color.r, color.a));
     p.anti_alias = true;
     p
 }
 
-/// An opaque pixel as the canvas stores it: R, G, B, A bytes in memory, read as a little-endian u32.
+/// An opaque pixel as the canvas stores it: B, G, R, 255 bytes in memory.
 #[inline]
 fn pack(c: Color) -> u32 {
-    c.r as u32 | (c.g as u32) << 8 | (c.b as u32) << 16 | 0xff00_0000
+    u32::from_ne_bytes([c.b, c.g, c.r, 255])
 }
 
 /// `src` (an opaque packed color) over the opaque `dst` at alpha `a` (0 to 255), two channels at a time.
@@ -527,15 +532,15 @@ impl<'a> Canvas<'a> {
                     c.clear(bg);
                     draw(&mut c);
                 }
-                let mut rgba = Vec::with_capacity(n * 4);
+                let mut bgra = Vec::with_capacity(n * 4);
                 for (b, w) in black.iter().zip(&white) {
-                    let (b, w) = (b.to_le_bytes(), w.to_le_bytes());
+                    let (b, w) = (b.to_ne_bytes(), w.to_ne_bytes());
                     // Over black a pixel is its premultiplied color; over white, that plus white times what shows.
                     let shows = (0..3).map(|c| w[c] as u32 - (b[c] as u32).min(w[c] as u32)).sum::<u32>() / 3;
                     let alpha = 255 - shows.min(255) as u8;
-                    rgba.extend_from_slice(&[b[0].min(alpha), b[1].min(alpha), b[2].min(alpha), alpha]);
+                    bgra.extend_from_slice(&[b[0].min(alpha), b[1].min(alpha), b[2].min(alpha), alpha]);
                 }
-                let image = Rc::new(Image::new(key, bounds.w as usize, bounds.h as usize, rgba));
+                let image = Rc::new(Image::from_bgra(key, bounds.w as usize, bounds.h as usize, bgra));
                 let mut layers = self.icons.layers.borrow_mut();
                 if layers.len() >= LAYER_LIMIT {
                     layers.clear();
@@ -597,7 +602,7 @@ impl<'a> Canvas<'a> {
             return;
         }
         let (stride, ox, oy) = (self.region.w as usize, self.region.x, self.region.y);
-        let src = image.rgba();
+        let src = image.bgra();
         let k_full = (opacity.clamp(0.0, 1.0) * 256.0) as u32;
         let px = self.pixels();
         for py in area.y..area.bottom() {
