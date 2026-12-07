@@ -103,7 +103,7 @@ QIDI also re-zeroed the nozzle load cell for a retry while the nozzle was still 
 
 On the Max 4, the first homing move after X and Y were turned off scheduled the motors' turn-on too late, and `klippy.log` showed `Timer too close` between the `ENABLE delay: stepper=stepper_x` and `stepper_y` lines. The turn-on now always comes before the move. The Plus 5 needed no change.
 
-When Klipper sends a board a command too late, or too far ahead, `klippy.log` gets a `late MCU command` or `MCU command too far ahead` warning naming the board and command. A board that stops taking Klipper's commands for 3 seconds is reported in the console. See [A board stopped taking Klipper's commands](troubleshooting.md#a-board-stopped-taking-klippers-commands). Include those lines when reporting a problem.
+When Klipper sends a board a command too late, or too far ahead, `klippy.log` gets a `late MCU command` or `MCU command too far ahead` warning naming the board and command. A board that stops taking Klipper's commands for 3 seconds is reported in the console, and so is a board whose commands Klipper keeps having to resend. See [A board stopped taking Klipper's commands](troubleshooting.md#a-board-stopped-taking-klippers-commands) and [A board's connection keeps losing Klipper's commands](troubleshooting.md#a-boards-connection-keeps-losing-klippers-commands). Include those lines when reporting a problem.
 
 ## Fans and lights switching at the wrong time
 

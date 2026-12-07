@@ -219,6 +219,12 @@ A board, usually the toolhead board (THR), stopped taking Klipper's commands for
 
 Turn the printer off and reseat the board's cable at both ends. If it keeps happening, [report it](#reporting-a-problem) with the support bundle and say where the toolhead was each time.
 
+### A board's connection keeps losing Klipper's commands
+
+Klipper had to send a board, usually the toolhead board (THR), its commands again and again because the board didn't get them. A healthy board needs no resends. The console says so, for example `Klipper had to resend commands to THR 9 times in the last 10 minutes`, and repeats it at most once an hour. Each loss delays the board's commands, heater changes included. A longer one [stops the board taking commands](#a-board-stopped-taking-klippers-commands) and can end a print.
+
+Turn the printer off and reseat the board's cable at both ends, and check the cable for damage where it bends. If the message comes back, ask QIDI about a replacement cable or board, and [report it](#reporting-a-problem) with the support bundle.
+
 ### Box unload stopped with filament at the toolhead
 
 An unload pulled the filament back and the toolhead filament sensor still detected it. If Diagnostics also shows a [slot step clock](#box-slot-step-clock) or a [cancelled part](#box-unload-stopped-inside-a-cancelled-part), that's the cause. Otherwise see [Filament caught at the toolhead](qidi-box.md#filament-caught-at-the-toolhead).
