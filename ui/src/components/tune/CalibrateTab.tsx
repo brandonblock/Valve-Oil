@@ -6,6 +6,7 @@ import { client, useHasCommand, useObject, usePrinter } from '../../state/printe
 import { send, useHomedAxes } from '../control/common'
 import { useStore } from '../../lib/store'
 import { SaveConfigNotice } from './SaveConfigNotice'
+import { ShakeTuneCard } from './ShakeTuneCard'
 import { reopenHelper } from './HelperDialogs'
 import { calibrationLog } from './calibration-log'
 import { lastProbeAccuracy, shaperResults, tiltScrews, type TiltScrew } from './calibrate'
@@ -18,6 +19,7 @@ export function CalibrateTab() {
   const hasScrews = useHasCommand('SCREWS_TILT_CALCULATE') && !!settings.screws_tilt_adjust
   const loadCell = useHasCommand('VO_TEST_PROBE')
   const shaper = useHasCommand('SHAPER_CALIBRATE')
+  const shakeTune = useHasCommand('AXES_SHAPER_CALIBRATION') && !!settings.resonance_tester
   return (
     <>
       <SaveConfigNotice />
@@ -34,6 +36,11 @@ export function CalibrateTab() {
         {shaper && (
           <div className="grid content-start gap-3.5 lg:col-span-2 2xl:col-span-1">
             <InputShaperCard />
+          </div>
+        )}
+        {shakeTune && (
+          <div className="min-w-0 lg:col-span-2 2xl:col-span-3">
+            <ShakeTuneCard />
           </div>
         )}
       </div>

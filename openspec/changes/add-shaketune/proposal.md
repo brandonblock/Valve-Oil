@@ -25,7 +25,7 @@ Many community fixes have sat unmerged upstream for months.
 
   The last one is the one result that differs from upstream. Upstream's damping ratios read about 36% low.
 - Valve Oil UI's Tune → Calibrate gets a Shake&Tune card. It starts each tool, lists past results, and draws them as charts. Recommended input shaper values can be saved from it.
-- An existing hand install is taken over. The installer removes Shake&Tune's link in QIDI's Klipper and its Moonraker update entry. It leaves the operator's `[shaketune]` section, `shaketune.cfg` and earlier results in place. Valve Oil's module reads the `[shaketune]` options it shares with upstream.
+- An existing hand install is removed. The installer removes Shake&Tune's link in QIDI's Klipper, its checkout, its Moonraker update entry, its links and includes in the config folder, and the operator's `[shaketune]` section. Earlier results stay. Uninstall doesn't put it back.
 
 ## Capabilities
 
@@ -35,13 +35,13 @@ Many community fixes have sat unmerged upstream for months.
 
 ### Modified Capabilities
 
-- `installer-lifecycle`: an install takes over a hand-installed Shake&Tune.
+- `installer-lifecycle`: an install removes a hand-installed Shake&Tune.
 
 ## Impact
 
-- `installer/klipper/extras/shaketune.py` (new, installed as `vo_shaketune.py`) and a compatibility module for the operator's `[shaketune]` section; `installer/klipper/macros/shaketune.cfg`; `installer/package.yaml`.
+- `installer/klipper/extras/shaketune.py` (new, installed as `vo_shaketune.py`), `installer/klipper/macros/shaketune.cfg` and `installer/package.yaml`.
 - `rust/vo-services/src/shaketune/` (new `shaketune` subcommand) and the committed printer program.
-- `installer/runtime/` takeover of a hand install, and its tests.
+- `installer/runtime/` removal of a hand install, and its tests.
 - `ui/src/components/tune/` Shake&Tune card and charts, with translations.
 - `docs/`, `CHANGELOG.md`, `THIRD_PARTY_NOTICES.md` (Shake&Tune's copyright).
 - Results live in `config/vo_shaketune/`, which Moonraker serves.

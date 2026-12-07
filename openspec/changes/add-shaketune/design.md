@@ -87,7 +87,7 @@ Frequency series stop at the result's `max_freq`. Floats have 5 significant digi
 
 `installer/klipper/extras/shaketune.py` is installed as `klippy/extras/vo_shaketune.py` and loaded by `[vo_shaketune]` in `vo-macros/shaketune.cfg`. Its options are upstream's that still mean something: `number_of_results_to_keep` (10), `keep_raw_data` (False), `max_freq` (200), `timeout` (600) and `measurements_chunk_size` (accepted, unused). It also takes `analyzer` (the program's path, for tests).
 
-`installer/klipper/extras/shaketune_section.py` is installed as `klippy/extras/shaketune.py`. It is the module for the operator's `[shaketune]` section, and accepts every upstream option: `result_folder`, `number_of_results_to_keep`, `keep_raw_data`, `max_freq`, `dpi`, `timeout`, `show_macros_in_webui` and `measurements_chunk_size`. It hands the shared options to `vo_shaketune`, where the operator's values win over Valve Oil's defaults. If upstream's package is still linked into QIDI's `extras`, Python imports that package, not this file. `vo_shaketune` then registers no commands, and logs that upstream Shake&Tune is installed.
+If upstream Shake&Tune is loaded, because the operator installed it again after Valve Oil, `vo_shaketune` registers no commands and logs that upstream Shake&Tune is installed. The next install or update removes it.
 
 Commands are registered at `klippy:connect`. That is the point where `vo_shaketune` can tell whether upstream's `shaketune` object exists. Each command:
 1. Checks its requirements: `[resonance_tester]`, an accelerometer, homed axes and the kinematics. It then takes the accelerometer from `ACCEL_CHIP` or the resonance tester's `accel_chip_x`/`accel_chip_y`/`accel_chip`.
@@ -103,7 +103,7 @@ Resonance moves (input shaper, belts, static frequency) go through the running K
 
 `run_test` steps through `test_seq` with the acceleration of each segment, and dwells for a segment of zero acceleration, so the toolhead is never set to acceleration 0 (upstream issue 271).
 
-Vibrations and axes map moves are plain `toolhead.move` calls under `SET_VELOCITY_LIMIT`, as upstream, with develop's `MIN_SPEED`, `X_POS` and `Y_POS` for the vibrations profile.
+Vibrations and axes map moves are plain `toolhead.move` calls under `SET_VELOCITY_LIMIT`, as upstream, with develop's `MIN_SPEED` for the vibrations profile. Develop's `X_POS` and `Y_POS` place `EXCITATE_AXIS_AT_FREQ`.
 
 `VO_SHAKETUNE_APPLY AXIS=<x|y> SHAPER=<type> FREQ=<hz> [DAMPING=<ratio>]` sets the shaper through `SET_INPUT_SHAPER`, and stores it with `configfile.set` under `[input_shaper]`, as `SHAPER_CALIBRATE` does. The pending-save notice then offers it.
 
@@ -123,7 +123,7 @@ Parity: `scripts/shaketune_reference.py` runs upstream's computations, with this
 |---|---|---|
 | Stream samples to the capture file and keep none in Python; no `multiprocessing` fork | PRs 290, K4ution fork; issues 238, 285 | Klipper module |
 | No zero acceleration; restore acceleration and shaping in `finally` | issue 271, K4ution fork | Klipper module |
-| `MIN_SPEED`, `X_POS`, `Y_POS` for vibrations | develop / PR 274 | Klipper module |
+| `MIN_SPEED` for vibrations, `X_POS`/`Y_POS` for excitation | develop / PR 274 | Klipper module |
 | Vibrations interpolation vectorized over speeds with linear extrapolation at both ends; a missing speed counts as 0; grid 720 angles × len(speeds)·6 | PR 279 | `vibrations` |
 | Belts offset table uses each belt's own peaks | PR 283, caffeineflo fork | `belts` |
 | A zero-variance PSD gives similarity null (shown as n/a), not NaN | issue 268 | `belts` |
@@ -147,9 +147,9 @@ Charts are SVG like the bed soak charts:
 
 Translations go in all three locales.
 
-### Taking over a hand install
+### Removing a hand install
 
-`installer/runtime/shaketune_takeover.py` runs during install and update after the backup, as a recorded step. It recognizes upstream's install by its link:
+The user chose to remove a hand install outright, with nothing kept for uninstall. `installer/runtime/shaketune_takeover.py` runs during install and update after the backup, as a recorded step. It recognizes upstream's install by its link:
 - the path is `~/klipper/klippy/extras/shaketune`, a symlink
 - the link resolves to a folder with `shaketune.py` and `__init__.py`
 - that folder's parent holds upstream's `install.sh` or `.git`
@@ -157,11 +157,14 @@ Translations go in all three locales.
 It then removes:
 - the link
 - each `[update_manager <name>]` section in `moonraker.conf` whose `path` resolves to the checkout
+- links in the config folder that lead into the checkout, such as an older install's `K-ShakeTune` folder, and the `[include]` lines that load them
+- the operator's `[shaketune]` section, in whichever config file holds it
+- the checkout
 
-It records the link's text and the sections' text in `vo_state.yaml`. Uninstall puts them back when the checkout still exists. Moonraker is restarted when its config changed, as other Moonraker edits are.
+Results in `config/ShakeTune_results/`, or the section's `result_folder`, stay. Moonraker is restarted when its config changed, as other Moonraker edits are. The backup taken before the step holds the removed config. A link in the config folder currently makes that backup refuse the whole install, which is a separate bug.
 
 Alternatives considered:
-- Rewriting the operator's `[shaketune]` to `[vo_shaketune]`. Rejected because it edits the operator's config and breaks a later upstream reinstall.
+- Keeping the `[shaketune]` section with a compatibility module and restoring the install on uninstall. Dropped at the user's request, since nothing of upstream's install needs keeping.
 - Loading upstream's package through the QIDI-extras fallback. Rejected because it keeps every upstream performance problem.
 
 ## Risks / Trade-offs
@@ -173,4 +176,4 @@ Alternatives considered:
 
 ## Migration Plan
 
-None for existing data. Upstream's `ShakeTune_results/` PNGs stay where they are. A takeover is undone by uninstall.
+None for existing data. Upstream's `ShakeTune_results/` PNGs stay where they are. The removal of a hand install isn't undone by uninstall.
