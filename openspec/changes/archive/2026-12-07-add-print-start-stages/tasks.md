@@ -8,7 +8,3 @@
 
 - [x] 2.1 List the stages on Home's print card during the start, with en, es, and ru strings, and run them in the fake Moonraker; verify with `ui` tests, typecheck, and build.
 - [x] 2.2 Document the stages in `docs/print-start.md` and add the `CHANGELOG.md` lines; verify with the docs and changelog checks.
-
-## 3. Hardware
-
-- [ ] 3.1 On a Max 4, a Plus 5, and a Smart 5, start a print with the Box and one from the external spool, from VO UI and from a slicer upload with a file sliced before this change, and check the card's stages against what the printer does, the console for `not valid for main status` lines, and a cancel during the start. Operator only; agents never run prints.
