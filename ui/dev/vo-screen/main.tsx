@@ -22,9 +22,10 @@ import {
 import './mockups.css'
 import { accentCss } from '../../src/lib/identity'
 import { Spool as VoSpool } from '../../src/components/Spool'
-import { BoxDry, BoxDrying, BoxScreen, KlipperStopped, SettingsNetwork, SettingsScreen, SettingsUpdates, SlotEdit, Standby, WifiJoin, NameEdit } from './system'
-import { CancelAsk, Objects, FilesGrid, FilesList, Finished, PrintSetup, PrintStart, Runout, TempsChart, Tune } from './flow'
-import { BoxClimate, ChoiceSheet, ColSpark, HomeHeatersSpark, Keypad, LoadedGauge, MoveSides, PARTS, PrintCard, ReadyThumb } from './parts'
+import { BoxDry, BoxDrying, KlipperStopped, SettingsNetwork, SettingsScreen, SettingsUpdates, Standby, WifiJoin, NameEdit } from './system'
+import { CancelAsk, Objects, Finished, PrintSetup, PrintStart, Runout, TempsChart, Tune } from './flow'
+import { HOME_BOX_FILES } from './home-box-files'
+import { ChoiceSheet, ColSpark, Keypad, MoveSides, PARTS, PrintCard } from './parts'
 
 const params = new URLSearchParams(location.search)
 const accent = params.get('accent')
@@ -124,21 +125,6 @@ export function HeaterTile({ icon, name, now, target, heating }: { icon: ReactNo
 }
 
 
-
-// ---- Home ------------------------------------------------------------------------------------------------------------
-
-function Home() {
-  return (
-    <Frame tab="home" sub="Ready">
-      <div className="grid h-full grid-cols-[1fr_1fr_1fr] grid-rows-[auto_1fr_auto] gap-3">
-        <div className="col-span-3"><HomeHeatersSpark /></div>
-        <div className="col-span-2 [&>div]:h-full [&>div]:w-full"><ReadyThumb /></div>
-        <div className="[&>div]:h-full [&>div]:w-full"><LoadedGauge /></div>
-        <div className="col-span-3"><BoxClimate /></div>
-      </div>
-    </Frame>
-  )
-}
 
 // ---- Printing --------------------------------------------------------------------------------------------------------
 
@@ -261,17 +247,12 @@ function ControlFans() {
 // ---- which mockup ----------------------------------------------------------------------------------------------------
 
 const SCREENS: Record<string, () => ReactNode> = {
-  home: Home,
   printing: Printing,
-  'files-grid': FilesGrid,
-  'files-list': FilesList,
   'print-setup': PrintSetup,
   'print-start': PrintStart,
   tune: Tune,
   objects: () => <Objects />,
   'objects-ask': () => <Objects ask />,
-  box: BoxScreen,
-  'box-slot-edit': SlotEdit,
   'box-dry': BoxDry,
   'box-drying': BoxDrying,
   'settings-screen': SettingsScreen,
@@ -289,6 +270,7 @@ const SCREENS: Record<string, () => ReactNode> = {
   'control-heat': ControlHeat,
   'control-heat-keypad': () => <ControlHeat keypad />,
   'control-fans': ControlFans,
+  ...HOME_BOX_FILES,
 }
 
 function Index() {

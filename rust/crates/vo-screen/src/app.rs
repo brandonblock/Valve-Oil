@@ -79,6 +79,8 @@ enum Req {
     SpoolId,
     Spool,
     Action,
+    /// A spool tag write, with its slot and filament for the toast when its card was closed.
+    TagWrite(usize, String),
     Files(files::FilesReq),
     /// For the print's screens (`print_flow`).
     Print(print_flow::Reply),
@@ -570,6 +572,7 @@ impl App {
                 }
                 self.view.tab = tab;
                 self.view.dialog = None;
+                self.view.preheat = None;
                 self.files_tab();
                 self.leave_print_pages();
                 if tab == Tab::Box {
@@ -594,12 +597,25 @@ impl App {
                 self.view.dialog = None;
                 self.send(commands::print("cancel"));
             }
-            // Home's Unload unloads as the Box tab does, then shows it there, where the Box's progress and any
-            // failure are.
-            Action::Unload(slot) => {
-                let mut effects = qbox::act(&mut self.view, &mut self.state, BoxAction::Unload(slot));
-                effects.extend(qbox::act(&mut self.view, &mut self.state, BoxAction::Open(Some(slot))));
+            // Home's Load, Unload, and Eject act as the Box tab's do, then show it there, where the Box's progress and
+            // any failure are.
+            Action::Slot(a) => {
+                let slot = match a {
+                    BoxAction::Load(i) | BoxAction::Unload(i) | BoxAction::Eject(i) => Some(i),
+                    _ => None,
+                };
+                let mut effects = qbox::act(&mut self.view, &mut self.state, a);
+                effects.extend(qbox::act(&mut self.view, &mut self.state, BoxAction::Open(slot)));
                 self.box_effects(effects);
+            }
+            Action::ControlTab(sub) => {
+                self.act(Action::Tab(Tab::Control));
+                self.view.control.sub = sub;
+            }
+            Action::Preheat(a) => {
+                for call in crate::screens::preheat::act(&mut self.view.preheat, &self.state, a) {
+                    self.send(call);
+                }
             }
             Action::Box(a) => {
                 let effects = qbox::act(&mut self.view, &mut self.state, a);
@@ -644,6 +660,15 @@ impl App {
         for e in effects {
             match e {
                 Effect::Send(call) => self.send(call),
+                Effect::TagWrite(call) => {
+                    let run = match &self.view.qbox.page {
+                        qbox::Page::Edit(e) => e.tag.as_ref().map(|r| (r.slot, r.filament.clone())),
+                        _ => None,
+                    };
+                    if let Some((slot, filament)) = run {
+                        self.request(call.method, call.params, Req::TagWrite(slot, filament));
+                    }
+                }
                 Effect::HeaterSettings => {
                     if self.loading.insert("box-settings".into()) {
                         self.request(
@@ -655,6 +680,21 @@ impl App {
                 }
             }
         }
+    }
+
+    /// A tag write's command ended: its card says how, or a toast does when the card was closed.
+    fn tag_ended(&mut self, slot: usize, filament: &str, error: Option<String>) {
+        let ok = error.is_none();
+        if let qbox::Page::Edit(e) = &mut self.view.qbox.page {
+            if let Some(run) = e.tag.as_mut().filter(|r| r.slot == slot && r.phase == qbox::tag::Phase::Running) {
+                run.phase = if ok { qbox::tag::Phase::Done } else { qbox::tag::Phase::Failed(error) };
+                self.dirty = true;
+                return;
+            }
+        }
+        let text = qbox::tag::ended_toast(slot, filament, ok);
+        let toast = if ok { Toast::ok(text, Instant::now()) } else { Toast::error(text, Instant::now()) };
+        self.toast(toast);
     }
 
     fn request_box_dry(&mut self) {
@@ -807,6 +847,7 @@ impl App {
                 });
             }
             Req::Action => {}
+            Req::TagWrite(slot, filament) => self.tag_ended(slot, &filament, None),
             Req::Files(r) => self.files_reply(r, v),
             Req::Print(why) => self.print_reply(why, Ok(v)),
             Req::BoxDry => self.state.box_dry = crate::data::box_model::dry_runs(&v["value"]),
@@ -857,6 +898,7 @@ impl App {
             Req::BoxSettings => {
                 self.loading.remove("box-settings");
             }
+            Req::TagWrite(slot, filament) => self.tag_ended(slot, &filament, Some(message.to_string())),
             Req::Action => {
                 // As VO UI's `attempt` reports a command that failed.
                 self.note(format_args!("refused: {message}"));

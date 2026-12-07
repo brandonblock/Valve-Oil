@@ -50,6 +50,8 @@ pub struct BoxModel {
     pub can_dry: bool,
     pub dry_rolls: bool,
     pub can_cut: bool,
+    /// `VO_BOX_RFID_WRITE` with QIDI's controller and its filament database (`canWriteTag`).
+    pub can_write_tag: bool,
     pub from_tag: HashMap<usize, bool>,
     pub can_edit_filament: bool,
     pub filament_database_invalid: bool,
@@ -414,6 +416,7 @@ pub fn derive(s: &State) -> BoxModel {
             v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).is_none_or(|v| v != 0.0)
         },
         can_cut: has("VO_CUT_FILAMENT"),
+        can_write_tag: has("VO_BOX_RFID_WRITE") && has_controller && database_ok,
         from_tag,
         can_edit_filament: if has_controller { database_ok } else { s.filament_list.is_some() },
         filament_database_invalid: has_controller && s.filament_db_error,
@@ -440,6 +443,7 @@ pub fn external_spool_unloads_with_box(b: &BoxModel) -> bool {
 pub struct SlotActions {
     pub load: bool,
     pub unload: bool,
+    pub eject: bool,
     pub rfid: bool,
     pub edit: bool,
     pub cut: bool,
@@ -454,12 +458,18 @@ pub fn slot_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
     let external_with_box =
         !is_box && !b.mapping_locked && external_spool_unloads_with_box(b) && b.external_at_toolhead;
     let mut unload = (base && at_hub_loaded) || (external && b.toolhead_filament == Some(true)) || external_with_box;
+    let mut eject = base;
+    // Filament stranded between the hub and the toolhead can be unloaded or ejected even while a failed flow is
+    // paused, from the slot at the hub when that's known.
     if b.stranded_recovery && is_box && slot.present {
-        unload = b.stranded_slot.is_none_or(|s| s == slot.index);
+        let ok = b.stranded_slot.is_none_or(|s| s == slot.index);
+        unload = ok;
+        eject = ok;
     }
     SlotActions {
         load: (base && !at_hub_loaded) || (external && b.toolhead_filament == Some(false)),
         unload,
+        eject,
         rfid: base,
         edit: !b.busy && slot.present && b.can_edit_filament,
         cut: b.can_cut && !b.mapping_locked,
@@ -478,13 +488,44 @@ fn stranded_hint(b: &BoxModel, slot: &Slot) -> String {
     }
 }
 
-/// Which buttons the slot panel shows: Load, Unload, Cut (SlotPanel's `loads`, `unloads`, `showCut`).
-pub fn shown_buttons(b: &BoxModel, slot: &Slot) -> (bool, bool, bool) {
-    let is_box = slot.index != EXTERNAL_SLOT;
-    let loads = is_box || external_spool_loads(b);
-    let unloads = loads || (!is_box && external_spool_unloads_with_box(b));
-    let cut = b.can_cut && (is_box || b.base.loaded == Some(slot.index));
-    (loads, unloads, cut)
+/// Which of Load, Unload, Eject, and Cut a slot shows (`shownButtons`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Shown {
+    pub load: bool,
+    pub unload: bool,
+    pub eject: bool,
+    pub cut: bool,
+}
+
+/// The buttons that fit where the slot's filament is, as VO UI's `shownButtons`: Unload and Eject once it's at the
+/// toolhead, Load and Eject while it's at its slot, and Cut only for the filament at the toolhead. An empty slot has
+/// none of them. With no Box, the external spool shows Load or Unload as the toolhead sensor says, and both when it
+/// says nothing.
+pub fn shown_buttons(b: &BoxModel, slot: &Slot) -> Shown {
+    let a = slot_actions(b, slot);
+    if slot.index == EXTERNAL_SLOT {
+        let loaded = b.base.loaded == Some(slot.index);
+        if external_spool_loads(b) {
+            let (load, unload) = match b.toolhead_filament {
+                Some(true) => (false, true),
+                Some(false) => (true, false),
+                None => (true, true),
+            };
+            return Shown { load, unload, eject: false, cut: b.can_cut && loaded };
+        }
+        return Shown {
+            load: false,
+            unload: external_spool_unloads_with_box(b),
+            eject: false,
+            cut: b.can_cut && loaded,
+        };
+    }
+    if !slot.present {
+        return Shown::default();
+    }
+    // At the toolhead: QIDI's hub sensor has it from this slot, stranded filament from it, or QIDI's loaded slot.
+    let at_toolhead = a.unload || (!a.load && b.base.loaded == Some(slot.index));
+    Shown { load: !at_toolhead, unload: at_toolhead, eject: true, cut: b.can_cut && at_toolhead }
 }
 
 /// `slotOverline`: the slot, its tools, and whether it's loaded.
@@ -744,6 +785,20 @@ pub mod cmd {
         }
     }
 
+    pub fn eject(b: &BoxModel, slot: usize) -> String {
+        if b.has_controller {
+            format!("EJECT_FILAMENT_CONTROL SLOT={slot}{}", cold(b, slot))
+        } else {
+            format!("E_BOX slot={slot}")
+        }
+    }
+
+    /// `writeTag`: the database filament and up to four colors, as `RRGGBB` without the `#`.
+    pub fn write_tag(slot: usize, filament: &str, colors: &[crate::gfx::color::Color]) -> String {
+        let colors: Vec<String> = colors.iter().map(|c| format!("{:02X}{:02X}{:02X}", c.r, c.g, c.b)).collect();
+        format!("VO_BOX_RFID_WRITE SLOT={slot} FILAMENT={filament} COLORS={}", colors.join(","))
+    }
+
     pub fn rfid(b: &BoxModel, slot: usize) -> String {
         if b.has_controller {
             format!("READ_RFID SLOT={slot}")
@@ -830,14 +885,25 @@ mod tests {
         assert_eq!(cmd::load(&b, 0), "LOAD_FILAMENT_CONTROL SLOT=0");
         assert_eq!(cmd::rfid(&b, 0), "READ_RFID SLOT=0");
         assert_eq!(slot_status(&b, loaded), SlotStatus::Loaded);
+        assert_eq!(cmd::eject(&b, 0), "EJECT_FILAMENT_CONTROL SLOT=0 COLD=1");
+        // Only the buttons that fit where the filament is: Unload, Eject, and Cut at the toolhead; Load and Eject at
+        // the slot; none for an empty slot.
+        assert_eq!(shown_buttons(&b, loaded), Shown { load: false, unload: true, eject: true, cut: true });
+        assert_eq!(shown_buttons(&b, b.slot(0).unwrap()), Shown { load: true, unload: false, eject: true, cut: false });
+        assert!(slot_actions(&b, b.slot(0).unwrap()).eject);
+        assert_eq!(shown_buttons(&b, b.slot(2).unwrap()), Shown::default());
         // The external spool with a Box: no Load, Unload only for filament at the toolhead with the hub clear.
         let ext = b.slot(EXTERNAL_SLOT).unwrap();
-        assert_eq!(shown_buttons(&b, ext), (false, true, false));
+        assert_eq!(shown_buttons(&b, ext), Shown { load: false, unload: true, eject: false, cut: false });
         assert!(!slot_actions(&b, ext).unload);
 
         // During a print nothing loads, and Klipper not ready disables everything.
         let printing = derive(&state(one_box(json!({"print_stats": {"state": "printing"}})), &["VO_CUT_FILAMENT"]));
         assert!(printing.busy && !slot_actions(&printing, printing.slot(0).unwrap()).load);
+        // Busy, each slot still shows the button for where its filament is, disabled.
+        let shown = shown_buttons(&printing, printing.slot(1).unwrap());
+        assert!(shown.unload && !shown.load);
+        assert!(shown_buttons(&printing, printing.slot(0).unwrap()).load);
         let mut down = state(one_box(json!({})), &["VO_CUT_FILAMENT"]);
         down.printer.klippy = Klippy::Shutdown;
         let down = derive(&down);
@@ -861,7 +927,8 @@ mod tests {
         });
         let b = derive(&state(none, &[]));
         let ext = b.slot(EXTERNAL_SLOT).unwrap();
-        assert_eq!(shown_buttons(&b, ext), (true, true, false));
+        // No Box: the toolhead sensor sees nothing, so Load only.
+        assert_eq!(shown_buttons(&b, ext), Shown { load: true, unload: false, eject: false, cut: false });
         let a = slot_actions(&b, ext);
         assert!(a.load && !a.unload);
         assert_eq!(overline(&b, ext), "Not loaded");

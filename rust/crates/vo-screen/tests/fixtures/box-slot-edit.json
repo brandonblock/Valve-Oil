@@ -3907,9 +3907,10 @@
   }
  },
  "commands": [
-  "VO_CUT_FILAMENT",
   "BOX_START_DRYING",
-  "BOX_STOP_DRYING"
+  "BOX_STOP_DRYING",
+  "VO_BOX_RFID_WRITE",
+  "VO_CUT_FILAMENT"
  ],
  "filament_database": {
   "QIDI PLA Basic": {

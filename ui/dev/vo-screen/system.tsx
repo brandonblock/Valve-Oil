@@ -2,8 +2,6 @@
 // FilamentDialog, HeaterDialog, Settings, Updates, Network, KlippyStrip); the touchscreen settings are VO UI's to add first.
 import type { ReactNode } from 'react'
 import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
   Check,
   Delete,
   Droplets,
@@ -12,17 +10,15 @@ import {
   Info,
   Lock,
   Monitor,
-  Nfc,
   Pencil,
   RefreshCw,
   Router,
-  Scissors,
   TriangleAlert,
   Wifi,
   WifiHigh,
   WifiLow,
 } from 'lucide-react'
-import { Frame, Segments, Spool } from './main'
+import { Frame, Segments } from './main'
 import { Bar } from './parts'
 
 function Back({ children }: { children: ReactNode }) {
@@ -50,94 +46,7 @@ function Chip({ children, on, className = '' }: { children: ReactNode; on?: bool
   return <button className={`btn h-[48px] px-4! text-[16px]! ${on ? 'tool-on' : ''} ${className}`}>{children}</button>
 }
 
-// ---- Box --------------------------------------------------------------------------------------------------------------------
-
-const SLOTS = [
-  { label: '1A', type: 'PLA', brand: 'QIDI', name: 'PLA Matte', color: '#2b2f36', tools: 'T0', rfid: true },
-  { label: '1B', type: 'PLA', brand: 'QIDI', name: 'PLA Matte', color: '#f2f2f2', tools: 'T1', loaded: true, rfid: true },
-  { label: '1C', type: 'PETG', brand: 'Polymaker', name: 'PolyLite PETG', color: '#f2803a', tools: 'T2' },
-  { label: '1D', type: '', brand: '', name: '', color: '', tools: 'T3' },
-]
-
-export function BoxScreen() {
-  const sel = SLOTS[1]
-  return (
-    <Frame tab="box" sub="Ready">
-      <div className="flex h-full flex-col gap-3">
-        <div className="flex items-center gap-3">
-          <div className="seg">
-            <button className={`h-[40px]! px-4! text-[15px]! ${chosen}`}>Box 1</button>
-            <button className="h-[40px]! px-4! text-[15px]!">Box 2</button>
-          </div>
-          <span className="num flex items-center gap-1.5 text-[15px] text-ink-2"><Droplets size={17} /> 14% · 26 °C</span>
-          <button className="btn ml-auto h-[44px] px-4! text-[15px]!"><Flame size={18} /> Dry or heat</button>
-        </div>
-        <div className="grid grid-cols-4 gap-3">
-          {SLOTS.map((s) => (
-            <div key={s.label} className={`card flex flex-col items-center gap-1 px-2! py-2.5! ${s === sel ? 'shadow-[inset_0_0_0_2px_var(--accent)]!' : ''}`}>
-              <Spool color={s.color} size={62} empty={!s.type} label={s.label} />
-              <div className="flex items-center gap-1 text-[16px] font-bold">
-                {s.type || 'Empty'}
-                {s.rfid && <Nfc size={14} className="text-ink-3" />}
-              </div>
-              <div className="h-[18px] truncate text-[13px] text-ink-2">{s.brand}</div>
-              <div className="flex gap-1">
-                <span className="pill text-[12px]!">{s.tools}</span>
-                {s.loaded && <span className="pill tone-accent text-[12px]!">Loaded</span>}
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="card flex min-h-0 flex-1 flex-col gap-2 p-3!">
-          <div className="flex items-start gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="section-label">Box 1 · 1B · T1 · loaded</div>
-              <button className="flex items-center gap-2 text-[19px] font-bold">QIDI PLA Matte <Pencil size={16} className="text-ink-3" /></button>
-              <div className="text-[14px] text-ink-2">Nozzle 190–230 °C · Set from the spool's tag · Auto-reload with 1A</div>
-            </div>
-          </div>
-          <div className="mt-auto grid grid-cols-5 gap-2">
-            <button className="btn h-[52px] text-[15px]!"><ArrowDownToLine size={18} /> Load</button>
-            <button className="btn h-[52px] text-[15px]!"><ArrowUpFromLine size={18} /> Unload</button>
-            <button className="btn h-[52px] text-[15px]!"><Scissors size={18} /> Cut</button>
-            <button className="btn h-[52px] text-[15px]!"><Nfc size={18} /> Read tag</button>
-            <button className="btn h-[52px] text-[15px]!"><Pencil size={18} /> Filament</button>
-          </div>
-        </div>
-      </div>
-    </Frame>
-  )
-}
-
-const MATERIALS = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'PLA-CF', 'PA', 'PC']
-const BRANDS = ['QIDI', 'Bambu Lab', 'Polymaker', 'eSUN', 'Elegoo', 'More']
-const COLORS = ['#f2f2f2', '#2b2f36', '#8a8f98', '#c94558', '#e34948', '#f2803a', '#f0b158', '#f5d547', '#9bc53d', '#3ea35f', '#30a6a6', '#3f82cf', '#2a3f8f', '#8b5ec9', '#d161a2', '#a0522d', '#d8c3a5', '#6b4f3a']
-
-export function SlotEdit() {
-  return (
-    <Frame tab="box" title={<Back>Box 1 · 1B filament</Back>}>
-      <div className="flex h-full flex-col gap-2.5">
-        <div className="section-label">Material</div>
-        <div className="flex gap-2">{MATERIALS.map((m) => <Chip key={m} on={m === 'PLA'} className="flex-1 px-0!">{m}</Chip>)}</div>
-        <div className="section-label mt-1">Brand</div>
-        <div className="flex gap-2">{BRANDS.map((b) => <Chip key={b} on={b === 'QIDI'} className="flex-1 px-0!">{b}</Chip>)}</div>
-        <div className="section-label mt-1">Color</div>
-        <div className="grid grid-cols-9 gap-2">
-          {COLORS.map((c) => (
-            <button key={c} className={`grid h-[44px] place-items-center rounded-xl ${c === '#f2f2f2' ? 'shadow-[0_0_0_2px_var(--page),0_0_0_4px_var(--accent)]' : 'shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]'}`} style={{ background: c }}>
-              {c === '#f2f2f2' && <Check size={20} className="text-[#222]" />}
-            </button>
-          ))}
-        </div>
-        <div className="mt-auto flex gap-3">
-          <button className="btn h-[52px] px-5! text-[15px]!"><Nfc size={18} /> Read tag</button>
-          <div className="ml-auto flex items-center gap-2 text-[15px] font-semibold"><Spool color="#f2f2f2" size={34} /> QIDI PLA Matte</div>
-          <button className="btn btn-primary h-[52px] w-[140px] text-[16px]!">Save</button>
-        </div>
-      </div>
-    </Frame>
-  )
-}
+// ---- Box ----------------------------------------------------------------------------------------------------------------
 
 export function BoxDry() {
   return (

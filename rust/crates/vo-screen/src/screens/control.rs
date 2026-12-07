@@ -202,7 +202,7 @@ pub fn heaters(p: &Printer) -> Vec<Heater> {
     p.heaters(false)
 }
 
-fn range_of(p: &Printer, object: &str, target: f64) -> TargetRange {
+pub(crate) fn range_of(p: &Printer, object: &str, target: f64) -> TargetRange {
     // Box heaters, whose limit comes from their filaments, are on the Box screen.
     let config = p.settings.get(&object.to_lowercase()).unwrap_or(&Value::Null);
     heaters::target_range(Some(config), None, target)

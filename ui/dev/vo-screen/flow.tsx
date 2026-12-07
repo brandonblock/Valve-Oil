@@ -3,16 +3,10 @@
 // Home job card), drawn for the panel.
 import type { ReactNode } from 'react'
 import {
-  ArrowDownWideNarrow,
   ArrowLeft,
   Check,
   ChevronDown,
-  ChevronRight,
   Circle,
-  Folder,
-  HardDrive,
-  LayoutGrid,
-  List,
   LoaderCircle,
   Play,
   RotateCcw,
@@ -20,86 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { Frame, Spool } from './main'
-import { BED, CHAMBER, ColSpark, NOZZLE, PLANTER, PrintTitle, STAND, Spark, Stat, Swatch, ThumbFill, cool, hold, rise } from './parts'
-
-// ---- Files --------------------------------------------------------------------------------------------------------------
-
-const FILES = [
-  { name: 'headphone_stand', time: '4 h 46 m', fil: 'PLA', state: 'Printed 2×', thumb: STAND, color: '#f2f2f2' },
-  { name: 'planter_ribbed', time: '4 h 12 m', fil: 'PLA', state: 'Printed', thumb: PLANTER, color: '#5aa469' },
-  { name: 'cable_clip_x8', time: '38 m', fil: 'PETG', state: 'New', thumb: STAND, color: '#f2803a' },
-  { name: 'drawer_divider_long_version_v3', time: '2 h 05 m', fil: 'PLA +1', state: 'Cancelled', thumb: PLANTER, color: '#2b2f36' },
-  { name: 'gridfinity_bin_2x3', time: '1 h 22 m', fil: 'PLA', state: 'New', thumb: PLANTER, color: '#3f82cf' },
-  { name: 'phone_dock', time: '3 h 10 m', fil: 'PETG', state: 'Failed', thumb: STAND, color: '#c94558' },
-]
-
-const tone = (st: string) => (st === 'New' ? 'tone-accent' : st === 'Failed' ? 'tone-bad' : st === 'Cancelled' ? 'tone-warn' : '')
-
-function FilesBar({ view }: { view: 'grid' | 'list' }) {
-  return (
-    <div className="flex items-center gap-2">
-      <button className="btn h-[48px] px-3! text-[15px]! tool-on"><Folder size={18} /> All files</button>
-      <button className="btn h-[48px] px-3! text-[15px]!"><Folder size={18} /> Calibration</button>
-      <button className="btn h-[48px] px-3! text-[15px]!"><HardDrive size={18} /> USB</button>
-      <button className="btn ml-auto h-[48px] px-3! text-[15px]!"><ArrowDownWideNarrow size={18} /> Newest</button>
-      <div className="seg">
-        <button className={`h-[40px]! w-[44px] justify-center p-0! ${view === 'grid' ? 'bg-accent-tint! text-accent-ink! shadow-[inset_0_0_0_1.5px_var(--accent)]!' : ''}`}><LayoutGrid size={18} /></button>
-        <button className={`h-[40px]! w-[44px] justify-center p-0! ${view === 'list' ? 'bg-accent-tint! text-accent-ink! shadow-[inset_0_0_0_1.5px_var(--accent)]!' : ''}`}><List size={18} /></button>
-      </div>
-    </div>
-  )
-}
-
-export function FilesGrid() {
-  return (
-    <Frame tab="files" sub="Ready">
-      <div className="flex h-full flex-col gap-3">
-        <FilesBar view="grid" />
-        <div className="grid min-h-0 flex-1 grid-cols-[repeat(4,minmax(0,1fr))] gap-3 overflow-hidden">
-          {FILES.map((f) => (
-            <div key={f.name} className="card flex min-w-0 flex-col gap-1.5 p-2!">
-              <div className="relative grid h-[150px] place-items-center rounded-xl bg-inset">
-                <img src={f.thumb} alt="" className="h-[130px] w-[130px]" />
-                {f.state && <span className={`pill ${tone(f.state)} absolute top-1.5 left-1.5 text-[12px]!`}>{f.state}</span>}
-              </div>
-              <div className="truncate px-1 text-[15px] leading-tight font-bold">{f.name}</div>
-              <div className="num flex items-center gap-1.5 px-1 text-[13px] text-ink-2">
-                <span className="inline-block h-[10px] w-[10px] rounded-full" style={{ background: f.color }} />
-                {f.fil} · {f.time}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </Frame>
-  )
-}
-
-export function FilesList() {
-  return (
-    <Frame tab="files" sub="Ready">
-      <div className="flex h-full flex-col gap-3">
-        <FilesBar view="list" />
-        <div className="card flex min-h-0 flex-1 flex-col overflow-hidden p-0!">
-          {FILES.map((f, i) => (
-            <div key={f.name} className={`flex h-[66px] flex-none items-center gap-3 px-3 ${i ? 'border-t border-line' : ''}`}>
-              <div className="grid h-[52px] w-[52px] flex-none place-items-center rounded-lg bg-inset"><img src={f.thumb} alt="" className="h-[46px] w-[46px]" /></div>
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[16px] font-bold">{f.name}</div>
-                <div className="num flex items-center gap-1.5 text-[13px] text-ink-2">
-                  <span className="inline-block h-[10px] w-[10px] rounded-full" style={{ background: f.color }} />
-                  {f.fil} · {f.time}
-                </div>
-              </div>
-              {f.state && <span className={`pill ${tone(f.state)} text-[13px]!`}>{f.state}</span>}
-              <ChevronRight size={20} className="text-ink-3" />
-            </div>
-          ))}
-        </div>
-      </div>
-    </Frame>
-  )
-}
+import { BED, CHAMBER, ColSpark, NOZZLE, PrintTitle, STAND, Spark, Stat, Swatch, ThumbFill, cool, hold, rise } from './parts'
 
 // ---- Print setup ---------------------------------------------------------------------------------------------------------
 

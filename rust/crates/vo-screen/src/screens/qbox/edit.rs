@@ -30,6 +30,8 @@ pub struct Edit {
     /// A row opened in full by More.
     pub more: Option<Row>,
     pub more_page: usize,
+    /// A tag write started from this page, with its card over it.
+    pub tag: Option<super::tag::TagRun>,
 }
 
 /// The vendor ID saved for a slot on earlier firmware (`vendor_slotN`), as text.
@@ -86,6 +88,7 @@ impl Edit {
             color_page: 0,
             more: None,
             more_page: 0,
+            tag: None,
         }
     }
 
@@ -177,7 +180,7 @@ fn pick(row: Row, value: String) -> BoxAction {
 }
 
 /// The name shown beside Save: the picked filament's.
-fn picked_name(s: &State, b: &BoxModel, e: &Edit) -> String {
+pub fn picked_name(s: &State, b: &BoxModel, e: &Edit) -> String {
     let id = e.picked.filament.as_ref();
     let name = match database(s, b) {
         Some(db) => db.iter().find(|f| Some(&f.id) == id).map(|f| f.name.clone()),
@@ -208,6 +211,20 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit) {
             a.rfid,
         );
         left += w + 12.0;
+        // Write tag writes the picked filament and color to the spool's tag, after saving them to the slot.
+        if b.can_write_tag {
+            let w = 20.0 + 18.0 + 7.0 + ui.measure("Write tag", &style) + 20.0;
+            let on = enabled && e.picked.filament.is_some() && e.picked.color.is_some();
+            widgets::button(
+                ui,
+                Rect::new(left, bottom.y, w, 52.0),
+                ButtonKind::Plain,
+                Label::new("Write tag", 15.0).icon(Icon::WriteTag, 18.0),
+                BoxAction::WriteTag.into(),
+                on,
+            );
+            left += w + 12.0;
+        }
     }
     let save = Rect::new(bottom.right() - 140.0, bottom.y, 140.0, 52.0);
     widgets::button(

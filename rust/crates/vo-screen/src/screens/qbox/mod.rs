@@ -10,6 +10,7 @@ mod edit;
 mod heater;
 mod parts;
 mod slots;
+pub mod tag;
 
 use super::{Action, Tab, View};
 use crate::data::box_model::{self as model, cmd, BoxModel, DryRun};
@@ -60,6 +61,8 @@ pub enum BoxAction {
     Select(usize),
     Load(usize),
     Unload(usize),
+    /// Out of the Box altogether, from the toolhead or the slot.
+    Eject(usize),
     Cut,
     ReadTag(usize),
     Retry,
@@ -78,6 +81,12 @@ pub enum BoxAction {
     More(Row),
     MorePage,
     Save,
+    /// Save, then write the picked filament and color to the spool's tag.
+    WriteTag,
+    /// Close the tag card (the write carries on).
+    TagClose,
+    /// Back to the filament page after a failed write, to try again.
+    TagAgain,
     // The heater page.
     Mode(Mode),
     DryTemp(u32),
@@ -101,6 +110,8 @@ pub enum Effect {
     Send(Call),
     /// Read the Box heaters' configured limits (`configfile.settings`).
     HeaterSettings,
+    /// The tag write's command, whose reply ends the write.
+    TagWrite(Call),
 }
 
 fn gcode(script: String) -> Effect {
@@ -137,7 +148,12 @@ pub fn unit(b: &BoxModel, v: &BoxView) -> usize {
 pub fn draw(ui: &mut Ui<Action>, s: &State, v: &BoxView) {
     let b = model::derive(s);
     match &v.page {
-        Page::Edit(e) if b.slot(e.slot).is_some() => edit::draw(ui, s, &b, e),
+        Page::Edit(e) if b.slot(e.slot).is_some() => {
+            edit::draw(ui, s, &b, e);
+            if let Some(run) = &e.tag {
+                tag::draw(ui, &s.printer, run);
+            }
+        }
         Page::Heater(h) if b.climate(h.number).is_some_and(|c| c.heater.is_some()) => heater::draw(ui, s, &b, h),
         _ => slots::draw(ui, s, &b, v),
     }
@@ -205,6 +221,11 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
                 return vec![gcode(cmd::unload(&b, i))];
             }
         }
+        BoxAction::Eject(i) => {
+            if slot_of(i).is_some_and(|sl| model::slot_actions(&b, &sl).eject) {
+                return vec![gcode(cmd::eject(&b, i))];
+            }
+        }
         BoxAction::Cut => {
             if b.can_cut && !b.mapping_locked {
                 return vec![gcode(cmd::cut())];
@@ -230,6 +251,40 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
             if b.ready && b.climate(n).is_some_and(|c| c.heater.is_some()) {
                 v.page = Page::Heater(HeaterSetup::open(s, &b, n));
                 return on_show(s);
+            }
+        }
+        BoxAction::WriteTag => {
+            let Page::Edit(e) = &mut v.page else { return Vec::new() };
+            let Some(sl) = slot_of(e.slot) else { return Vec::new() };
+            let (Some(filament), Some(color)) = (e.picked.filament.clone(), e.picked.color) else { return Vec::new() };
+            if b.busy || !b.can_write_tag || e.tag.is_some() {
+                return Vec::new();
+            }
+            let colors = s.filament_list.as_ref().map(filaments::legacy_colors).unwrap_or_default();
+            let saved_vendor = edit::saved_vendor(s, e.slot);
+            let save = filaments::save_script(&sl, &e.picked, true, saved_vendor.as_deref(), &colors);
+            let name = edit::picked_name(s, &b, e);
+            e.tag = Some(tag::TagRun {
+                slot: e.slot,
+                after: tag::job(&s.printer).map_or(0, |j| j.run),
+                filament: name,
+                color,
+                turns: tag::turns(&s.printer, e.slot, sl.present),
+                phase: tag::Phase::Running,
+            });
+            let write = Call::gcode(cmd::write_tag(e.slot, &filament, &[color]));
+            return save.map(gcode).into_iter().chain([Effect::TagWrite(write)]).collect();
+        }
+        BoxAction::TagClose => {
+            if matches!(&v.page, Page::Edit(e) if e.tag.is_some()) {
+                v.page = Page::Slots;
+            }
+        }
+        BoxAction::TagAgain => {
+            if let Page::Edit(e) = &mut v.page {
+                if e.tag.as_ref().is_some_and(|r| r.phase != tag::Phase::Running) {
+                    e.tag = None;
+                }
             }
         }
         BoxAction::Back => match &mut v.page {
@@ -348,6 +403,9 @@ pub fn view_from_json(v: &Value, s: &State) -> BoxView {
                 if let Some(c) = v["color"].as_str().and_then(Color::parse) {
                     e.picked.color = Some(c);
                 }
+                let name = edit::picked_name(s, &b, &e);
+                let color = e.picked.color.unwrap_or(Color::WHITE);
+                e.tag = tag::from_fixture(&v["tag"], i, name, color);
                 view.page = Page::Edit(e);
             }
         }
