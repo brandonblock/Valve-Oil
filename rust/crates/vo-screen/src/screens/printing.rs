@@ -301,8 +301,7 @@ fn spark_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
         &[(&reading, TextStyle::new(28.0, BOLD), ink, 0.0), (&aim, TextStyle::new(14.0, SEMIBOLD), ink_2, 8.0)],
     );
     let log = p.logs.get(&h.object);
-    let values = log.map(|l| l.values()).unwrap_or_default();
-    let doing = match trend(&values, target) {
+    let doing = match log.and_then(|l| trend(&l.temps, target)) {
         Some(Trend::Holding) => "Holding".to_string(),
         Some(Trend::Eta(secs)) => format::duration(secs),
         Some(Trend::Rate(r)) => crate::data::printer::rate_text(r),
@@ -311,9 +310,9 @@ fn spark_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     };
     let style = TextStyle::new(13.0, 400);
     let w = ui.measure(&doing, &style);
-    ui.push(Step::Text { x: inner.right() - w, baseline: base, text: doing, style, color: ink_3 });
+    ui.push_text(inner.right() - w, base, doing, style, ink_3, w);
     if let Some(log) = log {
         let spark = Rect::new(inner.x, inner.bottom() - 30.0, inner.w, 30.0);
-        widgets::spark(ui, spark, &values, log.first, color, (target > 0.0).then_some(target as f32), 10.0);
+        widgets::spark(ui, spark, log, color, (target > 0.0).then_some(target as f32), 10.0);
     }
 }

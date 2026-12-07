@@ -5,11 +5,14 @@
 //! Sizes are CSS pixels on the upright 800x480 screen, the mockups' units.
 
 use super::frame::Ui;
-use super::step::{Ring, SpoolLook, Step};
+use super::step::{Item, Ring, SpoolLook, Step};
+use crate::data::printer::TempLog;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
-use crate::gfx::text::{baseline, TextStyle, LINE_NORMAL};
+use crate::gfx::text::{baseline, Fonts, TextStyle, LINE_NORMAL};
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 /// Font weights VO UI uses.
@@ -47,7 +50,7 @@ pub fn text<A: Clone + PartialEq>(
         return 0.0;
     }
     let w = ui.measure(s, &style);
-    ui.push(Step::Text { x, baseline: baseline(top, line_height, style.size), text: s.to_string(), style, color });
+    ui.push_text(x, baseline(top, line_height, style.size), s.to_string(), style, color, w);
     w
 }
 
@@ -77,7 +80,9 @@ pub fn text_right<A: Clone + PartialEq>(
     color: Color,
 ) -> f32 {
     let w = ui.measure(s, &style);
-    text(ui, right - w, top, line_height, s, style, color);
+    if !s.is_empty() {
+        ui.push_text(right - w, baseline(top, line_height, style.size), s.to_string(), style, color, w);
+    }
     right - w
 }
 
@@ -94,8 +99,9 @@ pub fn text_runs<A: Clone + PartialEq>(
         if s.is_empty() {
             continue;
         }
-        ui.push(Step::Text { x: pen, baseline: base, text: s.to_string(), style: *style, color: *color });
-        pen += ui.measure(s, style);
+        let w = ui.measure(s, style);
+        ui.push_text(pen, base, s.to_string(), *style, *color, w);
+        pen += w;
     }
     pen - x
 }
@@ -175,13 +181,7 @@ pub fn centered_label<A: Clone + PartialEq>(
     }
     if tw > 0.0 {
         let lh = lh(label.size);
-        ui.push(Step::Text {
-            x,
-            baseline: baseline(r.center_y() - lh / 2.0, lh, label.size),
-            text: label.text.to_string(),
-            style,
-            color,
-        });
+        ui.push_text(x, baseline(r.center_y() - lh / 2.0, lh, label.size), label.text.to_string(), style, color, tw);
     }
 }
 
@@ -276,13 +276,7 @@ pub fn rail_item<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, icon: Icon, name
     ui.push(Step::Icon { icon, x: r.center_x() - 12.0, y: top, size: 24.0, color: ink });
     let style = TextStyle::new(size, CONTROL);
     let w = ui.measure(name, &style);
-    ui.push(Step::Text {
-        x: r.center_x() - w / 2.0,
-        baseline: baseline(top + 28.0, line, size),
-        text: name.to_string(),
-        style,
-        color: ink,
-    });
+    ui.push_text(r.center_x() - w / 2.0, baseline(top + 28.0, line, size), name.to_string(), style, ink, w);
     ui.hit(r, action);
 }
 
@@ -327,38 +321,82 @@ pub fn spool<A: Clone + PartialEq>(
     }));
 }
 
-/// The mockups' `Spark`: the last values as a 2 px line in `r`, at least `span` degrees tall, with the target as a
-/// dashed line when there is one. Samples are thinned to about one per pixel, keeping every `step`th counting from
-/// `first_index` (the absolute number of the first sample), so a new sample moves the line only when a kept one
-/// arrives. Samples at 0 °C or below are gaps (Moonraker records 0 °C while Klipper restarts), so the line breaks
-/// there and they don't count toward its scale.
+/// The mockups' `Spark`: a heater's last temperatures as a 2 px line in `r`, at least `span` degrees tall, with the
+/// target as a dashed line when there is one. Samples are thinned to about one per pixel, keeping every `step`th by
+/// their absolute number on the log's clock, so a new sample moves the line only when a kept one arrives. Samples at
+/// 0 °C or below are gaps (Moonraker records 0 °C while Klipper restarts), so the line breaks there and they don't
+/// count toward its scale.
+///
+/// The steps are kept with the log ([`SparkMemo`]) and recorded again only when what they show changes: another kept
+/// sample, the box, the color, the target, or the span.
 pub fn spark<A: Clone + PartialEq>(
     ui: &mut Ui<A>,
     r: Rect,
-    values: &[f32],
-    first_index: u64,
+    log: &TempLog,
     color: Color,
     target: Option<f32>,
     span: f32,
 ) {
-    let cap = values.len() as u64;
+    let cap = log.temps.len() as u64;
     if cap < 2 || r.w < 2.0 {
         return;
     }
     // Every `step`th sample by absolute number, ending at the last multiple of `step`: the same samples are kept
     // until the next multiple arrives.
     let step = ((cap as f32 / r.w).floor() as u64).max(1);
-    let last = first_index + cap - 1;
+    let last = log.first + cap - 1;
     let end = last - last % step;
     let count = cap / step;
-    let start = end.saturating_sub((count - 1) * step).max(first_index);
+    let start = end.saturating_sub((count - 1) * step).max(log.first);
+    let key = SparkKey { r, start, end, step, color, target, span };
+    let mut memo = log.spark.0.borrow_mut();
+    let items = match memo.as_ref() {
+        Some((k, items)) if *k == key => items.clone(),
+        _ => {
+            let items = spark_items(ui.fonts, &key, &log.temps, log.first);
+            *memo = Some((key, items.clone()));
+            items
+        }
+    };
+    for item in items.iter() {
+        ui.push_item(item.clone());
+    }
+}
+
+/// What a sparkline was recorded from. A log's samples never change once taken, so the kept samples' numbers stand
+/// for their values.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct SparkKey {
+    r: Rect,
+    start: u64,
+    end: u64,
+    step: u64,
+    color: Color,
+    target: Option<f32>,
+    span: f32,
+}
+
+/// A log's sparkline as last recorded ([`spark`]).
+#[derive(Default)]
+pub struct SparkMemo(RefCell<Option<(SparkKey, Rc<[Item]>)>>);
+
+impl std::fmt::Debug for SparkMemo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SparkMemo")
+    }
+}
+
+/// The steps of [`spark`]'s line for the samples `key` keeps.
+fn spark_items(fonts: &Fonts, key: &SparkKey, values: &VecDeque<f32>, first_index: u64) -> Rc<[Item]> {
+    let SparkKey { r, start, end, step, color, target, span } = *key;
+    let mut items = Vec::new();
     let kept: Vec<f32> = (start..=end).step_by(step as usize).map(|abs| values[(abs - first_index) as usize]).collect();
     if kept.len() < 2 {
-        return;
+        return Rc::from(items);
     }
     let valid = |v: &f32| *v > 0.0 && v.is_finite();
     if kept.iter().filter(|v| valid(v)).count() < 2 {
-        return;
+        return Rc::from(items);
     }
     let mut lo = kept.iter().copied().filter(valid).fold(f32::MAX, f32::min);
     let mut hi = kept.iter().copied().filter(valid).fold(f32::MIN, f32::max);
@@ -375,26 +413,29 @@ pub fn spark<A: Clone + PartialEq>(
     let y = |v: f32| tenth(r.y + 2.0 + (r.h - 4.0) * (1.0 - (v - lo) / (hi - lo)));
     if let Some(t) = target.filter(|t| *t > 0.0) {
         let ty = y(t);
-        ui.push(Step::Polyline {
+        let step = Step::Polyline {
             points: Rc::from(vec![(r.x, ty), (r.right(), ty)]),
             color: color.with_alpha(0.45),
             width: 1.0,
             dash: Some((3.0, 4.0)),
-        });
+        };
+        items.push(Item::new(step, fonts));
     }
     let n = kept.len() as f32 - 1.0;
-    let mut run: Vec<(f32, f32)> = Vec::new();
+    let mut run: Vec<(f32, f32)> = Vec::with_capacity(kept.len());
     for (i, v) in kept.iter().enumerate() {
         if valid(v) {
             run.push((tenth(r.x + i as f32 / n * r.w), y(*v)));
         }
         if !valid(v) || i == kept.len() - 1 {
             if run.len() >= 2 {
-                ui.push(Step::Polyline { points: Rc::from(std::mem::take(&mut run)), color, width: 2.0, dash: None });
+                let step = Step::Polyline { points: Rc::from(run.as_slice()), color, width: 2.0, dash: None };
+                items.push(Item::new(step, fonts));
             }
             run.clear();
         }
     }
+    Rc::from(items)
 }
 
 /// Text broken into at most `max_lines` lines of `width` at spaces, the last cut with an ellipsis when the text
@@ -490,17 +531,48 @@ mod tests {
         assert_eq!(fill_of(Some(1)), theme.hover_2);
     }
 
+    fn log_of(values: &[f32], first: u64) -> TempLog {
+        TempLog { first, temps: values.iter().copied().collect(), ..TempLog::default() }
+    }
+
+    /// The same samples with nothing remembered, to record a sparkline from scratch.
+    fn fresh(log: &TempLog) -> TempLog {
+        TempLog { first: log.first, temps: log.temps.clone(), targets: log.targets.clone(), ..TempLog::default() }
+    }
+
+    fn record(log: &TempLog, r: Rect, color: Color, target: Option<f32>) -> Vec<Item> {
+        let fonts = Fonts::new();
+        let theme = Theme::dark(None);
+        let mut ui: Ui<u8> = Ui::new(&fonts, &theme, None);
+        spark(&mut ui, r, log, color, target, 10.0);
+        ui.finish().items
+    }
+
+    fn same(a: &[Item], b: &[Item]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.step == b.step && a.hash == b.hash && a.bounds == b.bounds)
+    }
+
+    /// Whether two recordings share their lines' points, as one taken from the memo does.
+    fn shared(a: &[Item], b: &[Item]) -> bool {
+        let points = |items: &[Item]| -> Vec<*const (f32, f32)> {
+            items
+                .iter()
+                .filter_map(|i| match &i.step {
+                    Step::Polyline { points, .. } => Some(Rc::as_ptr(points) as *const (f32, f32)),
+                    _ => None,
+                })
+                .collect()
+        };
+        !points(a).is_empty() && points(a) == points(b)
+    }
+
     #[test]
     fn spark_breaks_at_gaps_and_scales_without_them() {
-        let fonts = Fonts::new();
         let theme = Theme::dark(None);
         let mut values = vec![24.0f32; 100];
         values[30..40].fill(0.0);
-        let mut ui: Ui<u8> = Ui::new(&fonts, &theme, None);
-        spark(&mut ui, Rect::new(0.0, 0.0, 100.0, 28.0), &values, 0, theme.series(1), None, 10.0);
-        let lines: Vec<Vec<(f32, f32)>> = ui
-            .finish()
-            .items
+        let items = record(&log_of(&values, 0), Rect::new(0.0, 0.0, 100.0, 28.0), theme.series(1), None);
+        let lines: Vec<Vec<(f32, f32)>> = items
             .into_iter()
             .filter_map(|i| match i.step {
                 Step::Polyline { points, .. } => Some(points.to_vec()),
@@ -513,22 +585,59 @@ mod tests {
 
     #[test]
     fn spark_moves_only_when_a_kept_sample_arrives() {
-        let fonts = Fonts::new();
-        let theme = Theme::dark(None);
-        let points = |values: &[f32], first: u64| {
-            let mut ui: Ui<u8> = Ui::new(&fonts, &theme, None);
-            spark(&mut ui, Rect::new(0.0, 0.0, 196.0, 28.0), values, first, theme.series(1), None, 10.0);
-            ui.finish().items.last().map(|i| i.hash)
-        };
+        let color = Theme::dark(None).series(1);
+        let r = Rect::new(0.0, 0.0, 196.0, 28.0);
         let samples: Vec<f32> = (0..700).map(|i| 30.0 + (i as f32 * 0.3).sin()).collect();
+        // One log taking a sample at a time, as the printer's does, so the line comes from its memo when it can.
+        let mut log = log_of(&samples[0..600], 0);
+        let mut lines = vec![record(&log, r, color, None)];
+        for v in &samples[600..604] {
+            log.push(*v, 0.0);
+            let items = record(&log, r, color, None);
+            assert!(same(&items, &record(&fresh(&log), r, color, None)), "the memo's line is the one drawn afresh");
+            lines.push(items);
+        }
+        let hash = |items: &[Item]| items.last().map(|i| i.hash);
+        let [a, b, c, d, e] = [0, 1, 2, 3, 4].map(|i| hash(&lines[i]));
         // 600 samples on 196 px keep every third: the line ends at sample 597 until 600 arrives, then stays until 603.
-        let a = points(&samples[0..600], 0);
-        let b = points(&samples[1..601], 1);
-        let c = points(&samples[2..602], 2);
-        let d = points(&samples[3..603], 3);
         assert_ne!(a, b, "sample 600 is kept, so the line moves");
         assert_eq!(b, c, "sample 601 isn't, so it doesn't");
         assert_eq!(c, d, "nor 602");
-        assert_ne!(d, points(&samples[4..604], 4));
+        assert_ne!(d, e);
+        assert!(shared(&lines[1], &lines[2]) && shared(&lines[2], &lines[3]), "unkept samples reuse the memo");
+        assert!(!shared(&lines[3], &lines[4]), "a kept sample records the line again");
+    }
+
+    #[test]
+    fn spark_memo_follows_what_the_line_shows() {
+        let theme = Theme::dark(None);
+        let r = Rect::new(0.0, 0.0, 196.0, 28.0);
+        let samples: Vec<f32> = (0..600).map(|i| 200.0 + (i as f32 * 0.1).sin() * 3.0).collect();
+        let log = log_of(&samples, 40);
+        let base = record(&log, r, theme.series(1), Some(205.0));
+        assert!(shared(&base, &record(&log, r, theme.series(1), Some(205.0))), "nothing changed: from the memo");
+        // Each change records the line again, as drawing it afresh would.
+        let changes: [(Rect, Color, Option<f32>); 5] = [
+            (r, theme.series(1), Some(230.0)),
+            (r, theme.series(1), None),
+            (r, theme.series(2), None),
+            (Rect::new(0.0, 0.0, 150.0, 28.0), theme.series(2), None),
+            (Rect::new(10.0, 40.0, 150.0, 30.0), theme.series(2), None),
+        ];
+        let mut last = base;
+        for (r, color, target) in changes {
+            let items = record(&log, r, color, target);
+            assert!(!same(&items, &last), "{r:?} {color:?} {target:?} looks different");
+            assert!(same(&items, &record(&fresh(&log), r, color, target)), "{r:?} {color:?} {target:?}");
+            last = items;
+        }
+
+        // While a log fills, every sample can change which are kept.
+        let mut log = log_of(&samples[..300], 0);
+        for v in &samples[300..320] {
+            log.push(*v, 0.0);
+            let items = record(&log, r, theme.series(1), None);
+            assert!(same(&items, &record(&fresh(&log), r, theme.series(1), None)));
+        }
     }
 }

@@ -156,8 +156,8 @@ fn idle_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     let free = (inner.h - 21.0 - 28.0 - 30.0).max(0.0) / 2.0;
     let base = baseline(inner.y + 21.0 + free, 28.0, 28.0);
     let reading = temp.map_or("—".to_string(), |v| format!("{v:.0}°"));
-    let values = p.logs.get(&h.object).map(|l| l.values()).unwrap_or_default();
-    let doing = match trend(&values, target) {
+    let log = p.logs.get(&h.object);
+    let doing = match log.and_then(|l| trend(&l.temps, target)) {
         Some(Trend::Holding) => "Holding".to_string(),
         Some(Trend::Eta(secs)) => format!("Heating · {}", format::duration(secs)),
         Some(Trend::Rate(r)) if r < 0.0 => "Cooling".to_string(),
@@ -171,9 +171,9 @@ fn idle_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
         base,
         &[(&reading, TextStyle::new(28.0, BOLD), ink, 0.0), (&doing, TextStyle::new(13.0, 400), ink_3, 8.0)],
     );
-    if let Some(log) = p.logs.get(&h.object) {
+    if let Some(log) = log {
         let spark = Rect::new(inner.x, inner.bottom() - 30.0, inner.w, 30.0);
-        widgets::spark(ui, spark, &values, log.first, color, (target > 0.0).then_some(target as f32), 10.0);
+        widgets::spark(ui, spark, log, color, (target > 0.0).then_some(target as f32), 10.0);
     }
 }
 

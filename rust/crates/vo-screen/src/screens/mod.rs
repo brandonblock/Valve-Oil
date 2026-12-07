@@ -214,7 +214,11 @@ fn printing_line(s: &State, job: &Job, pct: f64) -> String {
 
 /// The frame for the state and view.
 pub fn build(s: &State, look: &Look, view: &View, fonts: &Fonts, pressed: Option<Action>) -> Frame<Action> {
-    let mut ui = Ui::new(fonts, &look.theme, pressed);
+    build_in(Ui::new(fonts, &look.theme, pressed), s, look, view)
+}
+
+/// [`build`], recorded into `ui`, such as one reusing the last frame's lists ([`Ui::reusing`]).
+pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Frame<Action> {
     if view.standby {
         standby::draw(&mut ui, s, look);
         return ui.finish();

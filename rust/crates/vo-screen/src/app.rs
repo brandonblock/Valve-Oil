@@ -313,7 +313,10 @@ impl App {
             return;
         }
         let built = Instant::now();
-        let frame = screens::build(&self.state, &self.look, &self.view, &self.renderer.fonts, self.pressed.clone());
+        // Recorded into the lists of frames finished with, so a frame doesn't allocate them again.
+        let spare = crate::ui::frame::Frame { items: self.renderer.spare(), hits: std::mem::take(&mut self.hits) };
+        let ui = crate::ui::frame::Ui::reusing(&self.renderer.fonts, &self.look.theme, self.pressed.clone(), spare);
+        let frame = screens::build_in(ui, &self.state, &self.look, &self.view);
         let recorded = built.elapsed();
         self.hits = frame.hits;
         let stats = self.renderer.draw(frame.items, self.look.theme.page, self.panel.as_mut());
