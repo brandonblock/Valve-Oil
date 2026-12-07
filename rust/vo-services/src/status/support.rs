@@ -27,6 +27,10 @@ const SUPPORT_ISSUE_PRINTERS: [&str; 3] = ["QIDI Max 4", "QIDI Plus 5", "QIDI Sm
 const MAX_ISSUE_URL: usize = 8000;
 /// The newest part of each log, as a long-running printer's klippy.log reaches tens of megabytes.
 const SUPPORT_LOG_BYTES: u64 = 16 * 1024 * 1024;
+const KMSG: &str = "/dev/kmsg";
+const KERNEL_USB_LOG: &str = "logs/kernel-usb.log";
+/// More than the kernel keeps: QIDI's kernels keep about 128 KB of messages.
+const MAX_KMSG_BYTES: usize = 4 * 1024 * 1024;
 
 /// `^[A-Za-z0-9._-]{1,80}$` as Python's `re.match` reads it, whose `$` also takes a final newline: only values of
 /// known shape go in printer details, versions, QIDI's file names, and counts.
@@ -319,9 +323,102 @@ pub fn bundle(status: &Value) -> io::Result<File> {
             log(&format!("Support bundle left out {name}: {error}"));
         }
     }
+    match kernel_usb_log() {
+        Ok(Some(text)) => archive.add_bytes(KERNEL_USB_LOG, text.as_bytes())?,
+        Ok(None) => {}
+        Err(error) => log(&format!("Support bundle left out {KERNEL_USB_LOG}: {error}")),
+    }
     let mut file = archive.finish()?;
     file.seek(SeekFrom::Start(0))?;
     Ok(file)
+}
+
+/// The kernel's messages about USB devices, hubs, and drives since the printer started, oldest first, each with its
+/// time in UTC: a USB drive, Box, or board that drops off the bus shows here and nowhere else in the bundle. None when
+/// the kernel's log can't be opened.
+fn kernel_usb_log() -> io::Result<Option<String>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut kmsg = match File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(host(KMSG))
+    {
+        Ok(kmsg) => kmsg,
+        Err(_) => return Ok(None),
+    };
+    // Each read of /dev/kmsg gives one record and fails with EAGAIN after the newest; a record overwritten while it is
+    // read fails with EPIPE, and the next read goes on from the oldest still kept.
+    let mut records = Vec::new();
+    let mut buffer = vec![0u8; 16 * 1024];
+    while records.len() < MAX_KMSG_BYTES {
+        match kmsg.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => records.extend_from_slice(&buffer[..count]),
+            Err(error) if error.raw_os_error() == Some(libc::EPIPE) => continue,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+            Err(error) => return Err(error),
+        }
+    }
+    let since_boot = super::timer::monotonic_now();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64());
+    Ok(Some(usb_lines(&String::from_utf8_lossy(&records), now - since_boot)))
+}
+
+/// The USB, hub, and drive records of /dev/kmsg's `<priority>,<sequence>,<microseconds since boot>,<flags>;<message>`
+/// lines, as `<UTC time> [<seconds since boot>] <message>`, under a line that says what they are. `booted` is when the
+/// printer started, in seconds since 1970. The indented lines after a record, its device properties, are left out.
+fn usb_lines(records: &str, booted: f64) -> String {
+    let mut lines = vec![
+        "Kernel messages about USB devices, hubs, and drives since the printer started. Times are UTC, from the \
+         kernel's seconds since it started."
+            .to_string(),
+    ];
+    for record in records.split('\n') {
+        let Some((prefix, message)) = record.split_once(';') else {
+            continue;
+        };
+        let Some(micros) = prefix.split(',').nth(2).and_then(|field| field.parse::<u64>().ok()) else {
+            continue;
+        };
+        if !about_usb(message) {
+            continue;
+        }
+        let seconds = micros as f64 / 1e6;
+        let time = vo_common::jobs::utc((booted + seconds).floor() as i64);
+        lines.push(format!("{time} [{seconds:12.6}] {message}"));
+    }
+    lines.join("\n") + "\n"
+}
+
+/// A kernel message about a USB device or hub, the SCSI layer under a USB drive, a drive (`sda`, `sdb1`), or the
+/// filesystems USB drives carry.
+fn about_usb(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    if [
+        "usb",
+        "scsi",
+        "fat-fs",
+        "ntfs",
+        "exfat",
+        "i/o error",
+        "over-current",
+        "overcurrent",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+        || lower.starts_with("hub ")
+    {
+        return true;
+    }
+    let bytes = lower.as_bytes();
+    (0..bytes.len().saturating_sub(2)).any(|at| {
+        bytes[at..].starts_with(b"sd")
+            && (at == 0 || !bytes[at - 1].is_ascii_alphanumeric())
+            && bytes[at + 2].is_ascii_lowercase()
+            && bytes.get(at + 3).is_none_or(|next| !next.is_ascii_alphabetic())
+    })
 }
 
 fn add_tail(archive: &mut ZipWriter, name: &str, path: &PathBuf) -> io::Result<()> {
@@ -395,6 +492,34 @@ impl Drop for Sending {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_kernel_usb_log_keeps_usb_hub_and_drive_messages_with_their_time() {
+        let records = "6,0,0,-;Booting Linux on physical CPU 0x0000000000\n\
+            6,812,28162856029,-;usb 2-1.3: USB disconnect, device number 15\n \
+            SUBSYSTEM=usb\n \
+            DEVICE=c189:14\n\
+            6,813,28162900000,-;sd 0:0:0:0: [sda] 30310400 512-byte logical blocks\n\
+            6,814,28162900100,-;  sda: sda1\n\
+            3,815,28163000000,-;FAT-fs (sda1): Volume was not properly unmounted.\n\
+            3,816,28163000500,-;hub 2-1:1.0: port 3 disabled by hub (EMI?), re-enabling...\n\
+            6,817,28163044339,-;mmc1: new HS200 MMC card at address 0001\n\
+            6,818,28163044400,-;sdhci: Secure Digital Host Controller Interface driver\n\
+            6,819,28163044500,c;dwmmc_rockchip ff480000.dwmmc: IDMAC supports 32-bit address mode.\n\
+            not a record\n";
+        // The printer started at 2026-12-07T06:42:29Z, so 28162.856 s later is 14:31:51.
+        let booted = 1_796_625_749.0;
+        assert_eq!(
+            usb_lines(records, booted),
+            "Kernel messages about USB devices, hubs, and drives since the printer started. Times are UTC, from the \
+             kernel's seconds since it started.\n\
+             2026-12-07T14:31:51Z [28162.856029] usb 2-1.3: USB disconnect, device number 15\n\
+             2026-12-07T14:31:51Z [28162.900000] sd 0:0:0:0: [sda] 30310400 512-byte logical blocks\n\
+             2026-12-07T14:31:51Z [28162.900100]   sda: sda1\n\
+             2026-12-07T14:31:52Z [28163.000000] FAT-fs (sda1): Volume was not properly unmounted.\n\
+             2026-12-07T14:31:52Z [28163.000500] hub 2-1:1.0: port 3 disabled by hub (EMI?), re-enabling...\n"
+        );
+    }
 
     #[test]
     fn values_of_known_shape() {
