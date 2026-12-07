@@ -83,6 +83,8 @@ The G-code files it serves are generated: OrcaSlicer-style `.gcode` and QIDI Stu
 
 To try a build on a printer that already serves `/valve-oil/`, run `dev/sideload.sh qidi@<printer-ip>`. It builds the UI and swaps it into `~/vo-valve-oil-ui` without restarting anything or changing nginx. Open tabs pick it up on refresh. The next real install replaces it.
 
+The VO screen's approved mockups, which the touchscreen app (`rust/crates/vo-screen`) is built to, are at `http://localhost:5173/dev/vo-screen/#home` under `npm run dev`. `dev/vo-screen/main.tsx` lists every screen. They use this stylesheet and its components, so a change to Valve Oil UI's look shows in them too.
+
 ## Translations
 
 Valve Oil UI is in English, Spanish, and Russian. The browser chooses: the language picked in **Settings → General**, kept in this browser as `vo-language`, or else the first of the browser's languages the UI has. The printer only sends English, and text from it (printer warnings, Valve Oil's status service, the installer's steps, QIDI's Box errors, the console) is shown as it arrives.

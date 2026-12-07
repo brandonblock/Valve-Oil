@@ -20,7 +20,7 @@ Each screen is drawn at 800×480 in VO UI's dark theme, shown at each printer's 
 - [x] 2.12 Settings: approved 2026-12-06. The screen's brightness, sleep, and app switch, the printer's name and accent (the icon shown only), updates and uninstall, and the network with joining Wi-Fi on an on-screen keyboard.
 - [x] 2.13 Klipper stopped: approved 2026-12-06. Klipper's own message, Firmware restart, and Restart Klipper.
 - [x] 2.14 Sleep: approved 2026-12-06. A standby screen between prints only, with the printer's name and icon, the clock, and the temperatures.
-- [ ] 2.15 Commit the mockup page as the build's reference.
+- [x] 2.15 Commit the mockup page as the build's reference.
 
 ## 3. In VO UI first
 
@@ -52,7 +52,7 @@ Each is its own OpenSpec change, merged before the VO screen offers it.
 
 ## 7. Release
 
-- [ ] 7.1 Bump the package version if needed and add the `CHANGELOG.md` section; run `python3 scripts/check_changed.py` and `openspec validate --all --strict`.
+- [x] 7.1 Bump the package version if needed and add the `CHANGELOG.md` section; run `python3 scripts/check_changed.py` and `openspec validate --all --strict`.
 
 ## Workflow follow-up
 
