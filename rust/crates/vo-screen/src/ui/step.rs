@@ -167,9 +167,7 @@ impl Step {
                 r.inset(-out).outer().grow(1)
             }
             Step::Text { x, baseline, text, style, .. } => {
-                let (up, down) = Fonts::reach(style);
-                let w = fonts.measure(text, style);
-                Rect::new(x - style.size * 0.1, baseline - up, w + style.size * 0.2, up + down).outer().grow(1)
+                text_bounds(*x, *baseline, fonts.measure(text, style), style)
             }
             Step::Icon { x, y, size, .. } => Rect::new(x.round(), y.round(), size.round(), size.round()).outer(),
             Step::Image { clip, .. } => clip.outer().grow(1),
@@ -318,9 +316,25 @@ pub struct Item {
     pub hash: u64,
 }
 
+/// The pixels a line of text `width` wide from `x` on `baseline` can change, anti-aliasing included.
+fn text_bounds(x: f32, baseline: f32, width: f32, style: &TextStyle) -> IRect {
+    let (up, down) = Fonts::reach(style);
+    Rect::new(x - style.size * 0.1, baseline - up, width + style.size * 0.2, up + down).outer().grow(1)
+}
+
 impl Item {
     pub fn new(step: Step, fonts: &Fonts) -> Item {
         let bounds = step.bounds(fonts);
+        Item::with_bounds(step, bounds)
+    }
+
+    /// A line of text whose width the caller measured already ([`Fonts::measure`]), so it isn't measured again.
+    pub fn text(x: f32, baseline: f32, text: String, style: TextStyle, color: Color, width: f32) -> Item {
+        let bounds = text_bounds(x, baseline, width, &style);
+        Item::with_bounds(Step::Text { x, baseline, text, style, color }, bounds)
+    }
+
+    fn with_bounds(step: Step, bounds: IRect) -> Item {
         let mut h = crate::gfx::hash::FxHasher::default();
         step.hash_into(&mut h);
         bounds.hash(&mut h);

@@ -2,6 +2,8 @@
 //! Klipper has (heaters, fans, and tools come from these, never from a printer model), and the last ten minutes of
 //! each heater's temperature.
 
+use crate::gfx::hash::FxHashMap;
+use crate::ui::widgets::SparkMemo;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
 
@@ -34,16 +36,19 @@ impl Klippy {
 }
 
 /// One heater's (or sensor's) recent temperatures and targets, a sample a second.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 pub struct TempLog {
     /// The sample number of `temps[0]`, counted on the printer's shared sample clock.
     pub first: u64,
     pub temps: VecDeque<f32>,
     pub targets: VecDeque<f32>,
+    /// The sparkline last recorded from these samples, kept until a sample it shows arrives. A log replaced by
+    /// Moonraker's temperature store starts without one.
+    pub spark: SparkMemo,
 }
 
 impl TempLog {
-    fn push(&mut self, temp: f32, target: f32) {
+    pub(crate) fn push(&mut self, temp: f32, target: f32) {
         self.temps.push_back(temp);
         self.targets.push_back(target);
         while self.temps.len() > HISTORY {
@@ -51,10 +56,6 @@ impl TempLog {
             self.targets.pop_front();
             self.first += 1;
         }
-    }
-
-    pub fn values(&self) -> Vec<f32> {
-        self.temps.iter().copied().collect()
     }
 }
 
@@ -72,8 +73,9 @@ pub struct Printer {
     pub klippy: Klippy,
     pub klippy_message: String,
     pub objects: Vec<String>,
-    /// Object name to its fields, merged from every update.
-    pub status: Map<String, Value>,
+    /// Object name to its fields, merged from every update. Keyed with FxHash: a frame looks objects up hundreds of
+    /// times, and the names come from Klipper, not from anyone the screen must guard against.
+    pub status: FxHashMap<String, Value>,
     /// Heater object to its recent temperatures.
     pub logs: HashMap<String, TempLog>,
     /// Samples taken so far on the shared clock.
@@ -309,18 +311,27 @@ pub enum Trend {
 /// The trend from samples a second apart, newest last: the last 5 averaged against the 5 half a minute before.
 /// None until there are enough samples, or across a gap (Moonraker records 0 °C while Klipper restarts). A heater
 /// that's off says nothing unless it's cooling at least 1° a minute, so one drifting a degree with the room stays quiet.
-pub fn trend(temps: &[f32], target: f64) -> Option<Trend> {
+pub fn trend<'a, T>(temps: T, target: f64) -> Option<Trend>
+where
+    T: IntoIterator<Item = &'a f32>,
+    T::IntoIter: DoubleEndedIterator + ExactSizeIterator,
+{
     const AVG: usize = 5;
     const SPAN: usize = 30;
+    let temps = temps.into_iter();
     if temps.len() < SPAN + AVG {
         return None;
     }
-    let tail = &temps[temps.len() - SPAN - AVG..];
+    // The last SPAN + AVG samples, oldest first, read where they are kept.
+    let mut tail = [0.0f32; SPAN + AVG];
+    for (slot, v) in tail.iter_mut().rev().zip(temps.rev()) {
+        *slot = *v;
+    }
     if tail.iter().any(|v| v.is_nan() || *v <= 0.0) {
         return None;
     }
     let mean = |a: &[f32]| a.iter().map(|v| *v as f64).sum::<f64>() / a.len() as f64;
-    let now = mean(&temps[temps.len() - AVG..]);
+    let now = mean(&tail[SPAN..]);
     let before = mean(&tail[..AVG]);
     let per_min = (now - before) * 60.0 / SPAN as f64;
     if target > 0.0 {
@@ -514,6 +525,16 @@ mod tests {
         let mut gap = flat.clone();
         gap[20] = 0.0;
         assert_eq!(trend(&gap, 0.0), None);
+        // Read from a log's ring buffer where it wraps, as the screens read it, the trend is the same.
+        let mut ring: VecDeque<f32> = (0..600).map(|i| 300.0 - i as f32 * 0.07).collect();
+        for i in 0..250 {
+            ring.pop_front();
+            ring.push_back(258.0 - i as f32 * 0.07);
+        }
+        assert!(ring.as_slices().1.len() >= 40, "the last samples are split from the first");
+        let copied: Vec<f32> = ring.iter().copied().collect();
+        assert_eq!(trend(&ring, 0.0), trend(&copied, 0.0));
+        assert!(matches!(trend(&ring, 0.0), Some(Trend::Rate(_))));
     }
 
     #[test]

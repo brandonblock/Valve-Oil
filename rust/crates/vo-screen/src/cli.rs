@@ -11,7 +11,7 @@
 use crate::app;
 use crate::fixture;
 use crate::screens::{self, Look};
-use crate::ui::frame::{MemoryPanel, Renderer};
+use crate::ui::frame::{Frame, MemoryPanel, Renderer, Ui};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -40,6 +40,7 @@ fn updates(
     n: u32,
 ) {
     let (mut record, mut draw, mut areas, mut pixels) = (0.0, 0.0, 0usize, 0i64);
+    let mut hits = Vec::new();
     for i in 0..n {
         let f = i as f64;
         state.printer.merge(&serde_json::json!({
@@ -52,7 +53,7 @@ fn updates(
             state.printer.sample();
         }
         let t = std::time::Instant::now();
-        let frame = screens::build(state, look, view, &renderer.fonts, None);
+        let frame = record_as_the_app_does(state, look, view, renderer, &mut hits);
         record += t.elapsed().as_secs_f64();
         let stats = renderer.draw(frame.items, look.theme.page, panel);
         draw += stats.micros as f64 / 1e6;
@@ -67,6 +68,20 @@ fn updates(
         areas as f64 / n as f64,
         pixels / n as i64
     );
+}
+
+/// A frame recorded as the app records one, into the lists of frames finished with.
+fn record_as_the_app_does(
+    state: &crate::data::state::State,
+    look: &Look,
+    view: &screens::View,
+    renderer: &mut Renderer,
+    hits: &mut Vec<(crate::gfx::geom::Rect, screens::Action)>,
+) -> Frame<screens::Action> {
+    let spare = Frame { items: renderer.spare(), hits: std::mem::take(hits) };
+    let mut frame = screens::build_in(Ui::reusing(&renderer.fonts, &look.theme, None, spare), state, look, view);
+    *hits = std::mem::take(&mut frame.hits);
+    frame
 }
 
 /// How long each kind of drawing step takes, drawing the whole frame `n` times.
@@ -133,9 +148,10 @@ fn render(args: &[String]) -> ExitCode {
         args.iter().position(|a| a == "--repeat").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<u32>().ok())
     {
         let (mut record, mut compare) = (0.0, 0.0);
+        let mut hits = Vec::new();
         for _ in 0..n {
             let started = std::time::Instant::now();
-            let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
+            let frame = record_as_the_app_does(&state, &look, &view, &mut renderer, &mut hits);
             record += started.elapsed().as_secs_f64();
             let started = std::time::Instant::now();
             renderer.draw(frame.items, look.theme.page, &mut panel);

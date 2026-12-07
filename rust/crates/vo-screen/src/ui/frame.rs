@@ -41,9 +41,28 @@ impl<'a, A: Clone + PartialEq> Ui<'a, A> {
         Ui { fonts, theme, pressed, items: Vec::with_capacity(256), hits: Vec::new() }
     }
 
+    /// A frame recorded into the lists of `spare`, a frame finished with, so their room is reused.
+    pub fn reusing(fonts: &'a Fonts, theme: &'a Theme, pressed: Option<A>, spare: Frame<A>) -> Ui<'a, A> {
+        let Frame { mut items, mut hits } = spare;
+        items.clear();
+        hits.clear();
+        Ui { fonts, theme, pressed, items, hits }
+    }
+
     /// Adds a drawing step on top of what's recorded.
     pub fn push(&mut self, step: Step) {
         self.items.push(Item::new(step, self.fonts));
+    }
+
+    /// Adds a line of text that was just measured: `width` is `self.measure(&text, &style)`.
+    pub fn push_text(&mut self, x: f32, baseline: f32, text: String, style: TextStyle, color: Color, width: f32) {
+        debug_assert_eq!(width.to_bits(), self.measure(&text, &style).to_bits(), "{text:?} measured otherwise");
+        self.items.push(Item::text(x, baseline, text, style, color, width));
+    }
+
+    /// Adds a step recorded before, as a cached sparkline is.
+    pub fn push_item(&mut self, item: Item) {
+        self.items.push(item);
     }
 
     /// Makes `r` a touch target for `action`, above the targets recorded before it.
@@ -97,6 +116,8 @@ pub struct DrawStats {
 /// Draws frames onto a panel where they differ from the last one.
 pub struct Renderer {
     last: Vec<Item>,
+    /// The emptied list of the frame before the last, for the next frame to record into ([`Renderer::spare`]).
+    spare: Vec<Item>,
     scratch: Vec<u32>,
     whole: bool,
     pub fonts: Fonts,
@@ -111,7 +132,19 @@ impl Default for Renderer {
 
 impl Renderer {
     pub fn new() -> Renderer {
-        Renderer { last: Vec::new(), scratch: Vec::new(), whole: true, fonts: Fonts::new(), icons: Icons::default() }
+        Renderer {
+            last: Vec::new(),
+            spare: Vec::new(),
+            scratch: Vec::new(),
+            whole: true,
+            fonts: Fonts::new(),
+            icons: Icons::default(),
+        }
+    }
+
+    /// The emptied list of the frame before the last, for the next frame to record into ([`Ui::reusing`]).
+    pub fn spare(&mut self) -> Vec<Item> {
+        std::mem::take(&mut self.spare)
     }
 
     /// The next frame is drawn whole, as after the panel was drawn on by something else.
@@ -154,7 +187,9 @@ impl Renderer {
                 stats.panel_micros += copying.elapsed().as_micros() as u64;
             }
         }
-        self.last = items;
+        // The frame before keeps only its list's room: what its steps hold, such as pictures, goes now.
+        self.spare = std::mem::replace(&mut self.last, items);
+        self.spare.clear();
         stats.micros = started.elapsed().as_micros() as u64;
         stats
     }

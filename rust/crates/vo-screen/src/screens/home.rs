@@ -81,8 +81,7 @@ fn idle_tile(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     let base = baseline(inner.y + 27.0, 30.0, 30.0);
     let reading = temp.map_or("—".to_string(), |v| format!("{v:.0}°"));
     let log = s.printer.logs.get(&h.object);
-    let values = log.map(|l| l.values()).unwrap_or_default();
-    let doing = match trend(&values, target) {
+    let doing = match log.and_then(|l| trend(&l.temps, target)) {
         Some(Trend::Holding) => "Holding".to_string(),
         Some(Trend::Eta(secs)) => format!("Heating · {}", format::duration(secs)),
         Some(Trend::Rate(r)) if r < 0.0 => format!("Cooling {}", rate_text(r)),
@@ -100,15 +99,7 @@ fn idle_tile(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     );
     let _ = w;
     if let Some(log) = log {
-        widgets::spark(
-            ui,
-            Rect::new(inner.x, inner.bottom() - 28.0, inner.w, 28.0),
-            &values,
-            log.first,
-            color,
-            None,
-            10.0,
-        );
+        widgets::spark(ui, Rect::new(inner.x, inner.bottom() - 28.0, inner.w, 28.0), log, color, None, 10.0);
     }
 }
 
