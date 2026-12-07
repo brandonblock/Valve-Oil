@@ -205,6 +205,7 @@
     "reading": "Leyendo RFID…",
     "from_tag": "Definido desde la etiqueta de la bobina",
     "loaded": "cargada",
+    "not_loaded": "sin cargar",
     "reload_off": "La recarga automática está desactivada",
     "reload_none": "Sin respaldo de recarga automática",
     "reload_with": "Recarga automática con {{slots}}",

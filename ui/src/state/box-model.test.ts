@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PrinterState } from './printer'
 import { QIDI_BOX_EXTERNAL_SLOT } from '../qidi/qidi-box'
-import { boxCommands, boxHeaterMax, deriveBox, dryBlocker, shownButtons, slotActions, slotByIndex, slotOverline, type BoxState, type Lists, type SlotActions } from './box-model'
+import { boxCommands, boxHeaterMax, deriveBox, dryBlocker, externalIdle, shownButtons, slotActions, slotByIndex, slotOverline, type BoxState, type Lists, type SlotActions } from './box-model'
 
 type Status = PrinterState['status']
 
@@ -287,6 +287,27 @@ describe('shownButtons', () => {
     expect(shown(noBox(false), QIDI_BOX_EXTERNAL_SLOT)).toMatchObject({ load: true, unload: false, eject: false })
     expect(shown(noBox(true), QIDI_BOX_EXTERNAL_SLOT)).toMatchObject({ load: false, unload: true, eject: false })
     expect(shown(noBox(), QIDI_BOX_EXTERNAL_SLOT)).toMatchObject({ load: true, unload: true })
+  })
+})
+
+describe('externalIdle', () => {
+  const sensor = (detected: boolean) => ({ 'filament_switch_sensor filament_switch_sensor': { filament_detected: detected } })
+  const ext = (b: BoxState) => slotByIndex(b, QIDI_BOX_EXTERNAL_SLOT)!
+
+  it('shows the external spool as not loaded while a Box slot or nothing is at the toolhead', () => {
+    const fromBox = box({ variables: { slot_sync: 'slot5' }, status: { ...inlets(SLOT_2B), ...sensor(true) } })
+    expect(externalIdle(fromBox, ext(fromBox))).toBe(true)
+    expect(slotOverline(fromBox, ext(fromBox))).toBe('External spool · not loaded')
+    const nothing = box({ status: sensor(false) })
+    expect(externalIdle(nothing, ext(nothing))).toBe(true)
+  })
+
+  it('shows it as it is once loaded, or when the toolhead sensor says nothing', () => {
+    const loaded = box({ variables: { slot_sync: 'slot16' }, status: sensor(true) })
+    expect(externalIdle(loaded, ext(loaded))).toBe(false)
+    expect(slotOverline(loaded, ext(loaded))).toBe('External spool · loaded')
+    const unknown = box({})
+    expect(externalIdle(unknown, ext(unknown))).toBe(false)
   })
 })
 

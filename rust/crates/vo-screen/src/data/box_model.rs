@@ -438,6 +438,13 @@ pub fn external_spool_unloads_with_box(b: &BoxModel) -> bool {
     b.base.box_count > 0 && b.has_controller
 }
 
+/// `externalIdle`: the external spool's filament isn't at the toolhead, as far as the printer can tell. No sensor sees
+/// a spool on the external holder, so its saved filament is only what it will be once loaded, and it's shown as not
+/// loaded: an empty spool with the filament dimmed.
+pub fn external_idle(b: &BoxModel, slot: &Slot) -> bool {
+    slot.index == EXTERNAL_SLOT && b.base.loaded != Some(slot.index) && b.toolhead_filament.is_some()
+}
+
 /// Which actions the slot allows now (`slotActions`).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct SlotActions {
@@ -541,6 +548,8 @@ pub fn overline(b: &BoxModel, slot: &Slot) -> String {
     parts.extend(b.base.tools.get(&slot.index).cloned().unwrap_or_default());
     if b.base.loaded == Some(slot.index) {
         parts.push("loaded".into());
+    } else if external_idle(b, slot) {
+        parts.push("not loaded".into());
     }
     parts.join(" · ")
 }
@@ -909,6 +918,27 @@ mod tests {
         let down = derive(&down);
         let a = slot_actions(&down, down.slot(1).unwrap());
         assert!(!a.load && !a.unload && !a.rfid && !a.cut && !a.edit);
+    }
+
+    #[test]
+    fn external_spool_reads_not_loaded_unless_its_filament_is_at_the_toolhead() {
+        // Slot 1B feeds the toolhead, so the external spool's saved filament is only what it will be once loaded.
+        let b = derive(&state(one_box(json!({})), &[]));
+        let ext = b.slot(EXTERNAL_SLOT).unwrap();
+        assert!(external_idle(&b, ext));
+        assert_eq!(overline(&b, ext), "External spool · not loaded");
+        let mut v = one_box(json!({}));
+        v["save_variables"]["variables"]["slot_sync"] = json!("slot16");
+        let b = derive(&state(v, &[]));
+        let ext = b.slot(EXTERNAL_SLOT).unwrap();
+        assert!(!external_idle(&b, ext));
+        assert_eq!(overline(&b, ext), "External spool · loaded");
+        // Without a toolhead sensor reading it's shown as it was.
+        let mut v = one_box(json!({}));
+        v.as_object_mut().unwrap().remove("filament_switch_sensor filament_switch_sensor");
+        v["save_variables"]["variables"]["slot_sync"] = json!("slot-1");
+        let b = derive(&state(v, &[]));
+        assert!(!external_idle(&b, b.slot(EXTERNAL_SLOT).unwrap()));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 ## 1. Both UIs
 
 - [x] 1.1 `shownButtons` in VO UI and `shown_buttons` on the VO screen, with Eject on the VO screen, and the Box card and Box tab showing only those buttons; verify with the `ui` and `vo-screen` tests.
+- [x] 1.2 `externalIdle` in VO UI and `external_idle` on the VO screen, with the external spool drawn empty and its filament dimmed while not loaded; verify with the `ui` and `vo-screen` tests and fixtures `box` and `box-external`.
 
 ## 2. The VO screen
 

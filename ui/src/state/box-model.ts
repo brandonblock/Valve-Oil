@@ -215,6 +215,13 @@ export const externalSpoolLoads = (box: BoxState) => box.boxCount === 0 && box.h
  */
 export const externalSpoolUnloadsWithBox = (box: BoxState) => box.boxCount > 0 && box.hasController
 
+/**
+ * The external spool's filament isn't at the toolhead, as far as the printer can tell. No sensor sees a spool on the
+ * external holder, so its saved filament is only what it will be once loaded, and it's shown as not loaded.
+ */
+export const externalIdle = (box: BoxState, slot: QidiBoxSlot) =>
+  slot.index === QIDI_BOX_EXTERNAL_SLOT && box.loadedSlot !== slot.index && box.toolheadFilament != null
+
 /** Which actions the selected slot allows right now, matching the Fluidd fork's QIDI Box card. */
 export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
   const isBox = slot.index !== QIDI_BOX_EXTERNAL_SLOT
@@ -280,7 +287,8 @@ export function slotOverline(box: BoxState, slot: QidiBoxSlot) {
   if (box.boxCount === 0) return box.loadedSlot === slot.index ? t('box.slot.at_toolhead') : t('box.slot.not_at_toolhead')
   const tools = box.toolsBySlot[slot.index] ?? []
   const where = slot.index === QIDI_BOX_EXTERNAL_SLOT ? [t('box.external_spool')] : [t('box.box_n', { n: Math.floor(slot.index / 4) + 1 }), slot.label]
-  return [...where, ...tools, box.loadedSlot === slot.index ? t('box.slot.loaded') : null].filter(Boolean).join(' · ')
+  const state = box.loadedSlot === slot.index ? t('box.slot.loaded') : externalIdle(box, slot) ? t('box.slot.not_loaded') : null
+  return [...where, ...tools, state].filter(Boolean).join(' · ')
 }
 
 /** Automatic reload for a slot, as the fork's card says it. */

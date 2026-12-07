@@ -2,7 +2,7 @@
 //! and the selected slot's panel with its actions, or the running or failed Box flow. With no Box, the external
 //! spool's card on a printer with QIDI's controller.
 
-use super::parts::{pill, pill_width, slot_spool};
+use super::parts::{idle_spool, pill, pill_width, slot_spool};
 use super::{selected, unit, BoxAction, BoxView};
 use crate::data::box_model::{self as model, dry_left, gnum, humidity_level, BoxModel, Humidity, SlotStatus};
 use crate::data::format;
@@ -137,21 +137,34 @@ fn external_chip(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, ext: &Slot, on: boo
     ui.push(Step::Box { r, radius: 12.0, fill, ring: Some(ring) });
     ui.hit(r, BoxAction::Select(EXTERNAL_SLOT).into());
     let loaded = b.base.loaded == Some(EXTERNAL_SLOT);
-    slot_spool(ui, r.x + 8.0 + 15.0, r.center_y(), 30.0, ext, loaded && !on, false);
+    // Not at the toolhead: an empty spool, with the saved filament dimmed, so it doesn't read as a spool on the holder.
+    let idle = model::external_idle(b, ext);
+    if idle {
+        idle_spool(ui, r.x + 8.0 + 15.0, r.center_y(), 30.0, ext);
+    } else {
+        slot_spool(ui, r.x + 8.0 + 15.0, r.center_y(), 30.0, ext, loaded && !on, false);
+    }
     let tx = r.x + 8.0 + 30.0 + 8.0;
     let tw = r.right() - 8.0 - tx;
     if tw < 24.0 {
         return;
     }
     let top = r.center_y() - (lh(11.0) + 14.0 * 1.25) / 2.0;
-    let label = if loaded { "External · loaded" } else { "External spool" };
+    let label = if loaded {
+        "External · loaded"
+    } else if idle {
+        "External · not loaded"
+    } else {
+        "External spool"
+    };
     let fitted = ui.fit(&label.to_uppercase(), &widgets::SECTION_LABEL, tw);
     widgets::text(ui, tx, top, lh(11.0), &fitted, widgets::SECTION_LABEL, t.ink_3);
     let (name, color) = match (&ext.name, &ext.kind) {
         (None, None) => ("Not set".to_string(), t.ink_3),
         (name, kind) => {
             let n = name.clone().or(kind.clone()).unwrap_or_default();
-            ([ext.vendor.clone(), Some(n)].into_iter().flatten().collect::<Vec<_>>().join(" "), t.ink)
+            let ink = if idle { t.ink_3 } else { t.ink };
+            ([ext.vendor.clone(), Some(n)].into_iter().flatten().collect::<Vec<_>>().join(" "), ink)
         }
     };
     widgets::text_fit(ui, tx, top + lh(11.0), 14.0 * 1.25, &name, TextStyle::new(14.0, SEMIBOLD), color, tw);
@@ -352,7 +365,7 @@ fn slot_text(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
     let mut y = r.y + lh(11.0);
     let name = model::filament_name(slot);
     let (name, color) = match name {
-        Some(n) if slot.present => (n, ink),
+        Some(n) if slot.present && !model::external_idle(b, slot) => (n, ink),
         Some(n) => (n, ink_3),
         None => ("Unknown filament".into(), ink_3),
     };
@@ -489,7 +502,11 @@ fn external_card(ui: &mut Ui<Action>, b: &BoxModel) {
     widgets::section_label(ui, inner.x, inner.y, "External spool");
     let body = Rect::new(inner.x, inner.y + lh(11.0) + 12.0, inner.w, inner.h - lh(11.0) - 12.0);
     let loaded = b.base.loaded == Some(EXTERNAL_SLOT);
-    slot_spool(ui, body.x + 34.0, body.y + 34.0, 62.0, slot, loaded, false);
+    if model::external_idle(b, slot) {
+        idle_spool(ui, body.x + 34.0, body.y + 34.0, 62.0, slot);
+    } else {
+        slot_spool(ui, body.x + 34.0, body.y + 34.0, 62.0, slot, loaded, false);
+    }
     let text = Rect::new(body.x + 68.0 + 16.0, body.y, body.w - 84.0, 68.0 + 21.0 + 19.5 * 2.0);
     if b.task.is_some() {
         // The flow's own tone around its text, as VO UI's Operation sits above the slot.
