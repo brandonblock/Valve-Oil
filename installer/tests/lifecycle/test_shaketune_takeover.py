@@ -10,9 +10,8 @@ import shutil
 import unittest
 from pathlib import Path
 
-from installer.runtime import shaketune_takeover
+from installer.runtime.backup import ConfigLink, load_backup_snapshot
 from installer.runtime.cli import resolve_runtime_paths
-from installer.runtime.errors import InstallerError
 from installer.runtime.manifest import load_manifest
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
@@ -133,20 +132,9 @@ class ShakeTuneTakeoverTests(unittest.TestCase):
                     self.assertTrue(self.checkout.is_dir())
                     self.assertIn("Klippain-ShakeTune", (self.root / "config/moonraker.conf").read_text(encoding="utf-8"))
 
-    def test_config_folder_link_stops_the_install_today(self) -> None:
-        # An older hand install linked its macros into the config folder. The install's config backup refuses any
-        # link there but KAMP, fluidd.cfg and qidi_filament_config, a separate bug, so such a printer can't install
-        # yet and nothing is removed.
-        self.hand_install()
-        os.symlink(self.checkout / "shaketune", self.root / "config/K-ShakeTune")
-        with self.assertRaisesRegex(InstallerError, "symlink"):
-            self.install()
-        self.assertTrue(os.path.lexists(self.link))
-        self.assertTrue(self.checkout.is_dir())
-
     def test_config_folder_links_and_their_includes_go(self) -> None:
-        # The removal itself, once the backup takes links: the link, the [include] that loads it, and the section in
-        # an included file.
+        # An older hand install linked its macros into the config folder. The install's config backup keeps the link,
+        # then the removal takes the link, the [include] that loads it, and the section in an included file.
         self.hand_install()
         os.symlink(self.checkout / "shaketune", self.root / "config/K-ShakeTune")
         (self.root / "config/mine.cfg").write_text("[gcode_macro MINE]\ngcode:\n  M117 hi\n" + SECTION,
@@ -154,9 +142,9 @@ class ShakeTuneTakeoverTests(unittest.TestCase):
         self.append("config/printer.cfg", "[include K-ShakeTune/*.cfg]\n[include mine.cfg]\n")
         text = (self.root / "config/printer.cfg").read_text(encoding="utf-8").replace(SECTION.lstrip("\n"), "")
         (self.root / "config/printer.cfg").write_text(text, encoding="utf-8")
-        output = io.StringIO()
-        shaketune_takeover.remove_hand_install(self.paths, reporter=PlainReporter(output),
-                                               urlopen=lambda request, timeout=0: io.BytesIO(b"{}"))
+
+        output = self.install()
+
         printer_cfg = (self.root / "config/printer.cfg").read_text(encoding="utf-8")
         self.assertNotIn("K-ShakeTune", printer_cfg)
         self.assertIn("[include mine.cfg]", printer_cfg)
@@ -164,8 +152,12 @@ class ShakeTuneTakeoverTests(unittest.TestCase):
         self.assertNotIn("[shaketune]", mine)
         self.assertIn("[gcode_macro MINE]", mine)
         self.assertFalse(os.path.lexists(self.root / "config/K-ShakeTune"))
+        self.assertFalse(os.path.lexists(self.link))
         self.assertFalse(self.checkout.exists())
-
+        self.assertIn("Removed the link config/K-ShakeTune.", output)
+        backup = max(self.root.glob(f"{self.manifest.backup.label_prefix}-*.zip"), key=lambda path: path.stat().st_mtime)
+        snapshot = load_backup_snapshot(backup_zip_path=backup, source_directory="config")
+        self.assertEqual(snapshot["config/K-ShakeTune"], ConfigLink(str(self.checkout / "shaketune")))
 
 if __name__ == "__main__":
     unittest.main()
