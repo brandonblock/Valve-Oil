@@ -76,7 +76,7 @@ The fake is split by feature: `dev/fake-moonraker.mjs` is the core (printer stat
 | `--install ssh\|usb\|automatic`, `VO_INSTALL ORIGIN=<origin>` | Runs an install's steps, as the installer publishes them, for the Updates screen's steps, the banner, and the installer logs |
 | `--install-fail <step>`, `--install-interrupt <step>`, `VO_INSTALL FAIL=<step>` or `INTERRUPT=<step>` | Stops that install at that step (1-based), failed or interrupted |
 
-The G-code files it serves are generated: OrcaSlicer-style `.gcode` and QIDI Studio-style `.gcode.3mf`, with objects, feature types, retractions, fan changes, and a tool change, and the printing scenario moves through the file. It also has a `config` folder, logs, history, a job queue, timelapse videos, cameras, services, the touchscreen stream at `/vo-remote-screen/ws`, bed meshes, and the add-ons service.
+The G-code files it serves are generated: OrcaSlicer-style `.gcode` and QIDI Studio-style `.gcode.3mf`, with objects, feature types, retractions, fan changes, and a tool change, and the printing scenario moves through the file. It also has a `config` folder, logs, history, Valve Oil's Shake&Tune (its five commands run for a few seconds each and save made-up results, and a result of each tool is there from the start), a job queue, timelapse videos, cameras, services, the touchscreen stream at `/vo-remote-screen/ws`, bed meshes, and the add-ons service.
 
 `npm run build` writes `dist/`, which the fake serves at `http://localhost:7125/valve-oil/`, the same layout as the printer.
 

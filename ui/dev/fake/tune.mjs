@@ -760,6 +760,17 @@ export function install(fake) {
       case 'SHAPER_CALIBRATE':
         await shaperCalibrate(p.AXIS)
         return true
+      case 'VO_SHAKETUNE_APPLY': {
+        // vo_shaketune: SET_INPUT_SHAPER for the session, and the values stored for SAVE_CONFIG
+        const a = String(p.AXIS ?? '').toLowerCase()
+        if (a !== 'x' && a !== 'y') throw rpcError('AXIS must be X or Y')
+        const save = { ...(pending.items.input_shaper ?? {}), [`shaper_type_${a}`]: String(p.SHAPER).toLowerCase(), [`shaper_freq_${a}`]: Number(p.FREQ).toFixed(1) }
+        if (p.DAMPING) save[`damping_ratio_${a}`] = Number(p.DAMPING).toFixed(3)
+        pending.items.input_shaper = save
+        publishPending()
+        pushConsole(`// Input shaper ${a.toUpperCase()} set to ${save[`shaper_type_${a}`]} at ${save[`shaper_freq_${a}`]} Hz. SAVE_CONFIG stores it in printer.cfg.`)
+        return true
+      }
       case 'VO_BED_SOAK':
         await startSoak(p)
         return true

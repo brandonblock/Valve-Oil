@@ -10,7 +10,7 @@ from dataclasses import replace
 from . import earlier_names
 from .addons_cli import maybe_update_installed_addons
 from . import (boot_logo, boot_path, camera, errors, klipper_cfg, klipper_tree, messages, patches, printer_disruption,
-               progress, safety, update_window)
+               progress, safety, shaketune_takeover, update_window)
 from .auto_update import (
     LOCK_HELD_ENV,
     adopt_legacy_enrollment,
@@ -817,6 +817,8 @@ def _execute_install(
     settle_installed_bundle(paths, environ)
     apply_auto_update_answer(paths=paths, reporter=reporter, answer=auto_updates, environ=environ)
     camera.after_install(paths, reporter=reporter, urlopen=urlopen)
+    # Valve Oil's own Shake&Tune replaces one installed by hand, before Klipper restarts on the installed files.
+    shaketune_takeover.remove_hand_install(paths, reporter=reporter, urlopen=urlopen)
     progress.step(progress.RESTART_KLIPPER, reporter)
     if klipper_halted:
         pass  # restarted on the installed files before anything else changed

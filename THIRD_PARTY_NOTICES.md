@@ -59,6 +59,16 @@ The fixture contains the unmodified `MetadataStorage` class and metascan handler
 
 The file is Moonraker `v0.9.3`'s `moonraker/components/mqtt.py`, Copyright (C) 2021 Eric Callahan, distributed under GNU GPLv3, with the contact address left out of its copyright line. Valve Oil changed it on 2026-11-22: a header says where it comes from, and its `load_component` at the end loads a stand-in that connects nowhere when `moonraker.conf` has no `[mqtt]` section.
 
+### Shake&Tune
+
+- Source: <https://github.com/Frix-x/klippain-shaketune> (main `354ee4b`, with fixes from open pull requests and forks)
+- License: GPL-3.0
+- Paths:
+  - `installer/klipper/extras/shaketune.py`
+  - `rust/vo-services/src/shaketune/`
+
+Copyright (C) 2024 Félix Boisselier (Frix_x), distributed under GNU GPLv3. Valve Oil ported Shake&Tune's measurement commands to a Klipper module that streams accelerometer samples to a file, and its analysis to Rust, starting 2026-12-06. Each file's header says which upstream files it comes from and what changed.
+
 ### Moonraker Timelapse
 
 - Source: <https://github.com/mainsail-crew/moonraker-timelapse>
@@ -168,13 +178,18 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | log | 0.4.35 | MIT OR Apache-2.0 | <https://github.com/rust-lang/log> |
 | memchr | 2.8.4 | Unlicense OR MIT | <https://github.com/BurntSushi/memchr> |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide> |
+| num-complex | 0.4.6 | MIT OR Apache-2.0 | <https://github.com/rust-num/num-complex> |
+| num-integer | 0.1.47 | MIT OR Apache-2.0 | <https://github.com/rust-num/num-integer> |
+| num-traits | 0.2.19 | MIT OR Apache-2.0 | <https://github.com/rust-num/num-traits> |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | <https://github.com/matklad/once_cell> |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url/> |
+| primal-check | 0.3.4 | MIT OR Apache-2.0 | <https://github.com/huonw/primal> |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | <https://github.com/dtolnay/proc-macro2> |
 | quote | 1.0.47 | MIT OR Apache-2.0 | <https://github.com/dtolnay/quote> |
 | ring | 0.17.14 | Apache-2.0 AND ISC | <https://github.com/briansmith/ring> |
 | roxmltree | 0.20.0 | MIT OR Apache-2.0 | <https://github.com/RazrFalcon/roxmltree> |
 | rusqlite | 0.43.0 | MIT | <https://github.com/rusqlite/rusqlite> |
+| rustfft | 6.4.1 | MIT OR Apache-2.0 | <https://github.com/ejmahler/RustFFT> |
 | rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT | <https://github.com/rustls/rustls> |
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | <https://github.com/rustls/pki-types> |
 | rustls-webpki | 0.103.17 | ISC | <https://github.com/rustls/webpki> |
@@ -183,11 +198,13 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
 | sha1_smol | 1.0.1 | BSD-3-Clause | <https://github.com/mitsuhiko/sha1-smol> |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 | <https://github.com/smallvec/smallvec> |
+| strength_reduce | 0.2.4 | MIT OR Apache-2.0 | <http://github.com/ejmahler/strength_reduce> |
 | subtle | 2.6.1 | BSD-3-Clause | <https://github.com/dalek-cryptography/subtle> |
 | syn | 2.0.119 | MIT OR Apache-2.0 | <https://github.com/dtolnay/syn> |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
 | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
 | tiny_http | 0.12.0 | MIT OR Apache-2.0 | <https://github.com/tiny-http/tiny-http> |
+| transpose | 0.2.3 | MIT OR Apache-2.0 | <https://github.com/ejmahler/transpose> |
 | turbojpeg | 1.5.1 | Unlicense OR MIT | <https://github.com/honzasp/rust-turbojpeg> |
 | turbojpeg-sys | 1.2.0 | Unlicense OR MIT | <https://github.com/honzasp/rust-turbojpeg/turbojpeg-sys> |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | <https://github.com/dtolnay/unicode-ident> |

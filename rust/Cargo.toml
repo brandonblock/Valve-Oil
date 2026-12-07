@@ -20,6 +20,8 @@ libc = "0.2"
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 roxmltree = { version = "0.20", default-features = false, features = ["std"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
+# The FFT for the Shake&Tune analysis (`vo-services shaketune`); pure Rust, as numpy's pocketfft is C.
+rustfft = { version = "6", default-features = false }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha1_smol = "1"
 tiny_http = "0.12"

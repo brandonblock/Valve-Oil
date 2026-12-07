@@ -86,7 +86,8 @@ CHECKS = (
     # an arm64 runner of its own, where the build's container runs natively.
     Check("rust", (PY, "scripts/check_vo_services.py"),
           paths=("rust/", "installer/system/vo_services/", "installer/tests/interface/", "scripts/build_vo_services.py",
-                 "scripts/check_vo_services.py", "scripts/rust_licenses.py", "LICENSES/vo-services-crates.txt"),
+                 "scripts/check_vo_services.py", "scripts/rust_licenses.py", "scripts/shaketune_reference.py",
+                 "LICENSES/vo-services-crates.txt"),
           needs=("rust",)),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
