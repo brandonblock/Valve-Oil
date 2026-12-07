@@ -95,6 +95,59 @@ impl RoundedRect {
         }
     }
 
+    /// Whether row `py` lies whole inside it, clear of every corner, where each pixel's coverage depends only on its
+    /// column and on which half of the box the row is in.
+    fn middle(&self, py: i32) -> bool {
+        let [tl, tr, br, bl] = self.radii;
+        py as f32 >= self.r.y + tl.max(tr) && py as f32 + 1.0 <= self.r.bottom() - bl.max(br)
+    }
+
+    /// Whether row `py`'s pixel centres are in its upper half, which takes the top corners' radii.
+    fn upper(&self, py: i32) -> bool {
+        py as f32 + 0.5 < self.cy
+    }
+
+    /// Of row `py`, the pixels it certainly covers whole, as `[start, end)`, and the span outside which it certainly
+    /// covers none, from where the row crosses each side's corner arc: two square roots a side. Each bound keeps a
+    /// pixel's margin, so a pixel near an arc is always left to [`RoundedRect::coverage`].
+    fn row_bounds(&self, py: i32) -> ((i32, i32), (i32, i32)) {
+        let y = py as f32 + 0.5;
+        let [tl, tr, br, bl] = self.radii;
+        let (left, right) = if y < self.cy { (tl, tr) } else { (bl, br) };
+        // For a side's radius: how far past the straight edge's end (`qx` in `coverage`) a pixel centre on this row is
+        // still covered whole, and still covered at all. None when no pixel of that half is.
+        let reach = |radius: f32| {
+            let qy = (y - self.cy).abs() - (self.r.h / 2.0 - radius);
+            let (inside, outside) = (radius - 0.5, radius + 0.5);
+            let whole = match qy {
+                q if q > inside => None,
+                q if q <= 0.0 => Some(inside),
+                q => Some((inside * inside - q * q).sqrt()),
+            };
+            let any = match qy {
+                q if q >= outside => None,
+                q if q <= 0.0 => Some(outside),
+                q => Some((outside * outside - q * q).sqrt()),
+            };
+            (whole, any)
+        };
+        let ((left_whole, left_any), (right_whole, right_any)) = (reach(left), reach(right));
+        // Where each side's straight edge ends; a pixel centre at x is `qx` = start - x past the left one.
+        let start = self.cx - (self.r.w / 2.0 - left);
+        let end = self.cx + (self.r.w / 2.0 - right);
+        // The first pixel whose centre is in the right half.
+        let half = (self.cx - 0.5).ceil() as i32;
+        let whole = match (left_whole, right_whole) {
+            (Some(l), Some(r)) => ((start - l + 0.5).ceil() as i32, (end + r - 1.5).floor() as i32 + 1),
+            _ => (0, 0),
+        };
+        let any = (
+            left_any.map_or(half, |l| (start - l - 1.5).floor() as i32 + 1),
+            right_any.map_or(half, |r| (end + r + 0.5).ceil() as i32),
+        );
+        (whole, any)
+    }
+
     /// How much of pixel (px, py) it covers, 0 to 1, from the distance of the pixel's centre to its edge.
     #[inline]
     fn coverage(&self, px: i32, py: i32) -> f32 {
@@ -171,6 +224,59 @@ fn over(dst: u32, src: u32, k: u32) -> u32 {
         (s + ((v + (v >> 8)) >> 8)).min(255)
     };
     0xff00_0000 | scale(0) | scale(8) << 8 | scale(16) << 16
+}
+
+/// Row `py` of a rounded rectangle less an optional hole, in `area`, as runs of pixels `[start, end)` and the alpha
+/// (0 to 255) each is blended at: pixels covered whole at `ca`, pixels where both shapes' edges run straight at one
+/// coverage worked out once, and each pixel near an edge or arc at its own.
+fn shade_row(
+    shape: &RoundedRect,
+    hole: Option<&RoundedRect>,
+    py: i32,
+    area: IRect,
+    ca: u32,
+    mut emit: impl FnMut(i32, i32, u32),
+) {
+    let (whole, any) = shape.row_bounds(py);
+    let (hole_whole, hole_any) = hole.map_or(((0, 0), (0, 0)), |h| h.row_bounds(py));
+    let mut flat = shape.straight_span(py);
+    if let Some(h) = hole {
+        let (a, b) = h.straight_span(py);
+        flat = (flat.0.max(a), flat.1.min(b));
+    }
+    let flat_alpha = if flat.0 < flat.1 {
+        let mut c = shape.coverage(flat.0, py);
+        if let Some(h) = hole {
+            c = (c - h.coverage(flat.0, py)).max(0.0);
+        }
+        (c * ca as f32 + 0.5) as u32
+    } else {
+        0
+    };
+    let within = |x: i32, (a, b): (i32, i32)| x >= a && x < b;
+    let edges = [whole.0, whole.1, hole_whole.0, hole_whole.1, hole_any.0, hole_any.1, flat.0, flat.1];
+    let (mut x, end) = (area.x.max(any.0), area.right().min(any.1));
+    while x < end {
+        let next = edges.iter().copied().filter(|&e| e > x).fold(end, i32::min);
+        if within(x, hole_whole) {
+            // Inside the hole: nothing.
+        } else if within(x, whole) && !within(x, hole_any) {
+            emit(x, next, ca);
+        } else if within(x, flat) {
+            emit(x, next, flat_alpha);
+        } else {
+            for p in x..next {
+                let mut cov = shape.coverage(p, py);
+                if let Some(h) = hole {
+                    cov = (cov - h.coverage(p, py)).max(0.0);
+                }
+                if cov > 0.0 {
+                    emit(p, p + 1, (cov * ca as f32 + 0.5) as u32);
+                }
+            }
+        }
+        x = next;
+    }
 }
 
 /// Coverage of a line through points that only move right, as a sparkline's do, column by column: in each pixel
@@ -268,8 +374,10 @@ impl<'a> Canvas<'a> {
         self.shade_rrect(outer, [outer_radius; 4], Some((inner, [inner_radius.max(0.0); 4])), color);
     }
 
-    /// Fills a rounded rectangle, less a rounded hole when given, by each pixel's coverage. Pixels well inside are
-    /// filled without working out their coverage, so a box costs little more than its pixels.
+    /// Fills a rounded rectangle, less a rounded hole when given, by each pixel's coverage. Pixels certainly covered
+    /// whole or not at all, and runs of pixels that share a coverage, are filled without working it out a pixel at a
+    /// time, and the rows between the corners are worked out once for the whole box, so a box costs little more than
+    /// its pixels.
     fn shade_rrect(&mut self, r: Rect, radii: [f32; 4], hole: Option<(Rect, [f32; 4])>, color: Color) {
         if color.a == 0 || r.w <= 0.0 || r.h <= 0.0 {
             return;
@@ -284,68 +392,30 @@ impl<'a> Canvas<'a> {
         let src = pack(color);
         let ca = color.a as u32;
         let px = self.pixels();
+        // The runs of a row between the corners, and which halves of the box and the hole they were worked out in.
+        let mut middle: Option<((bool, bool), Vec<(i32, i32, u32)>)> = None;
         for py in area.y..area.bottom() {
             let row = &mut px[(py - oy) as usize * stride..][..stride];
-            let solid = if hole.is_none() { shape.solid_span(py) } else { (0, 0) };
-            let skip = hole.as_ref().map_or((0, 0), |h| h.solid_span(py));
-            // Where both edges run straight, every pixel of the row has the same coverage: work it out once.
-            let mut flat = shape.straight_span(py);
-            if let Some(h) = &hole {
-                let (a, b) = h.straight_span(py);
-                flat = (flat.0.max(a), flat.1.min(b));
-            }
-            let flat_cov = if flat.0 < flat.1 {
-                let mut c = shape.coverage(flat.0, py);
-                if let Some(h) = &hole {
-                    c = (c - h.coverage(flat.0, py)).max(0.0);
+            let mut paint = |a: i32, b: i32, alpha: u32| {
+                let span = &mut row[(a - ox) as usize..(b - ox) as usize];
+                match alpha {
+                    0 => {}
+                    255 => span.fill(src),
+                    a => span.iter_mut().for_each(|p| *p = blend(*p, src, a)),
                 }
-                (c * ca as f32 + 0.5) as u32
-            } else {
-                0
             };
-            let mut x = area.x;
-            while x < area.right() {
-                if x >= skip.0 && x < skip.1 {
-                    x = skip.1;
-                    continue;
+            if shape.middle(py) && hole.as_ref().is_none_or(|h| h.middle(py)) {
+                let key = (shape.upper(py), hole.as_ref().is_some_and(|h| h.upper(py)));
+                if middle.as_ref().is_none_or(|(k, _)| *k != key) {
+                    let mut runs = Vec::new();
+                    shade_row(&shape, hole.as_ref(), py, area, ca, |a, b, alpha| runs.push((a, b, alpha)));
+                    middle = Some((key, runs));
                 }
-                if x >= solid.0 && x < solid.1 {
-                    let end = solid.1.min(area.right());
-                    let span = &mut row[(x - ox) as usize..(end - ox) as usize];
-                    if ca == 255 {
-                        span.fill(src);
-                    } else {
-                        span.iter_mut().for_each(|p| *p = blend(*p, src, ca));
-                    }
-                    x = end;
-                    continue;
+                if let Some((_, runs)) = &middle {
+                    runs.iter().for_each(|&(a, b, alpha)| paint(a, b, alpha));
                 }
-                if x >= flat.0 && x < flat.1 {
-                    let mut end = flat.1.min(area.right());
-                    if skip.0 > x {
-                        end = end.min(skip.0);
-                    }
-                    if solid.0 > x {
-                        end = end.min(solid.0);
-                    }
-                    let span = &mut row[(x - ox) as usize..(end - ox) as usize];
-                    match flat_cov {
-                        0 => {}
-                        255 => span.fill(src),
-                        a => span.iter_mut().for_each(|p| *p = blend(*p, src, a)),
-                    }
-                    x = end;
-                    continue;
-                }
-                let mut cov = shape.coverage(x, py);
-                if let Some(h) = &hole {
-                    cov = (cov - h.coverage(x, py)).max(0.0);
-                }
-                if cov > 0.0 {
-                    let p = &mut row[(x - ox) as usize];
-                    *p = blend(*p, src, (cov * ca as f32 + 0.5) as u32);
-                }
-                x += 1;
+            } else {
+                shade_row(&shape, hole.as_ref(), py, area, ca, paint);
             }
         }
     }
@@ -647,6 +717,138 @@ mod tests {
         c.clear(Color::hex(0x0b0f15));
         f(&mut c);
         data
+    }
+
+    impl Canvas<'_> {
+        /// Fills a rounded rectangle, less a rounded hole when given, by each pixel's coverage. Pixels well inside are
+        /// filled without working out their coverage, so a box costs little more than its pixels.
+        fn shade_rrect_reference(&mut self, r: Rect, radii: [f32; 4], hole: Option<(Rect, [f32; 4])>, color: Color) {
+            if color.a == 0 || r.w <= 0.0 || r.h <= 0.0 {
+                return;
+            }
+            let shape = RoundedRect::new(r, radii);
+            let hole = hole.filter(|(h, _)| h.w > 0.0 && h.h > 0.0).map(|(h, radii)| RoundedRect::new(h, radii));
+            let area = r.outer().intersect(&self.region);
+            if area.is_empty() {
+                return;
+            }
+            let (stride, ox, oy) = (self.region.w as usize, self.region.x, self.region.y);
+            let src = pack(color);
+            let ca = color.a as u32;
+            let px = self.pixels();
+            for py in area.y..area.bottom() {
+                let row = &mut px[(py - oy) as usize * stride..][..stride];
+                let solid = if hole.is_none() { shape.solid_span(py) } else { (0, 0) };
+                let skip = hole.as_ref().map_or((0, 0), |h| h.solid_span(py));
+                // Where both edges run straight, every pixel of the row has the same coverage: work it out once.
+                let mut flat = shape.straight_span(py);
+                if let Some(h) = &hole {
+                    let (a, b) = h.straight_span(py);
+                    flat = (flat.0.max(a), flat.1.min(b));
+                }
+                let flat_cov = if flat.0 < flat.1 {
+                    let mut c = shape.coverage(flat.0, py);
+                    if let Some(h) = &hole {
+                        c = (c - h.coverage(flat.0, py)).max(0.0);
+                    }
+                    (c * ca as f32 + 0.5) as u32
+                } else {
+                    0
+                };
+                let mut x = area.x;
+                while x < area.right() {
+                    if x >= skip.0 && x < skip.1 {
+                        x = skip.1;
+                        continue;
+                    }
+                    if x >= solid.0 && x < solid.1 {
+                        let end = solid.1.min(area.right());
+                        let span = &mut row[(x - ox) as usize..(end - ox) as usize];
+                        if ca == 255 {
+                            span.fill(src);
+                        } else {
+                            span.iter_mut().for_each(|p| *p = blend(*p, src, ca));
+                        }
+                        x = end;
+                        continue;
+                    }
+                    if x >= flat.0 && x < flat.1 {
+                        let mut end = flat.1.min(area.right());
+                        if skip.0 > x {
+                            end = end.min(skip.0);
+                        }
+                        if solid.0 > x {
+                            end = end.min(solid.0);
+                        }
+                        let span = &mut row[(x - ox) as usize..(end - ox) as usize];
+                        match flat_cov {
+                            0 => {}
+                            255 => span.fill(src),
+                            a => span.iter_mut().for_each(|p| *p = blend(*p, src, a)),
+                        }
+                        x = end;
+                        continue;
+                    }
+                    let mut cov = shape.coverage(x, py);
+                    if let Some(h) = &hole {
+                        cov = (cov - h.coverage(x, py)).max(0.0);
+                    }
+                    if cov > 0.0 {
+                        let p = &mut row[(x - ox) as usize];
+                        *p = blend(*p, src, (cov * ca as f32 + 0.5) as u32);
+                    }
+                    x += 1;
+                }
+            }
+        }
+    }
+
+    /// Boxes, borders, and rings at fractional positions, with every radius and alpha, cut by regions, give the same
+    /// pixels as filling them the way the canvas did before rows were worked out by spans.
+    #[test]
+    fn rounded_boxes_match_coverage_a_pixel_at_a_time() {
+        let fonts = Fonts::new();
+        let icons = Icons::default();
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f32 / (1u64 << 53) as f32
+        };
+        for case in 0..1500 {
+            let region = if case % 3 == 0 { IRect::new(0, 0, 96, 80) } else { IRect::new(7, 11, 61, 37) };
+            let r = Rect::new(next() * 30.0 - 4.0, next() * 25.0 - 4.0, 1.0 + next() * 70.0, 1.0 + next() * 60.0);
+            let pick = |v: f32| match (v * 6.0) as u32 {
+                0 => 0.0,
+                1 => 0.4,
+                2 => 6.0,
+                3 => 14.0,
+                _ => v * 40.0,
+            };
+            let radii = if case % 4 == 0 {
+                [pick(next()), pick(next()), pick(next()), pick(next())]
+            } else {
+                [pick(next()); 4]
+            };
+            let hole = (case % 2 == 1).then(|| {
+                let t = 0.5 + next() * 4.0;
+                (r.inset(t), radii.map(|v| (v - t).max(0.0)))
+            });
+            let color = Color { a: [255, 255, 128, 31, 200][case % 5], ..Color::hex(0x3987e5) };
+            let mut fast = vec![0u32; (region.w * region.h) as usize];
+            let mut slow = fast.clone();
+            for (buf, reference) in [(&mut fast, false), (&mut slow, true)] {
+                let mut c = Canvas::new(buf, region, &fonts, &icons);
+                c.clear(Color::hex(0x0b0f15));
+                if reference {
+                    c.shade_rrect_reference(r, radii, hole, color);
+                } else {
+                    c.shade_rrect(r, radii, hole, color);
+                }
+            }
+            assert!(fast == slow, "case {case}: {r:?} {radii:?} {hole:?} alpha {}", color.a);
+        }
     }
 
     /// Drawing a region gives the same pixels as cutting that region out of the whole screen. (tiny-skia's own
