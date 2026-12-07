@@ -161,7 +161,7 @@ It then removes:
 - the operator's `[shaketune]` section, in whichever config file holds it
 - the checkout
 
-Results in `config/ShakeTune_results/`, or the section's `result_folder`, stay. Moonraker is restarted when its config changed, as other Moonraker edits are. The backup taken before the step holds the removed config. A link in the config folder currently makes that backup refuse the whole install, which is a separate bug.
+Results in `config/ShakeTune_results/`, or the section's `result_folder`, stay. Moonraker is restarted when its config changed, as other Moonraker edits are. The backup taken before the step holds the removed config. That backup keeps links in the config folder as links (#531), so it also holds the config folder links the removal takes.
 
 Alternatives considered:
 - Keeping the `[shaketune]` section with a compatibility module and restoring the install on uninstall. Dropped at the user's request, since nothing of upstream's install needs keeping.

@@ -23,7 +23,6 @@
 - [x] 4.1 Document Shake&Tune in `docs/` (tools, results, what differs from upstream, the removal of a hand install), add the copyright to `THIRD_PARTY_NOTICES.md`, and add a `CHANGELOG.md` line.
 - [x] 4.2 Run `.venv-thr/bin/python scripts/check_changed.py`. It must pass.
 
-## Workflow follow-up
+## 5. Archive
 
-- The user runs each tool on the printers. Motion is theirs to start.
-- Sync the spec deltas and archive after merge.
+- [x] 5.1 Sync the spec deltas into `openspec/specs/` and archive the change.
