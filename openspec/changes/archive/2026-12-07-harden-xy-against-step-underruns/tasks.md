@@ -1,0 +1,50 @@
+# Tasks
+
+Tasks marked **(operator)** need printer motion and are run by someone at the printer, not by an agent.
+
+## 1. Findings
+
+- [x] 1.1 Add the #454 forced-block measurements and the field underruns with no `Timer too close` or `Rescheduled timer in the past` line to `openspec/observations/qidi-platform.md` "Late commands on the mainboard", with their qualifiers, and record how the late steps restart as **Unresolved**. Verify with `python3 scripts/check_changed.py` (observation checks) and by reading the section against proposal.md "What we know".
+
+## 2. Underrun detection and warning
+
+- [x] 2.1 In `klipper/klippy/extras/motion_queuing.py`, have `_advance_flush_time` notice when the span it's about to generate starts behind the MCU's estimated print time, outside batch mode, and hand `(start, est_print_time)` to `reactor.register_callback`, which sends `vo_motion_queuing:late_step_gen`. Verify with a new `installer/tests/klipper/test_step_underrun.py` that loads the module with a fake MCU and reactor and covers a span starting behind the MCU (one event with those times), a span starting ahead (none), and batch mode (none).
+- [x] 2.2 In `installer/klipper/extras/klipper_health.py`, handle `vo_motion_queuing:late_step_gen`. Read the toolhead's and extruders' moves in the span from `motion_report`, drop the candidate when there are none, and otherwise name the axes that moved, write the `vo_klipper_health:` line and the console line with no warning banner, limit reports to one every 10 s with a count, keep the latest underruns, and send `vo_klipper_health:underrun`. Verify with tests in `installer/tests/klipper/test_klipper_health.py` for the message text and lateness, the axes (X/Y, E only), no moves in the span (an idle restart or a dwell, nothing reported), and the 10 s limit.
+- [x] 2.3 Document the underrun warning and the step lead it relates to in `docs/klipper.md` ("What changes"), following DEVELOPMENT.md "Writing docs". Verify with `python3 scripts/check_docs.py`.
+- [x] 2.4 In `motion_queuing.py`'s `_flush_handler`, batch from the last step generation only while the lead is at least `BGFLUSH_SG_LOW_TIME` minus a batch, and otherwise generate up to `est_print_time + BGFLUSH_SG_HIGH_TIME`, capped by the planned moves (design.md "Step generation catches up at once after a block"). Verify with `test_step_underrun.py` tests for a short lead (topped up at once), a lead near the low mark (batched), and the cap.
+
+## 3. Slip reports name the block before them
+
+- [x] 3.1 Make `LoopBlockWatcher` keep the latest ended blocks of 0.1 s or more as `(end, duration)`, and add `KlipperHealth.recent_events(since, until)` returning those blocks and the underruns from 2.2. Verify with `test_klipper_health.py` tests for blocks under and over 0.1 s, the time window, and a missing watcher on QIDI's Klipper (no blocks returned).
+- [x] 3.2 In `installer/klipper/extras/step_loss_monitor.py`, record the send time of each motor's first over-threshold read, and have `_report` add the longest block and any underrun in the 5 s before it, or say there was neither, to the console and `klippy.log` lines. Add nothing when `vo_klipper_health` has no watcher. Verify with `installer/tests/klipper/test_step_loss_monitor.py` tests for a block before the slip, an underrun before it, neither, and QIDI's Klipper.
+- [x] 3.3 Describe the added context in `docs/tools.md` "X/Y step-loss monitor". Verify with `python3 scripts/check_docs.py`.
+- [x] 3.4 Widen the slip report's window to run from 5 s before the first read over the threshold until the report, since an underrun is recorded only when Klipper checks it, which the forced 2.5 s block on the Max 4 showed can come after one motor's first read. Verify with a `test_step_loss_monitor.py` test for an underrun recorded after the first read.
+
+## 4. Reads after an underrun
+
+- [x] 4.1 In `step_loss_monitor.py`, handle `vo_klipper_health:underrun` when X or Y moved and the monitor is watching. Drop the read being waited on and read each motor, the first 0.1 s after the event, before resuming the usual turns. Verify with `test_step_loss_monitor.py` tests for an underrun with X/Y motion (both motors read, a slip needs both reads), with E-only motion (nothing changes), with the monitor off, and during a cutter strike (no reads).
+
+## 5. Resonance tests flag a slip
+
+- [x] 5.1 Add a test progress record (axis, start, end, and `(print_time, freq)` marks, from `toolhead.register_lookahead_callback`) to `installer/klipper/extras/resonance_sweep.py`. Fill it on Valve Oil's Klipper through an `on_frequency` hook in `ResonanceTestExecutor.run_test` (`klipper/klippy/extras/resonance_tester.py`) and a wrapper around the executor, and on QIDI's Klipper from `run_sweep` and `SweepingTest.run_test`, which also covers QIDI's own test with no marks. Verify with `installer/tests/klipper/test_resonance_sweep.py` tests that the marks follow the sequence's frequencies, that a failed run still ends the record, that QIDI's own test is recorded without frequencies, and that the queued moves are the same as before.
+- [x] 5.2 In `step_loss_monitor.py`, when a slip is reported during an active test, add the axis, the frequency range between the last good read and the first bad read (send times mapped to print times through `mcu.estimated_print_time`), and that results above the lower frequency may be wrong, or the shorter message with no marks. Verify with `test_step_loss_monitor.py` tests for the native and swept tests, QIDI's own test, and no test.
+- [x] 5.3 Describe the flag in `docs/tools.md` "Input shaper calibration" or the step-loss monitor section. Verify with `python3 scripts/check_docs.py`.
+
+## 6. Faster slip confirmation
+
+- [x] 6.1 Add `scripts/xy_lag_trace/`, set up like `scripts/box_trace/`: a development Klipper module that reads both motors' position error flat out, one request in flight, and logs each reply's deviation with the toolhead's velocity and acceleration at the send time, plus a `DEV_BLOCK_LOOP SECONDS=` command that holds the main loop. Add a shell script to install, fetch, and remove it, a G-code file of X, Y, and diagonal moves at 5,000–30,000 mm/s² up to 565 mm/s between two homes, and a README. Verify with `bash -n` on the script, `python3 -m py_compile` on the module, and `python3 scripts/check_changed.py` covering the new paths.
+- [x] 6.2 **(operator)** Run the lag trace on the Max 4 on Valve Oil's Klipper, then fetch the log. Verify the log covers every acceleration step and that both homes found the toolhead where Klipper had it (the `homing_guard` home-shift lines), so no read in it is a real slip. Ran 2026-12-07, every acceleration bucket covered. The home-shift lines can't rule out a slip on this Max 4, since two homes with no motion between them differed by up to 1.6 mm, so the reads did instead (none reached 768, design.md "`CONFIRM_GAP` comes from a lag trace"). The run also showed the underrun warning firing at each home, from `SET_KINEMATIC_POSITION` markers in the trapq history, fixed in `klipper_health.py` with a test.
+- [x] 6.3 Set `CONFIRM_GAP` from the trace by design.md's rule (0 under 384 counts, 0.1 s under 768), and make `_rx` read the same motor next after an over-threshold read. If any read reached 768, instead remove the "A read over the threshold is checked again at once" scenario from this change's delta and the faster-confirmation item from proposal.md. Verify with `test_step_loss_monitor.py` tests for the read order and timing after an over-threshold read, and that one over-threshold read followed by a good read reports nothing.
+- [x] 6.4 Update `docs/tools.md` "X/Y step-loss monitor" for how fast a slip is confirmed, or leave it if 6.3 dropped the change. Verify with `python3 scripts/check_docs.py`.
+
+## 7. Release and hardware checks
+
+- [x] 7.1 Add the operator-facing changes to `CHANGELOG.md` under the unreleased version, running `python3 scripts/bump_installer_version.py <version>` first if the top section has shipped. Verify with `python3 scripts/check_changelog.py`.
+- [x] 7.2 Run `openspec validate harden-xy-against-step-underruns --strict` and `python3 scripts/check_changed.py`, and verify both pass.
+- [x] 7.3 **(operator)** On the Max 4 on Valve Oil's Klipper, install the build with `scripts/build_copy_dry_run.sh --host <printer-ip> --install` and the trace module, then run `DEV_BLOCK_LOOP SECONDS=1.5 HZ=100` and `SHAPER_CALIBRATE AXIS=X`. Verify no slip happens and any underrun is reported (the accelerometer's backlog after the block can run the boards out, spec "Block during a resonance test"). Run it again with 2.5 s and verify the underrun line names X (the toolhead axis the test moves, which drives both CoreXY motors), the monitor reads both motors at once, and any slip report names the block, the underrun, and the frequency range. Ran 2026-12-07. At 1.5 s, the underrun was reported 88 ms late with X moving and nothing slipped. At 2.5 s, it was reported 581 ms late, both motors slipped 43 cycles and were reported together with the block, the underrun, and "between 100 and 103 Hz", and the next home found X 35.1 mm off. One of those two reports missed the underrun, fixed by 3.4, which is covered by its unit test and not rerun on the printer.
+- [x] 7.4 **(operator)** On the Plus 5 on Valve Oil's Klipper, run `DEV_BLOCK_LOOP SECONDS=2.5 AFTER=1`, then a slow X move at 50 mm/s that lasts past it. Verify the console and `klippy.log` report the underrun with X moving, and nothing pauses. Ran 2026-12-07 on the Plus 5, switched to Valve Oil's Klipper for the test and back to QIDI's after. The underrun was reported 555 ms late with X moving, in the console and `klippy.log`, and nothing paused. The next home found Y 31.3 mm off, from the late steps on the open-loop motors.
+- [x] 7.5 Remove the trace module from both printers with its script's `remove`, and verify Klipper starts without it. Removed from the Max 4 and the Plus 5 on 2026-12-07, and both reached ready without it.
+
+## Workflow follow-up
+
+- Archive the change after review, syncing the `printer-behavior` delta.

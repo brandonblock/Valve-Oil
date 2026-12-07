@@ -23,6 +23,9 @@ class TestAxis:
     def get_point(self, length):
         return (self.vib_dir[0] * length, self.vib_dir[1] * length)
 
+    def get_name(self):
+        return "x" if self.vib_dir == (1., 0.) else "y"
+
 
 class VibrationPulseTest:
     def __init__(self):
@@ -133,6 +136,13 @@ class FakeToolHead:
 
     def dwell(self, delay):
         pass
+
+
+class LookaheadToolHead(FakeToolHead):
+    """Calls lookahead callbacks with a print time 0.01 s per queued move, as the moves are planned."""
+
+    def register_lookahead_callback(self, callback):
+        callback(100. + 0.01 * len(self.positions))
 
 
 class Printer:
@@ -277,6 +287,88 @@ class NativeGenerator:
         vib.test_accel_per_hz = gcmd.get_float("ACCEL_PER_HZ", 15. if is_z else 150.)
         self.test_sweeping_accel = gcmd.get_float("SWEEPING_ACCEL", 50. if is_z else 400.)
         self.test_sweeping_period = gcmd.get_float("SWEEPING_PERIOD", 1.2)
+
+
+class TestProgressTest(unittest.TestCase):
+    """A slip during a resonance test is placed at the test frequencies it happened between, so the step-loss monitor
+    can say which results to distrust."""
+
+    setUp = ResonanceSweepTest.setUp
+    run_test = ResonanceSweepTest.run_test
+
+    def progress(self, printer):
+        return printer.objects["vo_resonance_sweep"].progress
+
+    def connect_with_progress(self, printer):
+        original = resonance_sweep.load_config
+        def load_config(config):
+            obj = original(config)
+            printer.objects["vo_resonance_sweep"] = obj
+            return obj
+        self.addCleanup(setattr, resonance_sweep, "load_config", original)
+        resonance_sweep.load_config = load_config
+
+    def test_the_sweep_records_when_each_whole_hertz_starts(self) -> None:
+        printer = Printer(toolhead=LookaheadToolHead())
+        self.connect_with_progress(printer)
+        self.run_test(printer, FREQ_END=20)
+        test = self.progress(printer).test
+        self.assertEqual(test["axis"], "x")
+        self.assertEqual(test["start"], 100.)
+        self.assertAlmostEqual(test["end"], 100. + 0.01 * len(printer.toolhead.positions))
+        self.assertEqual([int(freq) for _, freq in test["marks"]], list(range(5, 20)))
+        times = [time for time, _ in test["marks"]]
+        self.assertEqual(times, sorted(times))
+        # A slip read between two marks is placed between their frequencies.
+        marks = {int(freq): time for time, freq in test["marks"]}
+        t10, t12 = marks[10], marks[12]
+        axis, low, high = self.progress(printer).during(t10 - 0.005, t12 - 0.005)
+        self.assertEqual((axis, int(low), int(high)), ("x", 10, 12))
+        self.assertIsNone(self.progress(printer).during(test["end"] + 1., test["end"] + 2.))
+        self.assertIsNone(self.progress(printer).during(90., 99.))
+
+    def test_tracking_leaves_the_moves_unchanged(self) -> None:
+        plain, tracked = Printer(), Printer(toolhead=LookaheadToolHead())
+        self.run_test(plain, FREQ_END=20)
+        self.connect_with_progress(tracked)
+        self.run_test(tracked, FREQ_END=20)
+        self.assertEqual(plain.toolhead.positions, tracked.toolhead.positions)
+
+    def test_a_failed_run_still_ends_the_record(self) -> None:
+        printer = Printer(toolhead=LookaheadToolHead(fail_after=10))
+        self.connect_with_progress(printer)
+        with self.assertRaises(CommandError):
+            self.run_test(printer, FREQ_END=20)
+        self.assertIsNotNone(self.progress(printer).test["end"])
+
+    def test_qidis_own_test_is_recorded_without_frequencies(self) -> None:
+        printer = Printer(variables={"vo_resonance_sweep": 0}, toolhead=LookaheadToolHead())
+        self.connect_with_progress(printer)
+        self.run_test(printer)
+        self.assertEqual(self.progress(printer).during(100., 100.), ("x", None, None))
+
+    def test_valve_oils_klipper_reports_each_whole_hertz(self) -> None:
+        printer = Printer(toolhead=LookaheadToolHead())
+        self.connect_with_progress(printer)
+        printer.tester.generator = NativeGenerator()
+        runs = []
+
+        class Executor:
+            on_frequency = None
+
+            def run_test(self, test_seq, axis, gcmd):
+                runs.append(test_seq)
+                for freq in (5., 6., 7.):
+                    printer.toolhead.move([195., 195., 10., 0.], 10.)
+                    self.on_frequency(freq)
+
+        printer.tester.executor = executor = Executor()
+        printer.connect()
+        executor.run_test(["seq"], TestAxis("y"), GCmd())
+        self.assertEqual(runs, [["seq"]])
+        test = self.progress(printer).test
+        self.assertEqual((test["axis"], [freq for _, freq in test["marks"]]), ("y", [5., 6., 7.]))
+        self.assertIsNotNone(test["end"])
 
 
 class NativeSweepTest(unittest.TestCase):

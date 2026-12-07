@@ -199,12 +199,27 @@ BLOCK_STACK = 12
 BLOCK_STACKS_LOGGED = 3
 # Reports come at most this often; the next one counts the blocks between.
 BLOCK_REPEAT = 10.
+# The most recent blocks of BLOCK_SAMPLE_AFTER or more, and step underruns,
+# kept for the step-loss monitor's slip reports.
+EVENT_HISTORY_COUNT = 100
+# Step underruns are reported at most this often; the next report counts
+# the ones between.
+UNDERRUN_REPEAT = 10.
+# Trapq move direction ratios below this are no motion on that axis.
+AXIS_RATIO_MIN = 1e-9
 # The reactor function the main thread waits in while the loop is idle.
 REACTOR_WAIT = "_check_fd_activity"
 
 # The KlipperHealth of the running Klipper; the endstop wrapper outlives a
 # RESTART, which creates a new one.
 _current = [None]
+
+
+def _and_list(items):
+    items = list(items)
+    if len(items) < 2:
+        return "".join(items)
+    return "%s and %s" % (", ".join(items[:-1]), items[-1])
 
 
 def _held_ids(owner):
@@ -979,6 +994,10 @@ class LoopBlockWatcher:
         self.slept = False
         self.last_report = None
         self.skipped = 0
+        # (end, duration) of recent blocks of BLOCK_SAMPLE_AFTER or more.
+        # Appended on this thread and copied whole on the main thread, both
+        # single steps under the GIL.
+        self.history = collections.deque(maxlen=EVENT_HISTORY_COUNT)
         self.stop = threading.Event()
         self.thread = None
 
@@ -1045,6 +1064,8 @@ class LoopBlockWatcher:
         lines, self.lines = self.lines, {}
         self.block_from = None
         self.slept = False
+        if samples:
+            self.history.append((end, duration))
         if duration < BLOCK_REPORT or not samples:
             return
         if self.last_report is not None \
@@ -1083,6 +1104,9 @@ class KlipperHealth:
         self._next_cleanup = 0.
         self._next_report = None
         self._waketime = None
+        self.underruns = collections.deque(maxlen=EVENT_HISTORY_COUNT)
+        self.last_underrun_report = None
+        self.underruns_skipped = 0
         _current[0] = self
         try:
             import mcu
@@ -1105,6 +1129,8 @@ class KlipperHealth:
                                             self._shutdown)
         self.printer.register_event_handler("klippy:disconnect",
                                             self._disconnect)
+        self.printer.register_event_handler(
+            "vo_motion_queuing:late_step_gen", self._late_step_gen)
 
     def _connect(self):
         air = sys.modules.get("extras.air")
@@ -1158,6 +1184,84 @@ class KlipperHealth:
                 continue
             if message:
                 self._say(message)
+
+    # ------------------------------------------------------- step underruns
+    def _late_step_gen(self, start, est_print_time):
+        """Valve Oil's Klipper generated steps from print time `start` with
+        the boards already at `est_print_time`. It's an underrun if the
+        toolhead or an extruder had moves in that span: the boards ran out
+        of steps, and the late ones arrive at once."""
+        try:
+            late, axes = self._late_motion(start, est_print_time)
+        except Exception:
+            logging.exception("vo_klipper_health: step underrun check")
+            return
+        if late is None:
+            return
+        eventtime = self.reactor.monotonic()
+        self.underruns.append((eventtime, late, axes))
+        self.printer.send_event("vo_klipper_health:underrun", eventtime,
+                                late, axes)
+        if self.last_underrun_report is not None \
+                and eventtime - self.last_underrun_report < UNDERRUN_REPEAT:
+            self.underruns_skipped += 1
+            return
+        self.last_underrun_report = eventtime
+        skipped, self.underruns_skipped = self.underruns_skipped, 0
+        self._say("Klipper's main loop was held longer than the motor steps"
+                  " it had sent, so the boards ran out of steps while %s %s"
+                  " moving. The next steps were %d ms late and ran at once.%s"
+                  % (_and_list(axes), "was" if len(axes) == 1 else "were",
+                     round(late * 1000.),
+                     " (%d more since the last report)" % (skipped,)
+                     if skipped else ""))
+
+    def _late_motion(self, start, end):
+        """How late the first move in [start, end) was, and which of X, Y,
+        Z, and the extruder moved in it; (None, ()) without moves."""
+        report = self.printer.lookup_object("motion_report", None)
+        dumps = getattr(report, "dtrapqs", None) or {}
+        first = None
+        moved = set()
+        for name, dump in dumps.items():
+            if name != "toolhead" and not name.startswith("extruder"):
+                continue
+            for move in dump.extract_trapq(start, end)[0]:
+                # The history keeps null moves and SET_KINEMATIC_POSITION's
+                # markers, which have no speed, and an extrude-only move has
+                # no X/Y/Z ratio on the toolhead's queue.
+                if move.print_time >= end \
+                        or (not move.start_v and not move.accel):
+                    continue
+                if name != "toolhead":
+                    axes = ("the extruder",)
+                else:
+                    axes = tuple(axis for axis, ratio in (
+                        ("X", move.x_r), ("Y", move.y_r), ("Z", move.z_r))
+                        if abs(ratio) > AXIS_RATIO_MIN)
+                    if not axes:
+                        continue
+                moved.update(axes)
+                begin = max(start, move.print_time)
+                first = begin if first is None else min(first, begin)
+        if first is None:
+            return None, ()
+        axes = tuple(axis for axis in ("X", "Y", "Z", "the extruder")
+                     if axis in moved)
+        return end - first, axes
+
+    def recent_events(self, since, until):
+        """Main-loop blocks of BLOCK_SAMPLE_AFTER or more that ended, and
+        step underruns reported, between two reactor times: (blocks,
+        underruns), with blocks None where the loop isn't watched."""
+        watcher = self.block_watcher
+        blocks = None
+        if watcher is not None:
+            blocks = [(end, duration) for end, duration in list(watcher.history)
+                      if since <= end <= until]
+        underruns = [event for event in list(self.underruns)
+                     if since <= event[0] <= until]
+        return blocks, underruns
 
     def _say(self, message):
         logging.warning("vo_klipper_health: %s", message)
