@@ -7,11 +7,3 @@
 ## 2. The VO screen
 
 - [x] 2.1 The VO screen reads both settings at start and when Moonraker reports a change, applies the brightness to the backlight, and writes the same keys and ranges from its own Settings (add-vo-screen 4.3).
-
-## 3. On the printers
-
-- [ ] 3.1 Set each from VO UI and from the VO screen on a printer and confirm the other shows it, the backlight follows, and standby comes only between prints (add-vo-screen 6.x).
-
-## Workflow follow-up
-
-- Archive this change with add-vo-screen, after release.
