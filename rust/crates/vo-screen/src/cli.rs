@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! vo-services screen                 run on the touchscreen (vo-screen.service runs this)
-//! vo-services screen render STATE.json OUT.png [--repeat N] [--whole N] [--profile N] [--updates N]
+//! vo-services screen render STATE.json OUT.png [--repeat N] [--whole N] [--profile N] [--bands N] [--updates N]
 //!                                    draw the state in a JSON file to a PNG, without a printer
 //! ```
 //!
@@ -23,7 +23,7 @@ pub fn run(args: &[String]) -> ExitCode {
         _ => {
             eprintln!(
                 "usage: vo-services screen [run] | vo-services screen render STATE.json OUT.png [--repeat N] \
-                 [--whole N] [--profile N] [--updates N]"
+                 [--whole N] [--profile N] [--bands N] [--updates N]"
             );
             ExitCode::from(2)
         }
@@ -128,6 +128,61 @@ fn profile(state: &crate::data::state::State, look: &Look, view: &screens::View,
     }
 }
 
+/// How long each kind of drawing step takes as the renderer draws a whole frame, a band at a time, `n` times.
+fn profile_bands(state: &crate::data::state::State, look: &Look, view: &screens::View, renderer: &Renderer, n: u32) {
+    use crate::gfx::canvas::Canvas;
+    use crate::gfx::geom::IRect;
+    use crate::ui::frame::{BAND_PIXELS, SCREEN};
+    let frame = screens::build(state, look, view, &renderer.fonts, None);
+    let rows = BAND_PIXELS / SCREEN.w;
+    let mut data = vec![0u32; (SCREEN.w * rows) as usize];
+    let mut totals: Vec<(String, f64, usize)> = Vec::new();
+    let kinds: Vec<String> = frame
+        .items
+        .iter()
+        .map(|item| format!("{:?}", item.step).split([' ', '(', '{']).next().unwrap_or("").to_string())
+        .collect();
+    let (mut clear, mut all) = (0.0, 0.0);
+    for _ in 0..n {
+        let started = std::time::Instant::now();
+        let mut y = 0;
+        while y < SCREEN.h {
+            let band = IRect::new(0, y, SCREEN.w, rows.min(SCREEN.h - y));
+            y += band.h;
+            let mut canvas =
+                Canvas::new(&mut data[..(band.w * band.h) as usize], band, &renderer.fonts, &renderer.icons);
+            let first = frame.items.iter().rposition(|item| item.step.opaque_over(&band));
+            if first.is_none() {
+                let t = std::time::Instant::now();
+                canvas.clear(look.theme.page);
+                clear += t.elapsed().as_secs_f64();
+            }
+            let from = first.unwrap_or(0);
+            for (item, kind) in frame.items[from..].iter().zip(&kinds[from..]) {
+                if !item.bounds.intersects(&band) {
+                    continue;
+                }
+                let t = std::time::Instant::now();
+                item.step.draw(&mut canvas);
+                let took = t.elapsed().as_secs_f64();
+                match totals.iter_mut().find(|(k, _, _)| k == kind) {
+                    Some(entry) => {
+                        entry.1 += took;
+                        entry.2 += 1;
+                    }
+                    None => totals.push((kind.clone(), took, 1)),
+                }
+            }
+        }
+        all += started.elapsed().as_secs_f64();
+    }
+    let per = |v: f64| v * 1000.0 / n as f64;
+    eprintln!("bands of {rows} rows: {:.2} ms a frame, clear {:.2} ms", per(all), per(clear));
+    for (kind, took, count) in totals {
+        eprintln!("  {kind}: {:.2} ms in {} band draws", per(took), count / n as usize);
+    }
+}
+
 /// Draws a state file to a PNG; with `--repeat N`, draws it N more times and reports how long a frame with nothing
 /// changed takes to record and compare.
 fn render(args: &[String]) -> ExitCode {
@@ -180,6 +235,11 @@ fn render(args: &[String]) -> ExitCode {
         args.iter().position(|a| a == "--profile").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<u32>().ok())
     {
         profile(&state, &look, &view, &renderer, n);
+    }
+    if let Some(n) =
+        args.iter().position(|a| a == "--bands").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<u32>().ok())
+    {
+        profile_bands(&state, &look, &view, &renderer, n);
     }
     if let Err(e) = std::fs::write(&args[1], panel.png()) {
         eprintln!("{}: {e}", args[1]);

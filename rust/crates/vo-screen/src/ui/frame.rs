@@ -14,7 +14,7 @@ use std::time::Instant;
 
 /// Pixels drawn at a time: 32 KB, the size of a Cortex-A35 core's data cache. On a Plus 5 a whole Files or Home frame
 /// drew about a tenth faster than with 128 KB bands, and faster than with smaller or larger ones.
-const BAND_PIXELS: i32 = 8 * 1024;
+pub const BAND_PIXELS: i32 = 8 * 1024;
 
 /// The upright screen every layout uses; panels turn it as they need.
 pub const SCREEN: IRect = IRect::new(0, 0, 800, 480);
