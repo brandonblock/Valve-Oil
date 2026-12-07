@@ -43,7 +43,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import box_config, install_screen, qidi_package, safety, saved_calibration, update_screen, valve_oil_status
+from . import (box_config, config_carry, install_screen, qidi_package, safety, saved_calibration, update_screen,
+               valve_oil_status)
 from .auto_update import KIND_ENV, LOCK_HELD_ENV, TIMER_NAME
 from .backup import build_install_backup_label, create_config_backup, utc_now
 from .board_firmware import NEEDS_IMAGE, UNREAD, load_board_admission, record_board_admission
@@ -1465,12 +1466,14 @@ def _soc(ctx: _Run) -> None:
 
 
 def _restore_calibration(ctx: _Run) -> None:
-    """Put the operator's saved calibration back into the config QIDI's package installed, before the boards step
-    (which records the saved input shaper calibration a THR flash invalidates) and the installer run read it. Done
-    after every dpkg run, since each one replaces printer.cfg again; never fails the update."""
+    """Put the operator's config changes and saved calibration back into the config QIDI's package installed, before
+    the boards step (which records the saved input shaper calibration a THR flash invalidates) and the installer run
+    read it. Done after every dpkg run, since each one replaces the config again; never fails the update. The config
+    changes come first, so the calibration restore finds the sections they bring back."""
     captured = ctx.record.get("calibration") or {}
     backup = ctx.record.get("config_backup")
     where = f" The config folder from before the update is in {backup}." if backup else ""
+    kept = _carry_config(ctx, backup)
     if captured.get("error"):
         ctx.record["calibration_result"] = {"summary": f"Not restored: {captured['error']}.{where}"}
     else:
@@ -1485,6 +1488,9 @@ def _restore_calibration(ctx: _Run) -> None:
         except (OSError, UnicodeDecodeError, ValueError) as exc:
             summary = f"The saved calibration could not be restored ({type(exc).__name__}: {exc}).{where}"
         ctx.record["calibration_result"] = {"summary": summary}
+    if kept:
+        summary = ctx.record["calibration_result"]["summary"]
+        ctx.record["calibration_result"]["summary"] = f"{kept} {summary}" if summary else kept
     # QIDI's postinst copies variables saved_variables.cfg lacks out of its .bak without their quotes, and Klipper
     # won't start with a value it can't read.
     try:
@@ -1500,6 +1506,22 @@ def _restore_calibration(ctx: _Run) -> None:
     if ctx.record["calibration_result"]["summary"]:
         ctx.reporter.line("  " + ctx.record["calibration_result"]["summary"])
     ctx.save()
+
+
+def _carry_config(ctx: _Run, backup: str | None) -> str:
+    """The operator's config changes from the backup taken before QIDI's package, put back (config_carry)."""
+    if not backup:
+        return ""
+    stock = ctx.paths.installer_root / ctx.printer.stock_snapshot(ctx.record["from_firmware"]) / "config"
+    try:
+        kept = config_carry.carry(config_root=ctx.paths.config_root, printer_data_root=ctx.paths.printer_data_root,
+                                  backup_zip=Path(backup), stock_root=stock, manifest=ctx.manifest,
+                                  firmware=ctx.target.version)
+    except (OSError, ValueError) as exc:
+        return (f"Your config changes from before the update could not be put back ({getattr(exc, 'message', exc)}). "
+                f"They're in the config backup {backup}.")
+    ctx.record["config_carry"] = {"files": kept.files, "carried": kept.carried, "not_carried": kept.not_carried}
+    return kept.summary(backup)
 
 
 def _update_folder(ctx: _Run) -> None:
