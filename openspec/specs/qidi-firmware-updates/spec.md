@@ -93,6 +93,11 @@ A firmware update SHALL run independently of the session that started it, SHALL 
 - **THEN** a record of which nothing was installed yet is dropped and the release plans its own update, and any other is kept with the command that installs the release that can finish it
 - **AND** the installer bundle that release left is not replaced
 
+#### Scenario: QIDI's package needs a config backup
+- **WHEN** a firmware update is about to install QIDI's package, which deletes the config folder except six files
+- **THEN** it first backs up the config folder, links included, as an install does
+- **AND** when the backup can't be made, QIDI's package isn't installed and the update stops at that step, as a failed install of the package does, so the next attempt backs up again
+
 #### Scenario: The operator's saved calibration
 - **WHEN** a firmware update installs QIDI's package, which replaces `printer.cfg` and may reset `saved_variables.cfg`
 - **THEN** the `SAVE_CONFIG` block from before the update is back in the new `printer.cfg` before the boards are flashed and Valve Oil is installed, with the operator's values over QIDI's and the body changed only as Klipper's `SAVE_CONFIG` would change it, and saved variables QIDI's package reset are back

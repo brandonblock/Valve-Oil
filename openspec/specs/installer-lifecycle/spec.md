@@ -122,6 +122,13 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 - **AND** installed state is committed only after postflight verifies the resulting files and ownership ledger, and the system changes have succeeded
 - **AND** failure restores preimages or records a recovery blocker when compensation cannot complete
 
+#### Scenario: Links in the config folder are part of the operator's config
+- **WHEN** an install, update, uninstall, legacy reset, or firmware update backs up `config/` holding links an operator or an add-on's installer made, to a file or a folder, inside or outside `config/`, or to nothing
+- **THEN** the backup holds each link as a link with the text it points to, never following it or archiving what it points to, and the operation goes on
+- **AND** a restore makes the same links again, and a rollback puts back each link it changed as the same link, never as a copy of what it pointed to
+- **AND** a backup that would write a file or a link through one of its own links is refused before anything is restored
+- **AND** QIDI's vendor links and `config/qidi_filament_config` stay out of backups, as before
+
 #### Scenario: A failed install or update leaves one release
 - **WHEN** an install or update fails after it changed Klipper's configuration, the Klipper modules, or the host, including when its system changes fail or a service doesn't start after them
 - **THEN** it puts back every file and host change it made, so the configuration, the Valve Oil modules in QIDI's Klipper and in Valve Oil's Klipper, the services, and an automatic update's bundle are all the earlier release's, or QIDI's on a new install
