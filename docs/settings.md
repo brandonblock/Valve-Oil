@@ -57,6 +57,8 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_BED_SOAK_STOP`](tools.md#bed-soak-test) | Stops the bed soak test. |
 | [`VO_PROBE_ACCURACY_CENTER`](tools.md) | Probe accuracy at the bed center. |
 | [`VO_CORNER_BED_SCREW_CHECK`](tools.md) | Levels, then shows bed screw adjustments. |
+| [`COMPARE_BELTS_RESPONSES`, `AXES_SHAPER_CALIBRATION`, `CREATE_VIBRATIONS_PROFILE`, `AXES_MAP_CALIBRATION`, `EXCITATE_AXIS_AT_FREQ`](tools.md#shaketune) | Shake&Tune's tools. Results are in `config/vo_shaketune/`. |
+| [`VO_SHAKETUNE_APPLY AXIS= SHAPER= FREQ=`](tools.md#shaketune) | Sets an input shaper for one axis, to save with the pending changes. Valve Oil UI's **Apply** uses it. |
 | [`SHAPER_CALIBRATE`, `TEST_RESONANCES` with `SWEEPING_PERIOD=`, `SWEEPING_ACCEL=`, `ACCEL_PER_HZ=`](tools.md#input-shaper-calibration) | Klipper's resonance test settings for one run. `SWEEPING_PERIOD=0` runs QIDI's test. |
 
 ## In your slicer

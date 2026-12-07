@@ -48,7 +48,9 @@ QIDI's Moonraker checks at startup that the touchscreen app and Klipper answer o
 
 With a large G-code library or a USB drive in the printer, every file list request made Moonraker re-read the whole folder, and the requests came back to back. Moonraker stopped answering for up to 35 seconds at a time. The touchscreen showed every temperature as 220 °C and restarted, Fluidd and Valve Oil UI timed out, and `moonraker.log` had `Updating File List <gcodes>...` every few seconds with `EVENT LOOP BLOCKED` lines between them.
 
-Moonraker now reads the folder in the background, shares one read between requests, and spaces the reads out. New files still show up as before. If Moonraker still doesn't answer, installing, updating, and uninstalling Valve Oil ask Klipper directly whether the printer is printing or heating.
+Moonraker now reads the folder in the background, shares one read between requests, and spaces the reads out. New files still show up as before. Moonraker also reads each file once, where QIDI's code read it five to seven times, and works out which of its protected folders hold a folder once for the folder instead of once for each file in it. A folder opened on Fluidd's or Valve Oil UI's Files page is read in the background too, and Moonraker starts sooner with a large library, since it reads the whole library as it starts. The lists are the same as before. If QIDI changes `file_manager.py`, Moonraker reads files the way QIDI's code does.
+
+If Moonraker still doesn't answer, installing, updating, and uninstalling Valve Oil ask Klipper directly whether the printer is printing or heating.
 
 ## Touchscreen offering firmware you already have
 

@@ -57,7 +57,7 @@ CHECKS = (
                  "scripts/check_print_disruption.py", "scripts/run_installer_core_tests.py",
                  "scripts/klipper_macro_source.py", "scripts/bump_installer_version.py", "scripts/build_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_klippy_log.py", "scripts/generate_filament_catalog.py",
-                 "scripts/klipper_debug_read.py")),
+                 "scripts/klipper_debug_read.py", "scripts/capture_board_firmware.py")),
     Check("known-versions", (PY, "scripts/check_installer_known_versions.py"),
           paths=(*BUNDLE_SOURCES, "CHANGELOG.md", "README.md", "scripts/check_installer_known_versions.py",
                  "scripts/bump_installer_version.py", "scripts/build_installer_bundle.py")),
@@ -86,7 +86,8 @@ CHECKS = (
     # an arm64 runner of its own, where the build's container runs natively.
     Check("rust", (PY, "scripts/check_vo_services.py"),
           paths=("rust/", "installer/system/vo_services/", "installer/tests/interface/", "scripts/build_vo_services.py",
-                 "scripts/check_vo_services.py", "scripts/rust_licenses.py", "LICENSES/vo-services-crates.txt",
+                 "scripts/check_vo_services.py", "scripts/rust_licenses.py", "scripts/shaketune_reference.py",
+                 "LICENSES/vo-services-crates.txt",
                  # Built into the VO screen.
                  "scripts/fonts/Montserrat-VF.ttf", "ui/public/favicon.svg"),
           needs=("rust",)),

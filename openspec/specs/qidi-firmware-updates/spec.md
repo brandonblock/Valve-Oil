@@ -93,6 +93,11 @@ A firmware update SHALL run independently of the session that started it, SHALL 
 - **THEN** a record of which nothing was installed yet is dropped and the release plans its own update, and any other is kept with the command that installs the release that can finish it
 - **AND** the installer bundle that release left is not replaced
 
+#### Scenario: QIDI's package needs a config backup
+- **WHEN** a firmware update is about to install QIDI's package, which deletes the config folder except six files
+- **THEN** it first backs up the config folder, links included, as an install does
+- **AND** when the backup can't be made, QIDI's package isn't installed and the update stops at that step, as a failed install of the package does, so the next attempt backs up again
+
 #### Scenario: The operator's saved calibration
 - **WHEN** a firmware update installs QIDI's package, which replaces `printer.cfg` and may reset `saved_variables.cfg`
 - **THEN** the `SAVE_CONFIG` block from before the update is back in the new `printer.cfg` before the boards are flashed and Valve Oil is installed, with the operator's values over QIDI's and the body changed only as Klipper's `SAVE_CONFIG` would change it, and saved variables QIDI's package reset are back
@@ -243,3 +248,31 @@ While a release, a firmware update, or a board flash is waiting, `vo_printer_war
 #### Scenario: The support bundle is downloaded from Diagnostics
 - **WHEN** the operator chooses to download the support bundle from Valve Oil UI's Diagnostics fault check
 - **THEN** the browser downloads the same support bundle, and no issue opens
+
+### Requirement: A firmware update keeps the operator's config changes
+A firmware update SHALL put back what the operator changed in `printer_data/config` that QIDI's package deleted or replaced. It SHALL judge the change against QIDI's stock config for the firmware being replaced, and SHALL never carry as the operator's a value, line, or deletion that Valve Oil made. It SHALL finish this before the saved calibration is restored.
+
+#### Scenario: The operator's own files
+- **WHEN** a firmware update installs QIDI's package, and the config folder held regular files that QIDI's stock config for the replaced firmware doesn't have, such as the operator's macros, Shake&Tune's results, or Valve Oil's bed soak and Shake&Tune results
+- **THEN** each is back at its path with its contents
+- **AND** files the package keeps, Valve Oil's own files, and files Klipper, Moonraker, or QIDI's software regenerate are left as the update leaves them
+
+#### Scenario: Sections and options the operator added or changed
+- **WHEN** the operator had added a section, such as `[skew_correction]` or `[shaketune]` in `printer.cfg` or `[spoolman]` in `moonraker.conf`, or had added or changed an option in one of QIDI's Klipper or Moonraker config files, compared with QIDI's stock file for the replaced firmware
+- **THEN** after the update, the new firmware's file has the added section whole and the operator's value for each such option, including where QIDI's new stock file ships a different value
+- **AND** everything else in the file is QIDI's new stock content
+- **AND** the saved calibration restore that follows treats a section brought back this way as present in the new firmware's config, so its saved profiles, such as `skew_correction <name>`, are carried too
+
+#### Scenario: Valve Oil's own changes are not the operator's
+- **WHEN** a value in the replaced file is one Valve Oil's install set for that option, a line is one Valve Oil's install adds, or a section is missing because Valve Oil's install deleted it
+- **THEN** it is not carried, and the install for the new firmware applies Valve Oil's changes as it would to QIDI's stock file
+- **AND** an option the operator changed to a value Valve Oil doesn't set stays the operator's after that install
+
+#### Scenario: Changes that are not carried
+- **WHEN** the operator had removed a section or option from QIDI's stock config, had changed a section the new firmware's file no longer has, had edited a QIDI file that isn't Klipper or Moonraker config, or no stock config exists for the replaced firmware
+- **THEN** that change is not applied, the update doesn't fail because of it, and the result names each one with the path of the config backup
+- **AND** the result lists what was carried back
+
+#### Scenario: A resumed update
+- **WHEN** a firmware update resumes after a power loss or a failed attempt at installing QIDI's package
+- **THEN** it carries back the config from the backup taken before QIDI's package first ran, never files QIDI's package installed

@@ -15,6 +15,7 @@ Run these from Fluidd's console or macro controls after installing and restartin
 | [`VO_BOX_MOTION`](qidi-box.md#load-and-unload-speed) | Shows or sets QIDI Box load and unload speeds. |
 | [`VO_BED_SOAK BED=100 CHAMBER=60`](#bed-soak-test) | Measures how long the bed and chamber take to reach temperature and the bed to stop moving. |
 | [`SHAPER_CALIBRATE SWEEPING_PERIOD=0`](#input-shaper-calibration) | Input shaper calibration with QIDI's resonance test instead of the newer sweeping one, for one run. |
+| [`COMPARE_BELTS_RESPONSES`, `AXES_SHAPER_CALIBRATION`, `CREATE_VIBRATIONS_PROFILE`, `AXES_MAP_CALIBRATION`, `EXCITATE_AXIS_AT_FREQ`](#shaketune) | Shake&Tune's tools. |
 
 ## Nozzle load-cell check
 
@@ -121,6 +122,31 @@ For a single run, add these to `SHAPER_CALIBRATE` or `TEST_RESONANCES`:
 | `ACCEL_PER_HZ=` | `accel_per_hz` in `printer.cfg`, `150` on the Max 4 and Plus 5, lowered for the newer test on the Plus 5 and Smart 5 | How hard the toolhead shakes, in mm/s² per Hz tested. Applies to both tests. |
 
 If you set `ACCEL_PER_HZ`, `SWEEPING_ACCEL`, or `FREQ_END` so high that the test would go over the printer's `max_accel`, it stops before the toolhead moves and says so. Lower one of them.
+
+## Shake&Tune
+
+Valve Oil includes [Shake&Tune](https://github.com/Frix-x/klippain-shaketune)'s tools, on QIDI's Klipper and [Valve Oil's](klipper.md). Run them from the **Shake&Tune** card on Valve Oil UI's Tune → Calibrate screen, which also lists past results and draws them, or from the console under Shake&Tune's own command names. From the console, home the printer first. The card homes it for you. Each tool moves the toolhead, then analyzes for up to a minute or two while the console waits.
+
+| Command | What it measures | Takes about |
+|---|---|---|
+| `COMPARE_BELTS_RESPONSES` | Shakes the toolhead along each belt's direction and compares the two belts' resonances. Similar curves mean similar tension. | 5 minutes |
+| `AXES_SHAPER_CALIBRATION [AXIS=x\|y\|all]` | Input shaper calibration per axis, with the spectrum, each shaper's effect, and a damping ratio. | 2 minutes per axis |
+| `CREATE_VIBRATIONS_PROFILE [MAX_SPEED=200] [SPEED_INCREMENT=2] [ACCEL=3000] [SIZE=100]` | Moves at a range of speeds and angles and shows where the printer vibrates most, to choose print speeds. Needs input shaping set up. | 15 to 30 minutes |
+| `AXES_MAP_CALIBRATION` | Moves X, Y, then Z up and works out how the accelerometer is mounted, as an `axes_map`. | 1 minute |
+| `EXCITATE_AXIS_AT_FREQ FREQUENCY= [AXIS=x\|y\|a\|b] [DURATION=30]` | Shakes at one frequency, to find what rattles. | as long as `DURATION` |
+
+They take Shake&Tune's other parameters too, such as `FREQ_START`, `FREQ_END`, `HZ_PER_SEC`, `ACCEL_PER_HZ`, `Z_HEIGHT`, `TRAVEL_SPEED`, `MAX_SMOOTHING`, `SCV`, `MIN_SPEED` for the vibrations profile, and `X_POS` and `Y_POS` for `EXCITATE_AXIS_AT_FREQ`. The belt comparison and input shaper tests shake with [the same resonance test as input shaper calibration](#input-shaper-calibration), and lower `ACCEL_PER_HZ` the same way on the Plus 5 and Smart 5.
+
+**Results** are saved in `config/vo_shaketune/`, in a folder per tool, as data Valve Oil UI draws rather than images. The newest 10 of each tool are kept. An input shaper result has an **Apply** button that sets the recommended shaper for its axis. The pending-changes notice then saves it to `printer.cfg`, as after `SHAPER_CALIBRATE`.
+
+**What's different from installing Shake&Tune yourself:**
+
+- The analysis runs as its own program at low priority, not inside Klipper. Klipper doesn't load Shake&Tune's graphing libraries or keep every accelerometer reading in memory, which stalled Klipper on long tests (`Timer too close` during the belt comparison).
+- Damping ratios are measured where the resonance's power halves. Shake&Tune measures them higher up the peak and reads them about a third low, so expect higher damping ratios than Shake&Tune gives for the same printer.
+- It includes fixes Shake&Tune hasn't released yet, for the belt comparison's peak table, a flat belt's similarity reading `nan`, a perfect mechanical health score reading `Unknown`, and tests that could set the acceleration to 0.
+- No PNG graphs, and the `dpi` option does nothing.
+
+If you installed Shake&Tune yourself, the installer removes it and says so. That covers its folder, its link in QIDI's Klipper, its entry in Moonraker's update manager, its links and `[include]` lines in the config folder, and your `[shaketune]` section. Your earlier results in `config/ShakeTune_results/` stay. Uninstalling Valve Oil doesn't put Shake&Tune back.
 
 ## Bed soak test
 

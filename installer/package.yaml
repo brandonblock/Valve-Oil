@@ -262,6 +262,7 @@ install:
       - "printer_warnings.cfg"
       - "resonance_sweep.cfg"
       - "bed_soak.cfg"
+      - "shaketune.cfg"
       - "update_lights.cfg"
       - "lights.cfg"
       - "renamed_commands.cfg"
@@ -406,6 +407,9 @@ install:
     - id: start_stages
       source: "klipper/extras/start_stages.py"
       destination: "klippy/extras/vo_start_stages.py"
+    - id: shaketune
+      source: "klipper/extras/shaketune.py"
+      destination: "klippy/extras/vo_shaketune.py"
     - id: klipper_switch
       source: "klipper/extras/klipper_switch.py"
       destination: "klippy/extras/vo_klipper.py"

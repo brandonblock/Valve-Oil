@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import importlib.util
+import json
+import logging
+import random
 import shutil
 import sys
 import threading
@@ -11,7 +14,7 @@ import types
 import unittest
 
 from installer.runtime import moonraker_fixes
-from installer.tests.helpers import temp_path
+from installer.tests.helpers import FIXTURES_ROOT, temp_path
 
 MQTT_MODULE = "moonraker.components.mqtt"
 # Upstream Moonraker v0.9.3's moonraker/components/mqtt.py (sha256 7153770c...), with the contact address left out of
@@ -523,6 +526,227 @@ class MoonrakerFileListTests(unittest.TestCase):
         handler = manager_class._handle_filelist_request
         self.assertTrue(self.fixes.apply_file_manager(types.SimpleNamespace(FileManager=manager_class)))
         self.assertIs(manager_class._handle_filelist_request, handler)
+
+
+# QIDI's moonraker_status_update.py as each firmware ships it: Max 4 01.01.06.03 and 01.01.06.04, then Max 4
+# 01.01.06.05 to 01.01.07.02, Plus 5 01.01.02.01 and 01.01.02.02, and Smart 5 01.01.02.01.
+STATUS_UPDATE_SOURCES = tuple(FIXTURES_ROOT / f"source-patches/{firmware}/moonraker_status_update.py"
+                              for firmware in ("01.01.06.04", "01.01.07.02"))
+NAN = float("nan")
+
+
+class StatusWorld:
+    """QIDI's status component with stand-ins for its providers, transports, and Klipper, driven by a seeded script.
+    Everything it does that anyone can see is recorded: what each transport is sent and when, subscribe answers,
+    beep saves, log lines, the next tick time, and the state it keeps."""
+
+    def __init__(self, test, source, seed, fixed):
+        Stubs(test)
+        sys.modules["moonraker.common"].RequestType.POST = "POST"
+        spec = importlib.util.spec_from_file_location("moonraker.components.moonraker_status_update", source)
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
+        self.copies = 0
+        if fixed:
+            test.assertTrue(load_payload().apply_status_update(self.module))
+            real = self.module.copy._deepcopy
+
+            def counted(value):
+                self.copies += 1
+                return real(value)
+            self.module.copy._deepcopy = counted
+        self.random = random.Random(seed)
+        self.events = []
+        self.tasks = []
+        self.config_items = {"general.sound": "1", "general.lan_mode": "1", "user.token": "",
+                             "nozzle.type": ["hardened_steel"], "nozzle.diameter": ["0.4"]}
+        self.timelapse_enabled = False
+        self.odd = {"a": 1, "nested": {"x": [1, 2], "y": None}, "t": (1, "b")}
+        self.odd_fails = False
+        world = self
+
+        class Provider:
+            def __init__(self, status):
+                self.get_status = status
+
+        def odd_status(eventtime=None):
+            if world.odd_fails:
+                raise ValueError("not ready")
+            return world.odd
+        self.providers = {
+            "database": Provider(lambda eventtime=None: world.config_items),
+            "timelapse": Provider(lambda eventtime=None: {"enabled": world.timelapse_enabled}),
+            "odd": Provider(odd_status),
+            "klippy_apis": object(),
+        }
+
+        class Loop:
+            def register_timer(self, callback):
+                return types.SimpleNamespace(start=lambda: None)
+
+            def create_task(self, coroutine):
+                world.tasks.append(coroutine)
+
+        class Klippy:
+            async def wait_started(self, timeout=None):
+                return True
+
+            async def run_gcode(self, script):
+                world.events.append(("gcode", script))
+
+        server = types.SimpleNamespace(
+            get_event_loop=lambda: loop, register_endpoint=lambda *args: None,
+            lookup_components=lambda keep: {name: c for name, c in self.providers.items() if keep(name, c)},
+            lookup_component=lambda name, default=None: Klippy())
+        loop = Loop()
+        config = types.SimpleNamespace(get_server=lambda: server, get_name=lambda: "moonraker_status_update")
+        self.component = self.module.load_component(config)
+        self.transports = {}
+
+    def transport(self, name):
+        world = self
+
+        class Transport:
+            sends = 0
+
+            def get_subscribable(self):
+                return self
+
+            def get(self, key, default=None):
+                return self.objects if key == "objects" else default
+
+            def send_moonraker_status(self, status, eventtime):
+                self.sends += 1
+                if name == "flaky" and self.sends % 3 == 0:
+                    raise ConnectionError("closed")
+                world.events.append(("sent", name, json.dumps(status), repr(status), eventtime))
+        if name not in self.transports:
+            self.transports[name] = Transport()
+        return self.transports[name]
+
+    def value(self):
+        """A value of a kind a status can hold, sometimes equal to another but of a different type or sign."""
+        pick = self.random.choice
+        return pick([1, True, 1.0, 0.0, -0.0, NAN, float("nan"), None, "1", "".join(["1"]), [1, 2], [NAN], (1, 2),
+                     {"a": 1}, {"a": True}, [True], [], {}, [{"x": [1.0]}], "x" * self.random.randint(0, 3)])
+
+    def change(self):
+        r, items = self.random.random(), self.config_items
+        key = self.random.choice(list(items) or ["general.sound"])
+        if r < 0.15:
+            items[key] = self.random.choice(["0", "1", "".join(["1"]), "2"])
+        elif r < 0.2 and isinstance(items.get("nozzle.type"), list) and items["nozzle.type"]:
+            items["nozzle.type"][0] = self.random.choice(["hardened_steel", "brass"])
+        elif r < 0.25:
+            items.pop(key, None)
+        elif r < 0.3:
+            items[self.random.choice(["general.sound", "p2p.peer", "ai.sensitivity"])] = self.value()
+        elif r < 0.35:
+            self.timelapse_enabled = self.random.choice([False, True, 0, 1])
+        elif r < 0.55:
+            self.odd[self.random.choice(["a", "b", "t", "nested"])] = self.value()
+        elif r < 0.6 and isinstance(self.odd.get("nested"), dict):
+            self.odd["nested"][self.random.choice(["x", "y", "z"])] = self.value()
+        elif r < 0.65 and self.odd:
+            moved = self.random.choice(list(self.odd))
+            self.odd[moved] = self.odd.pop(moved)
+        elif r < 0.7 and self.odd:
+            self.odd.pop(self.random.choice(list(self.odd)))
+        elif r < 0.75:
+            self.odd = dict(self.odd)
+        elif r < 0.8:
+            self.odd_fails = not self.odd_fails
+
+    async def subscribe(self):
+        transport = self.transport(self.random.choice(["screen", "flaky", "browser"]))
+        transport.objects = {name: self.random.choice([None, [], ["a", "t"], ["general.sound", "nozzle.type"],
+                                                       ["enabled"], ["missing"]])
+                             for name in self.random.sample(["database", "timelapse", "odd", "mqtt"],
+                                                            self.random.randint(1, 4))}
+        answer = await self.component._handle_moonraker_status_subscribe(transport)
+        self.events.append(("answer", json.dumps(answer), repr(answer)))
+
+    async def run(self, steps):
+        handler = logging.Handler(logging.DEBUG)
+        handler.emit = lambda record: self.events.append(("log", record.levelname, self.named(record.getMessage())))
+        root = logging.getLogger()
+        level, handlers = root.level, root.handlers
+        root.handlers = [handler]
+        root.setLevel(logging.DEBUG)
+        try:
+            await self.component.component_init()
+            eventtime = 100.
+            for _ in range(steps):
+                r = self.random.random()
+                if r < 0.45:
+                    self.change()
+                elif r < 0.85:
+                    eventtime = await self.component._handle_status_update(eventtime)
+                    self.events.append(("tick", eventtime, json.dumps(self.component.state),
+                                        repr(self.component.state)))
+                elif r < 0.95:
+                    await self.subscribe()
+                elif self.transports:
+                    self.component.remove_subscription(self.random.choice(list(self.transports.values())))
+                while self.tasks:
+                    await self.tasks.pop(0)
+        finally:
+            root.handlers = handlers
+            root.setLevel(level)
+        return self.events
+
+    def named(self, message):
+        for name, transport in self.transports.items():
+            message = message.replace(str(id(transport)), name)
+        return message
+
+
+class MoonrakerStatusCopyTests(unittest.TestCase):
+    """QIDI's status component deep-copied Moonraker's config table every second to compare it with the last copy;
+    the fix copies only a status that changed, and must leave everything the component does exactly as QIDI's."""
+
+    def test_the_fixed_component_does_everything_qidis_does(self):
+        for source in STATUS_UPDATE_SOURCES:
+            for seed in range(6):
+                with self.subTest(source=source.parent.name, seed=seed):
+                    qidi = asyncio.run(StatusWorld(self, source, seed, fixed=False).run(1500))
+                    fixed_world = StatusWorld(self, source, seed, fixed=True)
+                    fixed = asyncio.run(fixed_world.run(1500))
+                    self.assertGreater(len([e for e in qidi if e[0] == "sent"]), 50)
+                    self.assertEqual(fixed, qidi)
+                    # Most reads of a status found it unchanged and reused a copy.
+                    reads = 3 * len([e for e in qidi if e[0] == "tick"])
+                    self.assertLess(fixed_world.copies, reads / 4)
+
+    def test_an_unchanged_status_is_not_copied_again(self):
+        for source in STATUS_UPDATE_SOURCES:
+            with self.subTest(source=source.parent.name):
+                world = StatusWorld(self, source, 0, fixed=True)
+
+                async def ticks():
+                    await world.component.component_init()
+                    for second in range(60):
+                        await world.component._handle_status_update(float(second))
+                    first = world.copies
+                    world.config_items["general.sound"] = "0"
+                    for second in range(60, 120):
+                        await world.component._handle_status_update(float(second))
+                    return first
+                self.assertEqual(asyncio.run(ticks()), 3)
+                self.assertEqual(world.copies, 4)
+                self.assertEqual(world.component.state["database"]["general.sound"], "0")
+
+    def test_other_versions_of_qidis_component_are_left_alone(self):
+        source = temp_path("vo-status-update-") / "moonraker_status_update.py"
+        source.write_bytes(STATUS_UPDATE_SOURCES[-1].read_bytes().replace(b"STAT_UPDATE_TIME = 1.", b"STAT_UPDATE_TIME = 2."))
+        Stubs(self)
+        sys.modules["moonraker.common"].RequestType.POST = "POST"
+        spec = importlib.util.spec_from_file_location("moonraker.components.moonraker_status_update", source)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        import copy
+        self.assertFalse(load_payload().apply_status_update(module))
+        self.assertIs(module.copy, copy)
 
 
 if __name__ == "__main__":

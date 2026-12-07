@@ -119,8 +119,22 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 - **WHEN** installation changes validated targets
 - **THEN** a configuration backup and recoverable preimages are created automatically before the first write without requesting installation confirmation
 - **AND** the managed tree and guarded patches converge to the selected release
-- **AND** installed state is committed only after postflight verifies the resulting files and ownership ledger
+- **AND** installed state is committed only after postflight verifies the resulting files and ownership ledger, and the system changes have succeeded
 - **AND** failure restores preimages or records a recovery blocker when compensation cannot complete
+
+#### Scenario: Links in the config folder are part of the operator's config
+- **WHEN** an install, update, uninstall, legacy reset, or firmware update backs up `config/` holding links an operator or an add-on's installer made, to a file or a folder, inside or outside `config/`, or to nothing
+- **THEN** the backup holds each link as a link with the text it points to, never following it or archiving what it points to, and the operation goes on
+- **AND** a restore makes the same links again, and a rollback puts back each link it changed as the same link, never as a copy of what it pointed to
+- **AND** a backup that would write a file or a link through one of its own links is refused before anything is restored
+- **AND** QIDI's vendor links and `config/qidi_filament_config` stay out of backups, as before
+
+#### Scenario: A failed install or update leaves one release
+- **WHEN** an install or update fails after it changed Klipper's configuration, the Klipper modules, or the host, including when its system changes fail or a service doesn't start after them
+- **THEN** it puts back every file and host change it made, so the configuration, the Valve Oil modules in QIDI's Klipper and in Valve Oil's Klipper, the services, and an automatic update's bundle are all the earlier release's, or QIDI's on a new install
+- **AND** a Klipper started during the run, or one that isn't ready, is restarted on the files put back, so Klipper starts as it did before the run
+- **AND** the output says everything the run changed was put back
+- **AND** a failure after the system changes succeeded, such as writing the boot logo, leaves the new release installed
 
 #### Scenario: Guarded values above a declared maximum are lowered
 - **WHEN** a guarded option patch declares a maximum and its live value is a number above it, including a value the operator set
@@ -230,7 +244,7 @@ An install or update over an existing Valve Oil installation SHALL be able to re
 - **THEN** the printer counts as idle for the install, because a halted Klipper cannot be printing
 - **AND** no saved variable is read or written before the files, extra modules, and patches are written
 - **AND** the install then restarts the Klipper service without asking and, once Klipper is ready under a new process, verifies pending saved-variable expectations and initializes, enables, and maps saved variables as a normal install would
-- **AND** only then does it commit its state and go on to the system changes, the boot logo, the automatic-update settings, and the board firmware
+- **AND** only then does it go on to the system changes, commit its state with them, and go on to the boot logo, the automatic-update settings, and the board firmware
 
 #### Scenario: Klipper still does not start
 - **WHEN** Klipper is not ready under a new process after that restart
@@ -279,7 +293,7 @@ The installer SHALL initialize absent Valve Oil saved-variable preferences to re
 - **THEN** it treats the setting as present and writes no `vo_` default over it
 
 ### Requirement: Recoverable host optimization
-Every install and update SHALL apply the host OS optimizations without asking the operator about them, persist that policy, preserve recoverable preimages, and keep host-operation failures separate from a verified printer-configuration result. System optimizations SHALL remain available through the same packaged install, update, and uninstall flow without requiring a separate package or operator command.
+Every install and update SHALL apply the host OS optimizations without asking the operator about them, persist that policy, preserve recoverable preimages, and commit an install's or update's configuration only together with its host changes. System optimizations SHALL remain available through the same packaged install, update, and uninstall flow without requiring a separate package or operator command.
 
 #### Scenario: Every install and update applies the OS optimizations
 - **WHEN** an install, `--yes` install, automatic update, or already-current automatic-update check runs while the printer is idle
@@ -296,7 +310,7 @@ Every install and update SHALL apply the host OS optimizations without asking th
 - **THEN** each declared operation validates its live preconditions before mutation
 - **AND** installer-owned drift is reconciled without replacing first restore preimages
 - **AND** unowned, unknown, or user-modified state is preserved and reported
-- **AND** operation failure rolls back journaled host work without deleting a verified configuration install
+- **AND** operation failure rolls back journaled host work; in an install or update the configuration is put back with it, and a reconciliation leaves the installed configuration as it is
 - **AND** incomplete host compensation retains a recovery blocker and does not report the overall operation as complete
 - **AND** host backups are flushed to storage before a journal or installed state names them
 - **AND** a host backup that is missing or no longer matches its recorded hash is never restored and never blocks recovery, install, or uninstall; the file it backed up keeps what it has
@@ -600,6 +614,11 @@ The update check SHALL be scheduled on every installation. Installing a release,
 - **WHEN** an enrolled update check, Update now, or a QIDI firmware update finds Klipper halted on an error or shut down
 - **THEN** it installs no release, starts no firmware update, reconciles nothing, flashes no board, and completes no pending Klipper activation
 - **AND** what is waiting is published with the `klipper_not_ready` reason, which the printer warnings, Fluidd, and Valve Oil UI show
+
+#### Scenario: An update that didn't finish is installed once more over a halted Klipper
+- **WHEN** an enrolled update check inside its window finds Klipper halted on an error, nothing else stops the update, and the last recorded run was an automatic update's or Update now's install that failed or stopped without finishing, as a power cut stops it
+- **THEN** it installs the waiting release once more, as an install over an existing installation does with a halted Klipper, so the release ends installed with Klipper ready or every file is put back
+- **AND** it doesn't try again after that run fails, and a Klipper shut down, one whose last update finished, or one that doesn't answer is left as the scenario above says
 
 #### Scenario: A check without enrollment changes nothing
 - **WHEN** the update check runs on a printer that is not enrolled
@@ -1034,6 +1053,11 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **WHEN** Klipper starts through the launcher
 - **THEN** it runs the package tree only when the choice is Valve Oil's Klipper, no QIDI firmware update is pending, and the firmware, QIDI's compiled modules, and the tree's files still match the tree's marker, and fewer than three starts in a row on it went without a ready acknowledgement
 - **AND** otherwise, or on any error in the launcher, it runs QIDI's original command unchanged and records why in a status file the operator sees
+
+#### Scenario: Modules added to QIDI's Klipper load in Valve Oil's
+- **WHEN** Valve Oil's Klipper loads a config section whose module its tree doesn't have, and QIDI's `~/klipper/klippy/extras` has a Python module or package of that name, linked or copied there by the operator or a third-party installer
+- **THEN** it loads that module as one of its own extras, so the section loads as it does on QIDI's Klipper, across updates that replace the tree
+- **AND** the tree's own modules are always used over QIDI's, and QIDI's compiled modules are never loaded from there
 
 #### Scenario: The operator switches both ways
 - **WHEN** the operator chooses QIDI's or Valve Oil's Klipper in Valve Oil UI or with `VO_KLIPPER USE=`
@@ -1809,3 +1833,19 @@ Install, update, rollback, and uninstall SHALL manage the services' program, the
 #### Scenario: Rollback and uninstall
 - **WHEN** an update rolls back, or Valve Oil is uninstalled
 - **THEN** rollback puts back the earlier release's program, Python files, and units, and uninstall stops and disables the services and removes the unchanged program and units, as for the other package services
+
+### Requirement: A hand-installed Shake&Tune is removed
+Install and update SHALL remove Shake&Tune that the operator installed by hand into QIDI's Klipper, after the config backup, because Valve Oil's own Shake&Tune replaces it on both Klippers. The removal SHALL take only what belongs to that install, and SHALL leave earlier Shake&Tune results in place. Uninstall SHALL NOT put it back.
+
+#### Scenario: Install finds a hand install
+- **WHEN** install or update finds `klippy/extras/shaketune` in QIDI's Klipper as a link into an upstream Shake&Tune checkout
+- **THEN** the link, the checkout, Moonraker's update entry for it, links in the config folder into the checkout with the `[include]` lines that load them, and the operator's `[shaketune]` section are removed
+- **AND** the install's summary lists what it removed, and Shake&Tune's commands run Valve Oil's tools after Klipper restarts
+
+#### Scenario: Upstream is loaded again later
+- **WHEN** the operator installs upstream Shake&Tune again after Valve Oil
+- **THEN** Klipper starts, and Valve Oil's tools leave upstream's commands alone until the next install or update removes it
+
+#### Scenario: Something else is at that path
+- **WHEN** `klippy/extras/shaketune` is a regular file or folder, or a link that doesn't lead to an upstream Shake&Tune checkout
+- **THEN** the install leaves it and everything else alone and says so in its summary

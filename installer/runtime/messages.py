@@ -23,7 +23,9 @@ VO_SCREEN_SWITCH_BLOCKERS = {
 }
 SYSTEM_CHANGES_APPLYING = "Applying system changes. This can take a few minutes."
 SYSTEM_CHANGES_RESTORING = "Restoring system changes. This can take a few minutes."
-SYSTEM_OPTIMIZATIONS_FAILED = "System optimizations were not fully applied. Klipper config installation remains installed."
+SYSTEM_OPTIMIZATIONS_FAILED = "System optimizations were not fully applied."
+# An install or update whose system changes failed puts its Klipper files and configuration back with them.
+SYSTEM_CHANGES_FAILED_PUT_BACK = "The system changes failed, so everything this run changed was put back as it was before it."
 SYSTEM_RESTORE_PROMPT = "Would you like to restore system settings changed by Valve Oil?"
 SYSTEM_RESTORE_PROMPT_INSTRUCTION = "Type Y/YES to restore DNS, APT, service, and qidiclient system changes, or N/NO to skip."
 SYSTEM_RESTORE_SKIPPED = "System setting restore skipped."
@@ -71,6 +73,7 @@ AUTO_UPDATE_SKIPPED_ANOTHER_RUN = "Update check skipped because another installe
 AUTO_UPDATE_SKIPPED_ACTIVE_PRINT = "Auto-update skipped because a print is active or paused, or a heater is on."
 AUTO_UPDATE_SKIPPED_OUTSIDE_WINDOW = "Auto-update waits for the update window, {window}."
 AUTO_UPDATE_SKIPPED_UNKNOWN_STATE = "Auto-update skipped because printer state could not be determined."
+AUTO_UPDATE_REPAIRING = "Auto-update check: the last update didn't finish and Klipper is halted on an error; installing it once more."
 AUTO_UPDATE_SKIPPED_KLIPPER_NOT_READY = "Auto-update skipped because Klipper isn't ready. Fix the error Fluidd shows, or run the Valve Oil installer."
 AUTO_UPDATE_SKIPPED_CHECKSUM_UNAVAILABLE = "Auto-update skipped because the latest release checksum could not be fetched."
 AUTO_UPDATE_SUDO_MISSING = "sudo is not available."
