@@ -198,6 +198,28 @@ fn pack(c: Color) -> u32 {
     u32::from_ne_bytes([c.b, c.g, c.r, 255])
 }
 
+/// Sets every pixel of `span` to `px`, eight pixels a store. The program is optimized for size when it's linked, which
+/// leaves `[u32]::fill` storing one pixel at a time, three cycles a pixel on the printers' cores.
+#[inline]
+pub fn fill_span(span: &mut [u32], px: u32) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use std::arch::aarch64::{vdupq_n_u32, vst1q_u32};
+        let mut chunks = span.chunks_exact_mut(8);
+        // SAFETY: NEON is part of every aarch64 core; each store writes four u32s inside an eight-u32 chunk.
+        unsafe {
+            let v = vdupq_n_u32(px);
+            for c in &mut chunks {
+                vst1q_u32(c.as_mut_ptr(), v);
+                vst1q_u32(c.as_mut_ptr().add(4), v);
+            }
+        }
+        chunks.into_remainder().iter_mut().for_each(|p| *p = px);
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    span.fill(px);
+}
+
 /// `src` (an opaque packed color) over the opaque `dst` at alpha `a` (0 to 255), two channels at a time.
 #[inline]
 fn blend(dst: u32, src: u32, a: u32) -> u32 {
@@ -224,6 +246,33 @@ fn over(dst: u32, src: u32, k: u32) -> u32 {
         (s + ((v + (v >> 8)) >> 8)).min(255)
     };
     0xff00_0000 | scale(0) | scale(8) << 8 | scale(16) << 16
+}
+
+/// The runs [`shade_row`] gives a row between a box's corners, kept without allocating: the C library's allocator
+/// costs about a microsecond on the printers' cores, and a box is drawn once for each band it crosses.
+struct Runs {
+    len: usize,
+    runs: [(i32, i32, u32); 16],
+}
+
+impl Runs {
+    /// The row's runs, or None when there are more than it holds.
+    fn of(shape: &RoundedRect, hole: Option<&RoundedRect>, py: i32, area: IRect, ca: u32) -> Option<Runs> {
+        let mut out = Runs { len: 0, runs: [(0, 0, 0); 16] };
+        let mut fits = true;
+        shade_row(shape, hole, py, area, ca, |a, b, alpha| match out.runs.get_mut(out.len) {
+            Some(slot) => {
+                *slot = (a, b, alpha);
+                out.len += 1;
+            }
+            None => fits = false,
+        });
+        fits.then_some(out)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &(i32, i32, u32)> {
+        self.runs[..self.len].iter()
+    }
 }
 
 /// Row `py` of a rounded rectangle less an optional hole, in `area`, as runs of pixels `[start, end)` and the alpha
@@ -333,7 +382,7 @@ impl<'a> Canvas<'a> {
 
     pub fn clear(&mut self, color: Color) {
         let px = pack(color);
-        self.pixels().fill(px);
+        fill_span(self.pixels(), px);
     }
 
     pub fn fill_path(&mut self, path: &Path, color: Color, rule: FillRule) {
@@ -393,26 +442,25 @@ impl<'a> Canvas<'a> {
         let ca = color.a as u32;
         let px = self.pixels();
         // The runs of a row between the corners, and which halves of the box and the hole they were worked out in.
-        let mut middle: Option<((bool, bool), Vec<(i32, i32, u32)>)> = None;
+        let mut middle: Option<((bool, bool), Option<Runs>)> = None;
         for py in area.y..area.bottom() {
             let row = &mut px[(py - oy) as usize * stride..][..stride];
             let mut paint = |a: i32, b: i32, alpha: u32| {
                 let span = &mut row[(a - ox) as usize..(b - ox) as usize];
                 match alpha {
                     0 => {}
-                    255 => span.fill(src),
+                    255 => fill_span(span, src),
                     a => span.iter_mut().for_each(|p| *p = blend(*p, src, a)),
                 }
             };
             if shape.middle(py) && hole.as_ref().is_none_or(|h| h.middle(py)) {
                 let key = (shape.upper(py), hole.as_ref().is_some_and(|h| h.upper(py)));
                 if middle.as_ref().is_none_or(|(k, _)| *k != key) {
-                    let mut runs = Vec::new();
-                    shade_row(&shape, hole.as_ref(), py, area, ca, |a, b, alpha| runs.push((a, b, alpha)));
-                    middle = Some((key, runs));
+                    middle = Some((key, Runs::of(&shape, hole.as_ref(), py, area, ca)));
                 }
-                if let Some((_, runs)) = &middle {
-                    runs.iter().for_each(|&(a, b, alpha)| paint(a, b, alpha));
+                match &middle {
+                    Some((_, Some(runs))) => runs.iter().for_each(|&(a, b, alpha)| paint(a, b, alpha)),
+                    _ => shade_row(&shape, hole.as_ref(), py, area, ca, paint),
                 }
             } else {
                 shade_row(&shape, hole.as_ref(), py, area, ca, paint);
@@ -848,6 +896,17 @@ mod tests {
                 }
             }
             assert!(fast == slow, "case {case}: {r:?} {radii:?} {hole:?} alpha {}", color.a);
+        }
+    }
+
+    #[test]
+    fn spans_fill_every_pixel_and_no_more() {
+        for len in 0..20 {
+            let mut buf = vec![7u32; len + 2];
+            fill_span(&mut buf[1..len + 1], 0xff11_2233);
+            assert_eq!(buf[0], 7);
+            assert_eq!(buf[len + 1], 7);
+            assert!(buf[1..len + 1].iter().all(|&p| p == 0xff11_2233), "{len} pixels");
         }
     }
 

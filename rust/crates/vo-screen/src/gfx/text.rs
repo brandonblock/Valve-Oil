@@ -209,22 +209,27 @@ impl Fonts {
         (REACH_UP * style.size, REACH_DOWN * style.size)
     }
 
-    /// The glyphs of `text` with their bitmaps placed for a line starting at `x` on `baseline`.
-    pub fn layout(&self, text: &str, style: &TextStyle, x: f32, baseline: f32) -> Vec<PlacedGlyph> {
+    /// The glyphs of `text` with their bitmaps placed for a line starting at `x` on `baseline`, one at a time, so
+    /// drawing a line in each band it crosses doesn't allocate a list of them.
+    pub fn layout(
+        &self,
+        text: &str,
+        style: &TextStyle,
+        x: f32,
+        baseline: f32,
+    ) -> impl Iterator<Item = PlacedGlyph> + '_ {
         let shaped = self.shaped(text, style);
         let base = baseline.round() as i32;
-        shaped
-            .glyphs
-            .iter()
-            .filter_map(|&(id, dx)| {
-                let pen = x + dx;
-                let whole = pen.floor();
-                let sub = ((pen - whole) * SUBPIXEL).round() as u8;
-                let (whole, sub) = if sub as f32 >= SUBPIXEL { (whole + 1.0, 0) } else { (whole, sub) };
-                let bitmap = self.glyph(id, style, sub)?;
-                Some(PlacedGlyph { x: whole as i32 + bitmap.left, y: base + bitmap.top, bitmap })
-            })
-            .collect()
+        let style = *style;
+        (0..shaped.glyphs.len()).filter_map(move |i| {
+            let (id, dx) = shaped.glyphs[i];
+            let pen = x + dx;
+            let whole = pen.floor();
+            let sub = ((pen - whole) * SUBPIXEL).round() as u8;
+            let (whole, sub) = if sub as f32 >= SUBPIXEL { (whole + 1.0, 0) } else { (whole, sub) };
+            let bitmap = self.glyph(id, &style, sub)?;
+            Some(PlacedGlyph { x: whole as i32 + bitmap.left, y: base + bitmap.top, bitmap })
+        })
     }
 
     fn glyph(&self, id: u16, style: &TextStyle, sub: u8) -> Option<Rc<GlyphBitmap>> {
@@ -382,7 +387,7 @@ mod tests {
     #[test]
     fn glyphs_have_ink() {
         let fonts = Fonts::new();
-        let glyphs = fonts.layout("Ab", &TextStyle::new(20.0, 600), 10.25, 30.0);
+        let glyphs: Vec<_> = fonts.layout("Ab", &TextStyle::new(20.0, 600), 10.25, 30.0).collect();
         assert_eq!(glyphs.len(), 2);
         assert!(glyphs.iter().all(|g| g.bitmap.coverage.iter().any(|&c| c > 200)));
         // Capitals sit on the baseline and rise about the cap height (700 units).
