@@ -456,7 +456,7 @@ mod tests {
         let (mut s, v) = crate::fixture::load(&path).unwrap();
         edit(&mut s);
         let fonts = Fonts::new();
-        let look = Look { theme: Theme::dark(None), logo: None, mark: None };
+        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
         build(&s, &look, &v, &fonts, None).hits.into_iter().map(|(_, a)| a).collect()
     }
 

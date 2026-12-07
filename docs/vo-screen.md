@@ -28,7 +28,21 @@ Switching isn't possible while a print is running, paused, or starting, while Va
 
 Set the VO screen's brightness, from 50% to 100%, and **Sleep when idle** in Valve Oil UI's **Settings → Touchscreen** or on the VO screen's **Settings → Screen**. A change on either shows on the other. They don't change QIDI's app.
 
-After the time chosen in **Sleep when idle** without a touch (10 minutes unless you change it), the VO screen shows a standby screen with the clock, the printer's name and icon, and the temperatures. It only does that between prints, never while a print is running, starting, or paused. A touch wakes it and does nothing else, so the touch that wakes it can't press a button. **Never** keeps it awake.
+After the time chosen in **Sleep when idle** without a touch (10 minutes unless you change it), the VO screen shows its screensaver. It only does that between prints, never while a print is running, starting, or paused. A touch wakes it and does nothing else, so the touch that wakes it can't press a button. **Never** keeps it awake.
+
+Choose the screensaver under **Screensaver** in the same places:
+
+| Screensaver | What it shows |
+|---|---|
+| **Off** | Nothing. The backlight turns off until a touch. |
+| **Clock** | The clock, the printer's name and icon, and the temperatures. This is the default. |
+| **Logo** | The printer's icon and name bouncing around the screen, changing color at each bounce. |
+| **Gallery** | Your last 12 finished prints, one every 20 seconds, with what they were printed in, how long they took, and how much filament they used. A print with a [timelapse](https://github.com/mainsail-crew/moonraker-timelapse) shows the timelapse's last frame, as long as the timelapse's **Thumbnail** setting is on. Otherwise it shows the slicer's thumbnail. |
+| **Spools** | The QIDI Box's spools in their colors, with each Box's humidity and temperature. Only with a Box. |
+| **Stats** | Hours printed, filament used, and prints since the first print in the history, with this week's hours. |
+| **Rain** | Lines from the last print's G-code running down the screen. |
+
+Every one but **Off** keeps moving, so nothing stays lit in one place long enough to burn into the screen. **Clock**, **Gallery**, **Spools**, and **Stats** drift a few pixels each minute and swap sides as they go. One with nothing to show yet, such as **Gallery** before any print has finished, shows the clock.
 
 ## If the VO screen keeps stopping
 

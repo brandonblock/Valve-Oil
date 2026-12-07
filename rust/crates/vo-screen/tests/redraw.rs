@@ -100,3 +100,49 @@ fn every_screen_redraws_exactly_after_the_one_before() {
         assert!(panel.bgra == reference.bgra, "{name}: drawn over the screen before it differs from drawing it whole");
     }
 }
+
+/// Each moving screensaver through some of its frames: every frame redrawn in part matches drawing it whole, and
+/// returns the most pixels one frame redrew and how long the slowest took here.
+fn saver_frames(name: &str, every: f64, frames: usize) -> (i64, f64) {
+    let (mut state, view) = fixture::load(&fixture_path(name)).expect("fixture");
+    let look = Look::new(&state.identity);
+    let mut partial = Renderer::new();
+    let mut panel = MemoryPanel::new(800, 480);
+    let frame = screens::build(&state, &look, &view, &partial.fonts, None);
+    partial.draw(frame.items, look.theme.page, &mut panel);
+    let (mut most, mut slowest) = (0, 0.0f64);
+    for i in 0..frames {
+        state.now += every;
+        let t = std::time::Instant::now();
+        let frame = screens::build(&state, &look, &view, &partial.fonts, None);
+        let stats = partial.draw(frame.items, look.theme.page, &mut panel);
+        slowest = slowest.max(t.elapsed().as_secs_f64() * 1000.0);
+        most = most.max(stats.pixels);
+        if i % 7 == 0 {
+            let mut whole = Renderer::new();
+            let mut reference = MemoryPanel::new(800, 480);
+            let frame = screens::build(&state, &look, &view, &whole.fonts, None);
+            whole.draw(frame.items, look.theme.page, &mut reference);
+            assert!(panel.bgra == reference.bgra, "{name}: frame {i} redrawn in part differs from drawing it whole");
+        }
+    }
+    (most, slowest)
+}
+
+#[test]
+fn screensavers_move_exactly_and_redraw_little() {
+    for (name, every, limit) in [
+        // The logo's box and where it was.
+        ("saver-logo", 0.1, 40_000),
+        // The hubs turn, and each spool's rings go round its hub, so each spool is redrawn.
+        ("saver-spools", 0.5, 110_000),
+        // Each column's head and the lines crossing a step of the fade.
+        ("saver-rain", 1.0 / 6.0, 90_000),
+        // The line toward the next print each second, and the next print every 20 seconds.
+        ("saver-gallery", 1.0, 260_000),
+    ] {
+        let (most, slowest) = saver_frames(name, every, 40);
+        eprintln!("{name}: at most {most} px a frame, slowest {slowest:.2} ms");
+        assert!(most <= limit, "{name}: a frame redrew {most} px, more than {limit}");
+    }
+}

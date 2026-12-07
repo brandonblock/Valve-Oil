@@ -12,7 +12,7 @@ pub fn percent(stored: Option<f64>) -> f64 {
     stored.filter(|v| v.is_finite()).unwrap_or(100.0).clamp(MIN_PERCENT, 100.0)
 }
 
-/// Sets the backlight at `dir`, a printer path such as [`DEVICE`], to `percent` of its maximum. Err when it can't (no
+/// Sets the backlight at `dir`, a printer path such as [`DEVICE`], to `percent` of its maximum, or off at 0. Err when it can't (no
 /// backlight, or no permission to write it).
 pub fn set(dir: &Path, percent: f64) -> Result<u32, String> {
     let dir = &vo_common::paths::host(&dir.to_string_lossy());
@@ -21,7 +21,8 @@ pub fn set(dir: &Path, percent: f64) -> Result<u32, String> {
         .trim()
         .parse()
         .map_err(|_| "unreadable max_brightness".to_string())?;
-    let level = ((max as f64 * percent / 100.0).round() as u32).clamp(1, max.max(1));
+    // 0 is off, for the Off screensaver; any other level is at least 1, so the panel stays lit.
+    let level = if percent <= 0.0 { 0 } else { ((max as f64 * percent / 100.0).round() as u32).clamp(1, max.max(1)) };
     std::fs::write(dir.join("brightness"), level.to_string()).map_err(|e| e.to_string())?;
     Ok(level)
 }
@@ -41,6 +42,9 @@ mod tests {
         std::fs::write(dir.join("max_brightness"), "255\n").unwrap();
         assert_eq!(set(&dir, 50.0), Ok(128));
         assert_eq!(std::fs::read_to_string(dir.join("brightness")).unwrap(), "128");
+        // The Off screensaver turns it off.
+        assert_eq!(set(&dir, 0.0), Ok(0));
+        assert_eq!(std::fs::read_to_string(dir.join("brightness")).unwrap(), "0");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
