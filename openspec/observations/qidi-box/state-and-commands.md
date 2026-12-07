@@ -290,7 +290,15 @@ Firmware `.04` fake-manager `_decide_flow_id()` results:
 - **Static-recovered (`qidiclient`, Max 4 `01.01.07.01`):**
   - it saves `box_count` at every Klipper ready, at app start, and when a Box is plugged in;
   - its factory reset truncates `saved_variables.cfg` and copies `.bak` over it while Klipper runs, and restarts Klipper only after a cool-down.
-- **Config-confirmed (QIDI's Moonraker, `moonraker_status_update.py`):** each time qidiclient subscribes, Moonraker saves `beep` again from its own `general.sound` setting. **Runtime-confirmed (operator `klippy.log`, 2026-10-29):** three `beep` saves about 2.4 s after each Klipper ready.
+- **Config-confirmed (QIDI's Moonraker, `moonraker_status_update.py`):** each time qidiclient subscribes, Moonraker saves `beep` again from its own `general.sound` setting. The save waits up to 30 s in `wait_started` for Moonraker's Klipper connection to finish starting, and fails with `Klippy Host not connected` (logged as `Failed to sync beep`) when no connection is open. **Runtime-confirmed (operator `klippy.log`, 2026-10-29):** three `beep` saves about 2.4 s after each Klipper ready.
+- **Runtime-confirmed (Max 4 `01.01.07.02` and Plus 5 `01.01.02.02`, `moonraker.log`, 2026-12-02 to 2026-12-07):**
+  - qidiclient subscribes twice, 4 to 20 ms apart, on each new websocket connection.
+  - While Klipper is connected but not ready, it repeats the subscribe every 5 s with the rest of its start-up requests. Those saves all reach Klipper at ready, 3 to 7 per Klipper start.
+  - With qidiclient's connection held and no Klipper restart, it makes no subscribes. The Max 4 logged none on 2026-12-04 and 2026-12-05.
+  - Valve Oil's `vo_save_variables_fast` skips a save that matches the saved value, so these saves leave `saved_variables.cfg` unwritten.
+- **Runtime-confirmed (same printers, idle, 2026-12-07, 3 × 300 sends of the saved value through Moonraker's `/printer/gcode/script`):**
+  - An unchanged `SAVE_VARIABLE VARIABLE=beep` costs 4.6 to 5.0 ms of Klipper's main thread, 3.4 to 3.7 ms of it without Valve Oil's `SAVE_VARIABLE` macro, against 4.8 to 5.2 ms for `M115`.
+  - QIDI's own write and reload of the 146-variable file take 42 ms (Max 4) and 46 ms (Plus 5) of CPU on its own.
 
 ### `.07.01` status cost
 
