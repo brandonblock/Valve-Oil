@@ -365,9 +365,9 @@ class Session:
             title="Valve Oil is updated" if updated else "Valve Oil is installed",
             lines=["Take out the USB drive. The log is already saved on it.",
                    "The printer restarts by itself. Wait for the home screen.",
-                   f"Open Fluidd at {_fluidd_url()}",
+                   f"Open Valve Oil UI at {_web_url()}",
                    "Set up your slicer: scan the code, or see github.com/thelegendtubaguy/valve-oil"],
-            fluidd_url=_fluidd_url(), qr_url=SLICER_URL,
+            web_url=_web_url(), qr_url=SLICER_URL,
             waiting_text="Waiting for the USB drive to be taken out…",
             header_step=f"Finished in {elapsed}" if elapsed else None)
         while True:
@@ -680,7 +680,7 @@ def _heater_name(name: str) -> str:
     return name.split(" ")[-1]
 
 
-def _fluidd_url() -> str:
+def _web_url() -> str:
     """The printer's address, for the finish screen; its host name when no address can be read."""
     import socket
 

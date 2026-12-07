@@ -21,12 +21,15 @@ SERVER_FILE = "/usr/local/lib/vo_remote_screen.py"
 SERVER_LABEL = "Valve Oil vo_remote_screen.py"
 # Changed only while the package's vo-services is in place, so the screen never runs from a program that isn't there.
 NEEDS_PROGRAM = frozenset({UNIT_OPERATION, SERVER_OPERATION})
-# The site operation also serves the package Fluidd build in place of QIDI's bundle, and Valve Oil UI beside it; the
-# operation keeps its original ID.
+# The site operation also serves the package Fluidd build in place of QIDI's bundle, and Valve Oil UI; the operation
+# keeps its original ID.
 NGINX_SITE = "/etc/nginx/sites-available/fluidd"
 QIDI_FLUIDD_ROOT = "/home/qidi/fluidd"
 NGINX_QIDI_ROOT = f"\n    root {QIDI_FLUIDD_ROOT};\n"
 NGINX_BUILD_ROOT = f"\n    root {FLUIDD.destination};\n"
+# With Valve Oil UI served, it is the site's root and the package Fluidd moves to /fluidd/.
+NGINX_UI_ROOT = f"\n    root {VALVE_OIL_UI.destination};\n"
+NGINX_FLUIDD_ALIAS = f"\n        alias {FLUIDD.destination}/;\n"
 # Where releases before 26.11.22.3 installed the package Fluidd.
 EARLIER_NGINX_BUILD_ROOT = "\n    root /home/qidi/tltg-fluidd;\n"
 # The package Fluidd ships a gzip copy of each text asset, so nginx sends it instead of compressing every request.
@@ -172,11 +175,33 @@ NGINX_PREVIOUS = re.compile(
 
 NGINX_UI_START = "    # vo:valve-oil-ui\n"
 NGINX_UI_END = "    # /vo:valve-oil-ui\n"
-# Valve Oil UI uses hash routing, so it needs no fallback. Its page and version file are never cached, so open tabs
-# pick up an update.
+# Valve Oil UI is answered at the site's root, whose root line the patch points at its build, and at /valve-oil/, where
+# releases before 26.12.06.1 served it. Fluidd moves to /fluidd/. Both use hash routing, so neither needs a fallback.
+# Their pages and Valve Oil UI's version file are never cached, so open tabs pick up an update; QIDI's site already
+# disables caching for /index.html. The build's sw.js at the root retires the service worker Fluidd registered there.
 NGINX_UI_BLOCK = NGINX_UI_START + f"""\
-    location = /valve-oil {{
+    location = /version.json {{
+        add_header Cache-Control "no-store";
+    }}
+
+    location = /fluidd {{
         # A relative redirect keeps the port and any proxy in front of the printer.
+        absolute_redirect off;
+        return 301 /fluidd/;
+    }}
+
+    location = /fluidd/index.html {{
+        alias {FLUIDD.destination}/index.html;
+        add_header Cache-Control "no-store";
+    }}
+
+    # /fluidd/ itself is answered through index by the index.html location above.
+    location ^~ /fluidd/ {{
+        alias {FLUIDD.destination}/;
+        index index.html;
+    }}
+
+    location = /valve-oil {{
         absolute_redirect off;
         return 301 /valve-oil/;
     }}
@@ -191,7 +216,6 @@ NGINX_UI_BLOCK = NGINX_UI_START + f"""\
         add_header Cache-Control "no-store";
     }}
 
-    # /valve-oil/ itself is answered through index by the index.html location above.
     location ^~ /valve-oil/ {{
         alias {VALVE_OIL_UI.destination}/;
         index index.html;
@@ -223,7 +247,7 @@ def patch_unit(current: str) -> str:
 
 
 def serves_fluidd_build(text: str) -> bool:
-    return any(NGINX_BUILD_ROOT.replace("\n", newline) in text for newline in ("\n", "\r\n"))
+    return any(form.replace("\n", newline) in text for form in (NGINX_BUILD_ROOT, NGINX_FLUIDD_ALIAS) for newline in ("\n", "\r\n"))
 
 
 def serves_valve_oil_ui(text: str) -> bool:
@@ -231,21 +255,28 @@ def serves_valve_oil_ui(text: str) -> bool:
 
 
 def patch_nginx_site(text: str, *, valve_oil_ui: bool = False) -> str:
-    """Serve the package Fluidd and the Printer screen route, and Valve Oil UI only when valve_oil_ui is set."""
+    """Serve the package Fluidd and the Printer screen route, and with valve_oil_ui set, Valve Oil UI at the root and
+    /valve-oil/ with the package Fluidd at /fluidd/."""
     # QIDI ships the site with CRLF line endings; changes use the file's own.
     newline = "\r\n" if "\r\n" in text else "\n"
+    build_root = NGINX_BUILD_ROOT.replace("\n", newline)
+    ui_root = NGINX_UI_ROOT.replace("\n", newline)
     previous = NGINX_UI_PREVIOUS.findall(text)
     if len(previous) > 1:
         raise InstallerError("Fluidd nginx site does not match the reviewed QIDI source; preserving it.")
     if previous:
         text = text.replace(previous[0], "", 1)
-    if "/valve-oil" in text:
+        # The site goes back to serving the package Fluidd at its root, as releases before 26.12.06.1 left it.
+        if text.count(ui_root) == 1:
+            text = text.replace(ui_root, build_root, 1)
+    if "/valve-oil" in text or ui_root in text:
         raise InstallerError("Fluidd nginx site does not match the reviewed QIDI source; preserving it.")
     text = _patch_fluidd_and_screen(text, newline)
     if valve_oil_ui:
-        # Valve Oil UI goes just before the Printer screen route.
+        # Valve Oil UI's routes go just before the Printer screen route.
         start = NGINX_START.replace("\n", newline)
         text = text.replace(start, NGINX_UI_BLOCK.replace("\n", newline) + newline + start, 1)
+        text = text.replace(build_root, ui_root, 1)
     return text
 
 

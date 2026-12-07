@@ -124,7 +124,7 @@ FLUIDD = StaticBuild(
     destination="/home/qidi/vo-fluidd",
     marker=".vo-fluidd",
 )
-# Valve Oil UI, built from ui/ when the release bundle is built, and served beside Fluidd under /valve-oil/.
+# Valve Oil UI, built from ui/ when the release bundle is built, and served at the site's root and under /valve-oil/.
 VALVE_OIL_UI = StaticBuild(
     operation="valve_oil_ui",
     name="Valve Oil UI",
