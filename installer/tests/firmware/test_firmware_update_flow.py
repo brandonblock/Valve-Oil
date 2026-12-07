@@ -55,16 +55,20 @@ MCU_11 = "33375f0debcb04fee18fbb65437fe6bd4082a6a6a70b2755f1de58320c56eab8"
 PATCHED_MCU = "02.01.01.12-valve-oil.1"
 BLOCK = ("#*# <---------------------- SAVE_CONFIG ---------------------->\n"
          "#*# DO NOT EDIT THIS BLOCK OR BELOW. The contents are auto-generated.\n#*#\n")
-# The operator's printer.cfg: SAVE_CONFIG commented out the body's PID and wrote a mesh, a shaper, a section the new
-# firmware drops, and an option Valve Oil's install sets.
+# The operator's printer.cfg: a section they added, which the update keeps, and SAVE_CONFIG commented out the body's
+# PID and wrote a mesh, a shaper, the added section's value, a section the new firmware's config doesn't define, and an
+# option Valve Oil's install sets.
 OPERATOR_CFG = ("[include MCU_ID.cfg]\n[extruder]\ncontrol = pid\n#pid_Kp = 20.0\n[bed_mesh]\nspeed = 300\n"
                 "[chamber_light]\npin = PA1\n\n" + BLOCK
                 + "#*# [extruder]\n#*# pid_kp = 25.5\n#*#\n#*# [bed_mesh default]\n#*# points =\n#*# \t0.1, 0.2\n"
                   "#*# \t0.3, 0.4\n#*#\n#*# [input_shaper]\n#*# shaper_freq_x = 51.2\n#*#\n"
-                  "#*# [chamber_light]\n#*# value = 1\n#*#\n#*# [bed_mesh]\n#*# speed = 999\n#*#\n")
+                  "#*# [chamber_light]\n#*# value = 1\n#*#\n#*# [bed_mesh]\n#*# speed = 999\n#*#\n"
+                  "#*# [output_pin dropped]\n#*# value = 1\n#*#\n")
 # QIDI's printer.cfg in the package, with QIDI's own SAVE_CONFIG block.
 PACKAGE_CFG = ("[include MCU_ID.cfg]\n[extruder]\ncontrol = pid\npid_Kp = 20.0\n[bed_mesh]\nspeed = 300\n\n" + BLOCK
                + "#*# [input_shaper]\n#*# shaper_type_x = ei\n#*# shaper_freq_x = 54.4\n#*#\n")
+# A macro file of the operator's, which QIDI's package deletes and the update puts back.
+OPERATOR_MACROS = "[gcode_macro MY_PARK]\ngcode:\n  G1 X10 Y10 F6000\n"
 PACKAGE_VARIABLES = "[Variables]\nz_offset = 0.0\nbox_count = 0\nlast_load_slot = 'slot16'\nfilepath = ''\n"
 
 
@@ -283,6 +287,7 @@ class Printer:
         (data / "config").mkdir(parents=True)
         (data / "config/vo_state.yaml").write_text("installed\n")
         (data / "config/printer.cfg").write_text(OPERATOR_CFG)
+        (data / "config/my_macros.cfg").write_text(OPERATOR_MACROS)
         # No saved_variables.cfg.bak: QIDI's postinst then resets saved_variables.cfg to the package's defaults.
         (data / "config/saved_variables.cfg").write_text("[Variables]\nz_offset = 0.25\n")
         self.update = self.home / "update"
@@ -642,20 +647,25 @@ class FirmwareUpdateTests(unittest.TestCase):
         return [event[1:] for event in printer.events if event[0] == "klipper"]
 
     def assert_updated(self, printer: Printer):
-        # The operator's saved calibration is back, in the form Klipper's SAVE_CONFIG writes, over QIDI's: the body
-        # option it sets is commented out, the dropped section and the option Valve Oil sets are not carried.
+        # The section the operator added is back after QIDI's body. The operator's saved calibration is back, in the
+        # form Klipper's SAVE_CONFIG writes, over QIDI's: the body option it sets is commented out, and a section the
+        # new config doesn't define and the option Valve Oil sets are not carried.
         config = printer.home / "printer_data/config"
         body, block = (config / "printer.cfg").read_text().split(BLOCK.rstrip())
-        self.assertEqual(body, PACKAGE_CFG.split(BLOCK)[0].replace("pid_Kp", "#pid_Kp"))
+        self.assertEqual(body, PACKAGE_CFG.split(BLOCK)[0].replace("pid_Kp", "#pid_Kp")
+                         + "# Kept from before QIDI firmware 01.01.07.02 was installed\n[chamber_light]\npin = PA1\n\n")
         self.assertEqual(block, "\n#*# [input_shaper]\n#*# shaper_type_x = ei\n#*# shaper_freq_x = 51.2\n#*#\n"
                                 "#*# [extruder]\n#*# pid_kp = 25.5\n#*#\n#*# [bed_mesh default]\n#*# points =\n"
-                                "#*# \t0.1, 0.2\n#*# \t0.3, 0.4\n")
+                                "#*# \t0.1, 0.2\n#*# \t0.3, 0.4\n#*#\n#*# [chamber_light]\n#*# value = 1\n")
         self.assertEqual((config / "saved_variables.cfg").read_text(),
                          "[Variables]\nz_offset = 0.25\nbox_count = 0\nlast_load_slot = 'slot16'\nfilepath = ''\n")
         message = valve_oil_status.load_status(printer.paths).run.message
+        self.assertEqual((config / "my_macros.cfg").read_text(), OPERATOR_MACROS)
+        self.assertIn("Put back your files from before the update: my_macros.cfg.", message)
+        self.assertIn("Kept your config changes: printer.cfg [chamber_light].", message)
         self.assertIn("Restored the saved calibration from before the update: [extruder], [bed_mesh default], "
-                      "[input_shaper]", message)
-        self.assertIn("[chamber_light] (QIDI firmware 01.01.07.02's config has no such section)", message)
+                      "[input_shaper], [chamber_light]", message)
+        self.assertIn("[output_pin dropped] (QIDI firmware 01.01.07.02's config has no such section)", message)
         self.assertIn("[bed_mesh] speed (Valve Oil's install sets it)", message)
         self.assertIn(MANIFEST.backup.label_prefix, message)  # where the config from before the update is
         self.assertEqual(printer.update_firmware(), TARGET)

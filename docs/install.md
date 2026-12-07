@@ -195,7 +195,14 @@ On an older firmware, any install or update, automatic ones included, updates th
 
 **Afterwards, home the printer and run input shaper calibration before bed leveling or printing.**
 
-**Your configuration.** QIDI's package replaces the config folder with QIDI's stock files, as a QIDI update from the touchscreen does. Valve Oil backs up your configuration first, then puts back your saved calibration (the `SAVE_CONFIG` block with bed mesh, input shaper, PID, and offsets) and your saved variables. Other changes you made to the config folder, such as your own macro files or edits to `printer.cfg` or `moonraker.conf`, aren't put back. They're in the [backup](troubleshooting.md#restore-a-backup).
+**Your configuration.** QIDI's package replaces the config folder with QIDI's stock files, as a QIDI update from the touchscreen does. Valve Oil backs up your configuration first, and doesn't install QIDI's package without that backup. Then it puts back what you changed, compared with QIDI's stock files for the firmware you had:
+
+- Your own files, such as macro files, Shake&Tune's results, and Valve Oil's bed soak and Shake&Tune results.
+- Sections you added to `printer.cfg`, `moonraker.conf`, or QIDI's other config files, such as `[skew_correction]` or `[spoolman]`, after QIDI's new contents under `# Kept from before QIDI firmware <version> was installed`.
+- Options you added or changed in QIDI's sections, such as `max_velocity` or a variable in one of QIDI's macros, with your value even where the new firmware ships a different one.
+- Your saved calibration, the `SAVE_CONFIG` block with bed mesh, input shaper, PID, offsets, and the profiles of sections put back such as `[skew_correction]`, and your saved variables.
+
+Valve Oil's own changes aren't counted as yours, and the install that follows sets them again for the new firmware. The update's result lists what it put back, and names what it didn't, with the [backup](troubleshooting.md#restore-a-backup)'s path. It doesn't put back a section or option you removed from QIDI's files, a change to a section the new firmware's file doesn't have, or your edits to QIDI files that aren't Klipper or Moonraker config.
 
 **If it doesn't start,** it says `The firmware update did not start:` and why, then `Nothing was changed; it is tried again at the next install or update check.`, and Valve Oil installs for the current firmware as usual. It won't start while a print is running or paused, a heater is on, or a board needs recovery, or without enough free space (about 2.1 GB on the Max 4). When space is short, it first clears files the printer doesn't need, such as old rotated logs and download caches, but never your prints or timelapses. See [The firmware update didn't start](troubleshooting.md#the-firmware-update-didnt-start).
 

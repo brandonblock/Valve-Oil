@@ -129,7 +129,7 @@ The services listen only on the printer itself, and Moonraker checks every reque
 | `/etc/systemd/system/vo-firmware-update.service` | Runs a [QIDI firmware update](install.md#qidi-firmware-updates) apart from the session that started it, and continues it after a power loss. |
 | `~/printer_data/.vo_firmware_update_pending.json`, `.vo_firmware_update.lock`, `.vo_install_answers.json`, `.vo_carried_system_ledger.json`, and `.vo_firmware_update_result.json` | A QIDI firmware update that's running or waiting to finish, the answers and system record its install carries across QIDI's package, and how the last one ended. Every other installer command refuses to run while one is pending, except a board's rescue. |
 | `~/.cache/valve-oil/firmware-update/` | QIDI's firmware package while it downloads, and the update's logs. |
-| `~/update/` and QIDI's system package (`qd-max4-system`, `qd-plus5-system`) | Replaced and installed by a QIDI firmware update, as QIDI's updater does. A backup of the config folder is saved first, and your saved calibration and `saved_variables.cfg` go back afterwards. |
+| `~/update/` and QIDI's system package (`qd-max4-system`, `qd-plus5-system`) | Replaced and installed by a QIDI firmware update, as QIDI's updater does. A backup of the config folder is saved first, and your config changes, saved calibration, and `saved_variables.cfg` go back afterwards. |
 | `~/printer_data/logs/valve-oil-<run>-<time>.log` | The [log](install.md#logs) of each install, update, uninstall, backup restore, and USB installer session. The newest 10 are kept. |
 | `~/.cache/valve-oil/auto-update/` | A Valve Oil release while it downloads. |
 
