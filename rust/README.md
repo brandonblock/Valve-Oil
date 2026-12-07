@@ -19,6 +19,7 @@ There is no async runtime. Each service is a few threads with blocking I/O, as t
 - `python3 scripts/rust_licenses.py` rewrites the crates' notices in `THIRD_PARTY_NOTICES.md` and `LICENSES/vo-services-crates.txt` after a dependency change.
 - `python3 scripts/check_vo_services.py` is the `rust` check in `scripts/check_changed.py`: the above, plus the interface tests against a host build.
 - The build container has a musl C toolchain and CMake, so a crate that builds C, such as libjpeg-turbo for `turbojpeg`, needs nothing more. A CMake build follows its crate's `opt-level`, so `Cargo.toml` gives `turbojpeg-sys` level 3 instead of the program's `s`, which would build libjpeg-turbo as `MinSizeRel`. `scripts/rust_licenses.py` takes a bundled C library's license files from `BUNDLED_LICENSES`.
+- The release profile is mixed. The program builds at `opt-level = "s"`, since its size is its services' memory, and two packages build at level 3 because their inner loops run a pixel at a time at `s`: `turbojpeg-sys` (above) and `vo-screen`, whose drawing has a tap-to-panel budget. Give another package its own level only with a measurement on the printers' target, and say it in a comment above the override.
 - The container reads the whole checkout, since the VO screen builds in `scripts/fonts/Montserrat-VF.ttf` and `ui/public/favicon.svg`. The `rust` check runs when either changes.
 
 ## Interface tests

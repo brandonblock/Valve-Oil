@@ -59,3 +59,8 @@ incremental = false
 # encodes every changed screen with it.
 [profile.release.package.turbojpeg-sys]
 opt-level = 3
+
+# The VO screen's pixel loops stay a pixel at a time at "s": level 3 draws a whole Home screen in 5.3 million
+# instructions instead of 9.1 million on the printers' target, for about 140 kB more code.
+[profile.release.package.vo-screen]
+opt-level = 3
