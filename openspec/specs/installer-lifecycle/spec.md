@@ -906,22 +906,27 @@ Normal install and update SHALL serve the package's pinned build of the project'
 - **AND** the build is removed only while it carries the package marker and nginx no longer serves it; otherwise it is preserved and reported
 
 ### Requirement: Package-built Valve Oil UI
-Normal install and update SHALL serve the package's Valve Oil UI build at `/valve-oil/` on the Fluidd nginx site, alongside the Fluidd that site serves at its root, independently of optional OS optimization policy. The release bundle builder SHALL build it from the repository's `ui/` source for the package version and pin the archive's checksum in the bundled manifest; the installer verifies, extracts, marks, replaces, and removes it under the same rules as the package-built Fluidd.
+Normal install and update SHALL serve the package's Valve Oil UI build as the Fluidd nginx site's root page and at `/valve-oil/`, with the package Fluidd at `/fluidd/`, independently of optional OS optimization policy. The release bundle builder SHALL build it from the repository's `ui/` source for the package version and pin the archive's checksum in the bundled manifest; the installer verifies, extracts, marks, replaces, and removes it under the same rules as the package-built Fluidd.
 
 #### Scenario: The release bundle carries a pinned build
 - **WHEN** the release bundle is built
 - **THEN** the builder builds Valve Oil UI from source with the package version, archives it with sorted entries and fixed timestamps and permissions, and records the archive's checksum in the bundled manifest
 - **AND** the bundle build fails when Node.js or npm is unavailable or the UI build fails
 
-#### Scenario: The build is served at /valve-oil/
+#### Scenario: The build is the site's root page
 - **WHEN** install or update runs with the build in the package, the build directory free or package-owned, and a recognized Fluidd nginx site that serves the package Fluidd
-- **THEN** the build is extracted, verified against the pinned checksum, and marked as package-owned before the nginx site gains the `/valve-oil/` route, in the same guarded change as the Fluidd root and printer-screen route
-- **AND** the route serves the build's files with no fallback page, `/valve-oil` redirects to `/valve-oil/`, and the build's page and `version.json` are served with caching disabled
-- **AND** the Fluidd that nginx serves at its root is unchanged
+- **THEN** the build is extracted, verified against the pinned checksum, and marked as package-owned before the nginx site serves it, in the same guarded change as the package Fluidd and printer-screen route
+- **AND** the site's root and `/valve-oil/` serve the build's files, `/valve-oil` redirects to `/valve-oil/`, and the build's page and `version.json` are served with caching disabled at both
+- **AND** `/fluidd/` serves the package Fluidd with its page uncached, and `/fluidd` redirects to `/fluidd/`
+- **AND** a site an earlier package version patched to serve the package Fluidd at its root, with or without Valve Oil UI at `/valve-oil/`, is updated in place to the same site an install makes
+
+#### Scenario: A browser that kept Fluidd's service worker reaches Valve Oil UI
+- **WHEN** a browser that registered Fluidd's service worker at the site's root opens the root after update
+- **THEN** that service worker is replaced by one that unregisters itself and reloads the pages it controlled, so the tab shows Valve Oil UI without a manual reload or clearing site data
 
 #### Scenario: Nginx never serves a directory the package does not own
 - **WHEN** the package has no Valve Oil UI build, or the build directory is not the current package build
-- **THEN** the nginx site has no `/valve-oil/` route, and a route added by an earlier run is removed in place
+- **THEN** the nginx site serves the package Fluidd at its root and has no Valve Oil UI or `/fluidd/` routes, and routes added by an earlier run are removed in place
 - **AND** an existing directory without the package marker is left unchanged and the outcome is recorded without failing other host operations
 
 #### Scenario: Restoration removes Valve Oil UI

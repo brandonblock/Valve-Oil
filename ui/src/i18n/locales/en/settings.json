@@ -418,7 +418,7 @@
         "tailnet": "Tailnet",
         "name": "Name",
         "key_expiry": "Sign-in expires",
-        "reach": "Devices on your tailnet can open Fluidd at the name or address above, and reach the printer's other services, such as SSH.",
+        "reach": "Devices on your tailnet can open Valve Oil UI at the name or address above, and reach the printer's other services, such as SSH.",
         "needs_approval": "This printer is waiting to be approved in your tailnet's admin console at login.tailscale.com.",
         "login_url_hint": "Open this address on any device and sign in to Tailscale to add this printer to your tailnet.",
         "login_hint": "Log in to add this printer to your tailnet.",
@@ -437,7 +437,7 @@
           "client_too_old": "ZeroTier is too old for this network",
           "authentication_required": "Needs a browser sign-in"
         },
-        "message_ok": "Devices on this network can open Fluidd at the address above, and reach the printer's other services, such as SSH.",
+        "message_ok": "Devices on this network can open Valve Oil UI at the address above, and reach the printer's other services, such as SSH.",
         "message_access_denied": "Waiting for approval. In the network's members at my.zerotier.com, authorize node {{node}}.",
         "message_not_found": "ZeroTier has no network with this ID. Check the ID, then leave this network and join the right one.",
         "message_authentication_required": "This network needs a sign-in in a browser, which the printer can't do. Turn off SSO for this network to use the printer on it.",

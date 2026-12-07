@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-Valve Oil UI is this project's own web interface for the printer, at `http://<your printer's ip>/valve-oil/`. It does everything Fluidd does on these printers, plus Valve Oil's own screens. Fluidd stays the printer's main page and doesn't change, and both can be open at once. They share their settings on the printer, such as macro categories, temperature presets, cameras, and console history.
+Valve Oil UI is this project's own web interface for the printer, and the page that opens at `http://<your printer's ip>/`. `http://<your printer's ip>/valve-oil/` opens it too, so bookmarks and home screen icons made there keep working. It does everything Fluidd does on these printers, plus Valve Oil's own screens. [Fluidd](fluidd.md) is at `http://<your printer's ip>/fluidd/`, and both can be open at once. They share their settings on the printer, such as macro categories, temperature presets, cameras, and console history.
 
 ## What's in it
 

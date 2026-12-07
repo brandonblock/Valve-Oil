@@ -73,7 +73,7 @@ At the end, without asking, it flashes [Valve Oil's board firmware](firmware.md)
 
 While Valve Oil is installed, the touchscreen no longer offers QIDI's online firmware updates. Valve Oil delivers them instead. See [QIDI's own firmware updates](#qidis-own-firmware-updates).
 
-After installing, close every Fluidd tab and open Fluidd again.
+After installing, the printer's address opens [Valve Oil UI](valve-oil-ui.md), and Fluidd is at `http://<your printer's ip>/fluidd/`.
 
 ### Boards Valve Oil doesn't support yet
 

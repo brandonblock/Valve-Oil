@@ -418,7 +418,7 @@
         "tailnet": "Tailnet",
         "name": "Nombre",
         "key_expiry": "La sesión caduca",
-        "reach": "Los dispositivos de tu tailnet pueden abrir Fluidd con el nombre o la dirección de arriba, y llegar a los demás servicios de la impresora, como SSH.",
+        "reach": "Los dispositivos de tu tailnet pueden abrir Valve Oil UI con el nombre o la dirección de arriba, y llegar a los demás servicios de la impresora, como SSH.",
         "needs_approval": "Esta impresora espera que la apruebes en la consola de administración de tu tailnet, en login.tailscale.com.",
         "login_url_hint": "Abre esta dirección en cualquier dispositivo e inicia sesión en Tailscale para añadir esta impresora a tu tailnet.",
         "login_hint": "Inicia sesión para añadir esta impresora a tu tailnet.",
@@ -437,7 +437,7 @@
           "client_too_old": "ZeroTier es demasiado antiguo para esta red",
           "authentication_required": "Necesita iniciar sesión en un navegador"
         },
-        "message_ok": "Los dispositivos de esta red pueden abrir Fluidd en la dirección de arriba, y llegar a los demás servicios de la impresora, como SSH.",
+        "message_ok": "Los dispositivos de esta red pueden abrir Valve Oil UI en la dirección de arriba, y llegar a los demás servicios de la impresora, como SSH.",
         "message_access_denied": "Esperando aprobación. En los miembros de la red en my.zerotier.com, autoriza el nodo {{node}}.",
         "message_not_found": "ZeroTier no tiene ninguna red con este ID. Comprueba el ID, luego sal de esta red y únete a la correcta.",
         "message_authentication_required": "Esta red necesita iniciar sesión en un navegador, y la impresora no puede hacerlo. Desactiva el SSO de esta red para usar la impresora en ella.",

@@ -89,7 +89,7 @@ Removing Obico deletes its settings and account link.
 
 ## Tailscale
 
-[Tailscale](https://tailscale.com) joins the printer to your tailnet, the private network between your own devices. Any device on your tailnet can then open Fluidd, watch the camera, and use SSH from anywhere, at the printer's Tailscale name or address. Nothing is opened to the internet, and you need a Tailscale account, which is free for personal use.
+[Tailscale](https://tailscale.com) joins the printer to your tailnet, the private network between your own devices. Any device on your tailnet can then open Valve Oil UI and Fluidd, watch the camera, and use SSH from anywhere, at the printer's Tailscale name or address. Nothing is opened to the internet, and you need a Tailscale account, which is free for personal use.
 
 ### Installing
 
@@ -99,7 +99,7 @@ Installing Tailscale needs the printer to be online. Valve Oil downloads Tailsca
 
 After installing, the Tailscale panel under **Add-ons** says **Not logged in**. Click **Log in**. The panel shows a sign-in address and a **Sign in to Tailscale** button. Open it on any device, sign in to Tailscale, and approve the printer. **New link** gives a fresh address and makes the earlier one useless, so sign in with the newest one.
 
-Within about 10 seconds of signing in, the panel says **Connected** and shows your tailnet, the printer's name and addresses on it, and when its sign-in expires. The name and address are links that open the printer's Fluidd over Tailscale. From another device on your tailnet, open `http://<the printer's Tailscale name or address>/`.
+Within about 10 seconds of signing in, the panel says **Connected** and shows your tailnet, the printer's name and addresses on it, and when its sign-in expires. The name and address are links that open the printer's Valve Oil UI over Tailscale. From another device on your tailnet, open `http://<the printer's Tailscale name or address>/`.
 
 Tailscale signs devices out after 180 days unless you turn off key expiry for the printer in Tailscale's admin console. When that happens the panel says **Not logged in** again, and **Log in** brings it back.
 
@@ -134,7 +134,7 @@ Removing Tailscale logs the printer out of your tailnet and deletes its identity
 
 ## ZeroTier
 
-[ZeroTier](https://www.zerotier.com) joins the printer to a ZeroTier network you create in ZeroTier Central at [my.zerotier.com](https://my.zerotier.com). Any device on that network can then open Fluidd, watch the camera, and use SSH from anywhere, at the printer's address on the network. Nothing is opened to the internet.
+[ZeroTier](https://www.zerotier.com) joins the printer to a ZeroTier network you create in ZeroTier Central at [my.zerotier.com](https://my.zerotier.com). Any device on that network can then open Valve Oil UI and Fluidd, watch the camera, and use SSH from anywhere, at the printer's address on the network. Nothing is opened to the internet.
 
 You need a ZeroTier account. ZeroTier's licence lets you use the build Valve Oil installs free of charge only for personal, non-commercial use. Use by or for a company, a non-profit, or a government, or for business purposes, needs a paid ZeroTier plan or licence; see ZeroTier's [licence](https://github.com/zerotier/ZeroTierOne/blob/main/nonfree/LICENSE.md).
 
@@ -150,7 +150,7 @@ ZeroTier needs Linux's `tun` driver, which QIDI's kernel doesn't include, so Val
 2. In the ZeroTier panel under **Add-ons**, enter the network ID and click **Join**.
 3. The panel says **Waiting for approval** and shows the printer's **Node ID**. In ZeroTier Central, open the network's **Members**, find that node ID, and tick **Auth**.
 
-Within a few seconds of authorizing it, the panel says **Connected** and shows the printer's addresses on the network. The address is a link that opens the printer's Fluidd over ZeroTier. From another device on the network, open `http://<the printer's ZeroTier address>/`.
+Within a few seconds of authorizing it, the panel says **Connected** and shows the printer's addresses on the network. The address is a link that opens the printer's Valve Oil UI over ZeroTier. From another device on the network, open `http://<the printer's ZeroTier address>/`.
 
 The printer can be on more than one network. ZeroTier remembers its networks across restarts and Valve Oil updates. **Leave** takes the printer off a network. It stays in the network's member list in ZeroTier Central until you delete it there.
 

@@ -34,7 +34,7 @@ but the log itself):
                          index (1-based, the current step), progress (0 to 1; default the steps done), warning (the
                          amber line at the bottom). No buttons but log.
     done                 10-done. title (default "Valve Oil is installed"), lines (the numbered instructions; default
-                         the mockup's, with fluidd_url), fluidd_url, qr_url (the code beside them), waiting_text (the
+                         the mockup's, with web_url), web_url, qr_url (the code beside them), waiting_text (the
                          amber box; none when empty). restart.
     update               11-update. title (default "Update available"), rows, text (muted). settings, update, quit.
     up_to_date           12-up-to-date. title (default "Valve Oil is up to date"), rows, restore (default True: offer
@@ -490,8 +490,8 @@ def _draw_done(s: _Screen) -> None:
     if lines is None:
         lines = ["Take out the USB drive. The log is already saved on it.",
                  "The printer restarts by itself. Wait for the home screen."]
-        if f.get("fluidd_url"):
-            lines.append(f"Open Fluidd at **{f['fluidd_url']}**")
+        if f.get("web_url"):
+            lines.append(f"Open Valve Oil UI at **{f['web_url']}**")
         lines.append("Set up your slicer: scan the code, or see\n**github.com/thelegendtubaguy/valve-oil**")
     modules = _qr_modules(str(f.get("qr_url") or REPOSITORY_URL))
     size = _qr_size(modules)
@@ -629,7 +629,7 @@ SCREENS = {
     "question": (_draw_question, False, {"title", "text", "no_label", "yes_label"}),
     "ready": (_draw_ready, False, {"title", "rows", "text"}),
     "installing": (_draw_installing, False, {"title", "step", "detail", "steps", "index", "progress", "warning"}),
-    "done": (_draw_done, False, {"title", "lines", "fluidd_url", "qr_url", "waiting_text"}),
+    "done": (_draw_done, False, {"title", "lines", "web_url", "qr_url", "waiting_text"}),
     "update": (_draw_update, True, {"title", "rows", "text"}),
     "up_to_date": (_draw_up_to_date, True, {"title", "rows", "restore"}),
     "busy": (_draw_busy, True, {"title", "text", "rows", "note"}),
@@ -1230,7 +1230,7 @@ EXAMPLES = {
                                        "steps": _STEPS, "index": 8, "progress": 0.74,
                                        "warning": "Keep the printer and Box 2 powered on."}),
     "10-done": ("done", {**_HEADER, "header_step": "Finished in 13:48", "title": "Valve Oil is installed",
-                         "fluidd_url": "http://192.168.1.50", "qr_url": REPOSITORY_URL,
+                         "web_url": "http://192.168.1.50", "qr_url": REPOSITORY_URL,
                          "waiting_text": "Waiting for the USB drive to be taken out…"}),
     "11-update": ("update", {**_HEADER, "rows": [
         ("Installed", "26.11.11.3"), ("On this drive", _VERSION, "newer"),

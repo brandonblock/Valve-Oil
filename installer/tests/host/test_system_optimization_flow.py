@@ -89,6 +89,8 @@ from installer.tests.helpers import (
 # The Printer screen block in the Fluidd nginx site as each release that changed it wrote it, named for that release.
 # 26.11.22.3's is the block every release since wrote, up to the one that moved the route to /vo-remote-screen/.
 EARLIER_SCREEN_BLOCKS = sorted((FIXTURES_ROOT / "nginx_screen_blocks").glob("*.conf"))
+# Valve Oil UI's routes as earlier releases wrote them, with the package Fluidd at the site's root.
+EARLIER_UI_BLOCKS = sorted((FIXTURES_ROOT / "nginx_valve_oil_ui_blocks").glob("*.conf"))
 
 
 def screen_routes(site: bytes) -> list[bytes]:
@@ -621,13 +623,30 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertIn(b"    location ^~ /valve-oil/ {\r\n        alias /home/qidi/vo-valve-oil-ui/;\r\n", nginx_site.read_bytes())
             self.assertIn(b"        alias /home/qidi/vo-valve-oil-ui/index.html;\r\n        add_header Cache-Control \"no-store\";\r\n", nginx_site.read_bytes())
             self.assertNotIn(b"\n", nginx_site.read_bytes().replace(b"\r\n", b""))
-            # An update over each block an earlier release wrote leaves the site as an install of this release makes it.
+            # Valve Oil UI is also the site's root page, and the package Fluidd moves to /fluidd/.
             current_site = nginx_site.read_bytes()
+            self.assertIn(b"\r\n    root /home/qidi/vo-valve-oil-ui;\r\n    gzip_static on;\r\n", current_site)
+            self.assertNotIn(b"root /home/qidi/vo-fluidd;", current_site)
+            self.assertIn(b"        return 301 /fluidd/;\r\n", current_site)
+            self.assertIn(b"    location ^~ /fluidd/ {\r\n        alias /home/qidi/vo-fluidd/;\r\n", current_site)
+            self.assertIn(b"        alias /home/qidi/vo-fluidd/index.html;\r\n        add_header Cache-Control \"no-store\";\r\n", current_site)
+            self.assertTrue(remote_screen.serves_fluidd_build(current_site.decode("utf-8")))
+            # An update over each block an earlier release wrote leaves the site as an install of this release makes it.
             self.assertIn(current_block, current_site)
-            for earlier in EARLIER_SCREEN_BLOCKS:
-                with self.subTest(earlier=earlier.stem):
-                    earlier_site = current_site.replace(current_block, earlier.read_bytes().replace(b"\n", b"\r\n"), 1)
-                    self.assertNotIn(b"/vo-remote-screen", earlier_site)
+            current_ui_block = remote_screen.NGINX_UI_BLOCK.replace("\n", "\r\n").encode()
+            self.assertIn(current_ui_block, current_site)
+            fluidd_at_root = current_site.replace(b"    root /home/qidi/vo-valve-oil-ui;", b"    root /home/qidi/vo-fluidd;", 1)
+            earlier_sites = [
+                (earlier.stem, current_site.replace(current_block, earlier.read_bytes().replace(b"\n", b"\r\n"), 1))
+                for earlier in EARLIER_SCREEN_BLOCKS
+            ] + [
+                (earlier.stem, fluidd_at_root.replace(current_ui_block, earlier.read_bytes().replace(b"\n", b"\r\n"), 1))
+                for earlier in EARLIER_UI_BLOCKS
+            ]
+            self.assertTrue(EARLIER_UI_BLOCKS)
+            for stem, earlier_site in earlier_sites:
+                with self.subTest(earlier=stem):
+                    self.assertNotEqual(earlier_site, current_site)
                     nginx_site.write_bytes(earlier_site)
                     reconciled["outcomes"][remote_screen.NGINX_OPERATION]["postflight"]["sha256"] = hashlib.sha256(earlier_site).hexdigest()
                     reconciled = reconcile(reconciled)
