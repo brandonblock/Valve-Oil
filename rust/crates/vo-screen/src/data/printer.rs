@@ -307,7 +307,8 @@ pub enum Trend {
 }
 
 /// The trend from samples a second apart, newest last: the last 5 averaged against the 5 half a minute before.
-/// None until there are enough samples, or across a gap (Moonraker records 0 °C while Klipper restarts).
+/// None until there are enough samples, or across a gap (Moonraker records 0 °C while Klipper restarts). A heater
+/// that's off says nothing unless it's cooling at least 1° a minute, so one drifting a degree with the room stays quiet.
 pub fn trend(temps: &[f32], target: f64) -> Option<Trend> {
     const AVG: usize = 5;
     const SPAN: usize = 30;
@@ -333,6 +334,9 @@ pub fn trend(temps: &[f32], target: f64) -> Option<Trend> {
                 return Some(Trend::Eta(seconds));
             }
         }
+    }
+    if target <= 0.0 {
+        return (per_min <= -1.0).then_some(Trend::Rate(per_min));
     }
     if per_min.abs() < 0.2 {
         return Some(Trend::Steady);
@@ -488,7 +492,14 @@ mod tests {
     #[test]
     fn trends() {
         let flat = vec![26.0f32; 40];
-        assert_eq!(trend(&flat, 0.0), Some(Trend::Steady));
+        assert_eq!(trend(&flat, 0.0), None);
+        assert_eq!(trend(&[60.0; 40], 60.0), Some(Trend::Holding));
+        assert_eq!(trend(&[100.0; 40], 250.0), Some(Trend::Steady));
+        // An off nozzle drifting with the room (+0.8° a minute, then −0.8°) says nothing.
+        let drift: Vec<f32> = (0..40).map(|i| 26.0 + i as f32 * 0.8 / 60.0).collect();
+        assert_eq!(trend(&drift, 0.0), None);
+        let drift: Vec<f32> = (0..40).map(|i| 28.0 - i as f32 * 0.8 / 60.0).collect();
+        assert_eq!(trend(&drift, 0.0), None);
         assert_eq!(trend(&flat[..20], 0.0), None);
         let cooling: Vec<f32> = (0..40).map(|i| 60.0 - i as f32 * 0.07).collect();
         match trend(&cooling, 0.0) {

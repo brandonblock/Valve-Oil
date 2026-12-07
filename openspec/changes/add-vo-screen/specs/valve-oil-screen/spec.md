@@ -82,6 +82,10 @@ The VO screen SHALL list print files with their time and filaments, start a chos
 - **WHEN** an operator touches Cancel during a print without confirming
 - **THEN** the print continues
 
+#### Scenario: Emergency stop only during a print
+- **WHEN** no print is running or paused
+- **THEN** the top bar offers no emergency stop, so a stray touch between prints can't shut Klipper down
+
 ### Requirement: Print options on the touchscreen
 Before starting a file, the VO screen SHALL offer the same one-print choices as VO UI's print dialog, through the same Klipper command. While printing, Tune SHALL set the heater targets, speed, flow, Z offset, and the fans the printer has, stepping the heater targets by VO UI's 5° or 1° and the Z offset by VO UI's steps.
 

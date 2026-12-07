@@ -330,7 +330,8 @@ pub fn spool<A: Clone + PartialEq>(
 /// The mockups' `Spark`: the last values as a 2 px line in `r`, at least `span` degrees tall, with the target as a
 /// dashed line when there is one. Samples are thinned to about one per pixel, keeping every `step`th counting from
 /// `first_index` (the absolute number of the first sample), so a new sample moves the line only when a kept one
-/// arrives.
+/// arrives. Samples at 0 °C or below are gaps (Moonraker records 0 °C while Klipper restarts), so the line breaks
+/// there and they don't count toward its scale.
 pub fn spark<A: Clone + PartialEq>(
     ui: &mut Ui<A>,
     r: Rect,
@@ -355,8 +356,12 @@ pub fn spark<A: Clone + PartialEq>(
     if kept.len() < 2 {
         return;
     }
-    let mut lo = kept.iter().cloned().fold(f32::MAX, f32::min);
-    let mut hi = kept.iter().cloned().fold(f32::MIN, f32::max);
+    let valid = |v: &f32| *v > 0.0 && v.is_finite();
+    if kept.iter().filter(|v| valid(v)).count() < 2 {
+        return;
+    }
+    let mut lo = kept.iter().copied().filter(valid).fold(f32::MAX, f32::min);
+    let mut hi = kept.iter().copied().filter(valid).fold(f32::MIN, f32::max);
     if let Some(t) = target.filter(|t| *t > 0.0) {
         lo = lo.min(t);
         hi = hi.max(t);
@@ -378,9 +383,18 @@ pub fn spark<A: Clone + PartialEq>(
         });
     }
     let n = kept.len() as f32 - 1.0;
-    let points: Vec<(f32, f32)> =
-        kept.iter().enumerate().map(|(i, v)| (tenth(r.x + i as f32 / n * r.w), y(*v))).collect();
-    ui.push(Step::Polyline { points: Rc::from(points), color, width: 2.0, dash: None });
+    let mut run: Vec<(f32, f32)> = Vec::new();
+    for (i, v) in kept.iter().enumerate() {
+        if valid(v) {
+            run.push((tenth(r.x + i as f32 / n * r.w), y(*v)));
+        }
+        if !valid(v) || i == kept.len() - 1 {
+            if run.len() >= 2 {
+                ui.push(Step::Polyline { points: Rc::from(std::mem::take(&mut run)), color, width: 2.0, dash: None });
+            }
+            run.clear();
+        }
+    }
 }
 
 /// Text broken into at most `max_lines` lines of `width` at spaces, the last cut with an ellipsis when the text
@@ -474,6 +488,27 @@ mod tests {
         };
         assert_eq!(fill_of(None), theme.inset);
         assert_eq!(fill_of(Some(1)), theme.hover_2);
+    }
+
+    #[test]
+    fn spark_breaks_at_gaps_and_scales_without_them() {
+        let fonts = Fonts::new();
+        let theme = Theme::dark(None);
+        let mut values = vec![24.0f32; 100];
+        values[30..40].fill(0.0);
+        let mut ui: Ui<u8> = Ui::new(&fonts, &theme, None);
+        spark(&mut ui, Rect::new(0.0, 0.0, 100.0, 28.0), &values, 0, theme.series(1), None, 10.0);
+        let lines: Vec<Vec<(f32, f32)>> = ui
+            .finish()
+            .items
+            .into_iter()
+            .filter_map(|i| match i.step {
+                Step::Polyline { points, .. } => Some(points.to_vec()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines.len(), 2, "one line each side of the gap");
+        assert!(lines.iter().flatten().all(|(_, y)| *y == 14.0), "the flat 24° line sits mid-height: {lines:?}");
     }
 
     #[test]

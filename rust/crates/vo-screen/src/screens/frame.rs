@@ -42,10 +42,24 @@ pub struct Bar {
 
 /// The top bar's title area, left of the clock, which a screen with its own title draws in.
 pub fn title_area(ui: &Ui<Action>, s: &State) -> Rect {
-    let stop_w = widgets::estop_width(ui, "Stop", 15.0);
     let clock_w = ui.measure(&format::clock(s.now), &TextStyle::new(15.0, SEMIBOLD));
     let title_x = RAIL + 16.0;
-    Rect::new(title_x, 0.0, 800.0 - 16.0 - stop_w - 12.0 - clock_w - 12.0 - title_x, BAR - 1.0)
+    Rect::new(title_x, 0.0, clock_right(ui, s) - clock_w - 12.0 - title_x, BAR - 1.0)
+}
+
+/// Stop sits in the top bar only while a print runs or is paused. Between prints there is nothing to stop, and a tap
+/// would only shut Klipper down.
+fn show_stop(s: &State) -> bool {
+    s.printer.job_active()
+}
+
+/// Where the clock's right edge goes, left of Stop when Stop shows.
+fn clock_right(ui: &Ui<Action>, s: &State) -> f32 {
+    if show_stop(s) {
+        800.0 - 16.0 - widgets::estop_width(ui, "Stop", 15.0) - 12.0
+    } else {
+        800.0 - 16.0
+    }
 }
 
 /// Draws the rail and top bar; screens draw in [`CONTENT`]. Returns the top bar's title area, left of the clock.
@@ -73,12 +87,15 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
     ui.push(Step::Box { r: Rect::new(RAIL, 0.0, 800.0 - RAIL, BAR - 1.0), radius: 0.0, fill: page, ring: None });
     ui.push(Step::Box { r: Rect::new(RAIL, BAR - 1.0, 800.0 - RAIL, 1.0), radius: 0.0, fill: line, ring: None });
     let mid = (BAR - 1.0) / 2.0;
-    let stop_w = widgets::estop_width(ui, "Stop", 15.0);
-    let stop = Rect::new(800.0 - 16.0 - stop_w, mid - 20.0, stop_w, 40.0);
-    widgets::estop(ui, stop, "Stop", 15.0, Action::Stop);
+    if show_stop(s) {
+        let stop_w = widgets::estop_width(ui, "Stop", 15.0);
+        let stop = Rect::new(800.0 - 16.0 - stop_w, mid - 20.0, stop_w, 40.0);
+        widgets::estop(ui, stop, "Stop", 15.0, Action::Stop);
+    }
     let clock = format::clock(s.now);
     let clock_style = TextStyle::new(15.0, SEMIBOLD);
-    let clock_x = widgets::text_right(ui, stop.x - 12.0, mid - lh(15.0) / 2.0, lh(15.0), &clock, clock_style, ink_2);
+    let clock_x =
+        widgets::text_right(ui, clock_right(ui, s), mid - lh(15.0) / 2.0, lh(15.0), &clock, clock_style, ink_2);
     let title_x = RAIL + 16.0;
     let title_w = clock_x - 12.0 - title_x;
     let name_h = 17.0 * 1.25;
