@@ -689,25 +689,29 @@ class FirmwareUpdateTests(unittest.TestCase):
         self.assertFalse([item for item in status.pending if item.kind == valve_oil_status.FIRMWARE])
         self.assertEqual(firmware_update.load_result(printer.paths)["state"], firmware_update.SUCCEEDED)
 
-    def test_the_vo_screen_stops_for_the_update_and_comes_back_after_it(self):
-        # With the VO screen chosen, it is the app the update stops before drawing its screen, and the one it starts
-        # when it ends; QIDI's app, which the new firmware's package may start or restart, isn't started.
-        printer = Printer(firmware="01.01.06.03", mainboard="02.01.01.11")
-        root = temp_path("firmware-update-vo-screen")
-        fake_vo_screen(root, choice=touchscreen.VALVE_OIL)
-        touchscreen.write_choice(printer.paths.printer_data_root, touchscreen.VALVE_OIL, "install")
-        printer.services.update({touchscreen.VO_SCREEN: "active", touchscreen.QIDI_APP: "inactive"})
-        with patch.object(touchscreen, "system_root", return_value=root):
-            result = printer.start(input_stream=io.StringIO(""))
-        self.assertEqual(result.state, firmware_update.SUCCEEDED, printer.output.getvalue())
-        moves = [event[:2] for event in printer.events if event[0] in ("start", "stop", "screen")
-                 and (event[0] == "screen" or event[1] in touchscreen.UNITS)]
-        self.assertEqual(moves[0], ("stop", touchscreen.VO_SCREEN))
-        self.assertEqual(moves[1][0], "screen")
-        self.assertEqual(moves[-1], ("start", touchscreen.VO_SCREEN))
-        self.assertNotIn(("start", touchscreen.QIDI_APP), moves)
-        self.assertEqual((printer.services[touchscreen.VO_SCREEN], printer.services[touchscreen.QIDI_APP]),
-                         ("active", "inactive"))
+    def test_the_chosen_app_stops_for_the_update_and_comes_back_after_it(self):
+        # With the VO screen installed, the app chosen is the one the update stops before drawing its screen, and the
+        # one it starts when it ends; the other isn't started, though the new firmware's package may start or restart
+        # QIDI's app. The choice is kept.
+        for chosen, unit, other in ((touchscreen.VALVE_OIL, touchscreen.VO_SCREEN, touchscreen.QIDI_APP),
+                                    (touchscreen.QIDI, touchscreen.QIDI_APP, touchscreen.VO_SCREEN)):
+            with self.subTest(chosen=chosen):
+                printer = Printer(firmware="01.01.06.03", mainboard="02.01.01.11")
+                root = temp_path(f"firmware-update-vo-screen-{chosen}")
+                fake_vo_screen(root, choice=chosen)
+                touchscreen.write_choice(printer.paths.printer_data_root, chosen, "install")
+                printer.services.update({unit: "active", other: "inactive"})
+                with patch.object(touchscreen, "system_root", return_value=root):
+                    result = printer.start(input_stream=io.StringIO(""))
+                self.assertEqual(result.state, firmware_update.SUCCEEDED, printer.output.getvalue())
+                moves = [event[:2] for event in printer.events if event[0] in ("start", "stop", "screen")
+                         and (event[0] == "screen" or event[1] in touchscreen.UNITS)]
+                self.assertEqual(moves[0], ("stop", unit))
+                self.assertEqual(moves[1][0], "screen")
+                self.assertEqual(moves[-1], ("start", unit))
+                self.assertNotIn(("start", other), moves)
+                self.assertEqual((printer.services[unit], printer.services[other]), ("active", "inactive"))
+                self.assertEqual(touchscreen.read_choice(printer.paths.printer_data_root), chosen)
 
     def test_update_from_a_mainboard_the_new_klipper_cannot_use_flashes_it_before_klipper_starts(self):
         printer = Printer(firmware="01.01.06.03", mainboard="02.01.01.11")
