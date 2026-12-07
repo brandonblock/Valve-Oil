@@ -540,6 +540,7 @@ def apply_file_manager(module):
     """Patch QIDI's moonraker.components.file_manager.file_manager after it
     is imported."""
     _imports()
+    quick = apply_file_reads(module)
     component_class = getattr(module, "FileManager", None)
     members = vars(component_class) \
         if isinstance(component_class, type) else {}
@@ -552,13 +553,394 @@ def apply_file_manager(module):
                      "Moonraker's file manager differs from the version "
                      "this fix is for")
         return False
-    in_thread = _walks_in_thread(component_class)
+    in_thread = quick or _walks_in_thread(component_class)
     component_class._handle_filelist_request = \
         _file_list_shared(handler, in_thread)
     logging.info("vo_moonraker_fixes: file lists shared and spaced%s",
                  ", walked off the event loop" if in_thread
                  else "; walked on the event loop, as Moonraker's file "
                  "manager differs from the version this fix is for")
+    return True
+
+
+# ---- File reads -------------------------------------------------------------
+#
+# QIDI's file manager reads each file with five to seven system calls, and
+# checks it against every reserved path and each of its parent folders, which
+# takes milliseconds a file on the printer. It does this for server.files.list,
+# for each folder listing (GET /server/files/directory, which Fluidd's and
+# Valve Oil UI's Files pages ask for), and in the scan of the gcodes folder as
+# Moonraker starts, and the folder listing and the scan run on Moonraker's
+# event loop. Here, as in upstream Moonraker's pull request #1096:
+# - each folder is read once with os.scandir, and each entry is stat'ed once,
+# - which reserved paths hold a folder is worked out once for the folder, and
+#   only a link gets the whole check,
+# - a folder listing reads the folder in a worker thread and adds the G-code
+#   metadata on the event loop, and
+# - the startup scan's check for a folder it already scanned compares the
+#   folder's device and inode, as it was meant to, with a new set each scan.
+# Every answer stays QIDI's: the same entries in the same order, the same
+# fields, times, and permissions, and the same errors. This applies only to
+# the QIDI files listed in FILE_MANAGER_SHA256.
+
+# QIDI's file_manager.py, by sha256. QIDI's code is the same in all of them.
+FILE_MANAGER_SHA256 = frozenset({
+    # Max 4 01.01.06.03 and both 01.01.06.04 builds.
+    "3e5a67ebfe5d68f48125fb7e170f5fbc4953def95b57db5ab34a4756b4f13668",
+    # The same with CRLF line endings: Max 4 01.01.06.05, 01.01.07.01, and
+    # 01.01.07.02, Plus 5 01.01.02.01 and 01.01.02.02, Smart 5 01.01.02.01,
+    # and Q2 01.01.03.04.
+    "b0c26fdb2930911ff3c018f3cd68380bbf74682a64049a39a004b66e19d27302",
+    # Each as Valve Oil's 3MF metadata patch leaves it.
+    "1e6fc075f918040a61c8efab1cbe292230d146041279b3efbc3d0acd36841a7e",
+    "981394a8f615c4037f487f5de34c6cc75c677d7f7d4a96a0dbea35243d992fe7",
+})
+
+
+class _Reserved:
+    """Moonraker's reserved paths and the root's write access, read once for
+    one listing, so a listing in a worker thread never iterates the dict the
+    event loop adds to."""
+
+    def __init__(self, manager, root):
+        import pathlib
+        self.path = pathlib.Path
+        self.paths = list(manager.reserved_paths.values())
+        self.writable = root in manager.full_access_roots
+
+    def holds(self, path):
+        """check_reserved_path(path, False, False)."""
+        real = self.path(path).expanduser().resolve()
+        if ".git" in real.parts:
+            return True
+        for res_path, can_read in self.paths:
+            if (res_path == real or res_path in real.parents) \
+                    and not can_read:
+                return True
+        return False
+
+    def folder(self, path):
+        """What get_path_info finds for every entry of the folder at path
+        that isn't a link: whether the folder is in .git, what the reserved
+        paths holding the folder leave (None, "r", or ""), and whether each
+        reserved path named as an entry of it can be read."""
+        real = self.path(path).resolve()
+        above = None
+        for res_path, can_read in self.paths:
+            if res_path == real or res_path in real.parents:
+                if not can_read:
+                    above = ""
+                    break
+                above = "r"
+        named = {}
+        for res_path, can_read in self.paths:
+            if res_path != real and res_path.parent == real:
+                named[res_path.name] = \
+                    named.get(res_path.name, True) and bool(can_read)
+        return ".git" in real.parts, above, named
+
+    def info(self, entry, fstat, folder):
+        """get_path_info(entry.path, root), from the entry's stat."""
+        try:
+            linked = entry.is_symlink()
+        except OSError:
+            linked = True
+        if linked:
+            # As get_path_info does it.
+            path = self.path(entry.path)
+            real_path = path.resolve()
+            if ".git" in real_path.parts:
+                permissions = ""
+            else:
+                permissions = "rw"
+                if not self.writable \
+                        or (path.is_symlink() and path.is_file()):
+                    permissions = "r"
+                for res_path, can_read in self.paths:
+                    if res_path == real_path or res_path in real_path.parents:
+                        if not can_read:
+                            permissions = ""
+                            break
+                        permissions = "r"
+        else:
+            # The entry resolves to the folder's real path and its name.
+            in_git, above, named = folder
+            entry_can_read = named.get(entry.name)
+            if in_git or entry.name == ".git" or above == "" \
+                    or entry_can_read is False:
+                permissions = ""
+            elif above is not None or entry_can_read is not None \
+                    or not self.writable:
+                permissions = "r"
+            else:
+                permissions = "rw"
+        return {
+            'modified': fstat.st_mtime,
+            'size': fstat.st_size,
+            'permissions': permissions
+        }
+
+
+def _walk_entries(top):
+    """os.walk(top, followlinks=True), with os.DirEntry lists."""
+    try:
+        scandir_it = os.scandir(top)
+    except OSError:
+        return
+    dirs = []
+    nondirs = []
+    with scandir_it:
+        while True:
+            try:
+                entry = next(scandir_it)
+            except StopIteration:
+                break
+            except OSError:
+                return
+            try:
+                is_dir = entry.is_dir()
+            except OSError:
+                is_dir = False
+            (dirs if is_dir else nondirs).append(entry)
+    yield top, dirs, nondirs
+    for entry in dirs:
+        yield from _walk_entries(os.path.join(top, entry.name))
+
+
+def _entry_mode(entry):
+    """The entry's st_mode following links, 0 where os.path.isdir and
+    os.path.isfile would find nothing."""
+    try:
+        return entry.stat().st_mode
+    except OSError:
+        return 0
+
+
+def _file_reads(module):
+    """QIDI's methods, reading each entry once."""
+    import shutil
+    import stat
+    gcode_exts = module.VALID_GCODE_EXTS
+
+    def get_file_list(self, root, list_format=False):
+        # Use os.walk find files in sd path and subdirs
+        filelist = {}
+        path = self.file_paths.get(root, None)
+        if path is None or not os.path.isdir(path):
+            msg = f"Failed to build file list, invalid path: {root}: {path}"
+            logging.info(msg)
+            raise self.server.error(msg)
+        logging.info(f"Updating File List <{root}>...")
+        st = os.stat(path)
+        visited_dirs = {(st.st_dev, st.st_ino)}
+        reserved = _Reserved(self, root)
+        for dir_path, dir_entries, file_entries in _walk_entries(path):
+            scan_dirs = []
+            # Filter out directories that have already been visited. This
+            # prevents infinite recursion as links are followed.
+            for entry in dir_entries:
+                try:
+                    st = entry.stat()
+                except OSError:
+                    continue
+                key = (st.st_dev, st.st_ino)
+                if key not in visited_dirs:
+                    visited_dirs.add(key)
+                    if not reserved.holds(entry.path):
+                        scan_dirs.append(entry)
+            dir_entries[:] = scan_dirs
+            folder = None
+            for entry in file_entries:
+                ext = os.path.splitext(entry.name)[-1].lower()
+                if root == 'gcodes' and ext not in gcode_exts:
+                    continue
+                try:
+                    fstat = entry.stat()
+                except OSError:
+                    continue
+                if folder is None:
+                    folder = reserved.folder(dir_path)
+                filelist[entry.path[len(path) + 1:]] = \
+                    reserved.info(entry, fstat, folder)
+        if list_format:
+            flist = []
+            for fname in sorted(filelist, key=str.lower):
+                fdict = {'path': fname}
+                fdict.update(filelist[fname])
+                flist.append(fdict)
+            return flist
+        return filelist
+
+    def read_directory(self, path, root, is_extended):
+        """The folder listing, and the files whose G-code metadata it
+        adds."""
+        reserved = _Reserved(self, root)
+        folder = reserved.folder(path)
+        flist = {'dirs': [], 'files': []}
+        with_metadata = []
+        with os.scandir(path) as scandir_it:
+            entries = list(scandir_it)
+        for entry in entries:
+            try:
+                fstat = entry.stat()
+            except OSError:
+                continue
+            path_info = reserved.info(entry, fstat, folder)
+            if stat.S_ISDIR(fstat.st_mode):
+                path_info['dirname'] = entry.name
+                flist['dirs'].append(path_info)
+            elif stat.S_ISREG(fstat.st_mode):
+                path_info['filename'] = entry.name
+                ext = os.path.splitext(entry.name)[-1].lower()
+                if (
+                    root == "gcodes" and
+                    ext in gcode_exts and
+                    is_extended
+                ):
+                    with_metadata.append((path_info, entry.path))
+                flist['files'].append(path_info)
+        usage = shutil.disk_usage(path)
+        flist['disk_usage'] = usage._asdict()
+        flist['root_info'] = {
+            'name': root,
+            'permissions': "rw" if root in self.full_access_roots else "r"
+        }
+        return flist, with_metadata
+
+    def add_metadata(self, root, with_metadata):
+        for path_info, full_path in with_metadata:
+            rel_path = self.get_relative_path(root, full_path)
+            metadata = self.gcode_metadata.get(rel_path, {})
+            path_info.update(metadata)
+
+    def _list_directory(self, path, root, is_extended=False):
+        if not os.path.isdir(path):
+            raise self.server.error(
+                f"Directory does not exist ({path})")
+        self.check_reserved_path(path, False)
+        flist, with_metadata = read_directory(self, path, root, is_extended)
+        add_metadata(self, root, with_metadata)
+        return flist
+
+    def directory_off_loop(handler, get_request):
+        async def _handle_directory_request(self, web_request, *args,
+                                            **kwargs):
+            if args or kwargs \
+                    or web_request.get_request_type() != get_request:
+                return await handler(self, web_request, *args, **kwargs)
+            directory = web_request.get_str('path', "gcodes")
+            root, dir_path = self._convert_request_path(directory)
+            is_extended = web_request.get_boolean('extended', False)
+            if not os.path.isdir(dir_path):
+                raise self.server.error(
+                    f"Directory does not exist ({dir_path})")
+            self.check_reserved_path(dir_path, False)
+            flist, with_metadata = await self.event_loop.run_in_thread(
+                read_directory, self, dir_path, root, is_extended)
+            add_metadata(self, root, with_metadata)
+            return flist
+        _handle_directory_request._vo_file_reads = handler
+        return _handle_directory_request
+
+    def parse_gcode_metadata(observer, file_path, path_info):
+        # InotifyObserver.parse_gcode_metadata, given the file's path info.
+        rel_path = observer.file_manager.get_relative_path("gcodes", file_path)
+        ext = os.path.splitext(rel_path)[-1].lower()
+        if (
+            ext not in gcode_exts or
+            path_info.get('size', 0) == 0
+        ):
+            evt = asyncio.Event()
+            evt.set()
+            return evt
+        if ext == ".ufp":
+            rel_path = os.path.splitext(rel_path)[0] + ".gcode"
+            path_info['ufp_path'] = file_path
+        elif ext == '.3mf':
+            path_info['_3mf_path'] = file_path
+            return observer.gcode_metadata.parse_3mf_thumbnail(rel_path,
+                                                               path_info)
+        return observer.gcode_metadata.parse_metadata(rel_path, path_info)
+
+    def scan_node(self, visited_dirs=None):
+        if visited_dirs is None:
+            visited_dirs = set()
+        dir_path = self.get_path()
+        st = os.stat(dir_path)
+        key = (st.st_dev, st.st_ino)
+        if key in visited_dirs:
+            return []
+        metadata_events = []
+        visited_dirs.add(key)
+        fm = self.iobsvr.file_manager
+        gcodes = self.get_root() == "gcodes"
+        reserved = folder = None
+        # Read whole, as os.listdir does, before any watch is added.
+        with os.scandir(dir_path) as scandir_it:
+            entries = list(scandir_it)
+        for entry in entries:
+            item_path = entry.path
+            mode = _entry_mode(entry)
+            if stat.S_ISDIR(mode):
+                if fm.check_reserved_path(item_path, True, False):
+                    continue
+                new_child = self.create_child_node(entry.name, False)
+                if new_child is not None:
+                    metadata_events.extend(new_child.scan_node(visited_dirs))
+            elif gcodes and stat.S_ISREG(mode):
+                # Only a G-code file's path info is read; any other file
+                # gets a finished event without it.
+                path_info = {}
+                if os.path.splitext(entry.name)[-1].lower() in gcode_exts:
+                    if reserved is None:
+                        reserved = _Reserved(fm, "gcodes")
+                        folder = reserved.folder(dir_path)
+                    path_info = reserved.info(entry, entry.stat(), folder)
+                metadata_events.append(
+                    parse_gcode_metadata(self.iobsvr, item_path, path_info))
+        return metadata_events
+
+    return {
+        "get_file_list": get_file_list,
+        "_list_directory": _list_directory,
+        "directory_off_loop": directory_off_loop,
+        "scan_node": scan_node,
+    }
+
+
+def apply_file_reads(module):
+    """Replace QIDI's file listing and scanning in
+    moonraker.components.file_manager.file_manager when the file is one
+    FILE_MANAGER_SHA256 lists."""
+    import hashlib
+    manager_class = getattr(module, "FileManager", None)
+    node_class = getattr(module, "InotifyNode", None)
+    handler = vars(manager_class).get("_handle_directory_request") \
+        if isinstance(manager_class, type) else None
+    if callable(getattr(handler, "_vo_file_reads", None)):
+        return True
+    try:
+        with open(module.__file__, "rb") as source:
+            digest = hashlib.sha256(source.read()).hexdigest()
+    except Exception:
+        digest = None
+    request_type = getattr(module, "RequestType", None)
+    if digest not in FILE_MANAGER_SHA256 \
+            or not inspect.iscoroutinefunction(handler) \
+            or not isinstance(node_class, type) \
+            or getattr(request_type, "GET", None) is None:
+        logging.info("vo_moonraker_fixes: file reads left as they are; "
+                     "file_manager.py differs from the versions this fix "
+                     "is for")
+        return False
+    methods = _file_reads(module)
+    manager_class.get_file_list = methods["get_file_list"]
+    manager_class._list_directory = methods["_list_directory"]
+    manager_class._handle_directory_request = \
+        methods["directory_off_loop"](handler, request_type.GET)
+    node_class.scan_node = methods["scan_node"]
+    logging.info("vo_moonraker_fixes: files read once each, folder listings "
+                 "read off the event loop")
     return True
 
 
