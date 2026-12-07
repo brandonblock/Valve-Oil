@@ -1159,6 +1159,21 @@ class FirmwareUpdateTests(unittest.TestCase):
         self.assertEqual(printer.update_firmware(), TARGET)
         self.assertIsNone(printer.record())
 
+    def test_qidis_package_is_not_installed_without_a_config_backup(self):
+        # QIDI's package deletes the config folder except six files: without a backup, what it deletes is lost.
+        printer = Printer()
+        with patch.object(firmware_update, "create_config_backup", side_effect=OSError("No space left on device")):
+            result = printer.start()
+        self.assertEqual(result.state, firmware_update.FAILED)
+        self.assertEqual(printer.record()["failed_step"], "soc")
+        self.assertIn("could not be backed up (No space left on device)", printer.record()["message"])
+        self.assertNotIn(("dpkg", "-i"), [event[:2] for event in printer.events])
+        self.assertNotIn("config_backup", printer.record())
+        # Run again with room for the backup, the update takes one and installs the package.
+        self.assertEqual(printer.resume(), 0, printer.output.getvalue())
+        self.assertEqual(printer.update_firmware(), TARGET)
+        self.assertIn(("dpkg", "-i"), [event[:2] for event in printer.events])
+
     def test_a_board_failure_ends_with_the_way_out_its_state_allows(self):
         # The mainboard is left on a version the new Klipper can't use: the touchscreen comes back for QIDI's own board
         # update, and the record waits for the operator.

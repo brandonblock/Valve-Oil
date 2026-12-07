@@ -1443,7 +1443,9 @@ def _soc(ctx: _Run) -> None:
                 printer_data_root=ctx.paths.printer_data_root, source_directory=ctx.manifest.backup.source_directory,
                 backup_label=label))
         except (OSError, ValueError, InstallerError) as exc:
-            ctx.reporter.line(f"  (The config folder could not be backed up first: {exc})")
+            # QIDI's package deletes what isn't backed up, so it isn't installed without a backup.
+            raise InstallerError(f"the config folder could not be backed up ({getattr(exc, 'message', exc)}), so "
+                                 "QIDI's package wasn't installed") from exc
     ctx.record["soc_attempted"] = True
     ctx.save()
     ctx.show(update_screen.UPDATING)

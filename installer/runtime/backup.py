@@ -10,13 +10,14 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import zipfile
+from typing import Iterator, Optional, Union
 
 from .fs_atomic import atomic_write_bytes, fsync_directory
 from .path_safety import (
     ensure_external_path_has_no_symlink_components,
     ensure_runtime_path_has_no_symlink_components,
-    ensure_runtime_tree_has_no_symlinks,
 )
 from .naming import (
     EARLIER_INSTALL_BACKUP_LABEL_PREFIX,
@@ -30,7 +31,8 @@ UNKNOWN_FIRMWARE_TOKEN = "unknown-firmware"
 EXTERNAL_FILES_MANIFEST = ".vo-external-files.json"
 EARLIER_EXTERNAL_FILES_MANIFEST = ".tltg-external-files.json"
 INSTALLER_BACKUP_RETENTION = 3
-# Vendor links plus the installer-owned QIDI filament database link.
+# Vendor links plus the installer-owned QIDI filament database link, which their own installers keep: a backup leaves
+# them out, and a restore keeps the ones in place.
 CONFIG_BACKUP_IGNORED_SYMLINKS = ("KAMP", "fluidd.cfg", "qidi_filament_config")
 CONFIG_BACKUP_IGNORED_SYMLINK_PARTS = tuple(
     Path(path).parts for path in CONFIG_BACKUP_IGNORED_SYMLINKS
@@ -42,6 +44,17 @@ EXTERNAL_MANIFEST_INTRODUCTION_VERSION = (26, 7, 26, 1)
 
 class BackupArchiveError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class ConfigLink:
+    """A link in the config folder, such as one an add-on's installer made: kept as the text it points to, and never
+    followed, so a backup holds the link itself and a restore makes it again."""
+    target: str
+
+
+# A config file's bytes, or a link's target.
+SnapshotEntry = Union[bytes, ConfigLink]
 
 
 @dataclass(frozen=True)
@@ -62,7 +75,7 @@ class InstallerBackupArchive:
 class StagedBackupSnapshot:
     staging_root: Path
     source_root: Path
-    snapshot: dict[str, bytes]
+    snapshot: dict[str, SnapshotEntry]
 
 
 def utc_now() -> datetime:
@@ -224,16 +237,8 @@ def create_config_backup(
         printer_data_root=printer_data_root,
         target=source_root,
     )
-    ensure_runtime_tree_has_no_symlinks(
-        source_root,
-        allowed_relative_symlinks=CONFIG_BACKUP_IGNORED_SYMLINKS,
-    )
-    source_files = [
-        item
-        for item in sorted(source_root.rglob("*"))
-        if item.is_file() and not item.is_symlink()
-    ]
-    if not source_files:
+    entries = list(_config_entries(source_root))
+    if not any(link is None for _, link in entries):
         raise BackupArchiveError(
             f"Cannot create backup because {source_directory}/ does not contain any files."
         )
@@ -246,8 +251,12 @@ def create_config_backup(
     temp_path = Path(temp_name)
     try:
         with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for item in source_files:
-                archive.write(item, item.relative_to(printer_data_root))
+            for item, link in entries:
+                name = item.relative_to(printer_data_root).as_posix()
+                if link is None:
+                    archive.write(item, name)
+                else:
+                    archive.writestr(_link_member(name), os.fsencode(link.target))
             if external_files:
                 if not isinstance(external_firmware, str) or not external_firmware:
                     raise BackupArchiveError(
@@ -378,30 +387,63 @@ def restore_external_backup_entries(*, entries: tuple[tuple[str, str, bytes, int
 
 def snapshot_runtime_tree(
     *, printer_data_root: Path, source_directory: str
-) -> dict[str, bytes]:
+) -> dict[str, SnapshotEntry]:
     source_root = printer_data_root / source_directory
-    snapshot: dict[str, bytes] = {}
+    snapshot: dict[str, SnapshotEntry] = {}
     if not source_root.exists():
         return snapshot
-    for item in sorted(source_root.rglob("*")):
-        if _is_ignored_config_backup_symlink(source_root, item):
-            continue
-        if item.is_file():
-            snapshot[item.relative_to(printer_data_root).as_posix()] = item.read_bytes()
+    for item, link in _config_entries(source_root):
+        snapshot[item.relative_to(printer_data_root).as_posix()] = item.read_bytes() if link is None else link
     return snapshot
 
 
-def _is_ignored_config_backup_symlink(source_root: Path, item: Path) -> bool:
-    return (
-        item.is_symlink()
-        and item.relative_to(source_root).parts in CONFIG_BACKUP_IGNORED_SYMLINK_PARTS
-    )
+def _config_entries(source_root: Path) -> Iterator[tuple[Path, Optional[ConfigLink]]]:
+    """Each regular file (with None) and each link (with its target) in the config folder, without following links,
+    leaving out the vendor links a backup doesn't hold."""
+    for directory, dirnames, filenames in os.walk(source_root, followlinks=False):
+        dirnames.sort()
+        base = Path(directory)
+        for name in sorted(dirnames + filenames):
+            item = base / name
+            if item.is_symlink():
+                if item.relative_to(source_root).parts not in CONFIG_BACKUP_IGNORED_SYMLINK_PARTS:
+                    yield item, ConfigLink(os.readlink(item))
+            elif item.is_file():
+                yield item, None
+
+
+def _link_member(name: str) -> zipfile.ZipInfo:
+    """A zip member for a link as Info-ZIP stores one: the link's mode, with its target as the member's data."""
+    info = zipfile.ZipInfo(name, date_time=time.localtime()[:6])
+    info.create_system = 3
+    info.external_attr = (stat.S_IFLNK | 0o777) << 16
+    return info
+
+
+def _is_link_member(member: zipfile.ZipInfo) -> bool:
+    return stat.S_ISLNK(member.external_attr >> 16)
+
+
+def _member_link(archive: zipfile.ZipFile, member: zipfile.ZipInfo) -> ConfigLink:
+    target = os.fsdecode(archive.read(member))
+    if not target or "\0" in target:
+        raise BackupArchiveError("Backup zip contains an invalid link.")
+    return ConfigLink(target)
+
+
+def _ensure_no_link_above(root: Path, path: Path) -> None:
+    """A staged member's folders are real folders in the staging area, never a link staged before it."""
+    current = root
+    for part in path.relative_to(root).parts[:-1]:
+        current = current / part
+        if current.is_symlink():
+            raise BackupArchiveError("Backup zip puts a file inside a link.")
 
 
 def load_backup_snapshot(
     *, backup_zip_path: Path, source_directory: str
-) -> dict[str, bytes]:
-    snapshot: dict[str, bytes] = {}
+) -> dict[str, SnapshotEntry]:
+    snapshot: dict[str, SnapshotEntry] = {}
     seen_paths: set[str] = set()
     try:
         with zipfile.ZipFile(backup_zip_path, "r") as archive:
@@ -413,7 +455,9 @@ def load_backup_snapshot(
                 )
                 if member_path is None:
                     continue
-                snapshot[member_path.as_posix()] = archive.read(member)
+                snapshot[member_path.as_posix()] = (
+                    _member_link(archive, member) if _is_link_member(member) else archive.read(member)
+                )
     except OSError as exc:
         raise BackupArchiveError(f"Could not read backup zip: {backup_zip_path}") from exc
     except zipfile.BadZipFile as exc:
@@ -432,6 +476,7 @@ def stage_backup_snapshot(
     seen_paths: set[str] = set()
     try:
         with zipfile.ZipFile(backup_zip_path, "r") as archive:
+            links: list[tuple[Path, ConfigLink]] = []
             for member in archive.infolist():
                 member_path = _restore_member_path(
                     member=member,
@@ -441,8 +486,19 @@ def stage_backup_snapshot(
                 if member_path is None:
                     continue
                 target_path = staging_root / Path(*member_path.parts)
+                if _is_link_member(member):
+                    links.append((target_path, _member_link(archive, member)))
+                    continue
+                _ensure_no_link_above(staging_root, target_path)
                 target_path.parent.mkdir(parents=True, exist_ok=True)
                 target_path.write_bytes(archive.read(member))
+            # Links come last, so no file is written through one.
+            for target_path, link in links:
+                _ensure_no_link_above(staging_root, target_path)
+                if target_path.exists() or target_path.is_symlink():
+                    raise BackupArchiveError("Backup zip puts a link where a folder is.")
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                target_path.symlink_to(link.target)
     except OSError as exc:
         raise BackupArchiveError(f"Could not read backup zip: {backup_zip_path}") from exc
     except zipfile.BadZipFile as exc:
@@ -469,7 +525,7 @@ def restore_backup_snapshot(
     backup_zip_path: Path,
     printer_data_root: Path,
     source_directory: str,
-) -> dict[str, bytes]:
+) -> dict[str, SnapshotEntry]:
     with tempfile.TemporaryDirectory(prefix="vo-restore-stage-") as temp_dir:
         staged = stage_backup_snapshot(
             backup_zip_path=backup_zip_path,
@@ -493,7 +549,7 @@ def restore_staged_snapshot_tree(
     source_files = {
         item.relative_to(staged_source_root): item
         for item in sorted(staged_source_root.rglob("*"))
-        if item.is_file()
+        if item.is_file() or item.is_symlink()
     } if staged_source_root.exists() else {}
     if not source_files:
         raise BackupArchiveError(
@@ -547,7 +603,7 @@ def _copy_staged_tree_for_swap(
     shutil.rmtree(replacement_root)
     shutil.rmtree(old_root)
     try:
-        shutil.copytree(staged_source_root, replacement_root)
+        shutil.copytree(staged_source_root, replacement_root, symlinks=True)
         _preserve_ignored_config_symlinks(
             destination_root=destination_root,
             replacement_root=replacement_root,
@@ -599,7 +655,7 @@ def _fsync_tree(root: Path) -> None:
 
 
 def describe_snapshot_difference(
-    runtime_snapshot: dict[str, bytes], backup_snapshot: dict[str, bytes]
+    runtime_snapshot: dict[str, SnapshotEntry], backup_snapshot: dict[str, SnapshotEntry]
 ) -> str:
     runtime_paths = set(runtime_snapshot)
     backup_paths = set(backup_snapshot)
@@ -642,7 +698,7 @@ def _restore_member_path(
     return member_path
 
 
-def _ensure_non_empty_snapshot(snapshot: dict[str, bytes], source_directory: str) -> None:
+def _ensure_non_empty_snapshot(snapshot: dict[str, SnapshotEntry], source_directory: str) -> None:
     if snapshot:
         return
     raise BackupArchiveError(
