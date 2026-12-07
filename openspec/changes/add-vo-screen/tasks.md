@@ -40,8 +40,8 @@ Each is its own OpenSpec change, merged before the VO screen offers it.
 
 ## 6. On the printers
 
-- [ ] 6.1 Switch both ways from the VO screen and from VO UI; reboot, update Valve Oil, let an automatic update run, and apply a QIDI firmware update with each app chosen; confirm the chosen app returns each time and never both run.
-- [ ] 6.2 Make the VO screen fail to start and confirm QIDI's app takes the screen and VO UI shows why; uninstall and confirm QIDI's app returns.
+- [ ] 6.1 Switch both ways from the VO screen and from VO UI; reboot, update Valve Oil, let an automatic update run, and apply a QIDI firmware update with each app chosen; confirm the chosen app returns each time and never both run. Passed on the Smart 5 on 2026-12-07 except the QIDI firmware update, which needs a printer on a firmware Valve Oil updates from.
+- [x] 6.2 Make the VO screen fail to start and confirm QIDI's app takes the screen and VO UI shows why; uninstall and confirm QIDI's app returns. Passed on the Smart 5 on 2026-12-07.
 
 ## 7. Release
 
