@@ -55,7 +55,8 @@ a `Gesture::Drag`. Pickers and other things that open over a screen are drawn af
 UI's switch and `ui::picker` a list of choices over the screen, for what a `<select>` does in VO UI.
 
 Objects a screen reads must be subscribed: add them to `SUBSCRIBE` in `src/data/printer.rs`. Each subscribed field
-that changes costs the printer a message, and the screen a frame. An object only one page needs, such as the
+that changes costs the printer a message, and the screen a frame, though frames for Klipper's status alone come at most
+twice a second (`src/app/pace.rs`) while a touch's comes at once. An object only one page needs, such as the
 toolhead's position on Objects, goes in `Printer::extra` while that page shows and comes out after.
 
 Memory has the least room of the budget. A screen drops what it holds when the operator leaves it (Files drops its

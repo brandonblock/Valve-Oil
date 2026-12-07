@@ -1,8 +1,10 @@
 //! The event loop. Moonraker's thread, the touchscreen's thread, and short-lived workers (thumbnails, the status
 //! service) send [`Event`]s; the loop applies each to the state, carries out what touches ask, and draws a frame when
-//! something changed. Nothing animates: with nothing changing, the loop sleeps until the next second's temperature
+//! something changed. A change Klipper's status brings alone waits for its frame up to half a second ([`pace`]); a
+//! touch's shows at once. Nothing animates: with nothing changing, the loop sleeps until the next second's temperature
 //! sample.
 
+mod pace;
 mod print_flow;
 mod system;
 
@@ -163,7 +165,10 @@ pub struct App {
     gestures: Gestures,
     pressed: Option<Action>,
     hits: Vec<(Rect, Action)>,
+    /// Something changed that shows at once.
     dirty: bool,
+    /// Klipper's status changes, drawn at most twice a second.
+    pace: pace::Pace,
     loading: HashSet<String>,
     roots: HashMap<String, PathBuf>,
     started: Instant,
@@ -204,6 +209,7 @@ impl App {
             pressed: None,
             hits: Vec::new(),
             dirty: true,
+            pace: pace::Pace::default(),
             loading: HashSet::new(),
             roots: HashMap::new(),
             started,
@@ -230,27 +236,9 @@ impl App {
         let mut next_sample = Instant::now() + SAMPLE;
         let mut next_identity = Instant::now() + IDENTITY_EVERY;
         loop {
-            if self.dirty {
-                self.draw();
-            }
-            let now = Instant::now();
-            let mut wake = next_sample;
-            if let Some(due) = self.gestures.hold_due() {
-                wake = wake.min(due);
-            }
-            if let Some(due) = self.view.print.due() {
-                wake = wake.min(due);
-            }
-            if let Some(due) = self.view.control.due() {
-                wake = wake.min(due);
-            }
-            if let Some(toast) = &self.view.toast {
-                wake = wake.min(toast.until);
-            }
-            if let Some(at) = self.trim_at {
-                wake = wake.min(at);
-            }
-            match rx.recv_timeout(wake.saturating_duration_since(now)) {
+            self.draw_if_due(Instant::now());
+            let wake = self.wake_at(next_sample);
+            match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
                 Ok(event) => {
                     self.handle(event);
                     // Everything that arrived meanwhile goes into the same frame.
@@ -301,9 +289,36 @@ impl App {
         }
     }
 
-    fn draw(&mut self) {
+    /// Draws a frame when something changed that shows at once, or when Klipper's status changed and its frame is
+    /// due. True when it drew.
+    fn draw_if_due(&mut self, now: Instant) -> bool {
+        if !self.dirty && !self.pace.ready(now) {
+            return false;
+        }
+        self.draw(now);
+        true
+    }
+
+    /// When the loop wakes if no event comes first: the next second's sample, or anything timed before it.
+    fn wake_at(&self, next_sample: Instant) -> Instant {
+        [
+            self.gestures.hold_due(),
+            self.view.print.due(),
+            self.view.control.due(),
+            self.view.toast.as_ref().map(|t| t.until),
+            self.trim_at,
+            self.pace.due(),
+        ]
+        .into_iter()
+        .flatten()
+        .fold(next_sample, Instant::min)
+    }
+
+    fn draw(&mut self, now: Instant) {
         self.files_fetch();
         self.dirty = false;
+        // The frame shows Klipper's status as it is now, whatever it's drawn for.
+        self.pace.drew(now);
         let key = (self.state.identity.accent, self.state.identity.icon.clone());
         if key != self.look_key {
             self.look = Look::new(&self.state.identity);
@@ -452,7 +467,7 @@ impl App {
                     if let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) {
                         let at = Instant::now();
                         self.handle(Event::Touch(Touch::Down(x, y), at));
-                        self.draw();
+                        self.draw(Instant::now());
                         self.handle(Event::Touch(Touch::Up(x, y), Instant::now()));
                     }
                 }
@@ -831,7 +846,7 @@ impl App {
             "notify_status_update" => {
                 self.state.printer.merge(&params[0]);
                 self.after_status();
-                self.dirty = true;
+                self.pace.status();
             }
             "notify_klippy_ready" => {
                 self.state.printer.klippy = Klippy::Ready;
