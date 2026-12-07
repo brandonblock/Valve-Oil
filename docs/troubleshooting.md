@@ -251,7 +251,7 @@ Open a [GitHub issue](https://github.com/thelegendtubaguy/valve-oil/issues/new/c
 
 The quickest way is **Open an issue** under **Report a problem**, in the **Valve Oil** section of Fluidd's Settings or on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen. It downloads a support bundle, `valve-oil-support-<printer>-<time>.zip`, then opens the bug report form with the printer details filled in. Drag the zip into the form's **Logs and files**. **Download support bundle** on Valve Oil UI's [Diagnostics](valve-oil-ui.md#diagnostics) tab downloads the same bundle on its own.
 
-The bundle holds the printer's logs, the output of the last update, add-on change, and QIDI firmware update, the last [Diagnostics](#diagnostics) report, and the printer details. Logs can show the printer's network addresses, so look through it before you attach it. It doesn't include what the installer printed over SSH, so paste that in yourself.
+The bundle holds the printer's logs, the kernel's messages about USB devices and drives, which show a USB drive, Box, or board dropping off the printer's USB, the output of the last update, add-on change, and QIDI firmware update, the last [Diagnostics](#diagnostics) report, and the printer details. Logs can show the printer's network addresses, so look through it before you attach it. It doesn't include what the installer printed over SSH, so paste that in yourself.
 
 For a board Valve Oil doesn't support yet, use the link in the installer's output or in the board's printer warning instead. It opens the support form with the board's report filled in.
 

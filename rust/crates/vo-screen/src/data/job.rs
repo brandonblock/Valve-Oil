@@ -203,8 +203,13 @@ impl FileMeta {
         big_enough.or_else(|| self.thumbnails.iter().max_by_key(|t| t.width * t.height))
     }
 
-    /// The thumbnail's path under the G-code folder.
+    /// The thumbnail's path under the G-code folder. Moonraker gives it from the file's folder, except that QIDI's
+    /// Moonraker gives a `.3mf`'s from the G-code folder itself (`.thumbs/USB/part.gcode/plate_1.png` for
+    /// `USB/part.gcode.3mf`).
     pub fn thumbnail_path(&self, thumb: &Thumbnail) -> String {
+        if self.filename.to_ascii_lowercase().ends_with(".3mf") {
+            return thumb.relative_path.clone();
+        }
         match self.filename.rsplit_once('/') {
             Some((dir, _)) => format!("{dir}/{}", thumb.relative_path),
             None => thumb.relative_path.clone(),
@@ -278,6 +283,15 @@ mod tests {
         assert_eq!(t.width, 160);
         assert_eq!(meta.thumbnail_path(t), "parts/.thumbs/stand-160x160.png");
         assert_eq!(meta.thumbnail_for(500).unwrap().width, 300);
+    }
+
+    #[test]
+    fn a_3mf_thumbnail_is_under_the_gcode_folder_itself() {
+        let meta = FileMeta::parse(
+            "USB/part.gcode.3mf",
+            &json!({"thumbnails": [{"width": 512, "height": 512, "relative_path": ".thumbs/USB/part.gcode/plate_1.png"}]}),
+        );
+        assert_eq!(meta.thumbnail_path(&meta.thumbnails[0]), ".thumbs/USB/part.gcode/plate_1.png");
     }
 
     #[test]

@@ -174,13 +174,15 @@ export function useGcodesFile(name: string | null | undefined): string | null | 
   return found?.name === name ? found.path : undefined
 }
 
-/** URL of the largest thumbnail, resolved relative to the G-code file's folder. */
+/** URL of the largest thumbnail, resolved relative to the G-code file's folder. QIDI's Moonraker gives a `.3mf`'s
+ * thumbnail from the G-code folder itself (`.thumbs/USB/part.gcode/plate_1.png` for `USB/part.gcode.3mf`). */
 export function thumbnailUrl(filename: string, meta: FileMeta | null | undefined, minWidth = 0): string | null {
   const thumbs = meta?.thumbnails
   if (!thumbs?.length) return null
   const sorted = [...thumbs].sort((a, b) => b.width - a.width)
   const pick = sorted.find((t) => t.width >= minWidth && t.width <= 400) ?? sorted[0]
-  return client.fileUrl('gcodes', joinPath(parentOf(filename), pick.relative_path))
+  const folder = /\.3mf$/i.test(filename) ? '' : parentOf(filename)
+  return client.fileUrl('gcodes', joinPath(folder, pick.relative_path))
 }
 
 // ---- shared list requests: Moonraker reads a whole root for server.files.list, which takes seconds with a large

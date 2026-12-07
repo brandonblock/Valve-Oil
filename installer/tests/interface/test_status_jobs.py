@@ -395,6 +395,8 @@ class Jobs(StatusCase):
         self.printer.write("/home/qidi/.cache/valve-oil/addons/job.log", "addon output\n")
         self.printer.write(f"{PRINTER_DATA}/.vo_klipper.json", '{"use": "qidi"}')
         self.printer.write(f"{BUNDLE}/RELEASE_METADATA.yaml", 'package_version: "26.11.11.3"\n')
+        self.printer.write("/dev/kmsg", "6,0,0,-;Booting Linux\n6,9,28162856029,-;usb 2-1.3: USB disconnect, device "
+                           "number 15\n SUBSYSTEM=usb\n6,10,28163000000,-;mmc1: new HS200 MMC card\n")
         status_file.record_check(self.paths(), enrolled=False, printer=status_file.PrinterInfo(id="max4"),
                                  installed_release="26.11.11.3", pending=())
         self.start()
@@ -408,8 +410,8 @@ class Jobs(StatusCase):
         archive = zipfile.ZipFile(io.BytesIO(data))
         self.assertIsNone(archive.testzip())
         self.assertEqual(sorted(archive.namelist()), [
-            "firmware_manifest.json", "logs/klippy.log", "logs/klippy.log.2026-11-15", "logs/moonraker.log",
-            "printer-details.txt", "valve-oil-status.json", "valve-oil/RELEASE_METADATA.yaml",
+            "firmware_manifest.json", "logs/kernel-usb.log", "logs/klippy.log", "logs/klippy.log.2026-11-15",
+            "logs/moonraker.log", "printer-details.txt", "valve-oil-status.json", "valve-oil/RELEASE_METADATA.yaml",
             "valve-oil/addon-change.log", "valve-oil/klipper-choice.json", "valve-oil/update-now.log"])
         self.assertEqual(archive.namelist()[:2], ["printer-details.txt", "valve-oil-status.json"])
         for info in archive.infolist():
@@ -430,6 +432,12 @@ class Jobs(StatusCase):
         self.assertGreater(len(kept), 16 * 1024 * 1024 - 20)
         self.assertEqual(archive.read("logs/klippy.log.2026-11-15"), b"yesterday\n")
         self.assertEqual(archive.read("valve-oil/update-now.log"), b"update output\n")
+        # The kernel's USB messages only, each with its time in UTC.
+        kernel = archive.read("logs/kernel-usb.log").decode().splitlines()
+        self.assertEqual(len(kernel), 2)
+        self.assertTrue(kernel[0].startswith("Kernel messages about USB devices"))
+        self.assertRegex(kernel[1], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \[28162\.856029\] usb 2-1\.3: USB disconnect, "
+                                    r"device number 15$")
         # Nothing is left behind in the service's folder.
         self.assertEqual(sorted(os.listdir(self.printer.path(STATE_DIR))), ["job.log"])
 

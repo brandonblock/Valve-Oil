@@ -99,7 +99,7 @@ fn timer_property(name: &str) -> Option<u64> {
 }
 
 /// The system's monotonic clock in seconds, as Python's `time.clock_gettime(time.CLOCK_MONOTONIC)`.
-fn monotonic_now() -> f64 {
+pub(super) fn monotonic_now() -> f64 {
     let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: clock_gettime(2) fills the timespec it is given.
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
