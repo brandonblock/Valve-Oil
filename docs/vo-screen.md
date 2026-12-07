@@ -44,6 +44,10 @@ Choose the screensaver under **Screensaver** in the same places:
 
 Every one but **Off** keeps moving, so nothing stays lit in one place long enough to burn into the screen. **Clock**, **Gallery**, **Spools**, and **Stats** drift a few pixels each minute and swap sides as they go. One with nothing to show yet, such as **Gallery** before any print has finished, shows the clock.
 
+## Time zone
+
+The VO screen's clock is in the printer's [time zone](settings.md#time-zone). **Settings → About** shows it with the printer's time, and tapping it lists the zones by region, each with its time now. Tapping one sets the printer's zone, and the clock follows.
+
 ## If the VO screen keeps stopping
 
 When the VO screen stops again and again, or doesn't support the printer's touchscreen, QIDI's app takes the touchscreen until the printer restarts. **Settings → Touchscreen** in Valve Oil UI says so, with the VO screen's last message. **Try the VO screen again** starts it once more, and restarting the printer does too. The VO screen stays your choice.

@@ -42,6 +42,10 @@ Each printer is added on its own. The icon opens the address it was added from, 
 
 Browsers don't offer to install it as an app, because the printer serves it over plain HTTP.
 
+## Time zone
+
+**Settings → General → Time zone** sets the printer's [time zone](settings.md#time-zone), which the printer's clock, the VO screen, and the update window use. It shows the printer's time, and offers your browser's zone when the printer is on another. Valve Oil UI itself shows times in your browser's zone.
+
 ## Printer settings
 
 **Settings → Printer** has every Valve Oil [saved setting](settings.md#saved-settings), grouped as **Print start and end**, **Motion safety**, **QIDI Box**, **Calibration**, and **Diagnostics**. Each is saved on the printer as soon as you change it, as `SAVE_VARIABLE` does, so it applies to every browser and the touchscreen. It takes effect at once unless it says it waits for Klipper to restart.

@@ -1179,6 +1179,47 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertTrue(zram.is_dir())
         self.assertFalse((system_root / zram_swap.UNIT_FILE.lstrip("/")).exists())
 
+    def test_install_sets_the_time_zone_once_and_uninstall_puts_it_back(self):
+        printer_root = copy_base_runtime(homing_patched=True)
+        system_root = fake_system_root()
+        host_run = fake_host_run(system_root)
+        env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        env[SYSTEM_ROOT_ENV] = str(system_root)
+        boot = printer_root / "boot-id"
+        boot.write_text("test-boot\n")
+        env["VO_BOOT_ID_PATH"] = str(boot)
+        paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
+        manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        compatibility = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
+        localtime = system_root / "etc/localtime"
+        localtime.parent.mkdir(parents=True, exist_ok=True)
+        localtime.symlink_to("/usr/share/zoneinfo/Etc/UTC")
+        moonraker = moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg")
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+
+        def urlopen(request, timeout=0):
+            if getattr(request, "full_url", "") == "https://ipapi.co/timezone/":
+                return Answer(b"Europe/Berlin\n")
+            return moonraker(request, timeout=timeout)
+
+        report = io.StringIO()
+        run_install(paths, manifest, PlainReporter(report), input_stream=io.StringIO("yes\nno\n"), urlopen=urlopen,
+                    environ=env, run=host_run)
+        self.assertIn("Time zone: Europe/Berlin, from the printer's internet address.", report.getvalue())
+        self.assertEqual(os.readlink(localtime), "/usr/share/zoneinfo/Europe/Berlin")
+        record = paths.printer_data_root / ".vo_time_zone.json"
+        self.assertEqual(json.loads(record.read_text()), {"original": "Etc/UTC", "zone": "Europe/Berlin",
+                                                          "source": "lookup"})
+        report = io.StringIO()
+        run_uninstall(paths, manifest, compatibility, PlainReporter(report), input_stream=io.StringIO("yes\nyes\nno\n"),
+                      urlopen=moonraker_urlopen(), environ=env, run=host_run)
+        self.assertIn("Time zone put back to Etc/UTC.", report.getvalue())
+        self.assertEqual(os.readlink(localtime), "/usr/share/zoneinfo/Etc/UTC")
+        self.assertFalse(record.exists())
+
     def test_legacy_host_preimages_migrate_and_restore(self):
         printer_root = copy_base_runtime(homing_patched=True)
         system_root = fake_system_root()

@@ -26,6 +26,7 @@ import { BoxDry, BoxDrying, KlipperStopped, SettingsNetwork, SettingsScreen, Set
 import { CancelAsk, Objects, Finished, PrintSetup, PrintStart, Runout, TempsChart, Tune } from './flow'
 import { HOME_BOX_FILES } from './home-box-files'
 import { SCREENSAVER } from './screensaver'
+import { TIME_ZONE } from './time-zone'
 import { ChoiceSheet, ColSpark, Keypad, MoveSides, PARTS, PrintCard } from './parts'
 
 const params = new URLSearchParams(location.search)
@@ -273,6 +274,7 @@ const SCREENS: Record<string, () => ReactNode> = {
   'control-fans': ControlFans,
   ...HOME_BOX_FILES,
   ...SCREENSAVER,
+  ...TIME_ZONE,
 }
 
 function Index() {

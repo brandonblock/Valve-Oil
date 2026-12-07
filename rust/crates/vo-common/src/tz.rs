@@ -1,8 +1,34 @@
 //! The printer's time zones, as Python's `zoneinfo` reads them: an IANA name is a zone when its TZif file under
 //! `/usr/share/zoneinfo` reads, and the hour there comes from its transitions, then from the POSIX TZ string at the
 //! file's end for times after the last one.
+//!
+//! The printer's own zone is the one `/etc/localtime` links to (`timedatectl set-timezone` makes that link), else the
+//! name in `/etc/timezone` (installer/runtime/printer_time_zone.py reads it the same way). The C library reads
+//! `/etc/localtime` once and keeps it, so a program that runs for days and must follow a change keeps a [`Local`].
 
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::paths::host;
+
+pub const ZONEINFO: &str = "/usr/share/zoneinfo";
+pub const LOCALTIME: &str = "/etc/localtime";
+pub const TIMEZONE: &str = "/etc/timezone";
+/// The zone a stock printer is on, and what the operator picks for UTC.
+pub const UTC: &str = "Etc/UTC";
+/// The regions of the zones an operator picks from, as the zone names start.
+pub const REGIONS: [&str; 9] = [
+    "Africa",
+    "America",
+    "Antarctica",
+    "Asia",
+    "Atlantic",
+    "Australia",
+    "Europe",
+    "Indian",
+    "Pacific",
+];
 
 /// `^[A-Za-z][A-Za-z0-9_+\-]*(/[A-Za-z0-9_+\-]+){0,2}$` (update_window.ZONE_NAME).
 pub fn plausible_name(name: &str) -> bool {
@@ -21,11 +47,169 @@ pub fn zone(name: &str) -> Option<Zone> {
     if !plausible_name(name) {
         return None;
     }
-    let path = vo_common::paths::host(&format!("/usr/share/zoneinfo/{name}"));
+    let path = host(&format!("{ZONEINFO}/{name}"));
     if !path.is_file() {
         return None;
     }
     Zone::parse(&fs::read(path).ok()?)
+}
+
+/// Whether `name` is UTC as a stock printer has it: no zone at all, `Etc/UTC`, or `UTC`.
+pub fn is_utc(name: Option<&str>) -> bool {
+    matches!(name, None | Some("Etc/UTC") | Some("UTC"))
+}
+
+/// The zone name an `/etc/localtime` link's target names: what follows its last `zoneinfo/`, without `posix/` or
+/// `right/`, when the printer knows that zone.
+pub fn name_from_link(target: &str) -> Option<String> {
+    let (_, name) = target.rsplit_once("zoneinfo/")?;
+    let name = name
+        .strip_prefix("posix/")
+        .or_else(|| name.strip_prefix("right/"))
+        .unwrap_or(name);
+    zone(name).map(|_| name.to_string())
+}
+
+/// The printer's zone name: the `/etc/localtime` link's, else `/etc/timezone`'s, when the printer knows it.
+pub fn printer_zone_name() -> Option<String> {
+    zone_name_at(&host(LOCALTIME), &host(TIMEZONE))
+}
+
+fn zone_name_at(localtime: &Path, timezone: &Path) -> Option<String> {
+    if let Ok(target) = fs::read_link(localtime) {
+        if let Some(name) = name_from_link(&target.to_string_lossy()) {
+            return Some(name);
+        }
+    }
+    let text = fs::read_to_string(timezone).ok()?;
+    let name = text.trim();
+    zone(name).map(|_| name.to_string())
+}
+
+/// Every zone an operator picks from: the zones `zone.tab` lists in [`REGIONS`] (each place once, without the old
+/// names kept for compatibility), or every zone file in those regions when there is no `zone.tab`, and [`UTC`]; sorted.
+pub fn zone_names() -> Vec<String> {
+    zone_names_in(&host(ZONEINFO))
+}
+
+fn zone_names_in(root: &Path) -> Vec<String> {
+    let in_region = |name: &str| {
+        name.split_once('/')
+            .is_some_and(|(region, _)| REGIONS.contains(&region))
+            && plausible_name(name)
+            && root.join(name).is_file()
+    };
+    let mut names: Vec<String> = match fs::read_to_string(root.join("zone.tab")) {
+        Ok(table) => table
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split('\t').nth(2))
+            .filter(|name| in_region(name))
+            .map(str::to_string)
+            .collect(),
+        Err(_) => {
+            let mut found = Vec::new();
+            for region in REGIONS {
+                walk(&root.join(region), region, &mut found);
+            }
+            found.retain(|name| in_region(name));
+            found
+        }
+    };
+    if root.join(UTC).is_file() {
+        names.push(UTC.to_string());
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn walk(dir: &Path, prefix: &str, found: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = format!("{prefix}/{}", entry.file_name().to_string_lossy());
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => walk(&entry.path(), &name, found),
+            Ok(_) => found.push(name),
+            Err(_) => {}
+        }
+    }
+}
+
+/// The printer's local zone for a program that keeps running: `/etc/localtime` is looked at again at most every
+/// `every` (its link's target and its file's modification time, a `readlink` and a `stat`), and read again when either
+/// changed. Without a zone it is UTC.
+pub struct Local {
+    path: PathBuf,
+    every: Duration,
+    checked: Option<Instant>,
+    seen: Option<(Option<PathBuf>, Option<SystemTime>)>,
+    zone: Option<Zone>,
+}
+
+impl Local {
+    /// The printer's, looked at again every 30 s, so a clock redrawn each minute shows a change at its next minute.
+    pub fn new() -> Local {
+        Local::at(host(LOCALTIME), Duration::from_secs(30))
+    }
+
+    pub fn at(path: PathBuf, every: Duration) -> Local {
+        Local {
+            path,
+            every,
+            checked: None,
+            seen: None,
+            zone: None,
+        }
+    }
+
+    /// The offset from UTC in seconds at `time`, seconds since 1970 in UTC.
+    pub fn offset(&mut self, time: i64) -> i64 {
+        let now = Instant::now();
+        if self.checked.is_none_or(|at| now.duration_since(at) >= self.every) {
+            self.checked = Some(now);
+            let seen = (
+                fs::read_link(&self.path).ok(),
+                fs::metadata(&self.path).and_then(|meta| meta.modified()).ok(),
+            );
+            if self.seen.as_ref() != Some(&seen) {
+                self.zone = fs::read(&self.path).ok().and_then(|bytes| Zone::parse(&bytes));
+                self.seen = Some(seen);
+            }
+        }
+        self.zone.as_ref().map_or(0, |zone| zone.offset(time))
+    }
+}
+
+impl Default for Local {
+    fn default() -> Local {
+        Local::new()
+    }
+}
+
+/// (year, month, day, hour, minute, weekday from 0 for Sunday) of `time`, seconds since 1970, as a clock on UTC reads.
+pub fn civil(time: i64) -> (i64, u32, u32, u32, u32, u32) {
+    let days = time.div_euclid(86_400);
+    let seconds = time.rem_euclid(86_400);
+    // Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let weekday = (days + 4).rem_euclid(7) as u32;
+    (
+        year,
+        month,
+        day,
+        (seconds / 3600) as u32,
+        (seconds % 3600 / 60) as u32,
+        weekday,
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -39,7 +223,8 @@ pub struct Zone {
 }
 
 impl Zone {
-    fn parse(bytes: &[u8]) -> Option<Zone> {
+    /// A zone from a TZif file's bytes.
+    pub fn parse(bytes: &[u8]) -> Option<Zone> {
         let header = Header::read(bytes, 0)?;
         let mut zone = header.data(bytes, 44, 4)?;
         let mut end = 44 + header.length(4);
@@ -393,6 +578,142 @@ mod tests {
         assert_eq!(berlin.offset(at(2026, 10, 25, 1)), 3600);
         assert!(Rule::parse("X5").is_none());
         assert!(Rule::parse("EST5EDT,M13.1.0,M11.1.0").is_none());
+    }
+
+    /// A zoneinfo tree with `names`, each a copy of a UTC zone file, or nothing when the host has no zone files.
+    fn tree(names: &[&str], table: Option<&str>) -> Option<tempdir::Dir> {
+        let utc = fs::read("/usr/share/zoneinfo/Etc/UTC").ok()?;
+        let dir = tempdir::Dir::new("vo-tz");
+        for name in names {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, &utc).unwrap();
+        }
+        if let Some(table) = table {
+            fs::write(dir.path().join("zone.tab"), table).unwrap();
+        }
+        Some(dir)
+    }
+
+    mod tempdir {
+        pub struct Dir(std::path::PathBuf);
+        impl Dir {
+            pub fn new(prefix: &str) -> Dir {
+                use std::sync::atomic::{AtomicU32, Ordering};
+                static COUNT: AtomicU32 = AtomicU32::new(0);
+                let path = std::env::temp_dir().join(format!(
+                    "{prefix}-{}-{}",
+                    std::process::id(),
+                    COUNT.fetch_add(1, Ordering::Relaxed)
+                ));
+                std::fs::create_dir_all(&path).unwrap();
+                Dir(path)
+            }
+            pub fn path(&self) -> &std::path::Path {
+                &self.0
+            }
+        }
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_list_is_zone_tab_in_the_regions_and_utc() {
+        let names = [
+            "America/Chicago",
+            "America/Argentina/Cordoba",
+            "America/Buenos_Aires",
+            "Europe/Berlin",
+            "Etc/UTC",
+            "Etc/GMT+5",
+            "US/Central",
+            "posix/America/Chicago",
+            "Arctic/Longyearbyen",
+        ];
+        let table =
+            "# comment\nUS\t+415100-0873900\tAmerica/Chicago\tCentral\nAR\t-3124-06411\tAmerica/Argentina/Cordoba\n\
+                     DE\t+5230+01322\tEurope/Berlin\nSJ\t+7800+01600\tArctic/Longyearbyen\nXX\t+0+0\tAsia/Nowhere\n";
+        let Some(dir) = tree(&names, Some(table)) else { return };
+        assert_eq!(
+            zone_names_in(dir.path()),
+            [
+                "America/Argentina/Cordoba",
+                "America/Chicago",
+                "Etc/UTC",
+                "Europe/Berlin"
+            ]
+        );
+        // Without zone.tab, every file in the regions, the old names too.
+        fs::remove_file(dir.path().join("zone.tab")).unwrap();
+        assert_eq!(
+            zone_names_in(dir.path()),
+            [
+                "America/Argentina/Cordoba",
+                "America/Buenos_Aires",
+                "America/Chicago",
+                "Etc/UTC",
+                "Europe/Berlin"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_printers_zone_is_the_links_then_etc_timezone() {
+        if !std::path::Path::new("/usr/share/zoneinfo/America/Chicago").is_file() {
+            return;
+        }
+        let dir = tempdir::Dir::new("vo-tz-etc");
+        let (link, file) = (dir.path().join("localtime"), dir.path().join("timezone"));
+        assert_eq!(zone_name_at(&link, &file), None);
+        fs::write(&file, "Europe/Berlin\n").unwrap();
+        assert_eq!(zone_name_at(&link, &file).as_deref(), Some("Europe/Berlin"));
+        std::os::unix::fs::symlink("/usr/share/zoneinfo/America/Chicago", &link).unwrap();
+        assert_eq!(zone_name_at(&link, &file).as_deref(), Some("America/Chicago"));
+        assert_eq!(
+            name_from_link("../usr/share/zoneinfo/posix/Asia/Tokyo").as_deref(),
+            Some("Asia/Tokyo")
+        );
+        assert_eq!(name_from_link("/usr/share/zoneinfo/Nowhere/Here"), None);
+        assert_eq!(name_from_link("/etc/hosts"), None);
+        fs::write(&file, "Nowhere/Here\n").unwrap();
+        fs::remove_file(&link).unwrap();
+        assert_eq!(zone_name_at(&link, &file), None);
+        assert!(is_utc(None) && is_utc(Some("Etc/UTC")) && is_utc(Some("UTC")));
+        assert!(!is_utc(Some("Europe/London")));
+    }
+
+    #[test]
+    fn local_time_follows_a_changed_link() {
+        if !std::path::Path::new("/usr/share/zoneinfo/America/Chicago").is_file() {
+            return;
+        }
+        let dir = tempdir::Dir::new("vo-tz-local");
+        let link = dir.path().join("localtime");
+        let mut local = Local::at(link.clone(), Duration::ZERO);
+        let noon = at(2026, 1, 15, 12);
+        assert_eq!(local.offset(noon), 0);
+        std::os::unix::fs::symlink("/usr/share/zoneinfo/America/Chicago", &link).unwrap();
+        assert_eq!(local.offset(noon), -6 * 3600);
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("/usr/share/zoneinfo/Asia/Tokyo", &link).unwrap();
+        assert_eq!(local.offset(noon), 9 * 3600);
+        // Not looked at again until `every` has passed.
+        let mut slow = Local::at(link.clone(), Duration::from_secs(3600));
+        assert_eq!(slow.offset(noon), 9 * 3600);
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("/usr/share/zoneinfo/America/Chicago", &link).unwrap();
+        assert_eq!(slow.offset(noon), 9 * 3600);
+    }
+
+    #[test]
+    fn civil_dates() {
+        assert_eq!(civil(0), (1970, 1, 1, 0, 0, 4));
+        assert_eq!(civil(at(2026, 12, 7, 14) + 32 * 60), (2026, 12, 7, 14, 32, 1));
+        assert_eq!(civil(at(2024, 2, 29, 23)), (2024, 2, 29, 23, 0, 4));
+        assert_eq!(civil(-1), (1969, 12, 31, 23, 59, 3));
     }
 
     #[test]

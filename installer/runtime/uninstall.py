@@ -17,7 +17,7 @@ from .auto_update import (
     remove_state as remove_auto_update_state,
     set_experimental_updates,
 )
-from . import update_check, update_window
+from . import printer_time_zone, update_check, update_window
 from .box_enablement import saved_variable_verify_marker_path
 from . import firmware_update, thr_firmware
 from .board_firmware import ADMISSION_FILE
@@ -86,6 +86,7 @@ from .system_optimizations import (
     remove_system_ledger_copy,
     retire_earlier_host_names,
     system_ledger_needs_migration,
+    system_root_allowed,
     validate_legacy_system_ledger,
     validate_system_ledger,
 )
@@ -633,6 +634,8 @@ def _remove_update_check(*, paths: RuntimePaths, reporter, input_stream, environ
     remove_auto_update_state(paths)
     update_check.remove_files(paths)
     update_window.remove_settings(paths)
+    if system_root_allowed(paths=paths, environ=environ):
+        printer_time_zone.restore_at_uninstall(paths, reporter=reporter, environ=environ, run=run)
     try:
         set_experimental_updates(paths, False)
     except OSError:

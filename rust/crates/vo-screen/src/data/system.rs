@@ -1,7 +1,8 @@
 //! What the Settings screens, Klipper stopped, and standby read beyond the printer: Valve Oil's status from the status
 //! service with the requests in flight and their refusals (as VO UI's `state/valve-oil.ts` and `state/uninstall.ts`
-//! keep them), the printer's Wi-Fi, the VO screen's own settings, and the versions About shows.
+//! keep them), the printer's Wi-Fi, the VO screen's own settings, and the versions and time zone About shows.
 
+use super::time_zone::TimeZone;
 use super::vo_status::{Blocker, Job, Status};
 use super::wifi::Wifi;
 use serde_json::Value;
@@ -233,11 +234,12 @@ pub struct System {
     pub network: Network,
     pub prefs: ScreenPrefs,
     pub versions: Versions,
+    pub time_zone: TimeZone,
 }
 
 impl System {
-    /// From a state file (`vo-screen render`): `vo_status`, `wifi`, `vo_screen`, and `versions`, as the status service
-    /// and Moonraker answer them.
+    /// From a state file (`vo-screen render`): `vo_status`, `wifi`, `vo_screen`, `versions`, and `time_zone`, as the
+    /// status service and Moonraker answer them.
     pub fn from_fixture(v: &Value) -> System {
         let status = super::vo_status::parse(&v["vo_status"]);
         let text = |k: &str| v["versions"][k].as_str().map(String::from);
@@ -251,6 +253,7 @@ impl System {
             },
             prefs: ScreenPrefs::from_value(&v["vo_screen"]),
             versions: Versions { klipper: text("klipper"), moonraker: text("moonraker"), hostname: text("hostname") },
+            time_zone: TimeZone::from_fixture(&v["time_zone"]),
         }
     }
 }

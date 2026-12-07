@@ -200,12 +200,16 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             reporter.debug(event="cli.earlier_names.moved")
 
         if args.mode in AUTO_UPDATE_SWITCH_MODES:
-            # Only the enrollment marker and the window's settings change: no sudo, no lock, and the check reads them at
-            # its next run.
+            # Only the enrollment marker, the window, and the printer's time zone change: no sudo, no lock, and the check
+            # reads them at its next run. The zone is set as root through systemd-run, as the status service sets it.
             if args.window is not _UNCHANGED:
                 update_window.set_window(paths, args.window)
             if args.timezone is not None:
-                update_window.set_timezone(paths, args.timezone, source="operator")
+                try:
+                    update_window.set_timezone(paths, args.timezone, source="operator")
+                except (OSError, update_window.UpdateWindowError) as exc:
+                    reporter.line(f"The time zone wasn't set: {exc}")
+                    return 1
             if args.mode == "enable-auto-updates":
                 enable_auto_updates(paths=paths, reporter=reporter, environ=env)
             elif args.mode == "disable-auto-updates":
@@ -974,7 +978,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         auto_update_actions.add_argument(*flags, dest="auto_update_action", action="store_const", const=action,
                                          help=text + " (auto-update mode only).")
     parser.add_argument("--window", metavar="HOURS", help="Limit automatic updates to these hours, such as 2-5 or 22-4 (up to, not including, the end hour), or any (auto-update mode only).")
-    parser.add_argument("--timezone", metavar="ZONE", help="The IANA timezone the update window is read in, such as America/Chicago (auto-update mode only).")
+    parser.add_argument("--timezone", metavar="ZONE", help="Set the printer's time zone, which the update window is read in, to this IANA name, such as America/Chicago (auto-update mode only).")
     args = parser.parse_args(_normalize_command_aliases(argv))
     if args.uninstall:
         if args.mode != "install":
