@@ -80,6 +80,15 @@
 # console and klippy.log say so, and again with the stall's length when it
 # takes commands again or Klipper shuts down first.
 #
+# Lossy links: once Klipper is ready, a healthy board takes every command the
+# first time, and field logs from seven Max 4s show no resends at all. The
+# THR of issue #544 lost commands in bursts of a second or two, 4 to 55
+# times every 10 minutes for two days, printing or idle, until one loss
+# lasted 4 s and stopped a print. The same counters show each run of
+# readings with resends; LINK_LOSS_RUNS of them within LINK_LOSS_WINDOW go to
+# the console and klippy.log, again at most every LINK_LOSS_REPEAT while the
+# link stays that way.
+#
 # Main-loop blocks: Klipper sends the boards their steps from its main loop,
 # at most 0.7 s ahead of the moves. When one callback holds the loop longer
 # than that, the motion queue runs dry, the toolhead stops, and it restarts
@@ -168,6 +177,12 @@ LATE_COMMAND_STACK = 8
 # A board acknowledges within milliseconds, and Klipper's resends start after
 # 25 ms; counters read once a second can overstate a stall by up to a second.
 COMMAND_STALL = 3.
+# Runs of once-a-second readings with resends to one board, within this many
+# seconds, that make its link lossy, and how often a lossy link is reported
+# again while it stays that way.
+LINK_LOSS_RUNS = 3
+LINK_LOSS_WINDOW = 600.
+LINK_LOSS_REPEAT = 3600.
 # Main-loop blocks: how long the loop has to be stuck before its stack is
 # sampled, how often it is sampled then, how often the loop is checked
 # otherwise, and the shortest block reported. Upstream Klipper v0.14 flushes
@@ -808,6 +823,56 @@ def _clock_time(wall):
     return time.strftime("%H:%M:%S", time.localtime(wall))
 
 
+class LinkLoss:
+    """Whether Klipper keeps resending a board its commands, from its serial
+    counters read once a second."""
+
+    def __init__(self, name):
+        self.name = name
+        self.resent = None
+        self.resending = False
+        # When each run of readings with resends began, within the window,
+        # and how many runs there were since Klipper was ready.
+        self.runs = collections.deque()
+        self.total = 0
+        self.next_report = None
+
+    def update(self, eventtime, stats, stalled=False):
+        """A message when the link has been lossy, else None. A reported
+        stall's resends, which come further apart as Klipper backs off,
+        count as one run."""
+        resent = stats.get("bytes_retransmit")
+        if resent is None:
+            return None
+        previous, self.resent = self.resent, resent
+        if stalled:
+            self.resending = True
+            return None
+        if previous is None or resent <= previous:
+            self.resending = False
+            return None
+        if not self.resending:
+            self.runs.append(eventtime)
+            self.total += 1
+        self.resending = True
+        while eventtime - self.runs[0] > LINK_LOSS_WINDOW:
+            self.runs.popleft()
+        if len(self.runs) < LINK_LOSS_RUNS or (
+                self.next_report is not None
+                and eventtime < self.next_report):
+            return None
+        self.next_report = eventtime + LINK_LOSS_REPEAT
+        return ("Klipper had to resend commands to %s %d times in the last "
+                "%d minutes, and %d times since Klipper started. A healthy "
+                "board needs no resends. Its commands, heater changes "
+                "included, reach it late, and a longer loss can stop a print "
+                "with an error such as \"Missed scheduling of next digital "
+                "out event\". Turn the printer off and reseat the board's "
+                "cable at both ends."
+                % (self.name, len(self.runs), round(LINK_LOSS_WINDOW / 60.),
+                   self.total))
+
+
 class CommandStall:
     """Whether a board takes Klipper's commands, from its serial counters
     read once a second."""
@@ -815,6 +880,7 @@ class CommandStall:
     def __init__(self, name, serial):
         self.name = name
         self.serial = serial
+        self.loss = LinkLoss(name)
         self.receive_seq = None
         # When the board last had nothing waiting or acknowledged more, and
         # its counters then.
@@ -839,10 +905,17 @@ class CommandStall:
                 and eventtime - self.progress >= COMMAND_STALL)
 
     def update(self, eventtime, wall):
-        """A message when a stall starts or ends, else None."""
+        """Messages for a stall that starts or ends and for a lossy link."""
         stats = self._read(eventtime)
         if stats is None:
-            return None
+            return []
+        stall = self._stall(eventtime, wall, stats)
+        messages = [stall, self.loss.update(eventtime, stats,
+                                            stalled=self.reported)]
+        return [message for message in messages if message]
+
+    def _stall(self, eventtime, wall, stats):
+        """A message when a stall starts or ends, else None."""
         if self.progress is None or stats["receive_seq"] != self.receive_seq \
                 or stats["send_seq"] <= stats["receive_seq"]:
             message = None
@@ -1117,11 +1190,11 @@ class KlipperHealth:
         wall = time.time()
         for stall in self.command_stalls:
             try:
-                message = stall.update(eventtime, wall)
+                messages = stall.update(eventtime, wall)
             except Exception:
                 logging.exception("vo_klipper_health: command stall check")
                 continue
-            if message:
+            for message in messages:
                 self._say(message)
         if eventtime >= self._next_cleanup:
             self._next_cleanup = eventtime + CLEANUP_INTERVAL

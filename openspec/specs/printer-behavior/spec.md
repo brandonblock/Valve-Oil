@@ -1457,6 +1457,19 @@ Valve Oil's configuration SHALL report an MCU that leaves Klipper's commands una
 - **AND** when it acknowledges commands again, or Klipper shuts down first, the console and `klippy.log` give how long it took none, from when, and how many bytes Klipper resent to it
 - **AND** Diagnostics reports each such stall with its length
 
+### Requirement: Lossy MCU links are reported
+Valve Oil's configuration SHALL report an MCU whose commands Klipper keeps resending after Klipper is ready, before the losses grow into a stall that stops a print.
+
+#### Scenario: Klipper keeps resending an MCU its commands
+- **WHEN** Klipper's resends to one MCU, by its serial counters read once a second, come in 3 or more separate runs of readings within 10 minutes
+- **THEN** the console and `klippy.log` name the MCU, how many runs the last 10 minutes held and how many Klipper has had since it started, and say to reseat the board's cable
+- **AND** while the link stays that way, the report comes again at most once an hour
+- **AND** Diagnostics reports each such report with the MCU and its count
+
+#### Scenario: Occasional resends or a stall
+- **WHEN** an MCU's resends come in fewer than 3 runs in any 10 minutes, or all come during a reported command stall
+- **THEN** no lossy link is reported
+
 ### Requirement: Macros read cheap printer facts
 Valve Oil's macros SHALL NOT read `printer.configfile`, `printer.gcode`, `printer.multi_color_controller`, or `printer.box_extras`, whose whole status Klipper copies on its main loop. They SHALL read Box availability, whether `T_MANAGER` is registered, the loaded slot, and the configured `max_accel` from `vo_macro_status`, which SHALL report the values those objects gave.
 

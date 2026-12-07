@@ -536,6 +536,8 @@ class CommandStallTest(unittest.TestCase):
         self.messages = []
         health.gcode = types.SimpleNamespace(respond_info=self.messages.append)
         health._ready()
+        # The minute's main-loop report isn't what these tests watch.
+        health._next_report = float("inf")
         self.health = health
 
     def tick(self, seconds=1., sent=0, acked=0, read=40, resent=0):
@@ -614,6 +616,55 @@ class CommandStallTest(unittest.TestCase):
         self.tick(sent=1)
         self.health._shutdown()
         self.assertEqual(self.messages, [])
+
+    def lose(self, gap, resent=(183,)):
+        """A burst of resends over consecutive readings, after `gap` quiet
+        seconds, as the THR of issue #544 lost commands."""
+        for _ in range(int(gap)):
+            self.tick(sent=27, acked=27)
+        for count in resent:
+            self.tick(sent=27, acked=27, resent=count)
+
+    def test_resends_now_and_then_are_not_reported(self) -> None:
+        self.tick(sent=5, acked=5)
+        with self.assertNoLogs(level="WARNING"):
+            for _ in range(6):
+                # Two bursts in any 10 minutes.
+                self.lose(400, resent=(56, 182))
+        self.assertEqual(self.messages, [])
+
+    def test_a_lossy_link_is_reported_and_repeated_hourly(self) -> None:
+        self.tick(sent=5, acked=5)
+        self.lose(60, resent=(44,))
+        self.lose(200, resent=(99, 36))
+        with self.assertLogs(level="WARNING") as logs:
+            self.lose(200, resent=(48, 16))
+        self.assertEqual(len(self.messages), 1)
+        self.assertTrue(self.messages[0].startswith(
+            "Klipper had to resend commands to THR 3 times in the last 10 "
+            "minutes, and 3 times since Klipper started. A healthy board "
+            "needs no resends."), self.messages[0])
+        self.assertIn("vo_klipper_health: Klipper had to resend commands to "
+                      "THR 3 times", logs.output[0])
+
+        # Still lossy: nothing more until an hour after the first report.
+        for _ in range(17):
+            self.lose(200)
+        self.assertEqual(len(self.messages), 1)
+        self.lose(200)
+        self.assertEqual(len(self.messages), 2)
+        self.assertIn("THR 3 times in the last 10 minutes, and 21 times "
+                      "since Klipper started", self.messages[1])
+
+    def test_a_stall_alone_is_not_a_lossy_link(self) -> None:
+        self.tick(sent=5, acked=5)
+        self.tick(sent=12)
+        # Klipper's resends come further apart as it backs off.
+        for second in range(41):
+            self.tick(sent=1, resent=143 if second % 5 == 0 else 0)
+        self.tick(acked=53, resent=143)
+        self.assertEqual(len(self.messages), 2)
+        self.assertTrue(self.messages[1].startswith("THR took no commands"))
 
 
 if __name__ == "__main__":
