@@ -60,22 +60,23 @@ A screen that needs something VO UI doesn't have yet waits for VO UI to get it i
 
 On every printer, with the service's `Nice=`, CPU quota, and CPU pinning: at most 1% of a core idle and 2% while printing, at most 10 MB resident, a tap shown on the panel within 20 ms, and the first frame within 1 s of starting. The spike meets each with room.
 
-The build with every approved screen met it on 2026-12-06, measured with `rust/crates/vo-screen/bench/measure.sh` running `vo-services screen` from `/tmp` without the service's limits, while the printer was idle. Each run settled on one screen, measured its CPU for 60 seconds, then took 20 scripted taps between that screen and Home (Home and Files for Home itself). Printing is Home with a print's status stream from `bench/print_relay.py`. Memory is the resident size on the screen, with the peak since starting. A tap is timed from the touch to the last byte written to the panel, median and worst.
+The build with every approved screen met it on 2026-12-07, measured with `rust/crates/vo-screen/bench/measure.sh` running `vo-services screen` from `/tmp` without the service's limits, while the printer was idle. Each run settled on one screen, measured its CPU for 60 seconds, then took 40 scripted taps 1.5 seconds apart between that screen and Home (Home and Files for Home itself). Printing is Home with a print's status stream from `bench/print_relay.py`. Memory is the resident size on the screen, with the peak since starting. A tap is timed from the touch to the last byte written to the panel. Each tap draws two frames, the control pressed and then what it changed, and both are counted, so the median is mostly pressed controls and the 90th percentile and worst are whole screens changing.
 
-| Max 4 | CPU (core) | Memory, peak | First frame | Tap, median and worst |
+| Max 4 | CPU (core) | Memory, peak | First frame | Tap, median, 90th percentile, worst |
 |---|---|---|---|---|
-| Home | 0.62% | 6.5 MB, 8.5 MB | 102 ms | 3.6 ms, 20.0 ms |
-| Printing (print stream) | 1.77% | 7.0 MB, 8.7 MB | 58 ms | 2.6 ms, 16.6 ms |
-| Files with pictures | 0.43% | 6.5 MB, 8.4 MB | 64 ms | 2.8 ms, 16.7 ms |
-| Box | 0.43% | 6.1 MB, 7.7 MB | 60 ms | 3.0 ms, 17.6 ms |
-| Settings | 0.30% | 5.6 MB, 7.7 MB | 59 ms | 3.3 ms, 17.8 ms |
-| Standby | 0.27% | 6.0 MB, 7.7 MB | 61 ms | none (a tap wakes it) |
+| Home | 0.58% | 5.1 MB, 8.3 MB | 56 ms | 3.0 ms, 9.6 ms, 12.8 ms |
+| Printing (print stream) | 0.98% | 6.4 MB, 8.5 MB | 54 ms | 3.1 ms, 9.9 ms, 10.7 ms |
+| Files with pictures | 0.42% | 6.3 MB, 8.1 MB | 52 ms | 2.8 ms, 9.2 ms, 10.8 ms |
+| Box | 0.43% | 6.6 MB, 7.4 MB | 54 ms | 2.8 ms, 8.4 ms, 11.9 ms |
+| Control | 0.30% | 5.4 MB, 7.5 MB | 49 ms | 2.7 ms, 10.9 ms, 15.2 ms |
+| Settings | 0.28% | 5.2 MB, 7.4 MB | 53 ms | 2.9 ms, 9.3 ms, 11.5 ms |
+| Standby | 0.33% | 5.9 MB, 7.4 MB | 52 ms | none (a tap wakes it) |
 
 On the Plus 5 and Smart 5, whose panels are turned, Home for 60 seconds took 0.65% and 0.75% of a core in 6.9 MB and 6.6 MB (peaks 7.0 MB and 7.1 MB), with the first frame drawn upright 66 ms and 57 ms after starting.
 
 Memory had the least room. The program is shared with the other services, and the kernel maps its file pages around each one run, so the screen counted 5.5 MB of the program's pages, most of them other services' code, and peaked at 10.3 to 10.6 MB. The screen now drops the program's pages after its first frames, after drawing each screen once at start, two seconds after the operator leaves a screen, and in standby (`panel::memory`), so only what it runs comes back. It draws in bands the size of the core's data cache instead of a whole screen, and copies to a turned panel a tile of columns at a time, which halved the Smart 5's idle CPU.
 
-The worst taps are a whole screen changing, such as Home to Files with its pictures, about 8 to 14 ms to draw and 3 to 5 ms to write to the panel, so the tap budget has little room when other processes hold the core. Runs during an install's copy to the printer, or with SSH sessions polling it, reached 22 to 28 ms.
+The log has each tap's frame by stage (`tap-stages` in `VO_SCREEN_LOG`). The slow taps are a whole screen changing, and rasterizing sets their time. On the Max 4 their median was 8 to 10 ms, of which rasterizing took 5.4 to 7.3 ms, building the frame 0.7 to 1.8 ms, and the copy to the panel about 1 ms, with finding what changed, handling the touch, and waiting for the frame each under 0.6 ms. They take no major page faults and at most three minor ones, even when every tap comes a second after the program's pages are dropped, which adds about half a millisecond. The worst are the same frames with the core taken by other processes for a few milliseconds, two to four involuntary switches. The program is optimized for size when it's linked, which left plain fills storing a pixel at a time, about 2.8 ns a pixel on the Cortex-A35. Filling spans with NEON stores, eight pixels at once, and drawing boxes and text without allocating took the 90th percentile from 10.8 to 12.6 ms down to 8.4 to 10.9 ms. Runs during an install's copy to the printer, or with SSH sessions polling it, reached 22 to 28 ms.
 
 ### One choice, two apps
 

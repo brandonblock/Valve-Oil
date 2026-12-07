@@ -22,8 +22,8 @@ cargo run --release -p vo-services -- screen render crates/vo-screen/tests/fixtu
 
 `render` draws a state saved as JSON (see `src/fixture.rs` for what it holds) to a PNG at the panel's 800x480, to
 compare with the screen's mockup. `--repeat N` times a frame where nothing changed, `--whole N` a frame drawn whole,
-`--profile N` each kind of drawing step, and `--updates N` frames as a print's status changes them. Keep comparison
-output out of the repository.
+`--profile N` each kind of drawing step, `--bands N` each kind as the renderer draws it, a band at a time, and
+`--updates N` frames as a print's status changes them. Keep comparison output out of the repository.
 
 Every fixture in `tests/fixtures/` is also a test: `tests/redraw.rs` checks that each screen, drawn only where it
 changed as its status changes and after every other screen, gives the same pixels as drawing it whole. Add a fixture
@@ -69,4 +69,8 @@ the new screen doesn't run, which the other services' code and the start-up warm
 Home with a print's status stream (`bench/print_relay.py`, which passes Moonraker through and replaces Klipper's
 status with a print's, so nothing moves or heats), Files, Box, Settings, and standby. It stops QIDI's touchscreen app
 while it runs and starts it after. Copy `installer/system/vo_services/vo-services` and both files to a folder in
-`/tmp` on the printer and run `sh measure.sh <folder> [seconds] [screens]`.
+`/tmp` on the printer and run `sh measure.sh <folder> [seconds] [screens]`. `TAPS` sets how many times it taps each
+way (10) and `GAP` the seconds between taps (1.5). With `VO_SCREEN_LOG` set, as the bench sets it, each tap's frame
+also gets a `tap-stages` line in the log: the time from the touch to the loop taking it up, handling it, waiting for
+the frame, building it, finding what changed, rasterizing, and copying to the panel, with the page faults and context
+switches the main thread took meanwhile.
