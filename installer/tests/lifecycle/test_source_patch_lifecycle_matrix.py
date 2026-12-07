@@ -1459,6 +1459,73 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             self.assertEqual(result.action, expected_action)
         self.assertEqual((printer_root / "config/saved_variables.cfg").read_bytes(), before)
 
+    def test_an_update_that_did_not_finish_is_installed_once_more_over_a_halted_klipper(self):
+        # 2026-12-06, Smart 5: an update failed, Klipper was left halted on a config error, and every later check skipped
+        # the update because Klipper wasn't ready. Only an update of ours that didn't finish earns one more install.
+        printer_root, paths, _ = self._fixture("01.01.06.03")
+        self._run_install(paths)
+        enrollment_path(paths).write_text("1\n", encoding="utf-8")
+        environ = {"VO_AUTO_UPDATE_CHECKSUM_URL": "https://example.invalid/latest.sha256",
+                   "VO_AUTO_UPDATE_ARCHIVE_URL": "https://example.invalid/latest.tar.gz"}
+
+        def printer(klipper_state):
+            base = moonraker_urlopen("standby")
+
+            def urlopen(request, timeout=0):
+                url = getattr(request, "full_url", str(request))
+                if url.endswith(".sha256"):
+                    return _BytesResponse(f"{'2' * 64} bundle\n".encode())
+                if url.endswith("/printer/info"):
+                    return _JsonResponse({"result": {"state": klipper_state, "state_message": "Config error",
+                                                     "process_id": 1}})
+                return base(request, timeout=timeout)
+            return urlopen
+
+        def check(klipper_state, *, last_run, installs, fails=False):
+            state_path(paths).write_text(json.dumps({"latest_checksum": "1" * 64}), encoding="utf-8")
+            if last_run is not None:
+                kind, step, state = last_run
+                record = valve_oil_status.begin_run(paths, kind=kind, step=step)
+                if state != valve_oil_status.RUNNING:
+                    valve_oil_status.finish_run(paths, record.id, state=state)
+                else:  # a run a power cut stopped: its process is gone
+                    valve_oil_status.update_status(paths, lambda status: dataclasses.replace(
+                        status, run=dataclasses.replace(status.run, boot_id="an earlier boot")))
+
+            def installer(**_kwargs):
+                installs.append(True)
+                if fails:
+                    raise auto_update.AutoUpdateError("still halted")
+
+            with mock.patch("installer.runtime.auto_update.run_latest_installer", side_effect=installer):
+                try:
+                    return run_auto_update_check(paths=paths, reporter=PlainReporter(io.StringIO()), environ=environ,
+                                                 urlopen=printer(klipper_state)).action
+                except auto_update.AutoUpdateError:
+                    return "failed"
+
+        failed = ("automatic", "install", valve_oil_status.FAILED)
+        stopped = ("update_now", "install", valve_oil_status.RUNNING)
+        for label, klipper_state, last_run, expected in (
+            ("after a failed automatic update", "error", failed, "updated"),
+            ("after an Update now a power cut stopped", "error", stopped, "updated"),
+            ("after an update that finished", "error", ("automatic", "install", valve_oil_status.SUCCEEDED),
+             "skipped-klipper-not-ready"),
+            ("after a board flash failed", "error", ("automatic", "boards", valve_oil_status.FAILED),
+             "skipped-klipper-not-ready"),
+            ("with Klipper shut down", "shutdown", failed, "skipped-klipper-not-ready"),
+        ):
+            with self.subTest(label):
+                installs = []
+                self.assertEqual(check(klipper_state, last_run=last_run, installs=installs), expected)
+                self.assertEqual(len(installs), expected == "updated")
+        # The install once more fails too: no further tries.
+        installs = []
+        self.assertEqual(check("error", last_run=failed, installs=installs, fails=True), "failed")
+        self.assertEqual(valve_oil_status.load_status(paths).run.step, auto_update.REPAIR_STEP)
+        self.assertEqual(check("error", last_run=None, installs=installs), "skipped-klipper-not-ready")
+        self.assertEqual(len(installs), 1)
+
     def test_new_release_waits_while_a_heater_is_on_outside_a_print(self):
         # Restarting Klipper with a heater on shuts its MCU down until a firmware restart.
         printer_root, paths, _ = self._fixture("01.01.06.03")
@@ -2264,17 +2331,22 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertFalse((printer_root / "config/vo_state.yaml").exists())
 
     def test_interrupt_after_configuration_commit_preserves_committed_state(self):
-        printer_root, paths, _ = self._fixture("01.01.06.03")
-        with mock.patch(
-            "installer.runtime.runner.maybe_apply_system_optimizations",
-            side_effect=KeyboardInterrupt,
-        ):
-            with self.assertRaises(KeyboardInterrupt):
-                self._run_install(paths)
+        # The configuration commits with the system changes, which hold Valve Oil's Klipper: stopped before them, the
+        # files are put back; stopped after, they stay.
+        for step, committed in (("maybe_apply_system_optimizations", False), ("boot_logo.install", True)):
+            with self.subTest(step=step):
+                printer_root, paths, _ = self._fixture("01.01.06.03")
+                printer_before = (printer_root / "config/printer.cfg").read_bytes()
+                with mock.patch(f"installer.runtime.runner.{step}", side_effect=KeyboardInterrupt):
+                    with self.assertRaises(KeyboardInterrupt):
+                        self._run_install(paths)
 
-        self.assertTrue((printer_root / "config/vo_state.yaml").exists())
-        self._assert_homing_speed(printer_root, "65")
-        self.assertTrue(paths.restart_marker_path.exists())
+                self.assertEqual((printer_root / "config/vo_state.yaml").exists(), committed)
+                self.assertEqual(paths.restart_marker_path.exists(), committed)
+                if committed:
+                    self._assert_homing_speed(printer_root, "65")
+                else:
+                    self.assertEqual((printer_root / "config/printer.cfg").read_bytes(), printer_before)
 
     def test_source_inclusive_restore_restores_stock_source(self):
         for firmware, source_variant, _ in RESTORE_CASES:
