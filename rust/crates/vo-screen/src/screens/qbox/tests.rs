@@ -184,3 +184,43 @@ fn every_box_page_draws() {
         assert!(!targets(&s, &v).is_empty(), "{name}");
     }
 }
+
+#[test]
+fn slots_show_only_the_buttons_that_fit_where_the_filament_is() {
+    let (mut s, mut v) = load("box.json");
+    // 1B is at the toolhead: Unload, Eject, and Cut, and no Load at all.
+    let offered = targets(&s, &v);
+    for a in [BoxAction::Unload(1), BoxAction::Eject(1), BoxAction::Cut] {
+        assert!(offered.contains(&a.clone().into()), "{a:?}");
+    }
+    // 1C waits at its slot: Load and Eject, no Unload or Cut.
+    v.qbox.selected = Some(2);
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::Load(2).into()) && offered.contains(&BoxAction::Eject(2).into()));
+    assert!(!offered.contains(&BoxAction::Unload(2).into()) && !offered.contains(&BoxAction::Cut.into()));
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::Eject(2))), vec!["EJECT_FILAMENT_CONTROL SLOT=2 COLD=1"]);
+    assert!(act(&mut v, &mut s, BoxAction::Eject(3)).is_empty(), "nothing to eject from an empty slot");
+}
+
+#[test]
+fn write_tag_saves_the_slot_then_writes_its_tag() {
+    let (mut s, mut v) = load("box-slot-edit.json");
+    assert!(targets(&s, &v).contains(&BoxAction::WriteTag.into()));
+    act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
+    let effects = act(&mut v, &mut s, BoxAction::WriteTag);
+    let Page::Edit(e) = &v.qbox.page else { panic!() };
+    let run = e.tag.as_ref().expect("the tag card opens");
+    assert_eq!(run.phase, tag::Phase::Running);
+    assert_eq!(scripts(&effects), vec!["SAVE_VARIABLE VARIABLE=color_slot1 VALUE=\"['E5484D']\""], "saved first");
+    let write = effects.iter().find_map(|e| match e {
+        Effect::TagWrite(c) => c.params["script"].as_str().map(String::from),
+        _ => None,
+    });
+    let write = write.expect("then the tag is written");
+    assert!(write.starts_with("VO_BOX_RFID_WRITE SLOT=1 FILAMENT="), "{write}");
+    assert!(write.ends_with("COLORS=E5484D"), "{write}");
+    // A second tap while it writes sends nothing; closing the card leaves the write running.
+    assert!(act(&mut v, &mut s, BoxAction::WriteTag).is_empty());
+    act(&mut v, &mut s, BoxAction::TagClose);
+    assert_eq!(v.qbox.page, Page::Slots);
+}

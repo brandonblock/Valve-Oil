@@ -136,7 +136,8 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         Toast::new(text, tone, Instant::now())
     });
     let print = print_view(&v["view"]["print"]);
-    (s, View { tab, dialog, files, setup, print, qbox, control, settings, standby, toast })
+    let preheat = crate::screens::preheat::from_fixture(&v["view"]["preheat"], &s);
+    (s, View { tab, dialog, files, setup, print, qbox, control, preheat, settings, standby, toast })
 }
 
 /// Files and the print setup: `files` holds the folder as `server.files.get_directory` answers (with its `path`)
@@ -170,6 +171,11 @@ fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Set
     }
     let fv = &v["view"]["files"];
     let view = FilesView {
+        tab: match fv["tab"].as_str() {
+            Some("folders") => crate::screens::files::FilesTab::Folders,
+            Some("usb") => crate::screens::files::FilesTab::Usb,
+            _ => crate::screens::files::FilesTab::Files,
+        },
         path: fv["path"].as_str().unwrap_or("").to_string(),
         layout: if fv["layout"].as_str() == Some("list") { Layout::List } else { Layout::Grid },
         sort: match fv["sort"].as_str() {

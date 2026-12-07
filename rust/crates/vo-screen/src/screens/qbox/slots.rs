@@ -230,19 +230,23 @@ fn tile(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot, on: bool) {
     }
 }
 
-/// The buttons a slot shows, in VO UI's order, each with whether it's enabled.
+/// The buttons a slot shows, in VO UI's order, each with whether it's enabled: only those that fit where its
+/// filament is ([`model::shown_buttons`]).
 fn slot_buttons(b: &BoxModel, slot: &Slot) -> Vec<(&'static str, Icon, BoxAction, bool)> {
     let a = model::slot_actions(b, slot);
-    let (loads, unloads, cut) = model::shown_buttons(b, slot);
+    let shown = model::shown_buttons(b, slot);
     let is_box = slot.index != EXTERNAL_SLOT;
     let mut out = Vec::new();
-    if loads {
+    if shown.load {
         out.push(("Load", Icon::ArrowDownToLine, BoxAction::Load(slot.index), a.load));
     }
-    if unloads {
+    if shown.unload {
         out.push(("Unload", Icon::ArrowUpFromLine, BoxAction::Unload(slot.index), a.unload));
     }
-    if cut {
+    if shown.eject {
+        out.push(("Eject", Icon::Eject, BoxAction::Eject(slot.index), a.eject));
+    }
+    if shown.cut {
         out.push(("Cut", Icon::Scissors, BoxAction::Cut, a.cut));
     }
     if is_box {
@@ -259,7 +263,8 @@ fn slot_buttons(b: &BoxModel, slot: &Slot) -> Vec<(&'static str, Icon, BoxAction
 fn hints(ui: &Ui<Action>, b: &BoxModel, slot: &Slot) -> Vec<(String, Color)> {
     let t = ui.theme;
     let a = model::slot_actions(b, slot);
-    let (loads, _, _) = model::shown_buttons(b, slot);
+    let shown = model::shown_buttons(b, slot);
+    let loads = shown.load || shown.unload;
     let mut out = Vec::new();
     if let Some(h) = a.hint {
         out.push((h, t.warn));
@@ -267,7 +272,7 @@ fn hints(ui: &Ui<Action>, b: &BoxModel, slot: &Slot) -> Vec<(String, Color)> {
     if !b.flow_paused {
         out.extend(b.warnings.iter().map(|w| (w.clone(), t.warn)));
     }
-    if slot.index == EXTERNAL_SLOT && loads && !b.busy && b.toolhead_filament.is_none() {
+    if slot.index == EXTERNAL_SLOT && model::external_spool_loads(b) && !b.busy && b.toolhead_filament.is_none() {
         out.push((
             "Loading and unloading need the toolhead filament sensor, which Klipper isn’t reporting.".into(),
             t.ink_3,
@@ -315,9 +320,13 @@ fn slot_panel(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
             ("Retry", Icon::RefreshCw, BoxAction::Retry.into(), b.ready),
             ("Stop", Icon::Square, BoxAction::StopFlow.into(), b.ready),
         ];
-        // Stranded filament unloads even while a failed flow waits.
-        if model::slot_actions(b, slot).unload {
+        // Stranded filament unloads or ejects even while a failed flow waits.
+        let a = model::slot_actions(b, slot);
+        if a.unload {
             v.push(("Unload", Icon::ArrowUpFromLine, BoxAction::Unload(slot.index).into(), true));
+        }
+        if a.eject && slot.index != EXTERNAL_SLOT {
+            v.push(("Eject", Icon::Eject, BoxAction::Eject(slot.index).into(), true));
         }
         v
     } else {
@@ -327,7 +336,8 @@ fn slot_panel(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, slot: &Slot) {
     let w = (buttons.w - 8.0 * (n - 1.0)) / n;
     for (k, (label, icon, action, on)) in list.into_iter().enumerate() {
         let br = Rect::new(buttons.x + k as f32 * (w + 8.0), buttons.y, w, 52.0);
-        let kind = if failed && k == 0 { ButtonKind::Primary } else { ButtonKind::Plain };
+        // Load is the primary button while it can run, as VO UI's `btn-primary`.
+        let kind = if (failed && k == 0) || (label == "Load" && on) { ButtonKind::Primary } else { ButtonKind::Plain };
         widgets::button(ui, br, kind, Label::new(label, 15.0).icon(icon, 18.0), action, on);
     }
 }
@@ -510,7 +520,8 @@ fn external_card(ui: &mut Ui<Action>, b: &BoxModel) {
     let w = (buttons.w - 8.0 * (n - 1.0)) / n;
     for (k, (label, icon, action, on)) in list.into_iter().enumerate() {
         let br = Rect::new(buttons.x + k as f32 * (w + 8.0), buttons.y, w, 52.0);
-        let kind = if failed && k == 0 { ButtonKind::Primary } else { ButtonKind::Plain };
+        // Load is the primary button while it can run, as VO UI's `btn-primary`.
+        let kind = if (failed && k == 0) || (label == "Load" && on) { ButtonKind::Primary } else { ButtonKind::Plain };
         widgets::button(ui, br, kind, Label::new(label, 15.0).icon(icon, 18.0), action, on);
     }
 }

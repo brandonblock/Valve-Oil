@@ -10,6 +10,7 @@ pub mod files;
 pub mod frame;
 pub mod home;
 pub mod klipper;
+pub mod preheat;
 pub mod print_flow;
 pub mod print_setup;
 pub mod printing;
@@ -62,6 +63,8 @@ pub struct View {
     /// The Box tab's Box, slot, and page.
     pub qbox: qbox::BoxView,
     pub control: control::ControlView,
+    /// Preheat, over Home.
+    pub preheat: Option<preheat::Preheat>,
     /// Settings' tab, the keyboard, and its questions.
     pub settings: settings::Local,
     /// The standby screen is up.
@@ -91,8 +94,13 @@ pub enum Action {
     Tune,
     /// Print this file again (opens the print setup).
     PrintAgain(String),
-    /// Unload a Box slot (16 is the external spool).
-    Unload(usize),
+    /// A Box slot's Load, Unload, or Eject from Home's Loaded card; the Box tab then shows the slot, where the Box's
+    /// progress is.
+    Slot(qbox::BoxAction),
+    /// Control on one of its tabs (Home's fans strip opens Fans).
+    ControlTab(control::Sub),
+    /// On Preheat.
+    Preheat(preheat::Act),
     /// The heaters' chart.
     Temps,
     /// Files and the print setup.
@@ -229,26 +237,32 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     let back = match view.tab {
         Tab::Files => setup.map(|p| (format::display_name(&p.filename), Action::Files(files::FilesAction::Back))),
         Tab::Box => qbox::title(&view.qbox).map(|t| (t, Action::Box(qbox::BoxAction::Back))),
+        Tab::Home if !printing => {
+            view.preheat.as_ref().map(|_| ("Preheat".into(), Action::Preheat(preheat::Act::Back)))
+        }
         _ => None,
     };
     let home = view.tab == Tab::Home;
+    let files_tab = view.tab == Tab::Files;
     let bar = home.then(|| print_flow::bar(s, &view.print, &job)).flatten().unwrap_or_else(|| frame::Bar {
         status: status_line(s),
         progress: printing.then(|| job.progress()),
         back,
-        own_title: view.tab == Tab::Settings,
+        own_title: view.tab == Tab::Settings || (files_tab && setup.is_none()),
         ..frame::Bar::default()
     });
     // Files scrolls under the top bar, so its frame goes over it; every other screen draws over the frame, as its
     // keypads and questions cover the whole screen.
-    let files_tab = view.tab == Tab::Files;
     let title = if files_tab { frame::title_area(&ui, s) } else { frame::frame(&mut ui, s, look, view, &bar) };
     match view.tab {
         Tab::Settings => settings::draw(&mut ui, s, look, &view.settings, title),
         _ if klipper::shown(s) => klipper::draw(&mut ui, s),
         Tab::Home if print_flow::draw(&mut ui, s, &view.print, &job) => {}
         Tab::Home if printing => printing::draw(&mut ui, s, &job, &view.print),
-        Tab::Home => home::draw(&mut ui, s),
+        Tab::Home => match &view.preheat {
+            Some(p) => preheat::draw(&mut ui, s, p),
+            None => home::draw(&mut ui, s),
+        },
         Tab::Files => match setup {
             Some(p) => print_setup::draw(&mut ui, s, p),
             None => files::draw(&mut ui, s, &view.files),
@@ -257,10 +271,15 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
         Tab::Control => control::draw(&mut ui, s, &view.control),
     }
     if files_tab {
-        frame::frame(&mut ui, s, look, view, &bar);
+        let area = frame::frame(&mut ui, s, look, view, &bar);
         match setup {
             Some(p) => print_setup::over(&mut ui, s, p),
-            None => files::over(&mut ui, &view.files),
+            None => {
+                if !klipper::shown(s) {
+                    files::title(&mut ui, s, &view.files, area);
+                }
+                files::over(&mut ui, &view.files)
+            }
         }
     }
     if !matches!(print_flow::screen(s, &view.print, &job), Some(print_flow::Screen::Start(_))) {

@@ -125,6 +125,16 @@ impl App {
     pub(super) fn files_act(&mut self, a: FilesAction) {
         let view = &mut self.view.files;
         match a {
+            FilesAction::Tab(tab) => {
+                view.tab = tab;
+                view.scroll = 0.0;
+                let path = screen::FilesView::tab_path(tab).to_string();
+                self.files_act(FilesAction::Folder(path))
+            }
+            FilesAction::Up => {
+                let parent = view.parent();
+                self.files_act(FilesAction::Folder(parent))
+            }
             FilesAction::Folder(path) => {
                 if path != view.path {
                     view.path = path;
@@ -425,7 +435,7 @@ impl App {
                 Some((&mut setup.scroll, max))
             }
             None if !self.view.files.sorting => {
-                let n = screen::item_count(&self.state, &self.view.files, fonts);
+                let n = screen::item_count(&self.state, &self.view.files);
                 let max = screen::max_scroll(self.view.files.layout, n);
                 Some((&mut self.view.files.scroll, max))
             }
@@ -489,7 +499,7 @@ impl App {
             if self.state.files.sorted_by != Some(self.view.files.sort) {
                 self.state.files.sort(self.view.files.sort);
             }
-            let (paths, size) = screen::visible_files(&self.state, &self.view.files, &self.renderer.fonts);
+            let (paths, size) = screen::visible_files(&self.state, &self.view.files);
             // The files on the screen first, then, while sorting by time, every file of the folder.
             let room = META_AT_ONCE.saturating_sub(self.files.metas.len());
             let missing = |p: &&String| !self.state.files.meta.contains_key(*p) && !self.files.metas.contains(*p);

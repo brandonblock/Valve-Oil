@@ -31,6 +31,7 @@ pub enum Icon {
     CircleX,
     Delete,
     Droplets,
+    Eject,
     Eye,
     EyeOff,
     Fan,
@@ -44,6 +45,7 @@ pub enum Icon {
     List,
     LoaderCircle,
     Lock,
+    Minus,
     Monitor,
     Move,
     Nfc,
@@ -51,6 +53,7 @@ pub enum Icon {
     Pause,
     Pencil,
     Play,
+    Plus,
     Power,
     RefreshCw,
     RotateCcw,
@@ -67,6 +70,8 @@ pub enum Icon {
     WifiZero,
     X,
     TriangleAlert,
+    /// VO UI's own Write spool tag icon (`WriteTagIcon`): the NFC waves with a pen.
+    WriteTag,
 }
 
 const DATA: &[(Icon, &str)] = &[
@@ -110,6 +115,10 @@ const DATA: &[(Icon, &str)] = &[
     (
         Icon::Droplets,
         r#"<path d="M7 16.3c2.2 0 4-1.83 4-4.05 0-1.16-.57-2.26-1.71-3.19S7.29 6.75 7 5.3c-.29 1.45-1.14 2.84-2.29 3.76S3 11.1 3 12.25c0 2.22 1.8 4.05 4 4.05z"/><path d="M12.56 6.6A10.97 10.97 0 0 0 14 3.02c.5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a6.98 6.98 0 0 1-11.91 4.97"/>"#,
+    ),
+    (
+        Icon::Eject,
+        r#"<path d="M4 13a1 1 0 0 1-.72-1.695l7.257-7.668a2 2 0 0 1 2.926 0l7.256 7.668A1 1 0 0 1 20 13z"/><rect x="3" y="17" width="18" height="4" rx="1"/>"#,
     ),
     (
         Icon::Eye,
@@ -201,6 +210,12 @@ const DATA: &[(Icon, &str)] = &[
     (
         Icon::Snowflake,
         r#"<path d="m10 20-1.25-2.5L6 18"/><path d="M10 4 8.75 6.5 6 6"/><path d="m14 20 1.25-2.5L18 18"/><path d="m14 4 1.25 2.5L18 6"/><path d="m17 21-3-6h-4"/><path d="m17 3-3 6 1.5 3"/><path d="M2 12h6.5L10 9"/><path d="m20 10-1.5 2 1.5 2"/><path d="M22 12h-6.5L14 15"/><path d="m4 10 1.5 2L4 14"/><path d="m7 21 3-6-1.5-3"/><path d="m7 3 3 6h4"/>"#,
+    ),
+    (Icon::Minus, r#"<path d="M5 12h14"/>"#),
+    (Icon::Plus, r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#),
+    (
+        Icon::WriteTag,
+        r#"<path d="M6 8.32a7.43 7.43 0 0 1 0 7.36"/><path d="M9.46 6.21a11.76 11.76 0 0 1 0 11.58"/><path d="m20.5 12.5-6.6 6.6-3 .9.9-3 6.6-6.6a1.5 1.5 0 0 1 2.1 2.1Z"/>"#,
     ),
     (Icon::Square, r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#),
     (Icon::SquareCheck, r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m16 9-5.5 5.5L8 12"/>"#),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PrinterState } from './printer'
 import { QIDI_BOX_EXTERNAL_SLOT } from '../qidi/qidi-box'
-import { boxCommands, boxHeaterMax, deriveBox, dryBlocker, slotActions, slotByIndex, slotOverline, type BoxState, type Lists, type SlotActions } from './box-model'
+import { boxCommands, boxHeaterMax, deriveBox, dryBlocker, shownButtons, slotActions, slotByIndex, slotOverline, type BoxState, type Lists, type SlotActions } from './box-model'
 
 type Status = PrinterState['status']
 
@@ -259,6 +259,34 @@ describe('slotActions', () => {
       expect(offered(b, SLOT_2A)).toEqual(['eject', 'unload'])
       expect(offered(b, SLOT_2B)).toEqual(['eject', 'unload'])
     })
+  })
+})
+
+describe('shownButtons', () => {
+  const shown = (b: BoxState, slot: number) => shownButtons(b, slotByIndex(b, slot)!)
+
+  it('shows Unload, Eject, and Cut for filament at the toolhead, and Load and Eject for filament at its slot', () => {
+    const b = box({ commands: VALVE_OIL_COMMANDS, variables: { last_load_slot: 'slot5' }, status: { ...inlets(SLOT_2A, SLOT_2B), box_extras: { b_endstop_state: 0 } } })
+    expect(shown(b, SLOT_2B)).toEqual({ load: false, unload: true, eject: true, cut: true })
+    expect(shown(b, SLOT_2A)).toEqual({ load: true, unload: false, eject: true, cut: false })
+  })
+
+  it('shows an empty slot none of them', () => {
+    expect(shown(box({ commands: VALVE_OIL_COMMANDS }), SLOT_2B)).toEqual({ load: false, unload: false, eject: false, cut: false })
+  })
+
+  it('keeps the button for where the filament is while the Box is busy, for the operator to see', () => {
+    const b = box({ variables: { last_load_slot: 'slot5', slot_sync: 'slot5' }, status: { ...inlets(SLOT_2A, SLOT_2B), box_extras: { b_endstop_state: 0 }, print_stats: { state: 'printing' } } })
+    expect(shown(b, SLOT_2B).unload).toBe(true)
+    expect(shown(b, SLOT_2A).load).toBe(true)
+  })
+
+  it('shows the external spool Load or Unload as the toolhead sensor says with no Box, and both when it says nothing', () => {
+    const noBox = (detected?: boolean) =>
+      box({ variables: { box_count: 0, slot_sync: 'slot16' }, status: detected === undefined ? {} : { 'filament_switch_sensor filament_switch_sensor': { filament_detected: detected } } })
+    expect(shown(noBox(false), QIDI_BOX_EXTERNAL_SLOT)).toMatchObject({ load: true, unload: false, eject: false })
+    expect(shown(noBox(true), QIDI_BOX_EXTERNAL_SLOT)).toMatchObject({ load: false, unload: true, eject: false })
+    expect(shown(noBox(), QIDI_BOX_EXTERNAL_SLOT)).toMatchObject({ load: true, unload: true })
   })
 })
 

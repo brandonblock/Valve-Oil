@@ -246,6 +246,27 @@ export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
   }
 }
 
+export type ShownButtons = { load: boolean; unload: boolean; eject: boolean; cut: boolean }
+
+/**
+ * Which of Load, Unload, Eject, and Cut a slot shows: only those that fit where its filament is. Unload and Eject once
+ * it's at the toolhead, Load and Eject while it's at its slot, and Cut only for the filament at the toolhead. An empty
+ * slot has none of them. With no Box, the external spool shows Load or Unload as the toolhead sensor says, and both
+ * when it says nothing. The VO screen's `shown_buttons` is the same.
+ */
+export function shownButtons(box: BoxState, slot: QidiBoxSlot): ShownButtons {
+  const a = slotActions(box, slot)
+  if (slot.index === QIDI_BOX_EXTERNAL_SLOT) {
+    const cut = box.canCut && box.loadedSlot === slot.index
+    if (externalSpoolLoads(box)) return { load: box.toolheadFilament !== true, unload: box.toolheadFilament !== false, eject: false, cut }
+    return { load: false, unload: externalSpoolUnloadsWithBox(box), eject: false, cut }
+  }
+  if (!slot.present) return { load: false, unload: false, eject: false, cut: false }
+  // At the toolhead: the hub sensor has it from this slot, stranded filament from it, or QIDI's loaded slot.
+  const atToolhead = a.unload || (!a.load && box.loadedSlot === slot.index)
+  return { load: !atToolhead, unload: atToolhead, eject: true, cut: box.canCut && atToolhead }
+}
+
 function strandedHint(box: BoxState, slot: QidiBoxSlot) {
   const at = box.strandedSlot
   if (at == null) return t('box.slot.stranded')

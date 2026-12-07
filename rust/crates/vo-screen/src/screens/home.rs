@@ -1,8 +1,11 @@
-//! Home between prints (mockup `home`, approved 2026-12-06): the heaters with what each is doing and their last ten
-//! minutes, the last print with the slicer's picture and how it ended, the loaded filament with what's left on the
-//! spool when Spoolman is on, and the Box strip with drying and humidity.
+//! Home between prints (mockup `home`): the heaters with what each is doing and their last ten minutes, and Preheat
+//! beside them (Cool down while any heater has a target); the last print with the slicer's picture and how it ended;
+//! the loaded filament with what's left on the spool when Spoolman is on, and Unload and Eject; and the fans, with a
+//! Box's drying at the end while one dries. The Box's slots are on the Box tab, not here, so any number of Boxes fits.
 
+use super::control::{self, Sub};
 use super::frame::CONTENT;
+use super::preheat;
 use super::qbox::BoxAction;
 use super::{Action, Tab};
 use crate::data::format;
@@ -13,22 +16,26 @@ use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::{baseline, TextStyle};
 use crate::ui::frame::Ui;
-use crate::ui::step::{Ring, Step};
+use crate::ui::step::Step;
 use crate::ui::widgets::{self, lh, ButtonKind, Label, Tone, BOLD, SEMIBOLD};
 
 const GAP: f32 = 12.0;
 /// 12 padding, the 21 name row, 6, the 30.84 reading row, 6, the 28 sparkline, 12.
 const HEATER_ROW: f32 = 115.84;
-/// The mockup's strip is 64 tall and runs off the screen's bottom; with 6 px padding instead of 10 it fits.
-const BOX_ROW: f32 = 56.0;
+/// The fans strip.
+const STRIP_ROW: f32 = 58.0;
+/// Preheat's tile beside the heaters.
+const HEAT_TILE: f32 = 104.0;
 
 pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let c = CONTENT;
     let b = qbox::derive(&s.printer, s.filament_list.as_ref());
     let (heaters_row, rest) = c.split_top(HEATER_ROW, GAP);
-    let middle = if b.box_count > 0 {
-        let (middle, strip) = rest.split_bottom(BOX_ROW, GAP);
-        box_strip(ui, strip, s, &b);
+    let fans = crate::data::control::fans(&s.printer);
+    let drying = b.climates.iter().any(|c| c.target.is_some_and(|t| t > 0.0));
+    let middle = if !fans.is_empty() || drying {
+        let (middle, strip) = rest.split_bottom(STRIP_ROW, GAP);
+        fans_strip(ui, strip, s, &b, &fans);
         middle
     } else {
         rest
@@ -40,12 +47,34 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
     loaded_card(ui, loaded, s, &b);
 }
 
-/// The heater tiles, one column each (three on a Max 4: nozzle, bed, chamber).
+/// The heater tiles, one column each (three on a Max 4: nozzle, bed, chamber), and Preheat, or Cool down while any
+/// heater has a target.
 fn heaters(ui: &mut Ui<Action>, r: Rect, s: &State) {
-    let list: Vec<Heater> = s.printer.heaters(false).into_iter().take(4).collect();
+    let list: Vec<Heater> = control::heaters(&s.printer).into_iter().take(4).collect();
     if list.is_empty() {
         return;
     }
+    let (r, tile) = r.split_right(HEAT_TILE, GAP);
+    let heating = list.iter().any(|h| s.printer.num(&h.object, "target").unwrap_or(0.0) > 0.0);
+    let (kind, label, icon, action) = if heating {
+        (ButtonKind::Plain, "Cool down", Icon::Snowflake, Action::Control(control::Act::CoolDown))
+    } else {
+        (ButtonKind::Primary, "Preheat", Icon::Flame, Action::Preheat(preheat::Act::Open))
+    };
+    let ready = s.printer.klippy == Klippy::Ready;
+    widgets::button(ui, tile, kind, Label::new("", 15.0), action, ready);
+    // The icon over the label, as the mockup's tile stacks them.
+    let ink = match (kind, ready) {
+        (_, false) => ui.theme.ink_3,
+        (ButtonKind::Primary, _) => ui.theme.on_accent,
+        _ => ui.theme.ink,
+    };
+    let style = TextStyle::new(15.0, widgets::CONTROL);
+    let block = 26.0 + 6.0 + lh(15.0);
+    let top = tile.center_y() - block / 2.0;
+    ui.push(Step::Icon { icon, x: tile.center_x() - 13.0, y: top, size: 26.0, color: ink });
+    let w = ui.measure(label, &style);
+    widgets::text(ui, tile.center_x() - w / 2.0, top + 32.0, lh(15.0), label, style, ink);
     let n = list.len() as f32;
     let w = (r.w - GAP * (n - 1.0)) / n;
     for (i, h) in list.iter().enumerate() {
@@ -90,14 +119,19 @@ fn idle_tile(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
         None => String::new(),
     };
     let num = TextStyle::new(30.0, BOLD);
-    let w = ui.measure(&reading, &num);
-    widgets::text_runs(
-        ui,
-        inner.x,
-        base,
-        &[(&reading, num, ink, 0.0), (&doing, TextStyle::new(13.0, 400), ink_2, 8.0)],
-    );
-    let _ = w;
+    let small = TextStyle::new(13.0, 400);
+    // Beside the narrower tiles next to Preheat, the trend drops its word when it doesn't fit.
+    let room = inner.w - ui.measure(&reading, &num) - 8.0;
+    let doing = if ui.measure(&doing, &small) <= room {
+        doing
+    } else {
+        match log.and_then(|l| trend(&l.temps, target)) {
+            Some(Trend::Eta(secs)) => format::duration(secs),
+            Some(Trend::Rate(r)) => rate_text(r),
+            _ => doing,
+        }
+    };
+    widgets::text_runs(ui, inner.x, base, &[(&reading, num, ink, 0.0), (&doing, small, ink_2, 8.0)]);
     if let Some(log) = log {
         widgets::spark(ui, Rect::new(inner.x, inner.bottom() - 28.0, inner.w, 28.0), log, color, None, 10.0);
     }
@@ -274,89 +308,174 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
         }
     }
     let _ = y;
-    // Unload as the Box tab allows it; the app then shows the Box tab, where its progress is.
+    // Only what fits where the filament is, as the Box tab shows it: Unload and Eject at the toolhead. With nothing
+    // loaded, the Box tab, where every slot loads; with no Box, the external spool's Load or Unload.
     let model = crate::data::box_model::derive(s);
-    let can_unload = slot
-        .and_then(|sl| model.slot(sl.index))
-        .is_some_and(|sl| crate::data::box_model::slot_actions(&model, sl).unload);
-    let button = Rect::new(inner.x, inner.bottom() - 44.0, inner.w, 44.0);
-    let index = slot.map_or(EXTERNAL_SLOT, |sl| sl.index);
-    widgets::button(ui, button, ButtonKind::Plain, Label::new("Unload", 15.0), Action::Unload(index), can_unload);
+    let row = Rect::new(inner.x, inner.bottom() - 44.0, inner.w, 44.0);
+    let shown_slot = slot.map(|sl| sl.index).or((b.box_count == 0).then_some(EXTERNAL_SLOT));
+    let mut buttons: Vec<(&str, Icon, BoxAction, bool)> = Vec::new();
+    if let Some(sl) = shown_slot.and_then(|i| model.slot(i)) {
+        let shown = crate::data::box_model::shown_buttons(&model, sl);
+        let a = crate::data::box_model::slot_actions(&model, sl);
+        if shown.load {
+            buttons.push(("Load", Icon::ArrowDownToLine, BoxAction::Load(sl.index), a.load));
+        }
+        if shown.unload {
+            buttons.push(("Unload", Icon::ArrowUpFromLine, BoxAction::Unload(sl.index), a.unload));
+        }
+        if shown.eject {
+            buttons.push(("Eject", Icon::Eject, BoxAction::Eject(sl.index), a.eject));
+        }
+    }
+    if buttons.is_empty() {
+        if b.box_count > 0 {
+            let label = Label::new("Box", 15.0).icon(Icon::Box, 17.0);
+            widgets::button(ui, row, ButtonKind::Plain, label, Action::Box(BoxAction::Open(None)), true);
+        }
+        return;
+    }
+    let n = buttons.len() as f32;
+    let w = (row.w - 8.0 * (n - 1.0)) / n;
+    for (k, (label, icon, action, on)) in buttons.into_iter().enumerate() {
+        let r = Rect::new(row.x + k as f32 * (w + 8.0), row.y, w, row.h);
+        widgets::button(ui, r, ButtonKind::Plain, Label::new(label, 15.0).icon(icon, 17.0), Action::Slot(action), on);
+    }
 }
 
-/// The mockups' `BoxClimate` strip: each Box 1 slot's spool and material, the loaded one marked, and the Box's drying
-/// and humidity at the right.
-fn box_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState) {
+/// A fan's short name on the strip.
+fn fan_label(object: &str) -> &'static str {
+    match object {
+        "fan_generic auxiliary_cooling_fan" => "Aux",
+        "fan_generic chamber_circulation_fan" => "Exhaust",
+        _ => "Part",
+    }
+}
+
+/// The fans at a glance, which open Control's Fans, and a Box's drying or heating at the right while one runs, which
+/// opens that Box.
+fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[crate::data::control::Fan]) {
     let t = ui.theme;
-    let (ink, ink_2, accent, accent_tint, accent_ink) = (t.ink, t.ink_2, t.accent, t.accent_tint, t.accent_ink);
+    let (ink, ink_2, ink_3, accent_ink, line) = (t.ink, t.ink_2, t.ink_3, t.accent_ink, t.line);
     widgets::card(ui, r);
-    // The strip opens the Box tab on Box 1; a slot opens it on that slot.
-    ui.hit(r, Action::Box(BoxAction::Open(None)));
     let inner = r.inset_xy(16.0, 6.0);
     let mid = inner.center_y();
-    // Box 1 here; more Boxes are on the Box screen.
-    let number = 1;
-    let label = format!("Box {number}");
-    let mut x = inner.x + widgets::section_label(ui, inner.x, mid - lh(11.0) / 2.0, &label) + 16.0;
-    // The climate at the right first, so the slots know where to stop.
-    let climate = b.climates.iter().find(|c| c.number == number);
-    let right_x = climate.map_or(inner.right(), |c| {
+    // The drying at the right first, so the fans know where to stop.
+    let heating: Vec<_> = b.climates.iter().filter(|c| c.target.is_some_and(|t| t > 0.0)).collect();
+    let right;
+    if let Some(first) = heating.first() {
         let lh1 = 14.0 * 1.25;
         let lh2 = 13.0 * 1.25;
         let top = mid - (lh1 + lh2) / 2.0;
-        let temp = c.temperature.map_or(String::new(), |v| format!("{v:.0} °C"));
-        let humidity = c.humidity.map(|v| format!("Humidity {v:.0}%"));
-        let second = [humidity, (!temp.is_empty()).then_some(temp.clone())]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let heating = c.target.filter(|v| *v > 0.0);
-        match heating {
-            Some(target) => {
-                let what = if c.drying { format!("Drying {target:.0}°") } else { format!("Heating {target:.0}°") };
-                // The time left from Valve Oil's record of the dry, as VO UI shows it: QIDI's end_time stays where
-                // it started on the Plus 5.
-                let left = crate::data::box_model::dry_left(s.box_dry.get(&number), Some(c), s.now)
-                    .filter(|(left, _)| *left > 0.0)
-                    .map_or(String::new(), |(left, _)| format!(" · {}", format::duration(left)));
-                let runs = [
-                    (what.as_str(), TextStyle::new(14.0, SEMIBOLD), accent_ink, 0.0),
-                    (left.as_str(), TextStyle::new(14.0, SEMIBOLD), ink, 0.0),
-                ];
-                let w1 = widgets::runs_width(ui, &runs);
-                let w2 = ui.measure(&second, &TextStyle::new(13.0, 400));
-                let w = w1.max(w2);
-                widgets::text_runs(ui, inner.right() - w1, baseline(top, lh1, 14.0), &runs);
-                widgets::text_right(ui, inner.right(), top + lh1, lh2, &second, TextStyle::new(13.0, 400), ink_2);
-                inner.right() - w
-            }
-            None => {
-                let one = [c.temperature.map(|v| format!("{v:.0} °C")), c.humidity.map(|v| format!("{v:.0}%"))]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                let lh = lh(14.0);
-                widgets::text_right(ui, inner.right(), mid - lh / 2.0, lh, &one, TextStyle::new(14.0, 400), ink_2)
-            }
-        }
-    });
-    for slot in b.slots.iter().filter(|sl| sl.index / 4 == number - 1 && sl.index != EXTERNAL_SLOT) {
-        let name = if slot.present { slot.kind.clone().unwrap_or_else(|| "Unknown".into()) } else { "Empty".into() };
-        let style = TextStyle::new(14.0, SEMIBOLD);
-        let w = 8.0 + 36.0 + 8.0 + ui.measure(&name, &style) + 8.0;
-        if x + w > right_x - 16.0 {
+        let left_of = |c: &crate::data::qbox::Climate| {
+            crate::data::box_model::dry_left(s.box_dry.get(&c.number), Some(c), s.now)
+                .map(|(l, _)| l)
+                .filter(|l| *l > 0.0)
+        };
+        let (what, left, second) = if heating.len() == 1 {
+            let target = first.target.unwrap_or(0.0);
+            let what = if first.drying { format!("Drying {target:.0}°") } else { format!("Heating {target:.0}°") };
+            let climate = [first.humidity.map(|v| format!("{v:.0}%")), first.temperature.map(|v| format!("{v:.0} °C"))]
+                .into_iter()
+                .flatten();
+            let second =
+                std::iter::once(format!("Box {}", first.number)).chain(climate).collect::<Vec<_>>().join(" · ");
+            (what, left_of(first), second)
+        } else {
+            let soonest = heating
+                .iter()
+                .filter_map(|c| left_of(c))
+                .fold(None, |m: Option<f64>, l| Some(m.map_or(l, |m| m.min(l))));
+            let names = heating.iter().map(|c| format!("Box {}", c.number)).collect::<Vec<_>>().join(", ");
+            (format!("{} Boxes drying", heating.len()), soonest, names)
+        };
+        let left = left.map_or(String::new(), |l| format!(" · {}", format::duration(l)));
+        let runs = [
+            (what.as_str(), TextStyle::new(14.0, SEMIBOLD), accent_ink, 0.0),
+            (left.as_str(), TextStyle::new(14.0, SEMIBOLD), ink, 0.0),
+        ];
+        let w1 = widgets::runs_width(ui, &runs);
+        let w2 = ui.measure(&second, &TextStyle::new(13.0, 400));
+        let w = w1.max(w2);
+        let x = inner.right() - w;
+        widgets::text_runs(ui, x, baseline(top, lh1, 14.0), &runs);
+        widgets::text(ui, x, top + lh1, lh2, &second, TextStyle::new(13.0, 400), ink_2);
+        let icon_x = x - 10.0 - 18.0;
+        ui.push(Step::Icon { icon: Icon::Droplets, x: icon_x, y: mid - 9.0, size: 18.0, color: accent_ink });
+        let divider = icon_x - 16.0;
+        ui.push(Step::Box { r: Rect::new(divider, r.y + 10.0, 1.0, r.h - 20.0), radius: 0.0, fill: line, ring: None });
+        let open = BoxAction::Open(Some((first.number - 1) * 4));
+        ui.hit(Rect::new(divider, r.y, r.right() - divider, r.h), Action::Box(open));
+        right = divider - 16.0;
+    } else {
+        ui.push(Step::Icon {
+            icon: Icon::ChevronRight,
+            x: inner.right() - 20.0,
+            y: mid - 10.0,
+            size: 20.0,
+            color: ink_3,
+        });
+        right = inner.right() - 20.0 - 16.0;
+    }
+    if fans.is_empty() {
+        return;
+    }
+    ui.hit(Rect::new(r.x, r.y, right + 16.0 - r.x, r.h), Action::ControlTab(Sub::Fans));
+    let mut x = inner.x + widgets::section_label(ui, inner.x, mid - lh(11.0) / 2.0, "Fans") + 16.0;
+    for fan in fans {
+        let pct = crate::data::control::fan_percent(&s.printer, &fan.object);
+        let name = fan_label(&fan.object);
+        let value = if pct > 0.0 { format!("{pct:.0}%") } else { "Off".to_string() };
+        let (name_style, value_style) = (TextStyle::new(14.0, 400), TextStyle::new(15.0, BOLD));
+        let w = 17.0 + 8.0 + ui.measure(name, &name_style) + 8.0 + ui.measure(&value, &value_style);
+        if x + w > right {
             break;
         }
-        let chip = Rect::new(x, mid - 22.0, w, 44.0);
-        ui.hit(chip, Action::Box(BoxAction::Open(Some(slot.index))));
-        if b.loaded == Some(slot.index) {
-            ui.push(Step::Box { r: chip, radius: 12.0, fill: accent_tint, ring: Some(Ring::inset(accent, 1.5)) });
-        }
-        widgets::spool(ui, x + 8.0 + 18.0, mid, 30.0, slot.color, slot.present, false);
-        let lh = lh(14.0);
-        widgets::text(ui, x + 8.0 + 36.0 + 8.0, mid - lh / 2.0, lh, &name, style, ink);
+        let icon_color = if pct > 0.0 { accent_ink } else { ink_3 };
+        ui.push(Step::Icon { icon: Icon::Fan, x, y: mid - 8.5, size: 17.0, color: icon_color });
+        let tx = x + 17.0 + 8.0;
+        widgets::text_runs(
+            ui,
+            tx,
+            baseline(mid - lh(15.0) / 2.0, lh(15.0), 15.0),
+            &[(name, name_style, ink_2, 0.0), (&value, value_style, if pct > 0.0 { ink } else { ink_3 }, 8.0)],
+        );
         x += w + 16.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::color::Theme;
+    use crate::gfx::text::Fonts;
+    use crate::screens::{build, Look};
+    use std::path::Path;
+
+    fn offered(name: &str, edit: impl Fn(&mut State)) -> Vec<Action> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+        let (mut s, v) = crate::fixture::load(&path).unwrap();
+        edit(&mut s);
+        let fonts = Fonts::new();
+        let look = Look { theme: Theme::dark(None), logo: None, mark: None };
+        build(&s, &look, &v, &fonts, None).hits.into_iter().map(|(_, a)| a).collect()
+    }
+
+    #[test]
+    fn home_offers_preheat_the_loaded_slots_buttons_and_the_fans() {
+        let hits = offered("home-ready.json", |_| {});
+        assert!(hits.contains(&Action::Preheat(preheat::Act::Open)));
+        assert!(
+            hits.contains(&Action::Slot(BoxAction::Unload(1))) && hits.contains(&Action::Slot(BoxAction::Eject(1)))
+        );
+        assert!(!hits.iter().any(|a| matches!(a, Action::Slot(BoxAction::Load(_)))), "1B is at the toolhead");
+        assert!(hits.contains(&Action::ControlTab(Sub::Fans)));
+        assert!(hits.contains(&Action::Box(BoxAction::Open(Some(0)))), "the drying opens Box 1");
+    }
+
+    #[test]
+    fn a_heater_with_a_target_turns_preheat_into_cool_down() {
+        let hits = offered("home-heating.json", |_| {});
+        assert!(hits.contains(&Action::Control(control::Act::CoolDown)));
+        assert!(!hits.contains(&Action::Preheat(preheat::Act::Open)));
     }
 }

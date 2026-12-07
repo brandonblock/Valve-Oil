@@ -1,8 +1,9 @@
-//! Files (mockups `files-grid` and `files-list`, approved 2026-12-06): the gcodes root a folder at a time, as a grid
-//! of slicer pictures or a list, switched in the corner and opening on the grid. Folders are chips in the top row
-//! after All files and the folders above this one (USB is a folder in gcodes), so the row is the way back; folders
-//! that don't fit there come first among the files. Each file shows its picture, filament, the slicer's time, and its
-//! last result. Touching a file opens the print setup.
+//! Files (mockups `files-grid`, `files-list`, and `files-folders`): the gcodes root a folder at a time, as a grid of
+//! slicer pictures or a list, switched in the corner and opening on the grid. The top bar has three tabs, as Control
+//! has: Files, the files at the top of the gcodes root; Folders, the folders in it; and USB, the drive's files and
+//! folders, shown only while a drive is in (QIDI mounts it as the `USB` folder). Sort and the grid/list switch sit at
+//! the bar's right. Inside a folder the bar has a back button and the folder's path in place of the tabs. Each file
+//! shows its picture, filament, the slicer's time, and its last result. Touching a file opens the print setup.
 //!
 //! The list scrolls with a finger. Only the files on the screen are drawn, have their metadata asked for, and keep a
 //! decoded picture.
@@ -15,14 +16,14 @@ use crate::data::state::State;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
-use crate::gfx::text::{Fonts, TextStyle};
+use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
 use crate::ui::picker::{self, Choice};
+use crate::ui::segments::{self, Segment};
 use crate::ui::step::{Ring, Step};
 use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL};
 
 const GAP: f32 = 12.0;
-const BAR_H: f32 = 48.0;
 const COLS: usize = 4;
 /// A grid card: 8 padding, the 150 picture, 6, the name's 18.75 line, 6, the 19.5 line under it, 8.
 const CARD_H: f32 = 8.0 + 150.0 + 6.0 + 18.75 + 6.0 + 19.5 + 8.0;
@@ -30,8 +31,10 @@ const ROW_H: f32 = 66.0;
 /// The size thumbnails are decoded at for the grid and the list.
 pub const GRID_THUMB: u32 = 130;
 pub const LIST_THUMB: u32 = 46;
-/// The segmented grid/list switch: 3 padding around two 44 by 40 buttons 3 apart.
-const SEG_W: f32 = 3.0 + 44.0 + 3.0 + 44.0 + 3.0;
+/// The segmented grid/list switch: 3 padding around two 42 by 38 buttons 3 apart.
+const SEG_W: f32 = 3.0 + 42.0 + 3.0 + 42.0 + 3.0;
+/// The folder QIDI mounts a USB drive as.
+pub const USB: &str = "USB";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub enum Layout {
@@ -40,9 +43,19 @@ pub enum Layout {
     List,
 }
 
+/// The top bar's tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum FilesTab {
+    #[default]
+    Files,
+    Folders,
+    Usb,
+}
+
 /// What the operator is looking at on Files.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct FilesView {
+    pub tab: FilesTab,
     /// The folder, relative to the gcodes root.
     pub path: String,
     pub layout: Layout,
@@ -53,11 +66,36 @@ pub struct FilesView {
     pub sorting: bool,
 }
 
+impl FilesView {
+    /// The folder a tab opens on.
+    pub fn tab_path(tab: FilesTab) -> &'static str {
+        if tab == FilesTab::Usb {
+            USB
+        } else {
+            ""
+        }
+    }
+
+    /// At a tab's own folder, where the bar has the tabs; deeper, it has a back button.
+    pub fn at_top(&self) -> bool {
+        self.path == Self::tab_path(self.tab)
+    }
+
+    /// The folder above this one.
+    pub fn parent(&self) -> String {
+        self.path.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_string())
+    }
+}
+
 /// What a touch on Files or the print setup asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FilesAction {
+    /// A tab in the top bar.
+    Tab(FilesTab),
     /// Open a folder ("" for the gcodes root).
     Folder(String),
+    /// The top bar's back button inside a folder.
+    Up,
     Layout(Layout),
     SortMenu,
     Sort(Sort),
@@ -81,15 +119,6 @@ fn act(a: FilesAction) -> Action {
     Action::Files(a)
 }
 
-/// A chip in the top row: its label, the folder it opens, whether it's this folder, and its icon.
-struct Chip {
-    label: String,
-    path: String,
-    on: bool,
-    icon: Icon,
-    w: f32,
-}
-
 /// Something in the grid or list.
 #[derive(Clone, Copy)]
 enum Item<'a> {
@@ -99,91 +128,34 @@ enum Item<'a> {
 
 const CHIP_STYLE: TextStyle = TextStyle::new(15.0, CONTROL);
 
-fn chip_width(fonts: &Fonts, label: &str) -> f32 {
-    12.0 + 18.0 + 7.0 + fonts.measure(label, &CHIP_STYLE) + 12.0
-}
-
 fn folder_icon(path: &str) -> Icon {
-    if path == "USB" {
+    if path == USB {
         Icon::HardDrive
     } else {
         Icon::Folder
     }
 }
 
-/// Where the sort button sits, from the right edge of the row.
-fn sort_rect(fonts: &Fonts, sort: Sort) -> Rect {
-    let w = 12.0 + 18.0 + 7.0 + fonts.measure(sort.label(), &CHIP_STYLE) + 12.0;
-    Rect::new(CONTENT.right() - SEG_W - 8.0 - w, CONTENT.y, w, BAR_H)
+/// Whether a USB drive is in: the gcodes root lists QIDI's `USB` folder, or the operator is in it.
+pub fn usb_present(s: &State, view: &FilesView) -> bool {
+    if view.path == USB || view.path.starts_with("USB/") {
+        return true;
+    }
+    s.files.listing.as_ref().filter(|l| l.path.is_empty()).is_some_and(|l| l.dirs.iter().any(|d| d.path == USB))
 }
 
-/// The top row's chips, and the folders that didn't fit there.
-fn chips<'a>(fonts: &Fonts, s: &'a State, view: &FilesView) -> (Vec<Chip>, Vec<&'a Entry>) {
-    let limit = sort_rect(fonts, view.sort).x - 8.0;
-    let mut out = vec![];
-    let all = "All files".to_string();
-    out.push(Chip {
-        w: chip_width(fonts, &all),
-        label: all,
-        path: String::new(),
-        on: view.path.is_empty(),
-        icon: Icon::Folder,
-    });
-    // The folders above this one and this one, dropping the outermost ones that don't fit.
-    let segs: Vec<&str> = if view.path.is_empty() { vec![] } else { view.path.split('/').collect() };
-    let mut crumbs: Vec<Chip> = (0..segs.len())
-        .map(|i| {
-            let path = segs[..=i].join("/");
-            Chip {
-                w: chip_width(fonts, segs[i]),
-                label: segs[i].to_string(),
-                on: i == segs.len() - 1,
-                icon: folder_icon(&path),
-                path,
-            }
-        })
-        .collect();
-    let used = |chips: &[Chip]| chips.iter().map(|c| c.w + 8.0).sum::<f32>();
-    while crumbs.len() > 1 && CONTENT.x + used(&out) + used(&crumbs) - 8.0 > limit {
-        crumbs.remove(0);
+/// What the grid or list holds: the root's files on Files, its folders but USB on Folders, and elsewhere the
+/// folder's folders and then its files, the files in the chosen order.
+fn items<'a>(s: &'a State, view: &FilesView) -> Vec<Item<'a>> {
+    let Some(listing) = s.files.listing.as_ref().filter(|l| l.path == view.path) else { return Vec::new() };
+    let root = view.path.is_empty();
+    let folders = !root || view.tab == FilesTab::Folders;
+    let files = !root || view.tab == FilesTab::Files;
+    let mut out: Vec<Item> = Vec::new();
+    if folders {
+        out.extend(listing.dirs.iter().filter(|d| !(root && d.path == USB)).map(Item::Folder));
     }
-    let before_last = CONTENT.x + used(&out) + used(&crumbs);
-    if let Some(last) = crumbs.last_mut() {
-        // A long name is cut to what's left.
-        let room = limit - (before_last - last.w - 8.0);
-        if last.w > room {
-            let text = fonts.truncate(&last.label, &CHIP_STYLE, (room - 49.0).max(40.0));
-            last.w = chip_width(fonts, &text);
-            last.label = text;
-        }
-    }
-    out.extend(crumbs);
-    let mut rest = Vec::new();
-    if let Some(listing) = s.files.listing.as_ref().filter(|l| l.path == view.path) {
-        let mut x = CONTENT.x + used(&out);
-        for d in &listing.dirs {
-            let w = chip_width(fonts, &d.name);
-            if rest.is_empty() && x + w <= limit {
-                out.push(Chip {
-                    w,
-                    label: d.name.clone(),
-                    path: d.path.clone(),
-                    on: false,
-                    icon: folder_icon(&d.path),
-                });
-                x += w + 8.0;
-            } else {
-                rest.push(d);
-            }
-        }
-    }
-    (out, rest)
-}
-
-/// The folders that didn't fit in the top row, then the files in the chosen order.
-fn items<'a>(s: &'a State, view: &FilesView, rest: Vec<&'a Entry>) -> Vec<Item<'a>> {
-    let mut out: Vec<Item> = rest.into_iter().map(Item::Folder).collect();
-    if let Some(listing) = s.files.listing.as_ref().filter(|l| l.path == view.path) {
+    if files {
         out.extend(s.files.order.iter().filter_map(|&i| listing.files.get(i)).map(Item::File));
     }
     out
@@ -191,8 +163,7 @@ fn items<'a>(s: &'a State, view: &FilesView, rest: Vec<&'a Entry>) -> Vec<Item<'
 
 /// The area the grid or list scrolls in.
 pub fn viewport() -> Rect {
-    let top = CONTENT.y + BAR_H + GAP;
-    Rect::new(CONTENT.x, top, CONTENT.w, CONTENT.bottom() - top)
+    CONTENT
 }
 
 fn grid_card_w() -> f32 {
@@ -238,9 +209,8 @@ fn visible_range(layout: Layout, n: usize, scroll: f32) -> std::ops::Range<usize
 
 /// The files on the screen now, with the size their pictures are drawn at: what the app asks metadata and decodes
 /// pictures for.
-pub fn visible_files(s: &State, view: &FilesView, fonts: &Fonts) -> (Vec<String>, u32) {
-    let (_, rest) = chips(fonts, s, view);
-    let all = items(s, view, rest);
+pub fn visible_files(s: &State, view: &FilesView) -> (Vec<String>, u32) {
+    let all = items(s, view);
     let scroll = view.scroll.clamp(0.0, max_scroll(view.layout, all.len()));
     let size = if view.layout == Layout::Grid { GRID_THUMB } else { LIST_THUMB };
     let paths = all[visible_range(view.layout, all.len(), scroll)]
@@ -254,9 +224,8 @@ pub fn visible_files(s: &State, view: &FilesView, fonts: &Fonts) -> (Vec<String>
 }
 
 /// How many things the grid or list holds, for the scroll limit.
-pub fn item_count(s: &State, view: &FilesView, fonts: &Fonts) -> usize {
-    let (_, rest) = chips(fonts, s, view);
-    items(s, view, rest).len()
+pub fn item_count(s: &State, view: &FilesView) -> usize {
+    items(s, view).len()
 }
 
 fn clip(r: Rect, to: Rect) -> Option<Rect> {
@@ -279,9 +248,7 @@ pub fn mask(ui: &mut Ui<Action>, v: Rect, left: f32, right: f32) {
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
-    let fonts = ui.fonts;
-    let (chip_list, rest) = chips(fonts, s, view);
-    let all = items(s, view, rest);
+    let all = items(s, view);
     let v = viewport();
     let scroll = view.scroll.clamp(0.0, max_scroll(view.layout, all.len()));
     let listing = s.files.listing.as_ref().filter(|l| l.path == view.path);
@@ -292,6 +259,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
             format!("Couldn’t open this folder: {e}")
         } else if listing.is_none() {
             "Loading…".to_string()
+        } else if view.path.is_empty() && view.tab == FilesTab::Folders {
+            "No folders yet.".to_string()
         } else if view.path.is_empty() {
             "No files yet. Send one from your slicer.".to_string()
         } else {
@@ -317,6 +286,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
             Layout::List => {
                 let t = ui.theme;
                 let (surface, line) = (t.surface, t.line);
+                // The card ends under its last row when the rows don't fill the screen.
+                let v = Rect::new(v.x, v.y, v.w, (all.len() as f32 * ROW_H).min(v.h));
                 ui.push(Step::Box { r: v, radius: 14.0, fill: surface, ring: None });
                 for i in visible_range(Layout::List, all.len(), scroll) {
                     list_row(ui, s, all[i], item_rect(Layout::List, i, scroll), i > 0, v);
@@ -331,22 +302,16 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
             }
         }
     }
-    // The top row.
-    let mut x = CONTENT.x;
-    for c in &chip_list {
-        let r = Rect::new(x, CONTENT.y, c.w, BAR_H);
-        let kind = if c.on { ButtonKind::On } else { ButtonKind::Plain };
-        widgets::button(
-            ui,
-            r,
-            kind,
-            Label::new(&c.label, 15.0).icon(c.icon, 18.0),
-            act(FilesAction::Folder(c.path.clone())),
-            true,
-        );
-        x += c.w + 8.0;
-    }
-    let sort = sort_rect(fonts, view.sort);
+}
+
+/// The top bar for Files: the tabs, or inside a folder a back button and its path; then Sort and the grid/list
+/// switch at the right of `area`, the bar's title area.
+pub fn title(ui: &mut Ui<Action>, s: &State, view: &FilesView, area: Rect) {
+    let mid = area.center_y();
+    let switch = Rect::new(area.right() - SEG_W, mid - 22.0, SEG_W, 44.0);
+    segments_switch(ui, switch, view.layout);
+    let sort_w = 12.0 + 18.0 + 7.0 + ui.measure(view.sort.label(), &CHIP_STYLE) + 12.0;
+    let sort = Rect::new(switch.x - 8.0 - sort_w, mid - 20.0, sort_w, 40.0);
     widgets::button(
         ui,
         sort,
@@ -355,7 +320,36 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
         act(FilesAction::SortMenu),
         true,
     );
-    segments(ui, Rect::new(CONTENT.right() - SEG_W, CONTENT.y + 1.0, SEG_W, 46.0), view.layout);
+    if view.at_top() {
+        let tab = |text, t| Segment {
+            label: Label::new(text, 15.0),
+            on: view.tab == t,
+            action: act(FilesAction::Tab(t)),
+            enabled: true,
+        };
+        let mut options = vec![tab("Files", FilesTab::Files), tab("Folders", FilesTab::Folders)];
+        if usb_present(s, view) {
+            options.push(tab("USB", FilesTab::Usb));
+        }
+        segments::segments(ui, area.x, mid - 22.0, 38.0, 16.0, options);
+    } else {
+        let back = Rect::new(area.x, mid - 19.0, 44.0, 38.0);
+        let label = Label::new("", 18.0).icon(Icon::ArrowLeft, 20.0);
+        widgets::button(ui, back, ButtonKind::Plain, label, act(FilesAction::Up), true);
+        let x = back.right() + 8.0;
+        let path = view.path.replace('/', " / ");
+        let ink = ui.theme.ink;
+        widgets::text_fit(
+            ui,
+            x,
+            mid - lh(18.0) / 2.0,
+            lh(18.0),
+            &path,
+            TextStyle::new(18.0, BOLD),
+            ink,
+            sort.x - 12.0 - x,
+        );
+    }
 }
 
 /// What opens over Files: the sort picker.
@@ -370,13 +364,13 @@ pub fn over(ui: &mut Ui<Action>, view: &FilesView) {
 }
 
 /// `.seg` with the grid and list buttons.
-fn segments(ui: &mut Ui<Action>, r: Rect, layout: Layout) {
+fn segments_switch(ui: &mut Ui<Action>, r: Rect, layout: Layout) {
     let t = ui.theme;
     let (surface, line, ink_2, tint, accent, accent_ink, hover) =
         (t.surface, t.line, t.ink_2, t.accent_tint, t.accent, t.accent_ink, t.hover);
     ui.push(Step::Box { r, radius: 12.0, fill: surface, ring: Some(Ring::inset(line, 1.0)) });
     for (i, (l, icon)) in [(Layout::Grid, Icon::LayoutGrid), (Layout::List, Icon::List)].into_iter().enumerate() {
-        let b = Rect::new(r.x + 3.0 + i as f32 * 47.0, r.y + 3.0, 44.0, 40.0);
+        let b = Rect::new(r.x + 3.0 + i as f32 * 45.0, r.y + 3.0, 42.0, 38.0);
         let action = act(FilesAction::Layout(l));
         let ink = if l == layout {
             ui.push(Step::Box { r: b, radius: 9.0, fill: tint, ring: Some(Ring::inset(accent, 1.5)) });
@@ -475,6 +469,15 @@ fn picture(
     }
 }
 
+/// The line under a folder's name: "Folder", with when it last changed when the printer says.
+fn folder_line(s: &State, e: &Entry) -> String {
+    if e.modified > 0.0 {
+        format!("Folder · changed {}", format::ago(e.modified, s.now))
+    } else {
+        "Folder".to_string()
+    }
+}
+
 /// The mockups' grid card.
 fn grid_card(ui: &mut Ui<Action>, s: &State, item: Item, r: Rect, v: Rect) {
     let t = ui.theme;
@@ -495,7 +498,7 @@ fn grid_card(ui: &mut Ui<Action>, s: &State, item: Item, r: Rect, v: Rect) {
         Item::Folder(e) => {
             picture(ui, s, pic, None, GRID_THUMB, folder_icon(&e.path), 40.0, accent_ink);
             widgets::text_fit(ui, tx, name_top, 18.75, &e.name, TextStyle::new(15.0, BOLD), ink, tw);
-            facts_line(ui, tx, facts_top, tw, None, "Folder");
+            facts_line(ui, tx, facts_top, tw, None, &folder_line(s, e));
         }
         Item::File(e) => {
             picture(ui, s, pic, Some(&e.path), GRID_THUMB, Icon::Layers, 26.0, ink_3);
@@ -557,7 +560,7 @@ fn list_row(ui: &mut Ui<Action>, s: &State, item: Item, r: Rect, border: bool, v
     let (name, right, color, text) = match item {
         Item::Folder(e) => {
             picture(ui, s, pic, None, LIST_THUMB, folder_icon(&e.path), 24.0, accent_ink);
-            (e.name.clone(), chevron_x - 12.0, None, "Folder".to_string())
+            (e.name.clone(), chevron_x - 12.0, None, folder_line(s, e))
         }
         Item::File(e) => {
             picture(ui, s, pic, Some(&e.path), LIST_THUMB, Icon::Layers, 18.0, ink_3);
@@ -586,7 +589,10 @@ mod tests {
         let e = |i: usize| Entry { name: format!("f{i}.gcode"), path: format!("f{i}.gcode"), modified: i as f64 };
         s.files.listing = Some(Listing {
             path: String::new(),
-            dirs: vec![Entry { name: "USB".into(), path: "USB".into(), modified: 0.0 }],
+            dirs: vec![
+                Entry { name: "USB".into(), path: "USB".into(), modified: 0.0 },
+                Entry { name: "Calibration".into(), path: "Calibration".into(), modified: 0.0 },
+            ],
             files: (0..n).map(e).collect(),
         });
         s.files.sort(Sort::Newest);
@@ -595,46 +601,46 @@ mod tests {
 
     #[test]
     fn only_files_on_screen_are_visible() {
-        let fonts = Fonts::new();
         let s = state(40);
         let mut view = FilesView::default();
-        let (paths, size) = visible_files(&s, &view, &fonts);
+        let (paths, size) = visible_files(&s, &view);
         assert_eq!(size, GRID_THUMB);
         assert_eq!(paths.len(), 8, "two rows of four, the second cut by the screen's bottom");
-        assert_eq!(paths[0], "f39.gcode", "newest first");
+        assert_eq!(paths[0], "f39.gcode", "newest first, and no folders on Files");
         view.layout = Layout::List;
-        let (paths, _) = visible_files(&s, &view, &fonts);
-        assert_eq!(paths.len(), 6);
+        let (paths, _) = visible_files(&s, &view);
+        assert_eq!(paths.len(), 7);
         view.scroll = 66.0 * 10.0;
-        assert_eq!(visible_files(&s, &view, &fonts).0[0], "f29.gcode");
+        assert_eq!(visible_files(&s, &view).0[0], "f29.gcode");
         assert_eq!(max_scroll(Layout::List, 40), 40.0 * 66.0 - viewport().h);
     }
 
     #[test]
-    fn folders_fit_in_the_top_row_and_the_rest_go_first() {
-        let fonts = Fonts::new();
-        let mut s = state(2);
-        let view = FilesView::default();
-        let (chips_shown, rest) = chips(&fonts, &s, &view);
-        assert_eq!(chips_shown.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), vec!["All files", "USB"]);
-        assert!(rest.is_empty());
-        let listing = s.files.listing.as_mut().unwrap();
-        for i in 0..8 {
-            listing.dirs.push(Entry {
-                name: format!("Folder number {i}"),
-                path: format!("Folder number {i}"),
-                modified: 0.0,
-            });
-        }
-        let (chips_shown, rest) = chips(&fonts, &s, &view);
-        assert!(chips_shown.len() < 10 && !rest.is_empty());
-        assert_eq!(chips_shown.len() - 1 + rest.len(), 9, "every folder is somewhere");
-        let deep =
-            FilesView { path: "USB/prints/2026/december/long folder name for parts".into(), ..FilesView::default() };
-        let (chips_shown, _) = chips(&fonts, &s, &deep);
-        assert_eq!(chips_shown[0].label, "All files");
-        assert!(chips_shown.last().unwrap().on);
-        let right = CONTENT.x + chips_shown.iter().map(|c| c.w + 8.0).sum::<f32>() - 8.0;
-        assert!(right <= sort_rect(&fonts, Sort::Newest).x - 8.0 + 0.5, "the breadcrumb fits before Sort");
+    fn folders_tab_lists_the_roots_folders_but_usb() {
+        let s = state(3);
+        let view = FilesView { tab: FilesTab::Folders, ..FilesView::default() };
+        let names: Vec<String> = items(&s, &view)
+            .into_iter()
+            .map(|it| match it {
+                Item::Folder(e) => format!("dir {}", e.name),
+                Item::File(e) => e.name.clone(),
+            })
+            .collect();
+        assert_eq!(names, vec!["dir Calibration"]);
+        assert!(usb_present(&s, &view));
+        let mut no_usb = state(3);
+        no_usb.files.listing.as_mut().unwrap().dirs.remove(0);
+        assert!(!usb_present(&no_usb, &view), "USB hides with no drive in");
+    }
+
+    #[test]
+    fn back_goes_up_a_folder_and_tabs_show_at_the_top() {
+        let view = FilesView { tab: FilesTab::Usb, path: "USB/prints/old".into(), ..FilesView::default() };
+        assert!(!view.at_top());
+        assert_eq!(view.parent(), "USB/prints");
+        let top = FilesView { tab: FilesTab::Usb, path: "USB".into(), ..FilesView::default() };
+        assert!(top.at_top());
+        let folder = FilesView { tab: FilesTab::Folders, path: "Calibration".into(), ..FilesView::default() };
+        assert_eq!(folder.parent(), "");
     }
 }
