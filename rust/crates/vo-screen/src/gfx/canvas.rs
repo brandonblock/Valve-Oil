@@ -604,27 +604,22 @@ impl<'a> Canvas<'a> {
         let (stride, ox, oy) = (self.region.w as usize, self.region.x, self.region.y);
         let src = image.bgra();
         let k_full = (opacity.clamp(0.0, 1.0) * 256.0) as u32;
+        let copy = image.opaque && k_full == 256;
         let px = self.pixels();
         for py in area.y..area.bottom() {
             let solid = shape.solid_span(py);
             let from = &src[(py - y) as usize * image.width * 4..][..image.width * 4];
             let row = &mut px[(py - oy) as usize * stride..][..stride];
-            let copy = image.opaque && k_full == 256;
-            if copy {
-                // An opaque picture's solid span is a straight copy.
-                let (a, b) = (solid.0.max(area.x), solid.1.min(area.right()));
-                if a < b {
-                    let to = &mut row[(a - ox) as usize..(b - ox) as usize];
-                    let from = &from[(a - x) as usize * 4..(b - x) as usize * 4];
-                    for (p, s) in to.iter_mut().zip(from.chunks_exact(4)) {
-                        *p = u32::from_le_bytes([s[0], s[1], s[2], 255]);
-                    }
-                }
-            }
-            for sx in area.x..area.right() {
-                if copy && sx >= solid.0 && sx < solid.1 {
-                    continue;
-                }
+            // An opaque picture's solid span is copied in one block, and only the pixels either side of it blended.
+            let (a, b) = (solid.0.max(area.x), solid.1.min(area.right()));
+            let copied = if copy && a < b {
+                let to: &mut [u8] = bytemuck::cast_slice_mut(&mut row[(a - ox) as usize..(b - ox) as usize]);
+                to.copy_from_slice(&from[(a - x) as usize * 4..(b - x) as usize * 4]);
+                (a, b)
+            } else {
+                (area.right(), area.right())
+            };
+            for sx in (area.x..copied.0).chain(copied.1..area.right()) {
                 let k = if sx >= solid.0 && sx < solid.1 {
                     k_full
                 } else {
