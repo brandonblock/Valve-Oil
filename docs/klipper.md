@@ -29,6 +29,10 @@ On other firmware it isn't installed, and QIDI's Klipper runs.
 
 If your firmware is in the table but QIDI's modules in `~/klipper/klippy` aren't the ones Valve Oil's Klipper was checked with, for example because an older firmware left one behind, the installer says `QIDI's Klipper modules on this printer aren't the ones Valve Oil's Klipper was checked with; Klipper stays QIDI's.`, and the rest of the install carries on. It writes what differs to `vo_klipper_modules.json` in Fluidd's **Logs** and prints a link to a prefilled [support issue](https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml). Open it and attach that file so a release can support your printer. The file goes away once an install finds modules it was checked with.
 
+## Modules you added to Klipper
+
+Modules that you or another project's installer put in QIDI's `~/klipper/klippy/extras`, such as TMC autotune or LED effects, load in Valve Oil's Klipper too, whether linked or copied there. Valve Oil's Klipper uses its own module when it has one of the same name. Updates keep them working, so there's nothing to link again after an update. A module written for an older Klipper may not work with v0.14. Its error shows in Fluidd when Klipper starts.
+
 ## Turning it on and off
 
 In the [Valve Oil UI](valve-oil-ui.md), open **Settings**, then **Klipper**, and choose **Valve Oil's Klipper** or **QIDI's Klipper**. In Fluidd's console:
