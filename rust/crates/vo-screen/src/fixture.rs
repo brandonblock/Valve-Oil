@@ -24,7 +24,7 @@
 //!   "console": ["!! Code:QDE_004_006; Message:Extruder loading failure."],
 //!   "vo_status": {"schema": 1, "release": {"installed": "26.12.06.1"}},
 //!   "wifi": {"adapter": true, "scan": {"state": "done", "networks": []}},
-//!   "vo_screen": {"brightness": 85, "sleep_minutes": 10},
+//!   "vo_screen": {"brightness": 85, "sleep_minutes": 10, "screensaver": "clock"},
 //!   "versions": {"klipper": "v0.13.0", "moonraker": "v0.9.3", "hostname": "max4"}
 //! }
 //! ```
@@ -40,7 +40,8 @@
 //! {"view": {"tab": "settings", "pane": "network", "edit": {"what": "password", "ssid": "Guest", "text": "abc"}}}
 //! ```
 //!
-//! Thumbnail paths are relative to the file; an `.svg` thumbnail is drawn as a PNG one would be.
+//! Thumbnail paths are relative to the file; an `.svg` thumbnail is drawn as a PNG one would be. The screensavers'
+//! data goes in `saver` (see [`load_saver`]), and Settings' screensaver page opens with `view.picker`.
 
 use crate::data::job::{FileMeta, PastJob};
 use crate::data::state::{Spool, State, Thumb};
@@ -92,6 +93,7 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
             }
         }
     }
+    load_saver(&mut s, &v["saver"], dir);
     s.spoolman = v["spoolman"].as_bool().unwrap_or(false);
     s.spool = v["spool"].as_object().map(|o| Spool {
         id: o.get("id").and_then(Value::as_u64).unwrap_or(0),
@@ -137,6 +139,12 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     });
     let print = print_view(&v["view"]["print"]);
     let preheat = crate::screens::preheat::from_fixture(&v["view"]["preheat"], &s);
+    let mut s = s;
+    if settings.picker || (tab == Tab::Settings && settings.pane == crate::screens::settings::Pane::Screen) {
+        let r = crate::ui::frame::Renderer::new();
+        let look = crate::screens::Look::new(&s.identity);
+        s.saver.previews = crate::screens::settings::saver::previews(&s, &look, &r.fonts, &r.icons);
+    }
     (s, View { tab, dialog, files, setup, print, qbox, control, preheat, settings, standby, toast })
 }
 
@@ -276,5 +284,34 @@ fn print_view(v: &Value) -> PrintView {
         pending,
         list_top: v["list_top"].as_u64().unwrap_or(0) as usize,
         ..PrintView::default()
+    }
+}
+
+/// The screensavers' data: `{"gallery": <server.history.list>, "pictures": {"a.gcode": "thumb.svg"}, "totals":
+/// <server.history.totals>, "first": <server.history.list>, "week": <server.history.list>, "rain": {"file": "a.gcode",
+/// "gcode": "G1 ..."}}`. A `.jpg` picture is read as a timelapse's last frame, anything else as a thumbnail.
+fn load_saver(s: &mut State, v: &Value, dir: &Path) {
+    use crate::data::saver;
+    if !v.is_object() {
+        return;
+    }
+    let d = &mut s.saver;
+    d.gallery = saver::gallery(&v["gallery"]);
+    for (name, p) in v["pictures"].as_object().into_iter().flatten() {
+        let Some(p) = p.as_str() else { continue };
+        let path = dir.join(p);
+        let img = if p.ends_with(".jpg") { saver::decode_photo(&path) } else { saver::decode_thumbnail(&path) };
+        if let Some(img) = img {
+            d.pictures.insert(name.clone(), std::rc::Rc::new(img));
+        }
+    }
+    d.totals = saver::totals(&v["totals"]);
+    d.since = saver::first_start(&v["first"]);
+    if v["week"].is_object() {
+        d.week = Some(saver::week(&v["week"], s.now));
+    }
+    if let (Some(file), Some(text)) = (v["rain"]["file"].as_str(), v["rain"]["gcode"].as_str()) {
+        let lines = saver::rain_lines(&format!("\n{text}"));
+        d.rain = Some(saver::Rain { file: file.to_string(), lines });
     }
 }

@@ -1,5 +1,6 @@
-//! Settings → Screen (mockup `SettingsScreen`): the VO screen's brightness and sleep, which app owns the touchscreen,
-//! and the printer's name, accent, and icon. Brightness and sleep are VO UI's Settings → Touchscreen values, the app
+//! Settings → Screen (mockups `SettingsScreen` and `settings-screen-saver`): the VO screen's brightness, sleep, and
+//! screensaver, which app owns the touchscreen, and the printer's icon, name, and accent. Brightness, sleep, and the
+//! screensaver are VO UI's Settings → Touchscreen values, the app
 //! switch is its status-service switch, and the name and accent are VO UI's Settings → General ones. The icon is set
 //! in VO UI only.
 
@@ -53,7 +54,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
         screen.filter(|sc| !sc.switch.allowed).map(|sc| screen_blocked_text(&sc.switch.blocked_by))
     };
     let app_h = super::row_height(ui, c.w, note.as_deref(), 60.0);
-    let top = Rect::new(c.x, c.y, c.w, 60.0 + 61.0 + 1.0 + app_h);
+    let top = Rect::new(c.x, c.y, c.w, 60.0 + 61.0 + 61.0 + 1.0 + app_h);
     widgets::card(ui, top);
 
     // Brightness: 250 wide, 44 tall, 50 to 100 percent.
@@ -76,8 +77,12 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
         x += w + 6.0;
     }
 
+    // Screensaver: the chosen one drawn small; the page of them opens from it.
+    let r = row(ui, Rect::new(top.x, top.y + 121.0, top.w, 61.0), "Screensaver", None, false);
+    super::saver::row_button(ui, s, r.right(), r.center_y());
+
     // Touchscreen app: the VO screen or QIDI's app, through the status service's switch.
-    let r = row(ui, Rect::new(top.x, top.y + 121.0, top.w, app_h + 1.0), "Touchscreen app", note.as_deref(), false);
+    let r = row(ui, Rect::new(top.x, top.y + 182.0, top.w, app_h + 1.0), "Touchscreen app", note.as_deref(), false);
     let selected = screen.map_or("valve_oil", |sc| sc.selected.as_str());
     let off = u.screen_disabled() || screen.is_none_or(|sc| !sc.switch.allowed);
     let fallback = screen.is_some_and(|sc| sc.fallback);
@@ -94,8 +99,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
     let w = segments::width(ui, &choices, 16.0);
     segments::segments(ui, r.right() - w, r.center_y() - 25.0, 44.0, 16.0, choices);
 
-    // The printer: its name, accent, and icon.
-    let bottom = Rect::new(c.x, top.bottom() + 12.0, c.w, 60.0 + 61.0 + 61.0);
+    // The printer: its icon (set in VO UI) beside its name, and its accent.
+    let bottom = Rect::new(c.x, top.bottom() + 12.0, c.w, 60.0 + 61.0);
     widgets::card(ui, bottom);
     let r = row(ui, Rect::new(bottom.x, bottom.y, bottom.w, 60.0), "Printer name", None, true);
     let name = s.identity.title();
@@ -103,6 +108,15 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
     let w = (16.0 + ui.measure(name, &style).min(300.0) + 12.0 + 17.0 + 16.0).max(200.0);
     let b = Rect::new(r.right() - w, r.center_y() - 24.0, w, 48.0);
     name_button(ui, b, name);
+    let tile = Rect::new(b.x - 8.0 - 48.0, r.center_y() - 24.0, 48.0, 48.0);
+    let inset = ui.theme.inset;
+    ui.push(Step::Box { r: tile, radius: 12.0, fill: inset, ring: None });
+    if let Some(mark) = &look.mark {
+        let (w, h) = (mark.width as f32, mark.height as f32);
+        let (x, y) = ((tile.center_x() - w / 2.0).round(), (tile.center_y() - h / 2.0).round());
+        let clip = Rect::new(x, y, w, h);
+        ui.push(Step::Image { image: mark.clone(), x: x as i32, y: y as i32, clip, radii: [0.0; 4], opacity: 1.0 });
+    }
 
     let r = row(ui, Rect::new(bottom.x, bottom.y + 60.0, bottom.w, 61.0), "Accent color", None, false);
     let mut x = r.right() - (8.0 * 44.0 + 7.0 * 6.0);
@@ -122,23 +136,6 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
         }
         ui.hit(sw.inset(-3.0), Action::Settings(Act::Accent(i)));
         x += 50.0;
-    }
-
-    let r = row(
-        ui,
-        Rect::new(bottom.x, bottom.y + 121.0, bottom.w, 61.0),
-        "Icon",
-        Some("Change it in Valve Oil UI → Settings → General"),
-        false,
-    );
-    let tile = Rect::new(r.right() - 48.0, r.center_y() - 24.0, 48.0, 48.0);
-    let inset = ui.theme.inset;
-    ui.push(Step::Box { r: tile, radius: 12.0, fill: inset, ring: None });
-    if let Some(mark) = &look.mark {
-        let (w, h) = (mark.width as f32, mark.height as f32);
-        let (x, y) = ((tile.center_x() - w / 2.0).round(), (tile.center_y() - h / 2.0).round());
-        let clip = Rect::new(x, y, w, h);
-        ui.push(Step::Image { image: mark.clone(), x: x as i32, y: y as i32, clip, radii: [0.0; 4], opacity: 1.0 });
     }
 }
 

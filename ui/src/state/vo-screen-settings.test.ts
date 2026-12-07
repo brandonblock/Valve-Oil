@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('./database', () => ({ VALVE_OIL_UI: 'valve_oil_ui' }))
-import { BRIGHTNESS_DEFAULT, BRIGHTNESS_MIN, SLEEP_DEFAULT, brightness, sleepMinutes } from './vo-screen-settings'
+import { BRIGHTNESS_DEFAULT, BRIGHTNESS_MIN, SCREENSAVER_DEFAULT, SLEEP_DEFAULT, brightness, screensaver, sleepMinutes } from './vo-screen-settings'
 
 // The VO screen reads the same keys; a value it wrote, or one left by hand, never leaves the touchscreen dark or
 // sleeping on a time VO UI can't show.
@@ -20,5 +20,11 @@ describe('the VO screen settings read from the database', () => {
     for (const minutes of [0, 5, 10, 30]) expect(sleepMinutes(minutes)).toBe(minutes)
     expect(sleepMinutes(15)).toBe(SLEEP_DEFAULT)
     expect(sleepMinutes(null)).toBe(SLEEP_DEFAULT)
+  })
+
+  it('reads only the screensavers the VO screen has, else the clock', () => {
+    for (const s of ['off', 'clock', 'logo', 'gallery', 'spools', 'stats', 'rain']) expect(screensaver(s)).toBe(s)
+    expect(screensaver('lava')).toBe(SCREENSAVER_DEFAULT)
+    expect(screensaver(undefined)).toBe('clock')
   })
 })

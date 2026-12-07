@@ -7,6 +7,7 @@
 mod pace;
 mod print_flow;
 mod probe;
+mod saver;
 mod system;
 
 use crate::data::commands::{self, Call};
@@ -58,6 +59,8 @@ pub enum Event {
     Files(files::Decoded),
     /// A status-service answer for Settings or Klipper stopped.
     Status(system::Reply),
+    /// A screensaver's picture or G-code, read.
+    Saver(saver::Loaded),
 }
 
 /// What a request was for, so its reply goes to the right place.
@@ -92,6 +95,8 @@ enum Req {
     GcodeStore,
     /// For Settings, Klipper stopped, and standby.
     System(system::MrReq),
+    /// For the screensavers.
+    Saver(saver::SaverReq),
 }
 
 /// Runs the VO screen on the touchscreen until it's stopped.
@@ -174,6 +179,8 @@ pub struct App {
     pace: pace::Pace,
     loading: HashSet<String>,
     roots: HashMap<String, PathBuf>,
+    /// When Settings' screensaver drawings are next made again, after new data for them.
+    saver_previews_at: Option<Instant>,
     started: Instant,
     /// printer.objects.list is asked or answered on this connection.
     listing: bool,
@@ -219,6 +226,7 @@ impl App {
             pace: pace::Pace::default(),
             loading: HashSet::new(),
             roots: HashMap::new(),
+            saver_previews_at: None,
             started,
             listing: false,
             warmed: false,
@@ -323,6 +331,8 @@ impl App {
             self.view.toast.as_ref().map(|t| t.until),
             self.trim_at,
             self.pace.due(),
+            self.saver_due(),
+            self.saver_previews_at,
         ]
         .into_iter()
         .flatten()
@@ -487,6 +497,7 @@ impl App {
                 self.dirty = true;
             }
             Event::Status(reply) => self.status_reply(reply),
+            Event::Saver(loaded) => self.saver_loaded(loaded),
             Event::Control(line) => {
                 let words: Vec<&str> = line.split_whitespace().collect();
                 if words[..] == ["standby"] {
@@ -815,6 +826,7 @@ impl App {
             Req::Identity => self.state.set_identity(&v["value"]),
             Req::Screen => self.screen_prefs(Some(&v["value"])),
             Req::System(r) => self.system_reply(r, v),
+            Req::Saver(r) => self.saver_reply(r, v),
             Req::Roots => {
                 for root in v.as_array().into_iter().flatten() {
                     if let (Some(name), Some(path)) = (root["name"].as_str(), root["path"].as_str()) {
@@ -890,6 +902,8 @@ impl App {
             Req::Screen => self.screen_prefs(None),
             // Klipper isn't ready, or is restarting: asked again in 2 seconds.
             Req::System(_) => {}
+            // Without Moonraker's history, the screensavers that need it show the clock.
+            Req::Saver(_) => {}
             Req::Meta(name) => {
                 self.loading.remove(&format!("meta:{name}"));
             }

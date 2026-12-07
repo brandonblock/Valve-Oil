@@ -13,6 +13,7 @@ pub mod job;
 pub mod moonraker;
 pub mod printer;
 pub mod qbox;
+pub mod saver;
 pub mod start_stages;
 pub mod state;
 pub mod status_service;

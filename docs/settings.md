@@ -93,7 +93,8 @@ Valve Oil UI's **Settings → Touchscreen** and the VO screen's **Settings → S
 |---|---|
 | [Touchscreen app](vo-screen.md#switching) | Puts the [VO screen](vo-screen.md) or QIDI's app on the touchscreen. Not during a print. |
 | [Brightness](vo-screen.md#brightness-and-sleep) | The VO screen's brightness, from 50% to 100%. |
-| [Sleep when idle](vo-screen.md#brightness-and-sleep) | **Never**, **5**, **10** (the default), or **30** minutes without a touch before the VO screen shows its standby screen, between prints only. |
+| [Sleep when idle](vo-screen.md#brightness-and-sleep) | **Never**, **5**, **10** (the default), or **30** minutes without a touch before the VO screen shows its screensaver, between prints only. |
+| [Screensaver](vo-screen.md#brightness-and-sleep) | **Off**, **Clock** (the default), **Logo**, **Gallery**, **Spools**, **Stats**, or **Rain**. |
 
 Over SSH, an install chooses the app:
 

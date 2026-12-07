@@ -13,6 +13,56 @@ pub const BRIGHTNESS_DEFAULT: f64 = 100.0;
 pub const SLEEP_CHOICES: [u32; 4] = [0, 5, 10, 30];
 pub const SLEEP_DEFAULT: u32 = 10;
 
+/// What the VO screen shows once it has slept (VO UI's `SCREENSAVERS`): the backlight off, the clock, or one of the
+/// fun ones. Every one but Off keeps moving, so nothing stays in one place on the panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Saver {
+    Off,
+    #[default]
+    Clock,
+    Logo,
+    Gallery,
+    Spools,
+    Stats,
+    Rain,
+}
+
+impl Saver {
+    pub const ALL: [Saver; 7] =
+        [Saver::Off, Saver::Clock, Saver::Logo, Saver::Gallery, Saver::Spools, Saver::Stats, Saver::Rain];
+
+    /// The stored name, `vo_screen.screensaver`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Saver::Off => "off",
+            Saver::Clock => "clock",
+            Saver::Logo => "logo",
+            Saver::Gallery => "gallery",
+            Saver::Spools => "spools",
+            Saver::Stats => "stats",
+            Saver::Rain => "rain",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Saver::Off => "Off",
+            Saver::Clock => "Clock",
+            Saver::Logo => "Logo",
+            Saver::Gallery => "Gallery",
+            Saver::Spools => "Spools",
+            Saver::Stats => "Stats",
+            Saver::Rain => "Rain",
+        }
+    }
+
+    /// A stored name as VO UI reads it: an unknown one is the clock.
+    pub fn from_value(v: &Value) -> Saver {
+        let id = v.as_str().unwrap_or("");
+        Saver::ALL.into_iter().find(|s| s.id() == id).unwrap_or_default()
+    }
+}
+
 /// The VO screen's own settings, `vo_screen` in the `valve_oil_ui` namespace.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScreenPrefs {
@@ -20,18 +70,23 @@ pub struct ScreenPrefs {
     pub brightness: f64,
     /// 0 for never.
     pub sleep_minutes: u32,
+    pub screensaver: Saver,
 }
 
 impl Default for ScreenPrefs {
     fn default() -> Self {
-        ScreenPrefs { brightness: BRIGHTNESS_DEFAULT, sleep_minutes: SLEEP_DEFAULT }
+        ScreenPrefs { brightness: BRIGHTNESS_DEFAULT, sleep_minutes: SLEEP_DEFAULT, screensaver: Saver::Clock }
     }
 }
 
 impl ScreenPrefs {
-    /// Reads `{brightness, sleep_minutes}`; a value missing or out of range reads as VO UI reads it.
+    /// Reads `{brightness, sleep_minutes, screensaver}`; a value missing or out of range reads as VO UI reads it.
     pub fn from_value(v: &Value) -> ScreenPrefs {
-        ScreenPrefs { brightness: brightness(&v["brightness"]), sleep_minutes: sleep_minutes(&v["sleep_minutes"]) }
+        ScreenPrefs {
+            brightness: brightness(&v["brightness"]),
+            sleep_minutes: sleep_minutes(&v["sleep_minutes"]),
+            screensaver: Saver::from_value(&v["screensaver"]),
+        }
     }
 }
 
@@ -207,10 +262,10 @@ mod tests {
 
     #[test]
     fn prefs_read_as_vo_ui_reads_them() {
-        let p = ScreenPrefs::from_value(&json!({"brightness": 20, "sleep_minutes": 7}));
-        assert_eq!(p, ScreenPrefs { brightness: 50.0, sleep_minutes: 10 });
-        let p = ScreenPrefs::from_value(&json!({"brightness": 72.4, "sleep_minutes": 0}));
-        assert_eq!(p, ScreenPrefs { brightness: 72.0, sleep_minutes: 0 });
+        let p = ScreenPrefs::from_value(&json!({"brightness": 20, "sleep_minutes": 7, "screensaver": "lava"}));
+        assert_eq!(p, ScreenPrefs { brightness: 50.0, sleep_minutes: 10, screensaver: Saver::Clock });
+        let p = ScreenPrefs::from_value(&json!({"brightness": 72.4, "sleep_minutes": 0, "screensaver": "rain"}));
+        assert_eq!(p, ScreenPrefs { brightness: 72.0, sleep_minutes: 0, screensaver: Saver::Rain });
         assert_eq!(ScreenPrefs::from_value(&Value::Null), ScreenPrefs::default());
     }
 }

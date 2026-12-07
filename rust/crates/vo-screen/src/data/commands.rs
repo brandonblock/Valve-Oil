@@ -123,6 +123,10 @@ pub fn screen_sleep(minutes: u32) -> Call {
     post_item("valve_oil_ui", "vo_screen.sleep_minutes", json!(minutes))
 }
 
+pub fn screensaver(saver: crate::data::system::Saver) -> Call {
+    post_item("valve_oil_ui", "vo_screen.screensaver", json!(saver.id()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

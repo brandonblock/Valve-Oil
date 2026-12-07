@@ -21,7 +21,7 @@ import {
 import { Frame, Segments } from './main'
 import { Bar } from './parts'
 
-function Back({ children }: { children: ReactNode }) {
+export function Back({ children }: { children: ReactNode }) {
   return (
     <div className="flex items-center gap-2">
       <button className="btn h-[38px] w-[44px] p-0!">
@@ -40,9 +40,9 @@ function Toggle({ on }: { on: boolean }) {
   )
 }
 
-const chosen = 'bg-accent-tint! text-accent-ink! shadow-[inset_0_0_0_1.5px_var(--accent)]!'
+export const chosen = 'bg-accent-tint! text-accent-ink! shadow-[inset_0_0_0_1.5px_var(--accent)]!'
 
-function Chip({ children, on, className = '' }: { children: ReactNode; on?: boolean; className?: string }) {
+export function Chip({ children, on, className = '' }: { children: ReactNode; on?: boolean; className?: string }) {
   return <button className={`btn h-[48px] px-4! text-[16px]! ${on ? 'tool-on' : ''} ${className}`}>{children}</button>
 }
 
@@ -108,7 +108,7 @@ const PANES: { id: Pane; label: string; icon: ReactNode }[] = [
   { id: 'about', label: 'About', icon: <Info size={17} /> },
 ]
 
-function SettingsFrame({ pane, children }: { pane: Pane; children: ReactNode }) {
+export function SettingsFrame({ pane, children }: { pane: Pane; children: ReactNode }) {
   return (
     <Frame tab="settings" title={<Segments value={pane} options={PANES.map((p) => ({ value: p.id, label: <>{p.icon}{p.label}</> }))} />}>
       <div className="flex h-full min-w-0 flex-col gap-3">{children}</div>
@@ -116,7 +116,7 @@ function SettingsFrame({ pane, children }: { pane: Pane; children: ReactNode }) 
   )
 }
 
-function Row({ name, sub, children, first, tight }: { name: string; sub?: string; children: ReactNode; first?: boolean; tight?: boolean }) {
+export function Row({ name, sub, children, first, tight }: { name: string; sub?: string; children: ReactNode; first?: boolean; tight?: boolean }) {
   return (
     <div className={`flex ${tight ? 'min-h-[60px]' : 'min-h-[68px]'} items-center gap-3 px-4 py-1.5 ${first ? '' : 'border-t border-line'}`}>
       <div className="min-w-0 flex-1">

@@ -87,6 +87,8 @@ pub struct State {
     pub files: super::files::Files,
     /// Valve Oil's status, the Wi-Fi, the VO screen's own settings, and versions, for Settings and Klipper stopped.
     pub system: super::system::System,
+    /// What the screensavers read: recent prints, the history's numbers, and G-code for Rain.
+    pub saver: super::saver::SaverData,
     /// The time screens draw at, seconds since the epoch.
     pub now: f64,
 }

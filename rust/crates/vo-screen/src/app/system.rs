@@ -15,7 +15,7 @@ use crate::gfx::geom::Rect;
 use crate::panel::backlight;
 use crate::panel::touch::Touch;
 use crate::screens::settings::{screen, Act, Ask, Edit, Editing, Local as SettingsView, Pane};
-use crate::screens::{klipper, standby, Action, Tab, View};
+use crate::screens::{klipper, Action, Tab, View};
 use crate::ui::keyboard::Keys;
 use crate::ui::slider;
 use serde_json::{json, Value};
@@ -186,6 +186,7 @@ impl App {
 
     /// Called every pass of the event loop: polling that's due, the panes coming into view, and standby.
     pub(super) fn system_tick(&mut self, now: Instant) {
+        self.saver_tick(now);
         // Klipper's state and message while it isn't ready, every 2 seconds, as VO UI's initKlippy.
         if self.state.connected && self.state.printer.klippy != Klippy::Ready && now >= self.sys.next_klippy {
             self.sys.next_klippy = now + KLIPPY_POLL;
@@ -198,6 +199,11 @@ impl App {
         if pane != self.sys.shown_pane {
             self.sys.shown_pane = pane;
             match pane {
+                // The Screensaver row shows the chosen one drawn small.
+                Some(Pane::Screen) => {
+                    self.saver_load();
+                    self.saver_previews();
+                }
                 Some(Pane::Network) => {
                     self.load_wifi();
                 }
@@ -248,6 +254,7 @@ impl App {
             self.view.standby = false;
             self.sys.active_at = now;
             self.dirty = true;
+            self.apply_backlight();
         } else if !self.view.standby
             && minutes > 0
             && now.duration_since(self.sys.active_at) >= Duration::from_secs(minutes as u64 * 60)
@@ -256,9 +263,12 @@ impl App {
             self.trim_at = Some(now + super::TRIM_AFTER);
             self.view.dialog = None;
             self.view.settings.ask = None;
+            self.view.settings.picker = false;
             self.pressed = None;
             self.sys.standby_key = None;
             self.dirty = true;
+            self.saver_load();
+            self.apply_backlight();
         }
     }
 
@@ -270,6 +280,7 @@ impl App {
             if self.view.standby {
                 self.view.standby = false;
                 self.dirty = true;
+                self.apply_backlight();
                 return true;
             }
         }
@@ -282,7 +293,7 @@ impl App {
             self.sys.standby_key = None;
             return false;
         }
-        let key = standby::key(&self.state, &self.look);
+        let key = crate::screens::saver::key(&self.state, &self.look);
         if self.sys.standby_key == Some(key) {
             return true;
         }
@@ -324,8 +335,8 @@ impl App {
         }
     }
 
-    fn apply_backlight(&mut self) {
-        let pct = backlight::percent(Some(self.state.system.prefs.brightness));
+    pub(super) fn apply_backlight(&mut self) {
+        let pct = self.backlight_target();
         if self.sys.backlight == Some(pct) {
             return;
         }
@@ -365,6 +376,7 @@ impl App {
         match a {
             Act::Pane(p) => {
                 local.pane = p;
+                local.picker = false;
                 local.ask = None;
                 local.page = 0;
             }
@@ -372,6 +384,17 @@ impl App {
             Act::Sleep(m) => {
                 self.state.system.prefs.sleep_minutes = m;
                 self.send(commands::screen_sleep(m));
+            }
+            Act::SaverPicker(open) => {
+                local.picker = open;
+                if open {
+                    self.saver_load();
+                    self.saver_previews();
+                }
+            }
+            Act::Saver(saver) => {
+                self.state.system.prefs.screensaver = saver;
+                self.send(commands::screensaver(saver));
             }
             Act::ScreenApp(app) => {
                 if !self.state.system.updates.screen_disabled() {
