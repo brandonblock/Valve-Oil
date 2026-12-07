@@ -233,6 +233,22 @@ SIGNATURES = {
             docs="a-board-stopped-taking-klippers-commands",
         ),
         Signature(
+            id="board_link_losing_commands",
+            title="A board's connection keeps losing Klipper's commands",
+            meaning=(
+                "Klipper had to send a board its commands again, time after time, because the board didn't get them. "
+                "A healthy board needs no resends. Commands to it, its heater updates included, reached it late, and a "
+                "longer loss stops a print: on the toolhead board (THR) with an error that names something else, such "
+                "as \"Missed scheduling of next digital out event\" or \"Heater extruder not heating at expected "
+                "rate\"."
+            ),
+            action=(
+                "Turn the printer off and reseat the board's cable at both ends, and check it for damage where it "
+                "bends. If it keeps happening, report it with the support bundle."
+            ),
+            docs="a-boards-connection-keeps-losing-klippers-commands",
+        ),
+        Signature(
             id="qidi_error",
             title="QIDI error codes",
             meaning="QIDI's code reported these errors. The lines before each show what led up to it.",
@@ -250,7 +266,7 @@ TIMESTAMP = re.compile(rb"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) - ")
 MARKERS = re.compile(
     rb"Start printer at|MCU '[\w ]+' config:|got \{|\[MCB\] STATE|Code:QDE_|vo_box_watch: |box_flow_recovery: "
     rb"|ENABLE delay: stepper=slot|Status changed: |^variable_package_version = |Data error, discard the data value=999"
-    rb"|no commands from Klipper"
+    rb"|no commands from Klipper|had to resend commands to"
 )
 VERSION = re.compile(r'^variable_package_version = "([\d.]+)"')
 START = "Start printer at"
@@ -277,6 +293,10 @@ LOST_VALUE = "Data error, discard the data value=999.9"
 STALL = re.compile(r"vo_klipper_health: (\S+) has taken no commands from Klipper")
 STALL_LENGTH = re.compile(
     r"vo_klipper_health: (\S+) (took|had taken) no commands from Klipper for (?:about )?(\d+) s"
+)
+# It writes this when Klipper keeps resending a board its commands.
+LINK_LOSS = re.compile(
+    r"vo_klipper_health: Klipper had to resend commands to (\S+) (\d+) times in the last (\d+) minutes"
 )
 # Valve Oil's Box watcher (installer/klipper/extras/box_watch.py) writes these.
 WATCHING = re.compile(WATCH + r"watching ")
@@ -467,6 +487,12 @@ class Checker:
             return
         if "no commands from Klipper" in line:
             self._command_stall(line, when)
+            return
+        match = LINK_LOSS.search(line)
+        if match:
+            board, runs, minutes = match.groups()
+            self._note("board_link_losing_commands", when, lines=[line],
+                       detail=f"{board}: {runs} resends in {minutes} minutes")
             return
         self._valve_oil(line, when)
         error = QIDI_ERROR.search(line)
