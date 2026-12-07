@@ -6,6 +6,7 @@
 
 mod pace;
 mod print_flow;
+mod probe;
 mod system;
 
 use crate::data::commands::{self, Call};
@@ -181,6 +182,10 @@ pub struct App {
     first_ready: bool,
     /// When the touch being answered was read, to log how long the panel took to show it.
     touch_at: Option<Instant>,
+    /// The touch being answered, timed by stage for the log (`probe`); only while the log is open.
+    tap: Option<probe::Tap>,
+    /// When the program's pages were last dropped, for the log.
+    trimmed_at: Option<Instant>,
     log: Option<std::fs::File>,
     files: files::Work,
     /// Which Boxes were drying at the last status, to read Valve Oil's drying records again when one starts.
@@ -219,6 +224,8 @@ impl App {
             first_frame: true,
             first_ready: true,
             touch_at: None,
+            tap: None,
+            trimmed_at: None,
             log,
             files: files::Work::default(),
             drying: Vec::new(),
@@ -230,6 +237,12 @@ impl App {
         if let Some(log) = self.log.as_mut() {
             let _ = writeln!(log, "{:.3} {line}", self.started.elapsed().as_secs_f64());
         }
+    }
+
+    /// Drops the program's pages the screen on show doesn't run (`panel::memory`). Returns the kilobytes dropped.
+    fn trim(&mut self) -> u64 {
+        self.trimmed_at = Some(Instant::now());
+        crate::panel::memory::trim_program()
     }
 
     pub fn run(&mut self, rx: Receiver<Event>) {
@@ -260,7 +273,7 @@ impl App {
             if self.trim_at.is_some_and(|at| now >= at) {
                 // A screen left behind, or every screen drawn once: what it ran no longer needs to stay mapped.
                 self.trim_at = None;
-                let kb = crate::panel::memory::trim_program();
+                let kb = self.trim();
                 self.note(format_args!("dropped {kb} kB of the program's pages"));
             }
             if self.view.toast.as_ref().is_some_and(|t| now >= t.until) {
@@ -328,6 +341,7 @@ impl App {
             return;
         }
         let built = Instant::now();
+        let prep = built.saturating_duration_since(now);
         // Recorded into the lists of frames finished with, so a frame doesn't allocate them again.
         let spare = crate::ui::frame::Frame { items: self.renderer.spare(), hits: std::mem::take(&mut self.hits) };
         let ui = crate::ui::frame::Ui::reusing(&self.renderer.fonts, &self.look.theme, self.pressed.clone(), spare);
@@ -338,6 +352,7 @@ impl App {
         if stats.areas == 0 {
             return;
         }
+        let done = Instant::now();
         let since = self.started.elapsed().as_secs_f64() * 1000.0;
         let touch = self.touch_at.take().map(|at| at.elapsed().as_secs_f64() * 1000.0);
         let ready = self.state.printer.klippy == Klippy::Ready && self.state.printer.status.contains_key("print_stats");
@@ -361,9 +376,22 @@ impl App {
             stats.micros as f64 / 1000.0,
             stats.panel_micros as f64 / 1000.0
         ));
+        if let Some(tap) = self.tap.take() {
+            let stages = probe::Stages {
+                prep: prep.as_micros() as u64,
+                build: recorded.as_micros() as u64,
+                damage: stats.damage_micros,
+                raster: stats.micros.saturating_sub(stats.damage_micros + stats.panel_micros),
+                panel: stats.panel_micros,
+            };
+            let since_trim = self.trimmed_at.map(|at| done.saturating_duration_since(at).as_secs_f64() * 1000.0);
+            let line = probe::line(&tap, now, done, stages, since_trim);
+            let tab = self.view.tab;
+            self.note(format_args!("{line} on {tab:?}"));
+        }
         if !mark.is_empty() {
             // Starting maps most of the program, the other services' code too; only what drawing runs stays.
-            crate::panel::memory::trim_program();
+            self.trim();
         }
     }
 
@@ -389,7 +417,7 @@ impl App {
             }
             // Each screen's code is mapped as it is drawn; dropped again before the next, so the warm-up never holds
             // every screen's pages at once (panel::memory).
-            crate::panel::memory::trim_program();
+            self.trim();
         }
         let mut ui = crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None);
         screens::print_flow::warm(&mut ui, &self.state);
@@ -398,7 +426,7 @@ impl App {
         for view in system::warm_views() {
             let frame = screens::build(&self.state, &self.look, &view, &self.renderer.fonts, None);
             self.renderer.warm(&frame.items, self.look.theme.page);
-            crate::panel::memory::trim_program();
+            self.trim();
         }
         self.note(format_args!("warmed in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0));
         self.trim_at = Some(Instant::now() + TRIM_AFTER);
@@ -423,12 +451,14 @@ impl App {
         match event {
             Event::Moonraker(m) => self.moonraker(m),
             Event::Touch(t, at) => {
+                let tap = self.log.is_some().then(|| probe::Tap::start(at));
                 if self.wake(&t, at) {
                     return;
                 }
                 if let Some(g) = self.gestures.touch(t, at) {
                     self.touch_at = Some(at);
                     self.gesture(g);
+                    self.tap = tap.map(|tap| probe::Tap { handled: Some(Instant::now()), ..tap });
                 }
             }
             Event::Thumb(name, decoded) => {

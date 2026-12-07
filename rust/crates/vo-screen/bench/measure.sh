@@ -8,11 +8,15 @@
 # DIR holds vo-services and print_relay.py and gets the logs. SCREENS is any of home, printing (Home with a print's
 # status stream from print_relay.py), files, box, control, settings, and standby; all but control by default. Each run
 # starts the VO screen, taps the rail to the screen (or asks for standby), measures CPU over SECONDS (60 by default),
-# then taps between Home and the screen ten times each way. Nothing is sent to Klipper; nothing moves or heats.
+# then taps between Home and the screen TAPS times each way (10 by default), GAP seconds apart (1.5 by default).
+# Nothing is sent to Klipper; nothing moves or heats. Each tap's frame is logged with its stages, page faults, and
+# context switches (`tap-stages`).
 set -u
 DIR=$1
 SECONDS_EACH=${2:-60}
 SCREENS=${3:-"home printing files box settings standby"}
+TAPS=${TAPS:-10}
+GAP=${GAP:-1.5}
 BACKLIGHT=/sys/class/backlight/backlight/brightness
 cd "$DIR" || exit 1
 BRIGHTNESS=$(cat "$BACKLIGHT" 2>/dev/null || echo "")
@@ -68,23 +72,23 @@ run() {
   rss_idle=$(awk '/VmRSS/ {print $2}' "/proc/$VO_PID/status")
   n=0
   if [ "$name" = standby ]; then
-    # One tap wakes it; then standby again, ten times.
-    while [ $n -lt 10 ]; do
+    # One tap wakes it; then standby again, TAPS times.
+    while [ $n -lt "$TAPS" ]; do
       echo "tap 400 240" > ctl
-      sleep 1.5
+      sleep "$GAP"
       echo standby > ctl
-      sleep 1.5
+      sleep "$GAP"
       n=$((n + 1))
     done
   else
     # Away from the screen and back, so every tap changes what's shown: Home and Files from Home.
     away=98
     [ "$y" = 98 ] && away=170
-    while [ $n -lt 10 ]; do
+    while [ $n -lt "$TAPS" ]; do
       echo "tap 41 $away" > ctl
-      sleep 1.5
+      sleep "$GAP"
       echo "tap 41 $y" > ctl
-      sleep 1.5
+      sleep "$GAP"
       n=$((n + 1))
     done
   fi
@@ -96,7 +100,7 @@ run() {
   VO_PID=""
   first=$(grep -m1 ' first-frame' "run-$name.log" | sed 's/.* at \([0-9]*\) ms.*/\1/')
   ready=$(grep -m1 'first-ready-frame' "run-$name.log" | sed 's/.* at \([0-9]*\) ms.*/\1/')
-  taps=$(grep -o 'touch-to-panel [0-9.]*' "run-$name.log" | awk '{print $2}' | sort -n | awk '{a[NR]=$1} END {printf "median %.1f ms, max %.1f ms over %d", a[int((NR+1)/2)], a[NR], NR}')
+  taps=$(grep -o 'touch-to-panel [0-9.]*' "run-$name.log" | awk '{print $2}' | sort -n | awk '{a[NR]=$1} END {printf "median %.1f ms, p90 %.1f ms, max %.1f ms over %d", a[int((NR+1)/2)], a[int((NR*9+9)/10)], a[NR], NR}')
   echo "$name: CPU ${cpu}% over ${SECONDS_EACH} s, RSS ${rss_idle} kB on the screen, ${rss} kB after taps (peak ${hwm} kB, program pages ${file} kB), first frame ${first} ms, first frame with Klipper ${ready} ms, tap to panel ${taps}"
 }
 

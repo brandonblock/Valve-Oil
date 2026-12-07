@@ -111,6 +111,8 @@ pub struct DrawStats {
     pub micros: u64,
     /// Of `micros`, the time spent copying to the panel.
     pub panel_micros: u64,
+    /// Of `micros`, the time spent comparing the frame with the last to find what changed.
+    pub damage_micros: u64,
 }
 
 /// Draws frames onto a panel where they differ from the last one.
@@ -157,7 +159,8 @@ impl Renderer {
         let started = Instant::now();
         let areas = if self.whole { vec![SCREEN] } else { damage(&self.last, &items, SCREEN) };
         self.whole = false;
-        let mut stats = DrawStats { areas: areas.len(), ..DrawStats::default() };
+        let damage_micros = started.elapsed().as_micros() as u64;
+        let mut stats = DrawStats { areas: areas.len(), damage_micros, ..DrawStats::default() };
         for area in &areas {
             stats.pixels += area.area();
             // A band of rows at a time, small enough to stay in the core's cache while it's drawn and copied out.
