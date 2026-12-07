@@ -1047,6 +1047,11 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **THEN** it runs the package tree only when the choice is Valve Oil's Klipper, no QIDI firmware update is pending, and the firmware, QIDI's compiled modules, and the tree's files still match the tree's marker, and fewer than three starts in a row on it went without a ready acknowledgement
 - **AND** otherwise, or on any error in the launcher, it runs QIDI's original command unchanged and records why in a status file the operator sees
 
+#### Scenario: Modules added to QIDI's Klipper load in Valve Oil's
+- **WHEN** Valve Oil's Klipper loads a config section whose module its tree doesn't have, and QIDI's `~/klipper/klippy/extras` has a Python module or package of that name, linked or copied there by the operator or a third-party installer
+- **THEN** it loads that module as one of its own extras, so the section loads as it does on QIDI's Klipper, across updates that replace the tree
+- **AND** the tree's own modules are always used over QIDI's, and QIDI's compiled modules are never loaded from there
+
 #### Scenario: The operator switches both ways
 - **WHEN** the operator chooses QIDI's or Valve Oil's Klipper in Valve Oil UI or with `VO_KLIPPER USE=`
 - **THEN** the status service writes the choice and restarts Klipper through Moonraker
