@@ -351,6 +351,7 @@ class MCU_endstop:
         self._invert = pin_params['invert']
         self._oid = self._mcu.create_oid()
         self._home_cmd = self._query_cmd = None
+        self._endstop_sync_reset_cmd = None
         self._mcu.register_config_callback(self._build_config)
         self._rest_ticks = 0
         self._dispatch = TriggerDispatch(mcu)
@@ -378,9 +379,10 @@ class MCU_endstop:
             "endstop_query_state oid=%c",
             "endstop_state oid=%c homing=%c next_clock=%u pin_value=%c",
             oid=self._oid, cq=cmd_queue)
-        # QIDI mainboard firmware command
+        # QIDI mainboard firmware command, which older mainboard firmware
+        # (Max 4 02.01.01.11, Q2 02.01.01.09) doesn't have
         if self._mcu.get_name() == 'mcu':
-            self._endstop_sync_reset_cmd = self._mcu.lookup_command(
+            self._endstop_sync_reset_cmd = self._mcu.try_lookup_command(
                 "endstop_sync_reset oid=%c")
     # QIDI: hooks QIDI's probe code calls on any endstop
     def home_zero(self):
@@ -388,7 +390,9 @@ class MCU_endstop:
     def home_check(self):
         pass
     def endstop_sync_reset(self):
-        self._endstop_sync_reset_cmd.send([self._oid])
+        # QIDI's Klipper for boards without the command never sends it
+        if self._endstop_sync_reset_cmd is not None:
+            self._endstop_sync_reset_cmd.send([self._oid])
     def home_start(self, print_time, sample_time, sample_count, rest_time,
                    triggered=True):
         clock = self._mcu.print_time_to_clock(print_time)
