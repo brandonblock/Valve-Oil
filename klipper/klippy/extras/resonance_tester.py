@@ -154,6 +154,10 @@ class ResonanceTestExecutor:
     def __init__(self, config):
         self.printer = config.get_printer()
         self.gcode = self.printer.lookup_object('gcode')
+        # Valve Oil: called with each whole hertz as its moves are queued, so
+        # vo_resonance_sweep can tell the step-loss monitor which frequency
+        # a slip happened at.
+        self.on_frequency = None
     def run_test(self, test_seq, axis, gcmd):
         reactor = self.printer.get_reactor()
         configfile = self.printer.lookup_object('configfile')
@@ -236,6 +240,8 @@ class ResonanceTestExecutor:
             else:
                 toolhead.move([nX, nY, nZ] + tpos[3:], max(abs_v, abs_last_v))
             if math.floor(freq) > math.floor(last_freq):
+                if self.on_frequency is not None:
+                    self.on_frequency(freq)
                 gcmd.respond_info("Testing frequency %.0f Hz" % (freq,))
                 reactor.pause(reactor.monotonic() + 0.01)
             X, Y, Z = nX, nY, nZ

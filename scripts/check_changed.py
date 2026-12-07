@@ -53,7 +53,7 @@ CHECKS = (
           paths=("CHANGELOG.md", "scripts/check_changelog.py")),
     Check("core-tests", (PY, "scripts/run_installer_core_tests.py"),
           paths=("installer/", "klipper/", "chelper/", "config/", "orcaslicer_gcode/", "qidistudio_gcode/",
-                 "openspec/contracts/", "scripts/box_trace/", "scripts/check_gcode_paths.py",
+                 "openspec/contracts/", "scripts/box_trace/", "scripts/xy_lag_trace/", "scripts/check_gcode_paths.py",
                  "scripts/check_print_disruption.py", "scripts/run_installer_core_tests.py",
                  "scripts/klipper_macro_source.py", "scripts/bump_installer_version.py", "scripts/build_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_klippy_log.py", "scripts/generate_filament_catalog.py",

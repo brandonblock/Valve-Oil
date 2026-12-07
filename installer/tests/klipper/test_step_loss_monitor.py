@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import types
 import unittest
 
 from installer.tests.klipper_fakes import CommandError, Reactor, load_extra
@@ -144,7 +145,7 @@ class SdCard:
 
 
 class Printer:
-    def __init__(self, closed_loop=True, enabled=True, recovery=False):
+    def __init__(self, closed_loop=True, enabled=True, recovery=False, health=None, resonance=None):
         self.reactor = Reactor()
         self.reactor.on_pause = self._advance
         self.errors = None
@@ -175,6 +176,10 @@ class Printer:
                 "vo_step_loss_monitor"] = 1 if enabled else 0
         if closed_loop:
             self.objects["cl_interface"] = self.cl
+        if health is not None:
+            self.objects["vo_klipper_health"] = health
+        if resonance is not None:
+            self.objects["vo_resonance_sweep"] = types.SimpleNamespace(progress=resonance)
         for obj in self.objects["motion_report"], self.objects["mcu"]:
             obj.__dict__.update(obj.status)
         self.monitor = step_loss_monitor.load_config(self)
@@ -411,6 +416,241 @@ class StepLossMonitorTest(unittest.TestCase):
         self.assertEqual((disabled.cl.sent, unhomed.cl.sent), ([], []))
         open_loop = Printer(closed_loop=False)
         self.assertEqual(open_loop.reactor.timers, [])
+
+
+
+class Health:
+    """vo_klipper_health's recent main-loop blocks and step underruns; blocks None as on QIDI's Klipper."""
+
+    def __init__(self, blocks=(), underruns=()):
+        self.blocks = None if blocks is None else list(blocks)
+        self.underruns = list(underruns)
+        self.asked = []
+
+    def recent_events(self, since, until):
+        self.asked.append((since, until))
+        blocks = None if self.blocks is None else [b for b in self.blocks if since <= b[0] <= until]
+        return blocks, [u for u in self.underruns if since <= u[0] <= until]
+
+
+class SlipContextTest(unittest.TestCase):
+    """Slips after a main-loop block looked mechanical in klippy.log (issues #454, #469). A slip report says what held
+    Klipper in the 5 s before the slip was first read."""
+
+    def slip(self, health, blocks=(), underruns=()):
+        """Blocks and underruns are (seconds before the slip's first read, ...)."""
+        printer = Printer(health=health)
+        printer.reads({"x": 0, "y": 0}, 4)
+        first_over = printer.reactor.now
+        if health is not None:
+            if health.blocks is not None:
+                health.blocks = [(first_over - ago, duration) for ago, duration in blocks]
+            health.underruns = [(first_over - ago, late, axes) for ago, late, axes in underruns]
+        printer.reads({"x": 3 * 1024, "y": 0}, 4)
+        self.assertEqual(printer.gcode.scripts, ["PAUSE"])
+        return printer, first_over
+
+    def test_a_block_and_an_underrun_before_the_slip_are_named(self) -> None:
+        health = Health()
+        with self.assertLogs(level="WARNING") as logs:
+            printer, first_over = self.slip(health, blocks=[(11., 3.), (2.5, 0.31), (1.5, 2.41)],
+                                            underruns=[(1.49, 0.46, ("X", "Y"))])
+        message, = printer.gcode.console
+        self.assertIn("The print is paused. In the 5 s before it, Klipper's main loop was held for 2.41 s and the"
+                      " boards ran out of steps, the next ones 460 ms late", message)
+        self.assertIn("held for 2.41 s", logs.output[0])
+        since, until = health.asked[0]
+        self.assertAlmostEqual(since, first_over - 5., delta=0.25)
+        self.assertGreater(until, first_over)
+
+    def test_an_underrun_recorded_after_the_first_read_is_named(self) -> None:
+        # The underrun is recorded when Klipper gets to check it, which can be after the slip's first read. On the
+        # Max 4 one motor's report named it and the other's, from the same moment, said there was none.
+        health = Health(blocks=[])
+        printer = Printer(health=health)
+        printer.reads({"x": 0, "y": 0}, 4)
+        printer.reads({"x": 3 * 1024, "y": 0}, 1)
+        health.blocks = [(printer.reactor.now - 0.1, 2.51)]
+        health.underruns = [(printer.reactor.now + 0.01, 0.581, ("X",))]
+        printer.reads({"x": 3 * 1024, "y": 0}, 1)
+        self.assertIn("held for 2.51 s and the boards ran out of steps, the next ones 581 ms late",
+                      printer.gcode.console[0])
+
+    def test_an_underrun_without_a_sampled_block(self) -> None:
+        printer, _ = self.slip(Health(), underruns=[(1., 0.12, ("X",))])
+        self.assertIn("In the 5 s before it, the boards ran out of steps, the next ones 120 ms late",
+                      printer.gcode.console[0])
+
+    def test_a_block_without_an_underrun(self) -> None:
+        printer, _ = self.slip(Health(), blocks=[(1., 0.62), (6., 1.8)])
+        self.assertIn("held for at most 0.62 s and the boards didn't run out of steps.", printer.gcode.console[0])
+
+    def test_neither(self) -> None:
+        printer, _ = self.slip(Health())
+        self.assertIn("wasn't held for 0.1 s or more and the boards didn't run out of steps.",
+                      printer.gcode.console[0])
+
+    def test_nothing_is_added_on_qidis_klipper_or_without_vo_klipper_health(self) -> None:
+        for health in (Health(blocks=None), None):
+            printer, _ = self.slip(health)
+            self.assertTrue(printer.gcode.console[0].endswith("The print is paused."))
+
+
+class UnderrunReadsTest(unittest.TestCase):
+    """After a step underrun during X/Y motion, both motors are read without waiting for their turns, and a print stops
+    only for a slip those reads confirm."""
+
+    def underrun(self, printer, axes=("X", "Y")):
+        printer.send_event("vo_klipper_health:underrun", printer.reactor.now, 0.4, axes)
+
+    def addr_names(self, printer, frames):
+        return ["x" if frame[1] == ADDRS["x"] else "y" for frame in frames]
+
+    def test_both_motors_are_read_soon_after_an_underrun(self) -> None:
+        printer = Printer()
+        printer.reads({"x": 0, "y": 0}, 4)
+        # The next turn would be X 0.25 s after the last read; an underrun comes 0.02 s after that read's reply.
+        printer.reactor.now += 0.02
+        start = printer.reactor.now
+        self.underrun(printer)
+        sent = len(printer.cl.sent)
+        timer, = printer.reactor.timers
+        self.assertAlmostEqual(timer.waketime, start + step_loss_monitor.UNDERRUN_READ_DELAY)
+        # X is read first, then Y as soon as X answers, though Y's turn was 0.5 s away.
+        printer.reads({"x": 0, "y": 0}, 2)
+        self.assertEqual(self.addr_names(printer, printer.cl.sent[sent:]), ["x", "y"])
+        self.assertLess(printer.reactor.now - start, 0.25)
+        self.assertEqual((printer.gcode.scripts, printer.gcode.console), ([], []))
+
+    def test_a_slip_needs_both_reads_of_a_motor(self) -> None:
+        printer = Printer()
+        printer.reads({"x": 0, "y": 0}, 4)
+        self.underrun(printer)
+        # The jolt shows on the first read of X only.
+        printer.reads({"x": 2 * 1024, "y": 0}, 1)
+        printer.reads({"x": 0, "y": 0}, 4)
+        self.assertEqual((printer.gcode.scripts, printer.gcode.console), ([], []))
+        self.underrun(printer)
+        printer.reads({"x": 2 * 1024, "y": 0}, 4)
+        self.assertEqual(printer.gcode.scripts, ["PAUSE"])
+
+    def test_a_read_in_flight_finishes_first(self) -> None:
+        printer = Printer()
+        printer.reads({"x": 0, "y": 0}, 4)
+        timer, = printer.reactor.timers
+        printer.reactor.now = timer.waketime
+        timer.waketime = timer.callback(printer.reactor.now)
+        in_flight = printer.cl.sent[-1]
+        self.underrun(printer)
+        self.assertGreaterEqual(timer.waketime, printer.reactor.now + step_loss_monitor.REPLY_TIMEOUT - 1e-9)
+        name = self.addr_names(printer, [in_flight])[0]
+        printer.reactor.now += 0.03
+        printer.send_event("cl:" + name, reply(ADDRS[name], 0))
+        self.assertAlmostEqual(timer.waketime, printer.reactor.now - 0.03 + step_loss_monitor.UNDERRUN_READ_DELAY)
+
+    def test_no_extra_reads_without_xy_motion_or_while_not_watching(self) -> None:
+        printer = Printer()
+        printer.reads({"x": 0, "y": 0}, 4)
+        timer, = printer.reactor.timers
+        waketime = timer.waketime
+        self.underrun(printer, axes=("the extruder",))
+        self.assertEqual(timer.waketime, waketime)
+        off = Printer(enabled=False)
+        self.underrun(off)
+        off.reads({"x": 0, "y": 0}, 4)
+        self.assertEqual(off.cl.sent, [])
+        # During a cutter strike nothing is read, underrun or not.
+        striking = Printer()
+        striking.reads({"x": 0, "y": 0}, 4)
+        striking.send_event("vo_cold_cut:strike_begin")
+        sent = len(striking.cl.sent)
+        self.underrun(striking)
+        striking.reads({"x": 0, "y": 0}, 4)
+        self.assertEqual(len(striking.cl.sent), sent)
+        self.assertEqual(striking.monitor.underrun_reads, [])
+
+
+
+class ConfirmationTest(unittest.TestCase):
+    """A read over the threshold is checked by reading the same motor again CONFIRM_GAP after its reply, instead of
+    the other motor's turn first, and two reads in a row over it are still needed."""
+
+    def test_the_same_motor_is_read_again_soon(self) -> None:
+        printer = Printer()
+        printer.reads({"x": 0, "y": 0}, 4)
+        self.assertEqual(printer.read({"x": 900, "y": 0}), "x")
+        reply = printer.reactor.now
+        timer, = printer.reactor.timers
+        self.assertAlmostEqual(timer.waketime, reply + step_loss_monitor.CONFIRM_GAP)
+        self.assertEqual(printer.read({"x": 900, "y": 0}), "x")
+        self.assertEqual(printer.gcode.scripts, ["PAUSE"])
+        self.assertIn("stepper_x", printer.gcode.console[0])
+
+    def test_one_read_over_then_a_good_one_is_no_slip(self) -> None:
+        printer = Printer()
+        printer.reads({"x": 0, "y": 0}, 4)
+        printer.read({"x": 900, "y": 0})
+        self.assertEqual(printer.read({"x": 120, "y": 0}), "x")
+        # Then the motors take turns again on the usual interval.
+        sent = printer.reactor.now - 0.06
+        timer, = printer.reactor.timers
+        self.assertAlmostEqual(timer.waketime, sent + step_loss_monitor.POLL_INTERVAL)
+        self.assertEqual([printer.read({"x": 0, "y": 0}) for _ in range(2)], ["y", "x"])
+        self.assertEqual((printer.gcode.scripts, printer.gcode.console), ([], []))
+
+    def test_a_home_drops_the_pending_check(self) -> None:
+        printer = Printer()
+        printer.reads({"x": 0, "y": 0}, 4)
+        printer.read({"x": 900, "y": 0})
+        printer.home()
+        self.assertIsNone(printer.monitor.confirm)
+
+
+class Progress:
+    """vo_resonance_sweep's test progress: answers during() with a fixed test, or None."""
+
+    def __init__(self, test):
+        self.test = test
+        self.asked = []
+
+    def during(self, start, end):
+        self.asked.append((start, end))
+        return self.test
+
+
+class ResonanceSlipTest(unittest.TestCase):
+    """In issue #454 a slip mid-sweep left the toolhead off position for the rest of SHAPER_CALIBRATE, and the data after
+    it included the jolt. The slip report says which test and frequencies it came in."""
+
+    def slip(self, progress):
+        printer = Printer(resonance=progress)
+        printer.print_stats.status["state"] = "standby"
+        printer.reads({"x": 0, "y": 0}, 4)
+        printer.reads({"x": 3 * 1024, "y": 0}, 4)
+        return printer.gcode.console[0]
+
+    def test_a_slip_in_a_sweep_names_the_frequencies(self) -> None:
+        progress = Progress(("x", 98.4, 104.9))
+        message = self.slip(progress)
+        self.assertIn("It happened during the resonance test on X, between 98 and 104 Hz, so the test's results above"
+                      " 98 Hz may be wrong.", message)
+        # From the last read within the threshold to the first over it, as print times.
+        start, end = progress.asked[0]
+        self.assertLess(start, end)
+        self.assertLessEqual(end - start, 0.6)
+
+    def test_one_frequency(self) -> None:
+        self.assertIn("during the resonance test on Y, at 57 Hz, so the test's results above 57 Hz",
+                      self.slip(Progress(("y", 57.2, 57.9))))
+
+    def test_qidis_own_test_has_no_frequencies(self) -> None:
+        self.assertIn("It happened during the resonance test on X, so the test's results may be wrong.",
+                      self.slip(Progress(("x", None, None))))
+
+    def test_no_test_running(self) -> None:
+        message = self.slip(Progress(None))
+        self.assertNotIn("resonance", message)
+        self.assertTrue(message.endswith("Home X and Y before moving it again."))
 
 
 if __name__ == "__main__":
