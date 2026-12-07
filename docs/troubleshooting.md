@@ -48,7 +48,7 @@ The installer, the printer warning, and the **Valve Oil** section in Fluidd and 
 | Reason | What to do |
 |---|---|
 | `a print is running or paused`, `a heater is set to a temperature`, or `Klipper didn't report whether the printer is idle` | Wait until the printer is idle, with every heater off, and Klipper is ready. |
-| `The firmware update needs <N> MiB free in /home/qidi.` or `there isn't enough free space on the printer` | The update already removed old logs and QIDI's leftover download. Free up more space in `/home/qidi`, such as large G-code files, timelapse videos, or old `vo-macros-before-…zip` backups in `~/printer_data/`. `df -h /home/qidi` shows the free space. On the Max 4 the update needs about 2.1 GB. |
+| `The firmware update needs <N> MiB free in /home/qidi.` or `there isn't enough free space on the printer` | The update already removed old logs and QIDI's leftover download. Free up more space in `/home/qidi`, such as large G-code files, timelapse videos, or old `vo-before-…zip` backups in `~/printer_data/`. `df -h /home/qidi` shows the free space. On the Max 4 the update needs about 2.1 GB. |
 | `The firmware package could not be downloaded from this project's mirror` or `the firmware download couldn't be reached` | Check that the printer is online and can reach `github.com`. A partial download resumes next time. |
 | `The downloaded firmware package does not match its pinned size and SHA-256.` | Try again. The bad download is deleted. If it keeps happening, [report it](#reporting-a-problem). |
 | `sudo needs the qidi password, which isn't QIDI's default; run ./install.sh over SSH and enter it` | An install that couldn't ask for the [`qidi` password](install.md#the-qidi-password), such as `./install.sh --yes`, started the update. Run `./install.sh` over SSH and enter the password when asked, or run it with `sudo`. |
@@ -106,7 +106,7 @@ QIDI's touchscreen shows `Update failed. Please ensure the MCU is properly conne
 Klipper shows this, and the touchscreen shows it under `QDC_100_005_000_001`, when `~/printer_data/config/printer.cfg` is empty. A factory reset isn't needed. Over SSH, put back `printer.cfg` from the newest backup of a Valve Oil install or update, and run the installer again, which puts back its own changes to the file:
 
 ```bash
-cd ~/printer_data && ls -t vo-macros-before-*.zip | head -1
+cd ~/printer_data && ls -t vo-before-install-*.zip | head -1
 unzip -p <that backup>.zip config/printer.cfg > config/printer.cfg
 cd ~/valve-oil && ./install.sh
 ```
@@ -127,7 +127,7 @@ QIDI's `makerbase-webcam.service` can write an empty `device:` line into `~/prin
 
 ## Restore a backup
 
-Every install and uninstall saves a backup `.zip` of your configuration under `/home/qidi/printer_data/`, named `vo-macros-before-optimize-...zip` or `vo-macros-before-uninstall-...zip`.
+Every install and uninstall saves a backup `.zip` of your configuration under `/home/qidi/printer_data/`, named `vo-before-install-...zip` or `vo-before-uninstall-...zip`. Links in the config folder are saved as links, without the files they point to, and a restore makes the same links again.
 
 Restore interactively over SSH:
 
