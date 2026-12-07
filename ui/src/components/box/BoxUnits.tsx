@@ -7,7 +7,7 @@ import { Spool } from '../Spool'
 import { useDryLeft } from '../../state/box-dry'
 import { fmtDuration } from '../../lib/format'
 import { useJobActive } from '../../state/job'
-import { QIDI_BOX_EXTERNAL_SLOT, slotStatus, type BoxState, type QidiBoxSlot } from '../../state/box'
+import { externalIdle, QIDI_BOX_EXTERNAL_SLOT, slotStatus, type BoxState, type QidiBoxSlot } from '../../state/box'
 import { t, type MessageKey } from '../../i18n'
 
 type Handlers = { selected: number | null; onSelect: (slot: number) => void; onTool: (tool: number, slot: number) => void; onHeater: (box: number) => void }
@@ -162,14 +162,16 @@ function ClimateRow({ box, unit, onHeater }: { box: BoxState; unit: number; onHe
 function ExternalRow({ box, slot, selected, onSelect, onTool }: { box: BoxState; slot: QidiBoxSlot } & Handlers) {
   const tools = box.toolsBySlot[slot.index] ?? []
   const loaded = box.loadedSlot === slot.index
+  // Not at the toolhead: an empty spool, with the saved filament dimmed, so it doesn't read as a spool on the holder.
+  const idle = externalIdle(box, slot)
   const on = selected === slot.index
   return (
     <div className={`tile box-selectable grid-cols-[minmax(0,1fr)_auto] items-center gap-3! px-3! py-2! ${on ? 'bg-accent-tint!' : ''}`} style={on ? SELECTED : undefined}>
       <button type="button" aria-pressed={on} onClick={() => onSelect(slot.index)} className="flex min-w-0 items-center gap-3 border-0 bg-transparent p-0 text-left text-inherit">
-        <Spool slot={slot} size={30} label={false} loaded={loaded && !on} />
+        <Spool slot={idle ? { ...slot, present: false } : slot} size={30} label={false} loaded={loaded && !on} />
         <span className="min-w-0">
           <span className="section-label block">{t('box.external_spool')}</span>
-          <span className="block truncate font-semibold">{slot.name || slot.type ? [slot.vendor, slot.name ?? slot.type].filter(Boolean).join(' ') : <span className="text-ink-3">{t('box.units.not_set')}</span>}</span>
+          <span className={`block truncate font-semibold ${idle ? 'text-ink-3' : ''}`}>{slot.name || slot.type ? [slot.vendor, slot.name ?? slot.type].filter(Boolean).join(' ') : <span className="text-ink-3">{t('box.units.not_set')}</span>}</span>
         </span>
       </button>
       <div className="flex items-center gap-1.5">
@@ -179,6 +181,7 @@ function ExternalRow({ box, slot, selected, onSelect, onTool }: { box: BoxState;
           </button>
         ))}
         {loaded && <span className="text-[10px] font-bold tracking-[0.07em] text-accent-ink uppercase">{t('box.units.status.loaded')}</span>}
+        {idle && <span className="text-[10px] font-bold tracking-[0.07em] text-ink-3 uppercase">{t('box.slot.not_at_toolhead')}</span>}
       </div>
     </div>
   )

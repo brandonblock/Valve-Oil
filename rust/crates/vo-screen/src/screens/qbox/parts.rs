@@ -14,6 +14,16 @@ use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL};
 /// ring, the slot's label on the hub when `label`, and the dashed orange ring while its tag is read.
 pub fn slot_spool(ui: &mut Ui<Action>, cx: f32, cy: f32, size: f32, slot: &Slot, loaded: bool, label: bool) {
     widgets::spool(ui, cx, cy, size, slot.color, slot.present, loaded && slot.present && slot.color.is_some());
+    spool_label(ui, cx, cy, size, slot, label);
+}
+
+/// The external spool while its filament isn't at the toolhead (`box_model::external_idle`): an empty spool.
+pub fn idle_spool(ui: &mut Ui<Action>, cx: f32, cy: f32, size: f32, slot: &Slot) {
+    widgets::spool(ui, cx, cy, size, slot.color, false, false);
+    spool_label(ui, cx, cy, size, slot, false);
+}
+
+fn spool_label(ui: &mut Ui<Action>, cx: f32, cy: f32, size: f32, slot: &Slot, label: bool) {
     let r = size / 2.0;
     if label {
         let colored = slot.present && slot.color.is_some();

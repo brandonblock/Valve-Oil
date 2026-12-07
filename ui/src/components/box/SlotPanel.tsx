@@ -6,7 +6,7 @@ import { Spool } from '../Spool'
 import { SLOT_SPOOL } from './BoxUnits'
 import { send } from '../control/common'
 import { TagWriteDialog, WriteTagIcon } from '../TagWriteDialog'
-import { boxCommands, externalSpoolLoads, reloadText, shownButtons, slotActions, slotOverline, QIDI_BOX_EXTERNAL_SLOT, type BoxState, type QidiBoxSlot } from '../../state/box'
+import { boxCommands, externalIdle, externalSpoolLoads, reloadText, shownButtons, slotActions, slotOverline, QIDI_BOX_EXTERNAL_SLOT, type BoxState, type QidiBoxSlot } from '../../state/box'
 import { FilamentDialog } from './FilamentDialog'
 import { t } from '../../i18n'
 
@@ -94,6 +94,8 @@ export function SlotPanel({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
   const [editOpen, setEditOpen] = useState(false)
   const [tagOpen, setTagOpen] = useState(false)
   const isBox = slot.index !== QIDI_BOX_EXTERNAL_SLOT
+  // The external spool while its filament isn't at the toolhead: an empty spool and its saved filament dimmed.
+  const idle = externalIdle(box, slot)
   // The filament as one name: the vendor, then its name, unless the name already starts with it ("QIDI PLA Basic").
   const name = slot.name ?? slot.type
   const filament = !slot.present ? t('box.empty') : name ? (slot.vendor && !name.toLowerCase().startsWith(slot.vendor.toLowerCase()) ? `${slot.vendor} ${name}` : name) : t('box.unknown_filament')
@@ -108,17 +110,17 @@ export function SlotPanel({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
     <section>
       <div className="flex items-start gap-3">
         {/* 44 px with its ring, as tall as the two lines beside it, and the same size as the slots' spools. */}
-        <Spool slot={slot} size={SLOT_SPOOL} label={false} loaded={box.loadedSlot === slot.index} />
+        <Spool slot={idle ? { ...slot, present: false } : slot} size={SLOT_SPOOL} label={false} loaded={box.loadedSlot === slot.index} />
         <div className="min-w-0 flex-1">
           <div className="section-label truncate">{slotOverline(box, slot)}</div>
           {/* The filament's name is its edit button: material, brand, and color. */}
           {box.canEditFilament && slot.present ? (
             <button type="button" className="sp-edit" disabled={!slotActions(box, slot).edit} onClick={() => setEditOpen(true)} title={t('box.slot.change_filament')}>
-              <span className="truncate">{filament}</span>
+              <span className={`truncate ${idle ? 'text-ink-3' : ''}`}>{filament}</span>
               <Pencil size={15} />
             </button>
           ) : (
-            <div className={`truncate text-[18px] font-bold ${slot.present && name ? '' : 'text-ink-3'}`}>{filament}</div>
+            <div className={`truncate text-[18px] font-bold ${slot.present && name && !idle ? '' : 'text-ink-3'}`}>{filament}</div>
           )}
         </div>
         <TagButtons box={box} slot={slot} onWrite={() => setTagOpen(true)} />
