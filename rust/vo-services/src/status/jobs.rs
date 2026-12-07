@@ -210,12 +210,15 @@ fn stop_process_group(pid: i64) {
 pub enum Kind {
     UpdateNow,
     Uninstall,
+    /// The touchscreen switch (installer/runtime/screen_switch.py).
+    Screen,
 }
 
 impl Kind {
     fn of(record: &Object) -> Kind {
         match record.get("kind").and_then(Value::as_str) {
             Some("uninstall") => Kind::Uninstall,
+            Some("screen") => Kind::Screen,
             _ => Kind::UpdateNow,
         }
     }
@@ -224,6 +227,7 @@ impl Kind {
         match self {
             Kind::UpdateNow => "update_now",
             Kind::Uninstall => "uninstall",
+            Kind::Screen => "screen",
         }
     }
 
@@ -231,6 +235,7 @@ impl Kind {
         match self {
             Kind::UpdateNow => "update now",
             Kind::Uninstall => "uninstall",
+            Kind::Screen => "touchscreen switch",
         }
     }
 
@@ -238,6 +243,7 @@ impl Kind {
         match self {
             Kind::UpdateNow => "The update stopped before it finished.",
             Kind::Uninstall => "The uninstall stopped before it finished.",
+            Kind::Screen => "The touchscreen switch stopped before it finished.",
         }
     }
 }
@@ -250,6 +256,7 @@ pub fn job_command(kind: Kind, keep_system_optimizations: bool) -> Vec<String> {
     let mut command = vec![host_text(PYTHON), "-I".into(), "-S".into(), host_text(body::BOOTSTRAP)];
     match kind {
         Kind::UpdateNow => command.extend(["update-now", "--plain"].map(String::from)),
+        Kind::Screen => command.extend(["screen", "--plain"].map(String::from)),
         Kind::Uninstall => {
             command.extend(["uninstall", "--yes", "--plain"].map(String::from));
             command.push(
@@ -262,6 +269,13 @@ pub fn job_command(kind: Kind, keep_system_optimizations: bool) -> Vec<String> {
             );
         }
     }
+    command
+}
+
+/// The installed bundle's touchscreen switch to `choice`, asked for from `source` (installer/runtime/screen_switch.py).
+pub fn screen_command(choice: &str, source: &str) -> Vec<String> {
+    let mut command = job_command(Kind::Screen, false);
+    command.extend(["--use", choice, "--source", source].map(String::from));
     command
 }
 
@@ -380,6 +394,7 @@ impl Jobs {
                 let name = match kind {
                     Kind::UpdateNow => "Update now",
                     Kind::Uninstall => "Uninstall",
+                    Kind::Screen => "Touchscreen switch",
                 };
                 log(&format!("{name} failed to start: {error}"));
                 return Err(Refusal::request(500, "Valve Oil's installer could not be started."));

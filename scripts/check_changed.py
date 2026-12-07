@@ -87,7 +87,9 @@ CHECKS = (
     Check("rust", (PY, "scripts/check_vo_services.py"),
           paths=("rust/", "installer/system/vo_services/", "installer/tests/interface/", "scripts/build_vo_services.py",
                  "scripts/check_vo_services.py", "scripts/rust_licenses.py", "scripts/shaketune_reference.py",
-                 "LICENSES/vo-services-crates.txt"),
+                 "LICENSES/vo-services-crates.txt",
+                 # Built into the VO screen.
+                 "scripts/fonts/Montserrat-VF.ttf", "ui/public/favicon.svg"),
           needs=("rust",)),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",

@@ -183,9 +183,9 @@ function IconRow() {
 // localStorage keys that aren't preferences: the dev server's Moonraker address, and this printer's name, color, and
 // icon as last shown, which the reset leaves as they are.
 const KEEP = new Set(['vo-moonraker', 'vo-identity'])
-// Database keys the reset leaves: the printer's color and icon (identity.color, identity.icon), which aren't one
-// browser's preferences.
-const KEEP_DB = new Set(['identity'])
+// Database keys the reset leaves: the printer's color and icon (identity.color, identity.icon) and the VO screen's
+// brightness and sleep (vo_screen.*), which aren't one browser's preferences.
+const KEEP_DB = new Set(['identity', 'vo_screen'])
 
 async function resetPreferences() {
   const ok = await confirm({

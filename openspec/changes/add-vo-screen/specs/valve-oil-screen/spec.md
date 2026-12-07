@@ -11,6 +11,10 @@ While Valve Oil is installed, exactly one of QIDI's app and the VO screen SHALL 
 - **WHEN** an install finishes without the operator keeping QIDI's app at the install prompt or with `--keep-stock-screen`, and the printer reboots
 - **THEN** the touchscreen shows the VO screen, QIDI's app is on the printer but not running, and VO UI shows the VO screen as chosen
 
+#### Scenario: Updated from a version without the VO screen
+- **WHEN** a printer with no touchscreen app on record updates to a release with the VO screen, over SSH, with `--yes`, from Update now, or as an automatic update, without `--keep-stock-screen`
+- **THEN** the VO screen is recorded as chosen without asking and takes the touchscreen when the update ends, never while a print is running, paused, or starting, and it falls back to QIDI's app like any other VO screen that can't run
+
 #### Scenario: Switched from either UI
 - **WHEN** an operator switches the touchscreen from the VO screen or from VO UI while no print is running
 - **THEN** the other app takes the touchscreen, only it runs, and it is still the app on the screen after a reboot, a Valve Oil update, an automatic update, and a QIDI firmware update
@@ -78,12 +82,16 @@ The VO screen SHALL list print files with their time and filaments, start a chos
 - **WHEN** an operator touches Cancel during a print without confirming
 - **THEN** the print continues
 
+#### Scenario: Emergency stop only during a print
+- **WHEN** no print is running or paused
+- **THEN** the top bar offers no emergency stop, so a stray touch between prints can't shut Klipper down
+
 ### Requirement: Print options on the touchscreen
-Before starting a file, the VO screen SHALL offer the same one-print choices as VO UI's print dialog, through the same Klipper command. While printing, Tune SHALL set the heater targets, speed, flow, Z offset, and the fans the printer has.
+Before starting a file, the VO screen SHALL offer the same one-print choices as VO UI's print dialog, through the same Klipper command. While printing, Tune SHALL set the heater targets, speed, flow, Z offset, and the fans the printer has, stepping the heater targets by VO UI's 5° or 1° and the Z offset by VO UI's steps.
 
 #### Scenario: Box slots or the external spool
 - **WHEN** an operator starts a file from the VO screen with each filament matched to a Box slot or the external spool
-- **THEN** the screen saves each tool's slot and whether the print uses the Box before the print starts, as QIDI's app does, and refuses to start when a filament is matched to an external spool with no filament detected
+- **THEN** the screen saves each tool's slot and whether the print uses the Box before the print starts, as QIDI's app does, and shows VO UI's warning when a filament is matched to an external spool with no filament detected at the toolhead, still allowing the start as VO UI does
 
 #### Scenario: Mesh chosen for one print
 - **WHEN** an operator picks a saved mesh on the VO screen and starts the print
@@ -138,3 +146,32 @@ The VO screen SHALL use VO UI's dark theme: its colors, type, spacing, corner ra
 #### Scenario: Smaller glass
 - **WHEN** the VO screen runs on a Smart 5
 - **THEN** every screen fits its panel, its text is readable, and its buttons are large enough to tap with a finger
+
+### Requirement: The printer's identity on the VO screen
+The VO screen SHALL show the printer's name, accent color, and icon as VO UI sets them: the name in the top bar, the icon at the top of the navigation rail in place of Valve Oil's oil can, and the accent wherever VO UI uses its accent. The operator SHALL be able to change the printer's name and choose its accent from VO UI's palette on the VO screen, and SHALL change the icon only in VO UI. A change made on either SHALL show on the other.
+
+#### Scenario: Accent chosen on the touchscreen
+- **WHEN** an operator chooses an accent color in the VO screen's Settings
+- **THEN** the VO screen and VO UI both use that accent
+
+#### Scenario: Icon set in VO UI
+- **WHEN** an operator sets the printer's icon in VO UI
+- **THEN** the VO screen shows that icon at the top of its rail and offers no control to change it
+
+### Requirement: Standby only between prints
+After the idle time the operator sets, the VO screen SHALL show a standby screen with the clock, the printer's name and icon, and the heater temperatures, but only while no print is running, paused, or starting. A touch on the standby screen SHALL wake the VO screen without acting on what was under the finger.
+
+#### Scenario: Idle printer
+- **WHEN** no print is running, paused, or starting and nobody touches the screen for the set idle time
+- **THEN** the VO screen shows the standby screen
+
+#### Scenario: Long print
+- **WHEN** a print runs longer than the set idle time without a touch
+- **THEN** the VO screen keeps showing the print
+
+### Requirement: Setting a target on the touchscreen
+The VO screen's − and + SHALL step a heater's target through off, its lowest allowed target, every multiple of the step between, and its highest allowed target, and SHALL be disabled at off and at the highest target. The new target SHALL show on the panel at the tap, and a quick run of taps SHALL send one command. Touching the target SHALL open a keypad that accepts only the heater's allowed range or off.
+
+#### Scenario: At the highest target
+- **WHEN** a chamber heater's highest target is 68 °C and its target is 65 °C, and an operator touches + and then −
+- **THEN** the target becomes 68 °C and then 65 °C

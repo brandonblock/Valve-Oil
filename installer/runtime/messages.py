@@ -7,6 +7,20 @@ CHECKING_INSTALLED_PACKAGE = "checking installed package"
 PERFORMING_UNINSTALL_PREFLIGHT_CHECKS = "performing uninstall preflight checks"
 UNINSTALLING = "uninstalling"
 
+VO_SCREEN_PROMPT_INSTRUCTION = "Type Y/YES to use the VO screen, Valve Oil's touchscreen app, or N/NO to keep QIDI's app."
+QIDI_APP_NOT_STARTED = ("QIDI's touchscreen app could not be started: {reason} Start it with: "
+                        "sudo systemctl start qidi-client.service")
+VO_SCREEN_SWITCHED = {"valve_oil": "The touchscreen shows the VO screen.", "qidi": "The touchscreen shows QIDI's app."}
+VO_SCREEN_SWITCH_REFUSED = "The touchscreen app wasn't switched: {reasons}."
+VO_SCREEN_SWITCH_FAILED = "The touchscreen app couldn't be switched: {reason}"
+VO_SCREEN_SWITCH_BLOCKERS = {
+    "printing": "a print is running, paused, or starting",
+    "printer_state_unknown": "the printer's state can't be read",
+    "installer_busy": "another installer run is in progress",
+    "firmware_update_pending": "a QIDI firmware update is pending",
+    "recovery_required": "an unfinished installer or board operation needs recovery first",
+    "vo_screen_unavailable": "the VO screen isn't installed on this printer yet",
+}
 SYSTEM_CHANGES_APPLYING = "Applying system changes. This can take a few minutes."
 SYSTEM_CHANGES_RESTORING = "Restoring system changes. This can take a few minutes."
 SYSTEM_OPTIMIZATIONS_FAILED = "System optimizations were not fully applied."

@@ -17,6 +17,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest import mock
 
+from installer.runtime import touchscreen
 from installer.runtime import boot_path, install_flow, messages, system_optimizations
 from installer.runtime import fluidd_box_filaments as fluidd_patch
 from installer.runtime import moonraker_allowed_services, moonraker_spoolman, moonraker_used_extruders
@@ -226,8 +227,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             )
             self.assertEqual(install_idle_checks, 2)
             # Every host change is in place before any service restarts, and each restarts once. Zram swap starts first,
-            # then the block of QIDI's servers, the touchscreen app restarts after Moonraker answers again, and Klipper restarts
-            # once for its host and source changes.
+            # then the block of QIDI's servers, and Klipper restarts once for its host and source changes. QIDI's app isn't
+            # restarted: the VO screen, now installed and chosen, takes the touchscreen from it once the printer is idle.
             restarts = [
                 zram_swap.UNIT,
                 qidi_agent.BLOCK_UNIT,
@@ -238,7 +239,6 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 addons_service.UNIT,
                 status_service.UNIT,
                 auto_update.TIMER_NAME,
-                "qidi-client.service",
                 box_monitor.UNIT,
                 qidi_agent.UNIT,
                 "crowsnest.service",
@@ -432,7 +432,15 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertEqual(qidiclient.read_bytes(), qidiclient_patched)
             self.assertEqual(reconciled["restore_preimages"][qidiclient_firmware_popup.OPERATION], qidiclient_preimage)
             # A later failure in a run that switches the touchscreen app between its forms rolls it back to the form it
-            # had, and the next run switches it; QIDI's executable stays the one copy kept for uninstall.
+            # had, and the next run switches it; QIDI's executable stays the one copy kept for uninstall. QIDI's app is
+            # the one on the screen here, and the VO screen isn't running, so the patch restarts QIDI's app.
+            system_printer_data = system_root / "home/qidi/printer_data"  # where the start checks read the choice
+            system_printer_data.mkdir(parents=True, exist_ok=True)
+            for printer_data in (paths.printer_data_root, system_printer_data):
+                touchscreen.write_choice(printer_data, "qidi", "install")
+            host_run(["systemctl", "stop", touchscreen.VO_SCREEN])
+            host_run(["systemctl", "start", touchscreen.QIDI_APP])
+
             def qidiclient_backups():
                 return sorted((paths.printer_data_root / system_optimizations.SYSTEM_BACKUP_DIR).rglob("qidiclient"))
 
@@ -462,6 +470,10 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 )
                 self.assertEqual(qidiclient.read_bytes(), after)
                 self.assertEqual(qidiclient_backups(), [Path(qidiclient_preimage["backup_path"])])
+            for printer_data in (paths.printer_data_root, system_printer_data):
+                touchscreen.remove_choice(printer_data)
+            host_run(["systemctl", "stop", touchscreen.QIDI_APP])
+            host_run(["systemctl", "start", touchscreen.VO_SCREEN])
             # Runs that change none of them don't recommend another reboot.
             self.assertFalse(paths.reboot_recommended_path.exists())
             self.assertEqual(fluidd.read_bytes(), fluidd_current)

@@ -202,6 +202,8 @@ class CancelTests(checks.FlowTestCase):
                 # Klipper reports the error again at each macro it passes through.
                 self.assertEqual(set(printer.responses.errors), {"!! Probing stopped because the print was cancelled"})
                 self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+                # Valve Oil UI shows no stage of the cancelled start.
+                self.assertEqual(printer.status("vo_start_stages")["stages"], [])
                 self.assertFalse(any("Print error" in line for line in printer.responses.lines))
                 names = [command.name.upper() for command in printer.trace[cancelled_at["trace"]:]]
                 self.assertNotIn("VO_CANCEL_PRINT_ON_ERROR", names)

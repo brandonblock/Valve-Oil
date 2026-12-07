@@ -1,0 +1,14 @@
+{
+ "now": 1796589120.0,
+ "objects": ["webhooks", "print_stats", "virtual_sdcard", "extruder", "heater_bed", "heater_generic chamber"],
+ "identity": {"name": "", "model": "QIDI Max 4", "color": null, "icon": null},
+ "view": {"tab": "home", "standby": true},
+ "status": {
+  "webhooks": {"state": "ready", "state_message": "Printer is ready"},
+  "print_stats": {"state": "standby", "filename": ""},
+  "virtual_sdcard": {"is_active": false, "progress": 0},
+  "extruder": {"temperature": 26.2, "target": 0},
+  "heater_bed": {"temperature": 25.1, "target": 0},
+  "heater_generic chamber": {"temperature": 24.3, "target": 0}
+ }
+}

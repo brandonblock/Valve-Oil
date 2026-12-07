@@ -1,7 +1,7 @@
 // The print dialog's bed mesh and polar cooler for one print (Valve Oil's vo_print_choice). VO_PRINT_CHOICE holds the
 // choice for the named file as Klipper does, refusing a mesh that isn't saved; the next print start uses it if it is
-// that file, says so in the console, and drops it either way. The fake prints don't run a print start, so nothing
-// meshes or cools.
+// that file, says so in the console, and drops it either way. The fake print start (start-stages.mjs) names the mesh
+// it uses, but nothing meshes or cools.
 
 // Klipper's parameters, quoted and escaped as its G-code parser (shlex) reads them.
 function params(line) {

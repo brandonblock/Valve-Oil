@@ -11,6 +11,7 @@ import { TuneDialog } from '../components/printing/TunePanel'
 import { ExcludeObjectsButton } from '../components/printing/ExcludeObjects'
 import { PauseAtLayerButton } from '../components/printing/PauseAtLayer'
 import { RunoutContinue } from '../components/printing/RunoutContinue'
+import { StartStages } from '../components/printing/StartStages'
 import { CameraDeck } from '../components/home-deck/CameraDeck'
 import { MacrosDeck } from '../components/home-deck/Deck'
 import { OutputsDeck } from '../components/home-deck/OutputsCard'
@@ -22,7 +23,7 @@ import { PhoneFoldTitle, usePhoneFold } from '../components/home-deck/fold'
 import { attempt } from '../components/toast'
 import { client, onKlippyReady, runGcode, useConnected } from '../state/printer'
 import { useBoxPresent } from '../state/box'
-import { jobProgress, remainingSeconds, useJob, useResuming } from '../state/job'
+import { jobProgress, remainingSeconds, useJob, useResuming, useStartStages } from '../state/job'
 import { useRunout } from '../state/runout'
 import { fileHistory, thumbnailUrl, useFileMeta, useFiles, useGcodesFile, useHistory, type HistoryJob } from '../state/files'
 import { discardPowerLoss, resumeAllowedNow, resumePowerLoss, usePowerLossOffer, type PowerLossOffer } from '../state/power-loss'
@@ -117,6 +118,8 @@ export function JobCard() {
   const reported = useResuming()
   const resuming = job.state === 'paused' ? (reported ?? (resumeSent ? { heating: false, target: 0 } : null)) : null
   const runout = useRunout()
+  // While the print start runs, its stages stand in for the progress, which hasn't begun.
+  const stages = useStartStages()
   const resume = async () => {
     if (resuming) return
     setResumeSent(true)
@@ -133,7 +136,7 @@ export function JobCard() {
   const types = (meta?.filament_type ?? '').split(';').map((t) => t.trim())
   const finished = job.state === 'complete' || job.state === 'cancelled' || job.state === 'error'
   const statusText = {
-    printing: t('home.job.now_printing'),
+    printing: stages ? t('home.job.starting') : t('home.job.now_printing'),
     // In the status line, not a row of its own, so the card doesn't grow when Resume is pressed.
     paused: resuming ? (resuming.heating ? t('home.job.resuming_heating', { target: resuming.target }) : t('home.job.resuming_purging')) : t('home.job.paused'),
     complete: t('home.job.finished'),
@@ -180,26 +183,32 @@ export function JobCard() {
       {runout && <RunoutContinue runout={runout} resuming={!!resuming} />}
       {!finished ? (
         <>
-          <div className="flex items-end justify-between gap-3">
-            <div className="big num text-[38px]!">
-              {Math.floor(p * 100)}
-              <span className="text-[18px] text-ink-3">%</span>
-            </div>
-            {job.totalLayers != null && (
-              <div className="num pb-1 text-right text-ink-2">
-                <Layers size={12} className="mr-1 inline" />
-                {job.currentLayer ?? 0} / {job.totalLayers}
+          {stages ? (
+            <StartStages stages={stages} />
+          ) : (
+            <>
+              <div className="flex items-end justify-between gap-3">
+                <div className="big num text-[38px]!">
+                  {Math.floor(p * 100)}
+                  <span className="text-[18px] text-ink-3">%</span>
+                </div>
+                {job.totalLayers != null && (
+                  <div className="num pb-1 text-right text-ink-2">
+                    <Layers size={12} className="mr-1 inline" />
+                    {job.currentLayer ?? 0} / {job.totalLayers}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-          <div className={`bar -mt-1.5 ${job.state === 'printing' || resuming ? 'live' : ''}`}>
-            <i style={{ width: `${p * 100}%` }} />
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            <Stat label={t('home.job.remaining')} value={fmtDuration(remaining)} />
-            <Stat label={t('home.job.done_at')} value={fmtEta(remaining)} />
-            <Stat label={t('home.job.elapsed')} value={fmtDuration(job.totalDuration)} />
-          </div>
+              <div className={`bar -mt-1.5 ${job.state === 'printing' || resuming ? 'live' : ''}`}>
+                <i style={{ width: `${p * 100}%` }} />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <Stat label={t('home.job.remaining')} value={fmtDuration(remaining)} />
+                <Stat label={t('home.job.done_at')} value={fmtEta(remaining)} />
+                <Stat label={t('home.job.elapsed')} value={fmtDuration(job.totalDuration)} />
+              </div>
+            </>
+          )}
           <div className="flex flex-wrap gap-2 [&>button]:flex-auto">
             {resuming ? (
               <button className="btn btn-primary btn-lg px-2!" disabled>

@@ -6,6 +6,7 @@
 //! - `vo-services addons`: lists, installs, and removes Valve Oil's add-ons for Valve Oil UI (vo-addons.service).
 //! - `vo-services status`: Valve Oil's status, updates, and settings for Valve Oil UI and Fluidd (vo-status.service).
 //! - `vo-services shaketune analyze <capture> <result>`: analyzes a Shake&Tune recording for Valve Oil's Klipper module.
+//! - `vo-services screen`: the VO screen, Valve Oil's touchscreen app (vo-screen.service), in `crates/vo-screen`.
 //! - `vo-services --version`: the version and the package marker the installer recognizes this program by.
 
 mod addons;
@@ -21,7 +22,7 @@ use std::process::ExitCode;
 pub const MARKER: &str = "vo:services-program";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const USAGE: &str =
-    "usage: vo-services <qidi-block [clear] | remote-screen | qidi-agent | addons | status | shaketune analyze <capture> <result> | --version>";
+    "usage: vo-services <qidi-block [clear] | remote-screen | qidi-agent | addons | status | shaketune analyze <capture> <result> | screen | --version>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -36,6 +37,7 @@ fn main() -> ExitCode {
         Some("addons") => addons::main(&args[1..]),
         Some("status") => status::main(&args[1..]),
         Some("shaketune") => shaketune::main(&args[1..]),
+        Some("screen") => return vo_screen::run(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             2

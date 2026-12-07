@@ -1,0 +1,405 @@
+//! Montserrat, VO UI's typeface, shaped with its kerning and tabular figures (VO UI sets `tabular-nums` on the whole
+//! page) and drawn anti-aliased. The variable font is built into the program; each weight is an instance of it.
+//!
+//! Text is positioned as CSS positions a line: [`baseline`] gives the baseline of a line box of a given height.
+
+use crate::gfx::hash::{hash_of, FxHashMap};
+use ab_glyph_rasterizer::{point, Point, Rasterizer};
+use rustybuzz::ttf_parser::{GlyphId, OutlineBuilder, Tag};
+use rustybuzz::{script, Direction, Face, Feature, ShapePlan, UnicodeBuffer, Variation};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+static MONTSERRAT: &[u8] = include_bytes!("../../../../../scripts/fonts/Montserrat-VF.ttf");
+const UNITS_PER_EM: f32 = 1000.0;
+/// Montserrat's ascender and descender (hhea and typo, which it uses for line boxes), in em.
+pub const ASCENT: f32 = 0.968;
+pub const DESCENT: f32 = 0.251;
+/// CSS `line-height: normal` for Montserrat, in em.
+pub const LINE_NORMAL: f32 = ASCENT + DESCENT;
+/// How far glyphs can reach beyond the ascender and descender (Montserrat's Windows metrics), for damage bounds.
+const REACH_UP: f32 = 1.109;
+const REACH_DOWN: f32 = 0.453;
+/// Glyph positions are kept to a quarter pixel across.
+const SUBPIXEL: f32 = 4.0;
+const CACHE_LIMIT: usize = 6000;
+
+/// A text style: size in CSS pixels, CSS font weight, and letter-spacing in em.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextStyle {
+    pub size: f32,
+    pub weight: u16,
+    pub tracking: f32,
+}
+
+impl TextStyle {
+    pub const fn new(size: f32, weight: u16) -> TextStyle {
+        TextStyle { size, weight, tracking: 0.0 }
+    }
+
+    pub const fn tracking(self, em: f32) -> TextStyle {
+        TextStyle { tracking: em, ..self }
+    }
+
+    /// A key that hashes: size in 1/64 px, weight, and tracking in 1/1000 em.
+    pub fn key(&self) -> (u32, u16, i32) {
+        ((self.size * 64.0).round() as u32, self.weight, (self.tracking * 1000.0).round() as i32)
+    }
+}
+
+/// The baseline of text in `style` set in a line box `line_height` tall whose top is at `top`, as CSS places it.
+pub fn baseline(top: f32, line_height: f32, size: f32) -> f32 {
+    top + (line_height - LINE_NORMAL * size) / 2.0 + ASCENT * size
+}
+
+/// One glyph's coverage, placed relative to the pen position on the baseline (y grows down).
+pub struct GlyphBitmap {
+    pub left: i32,
+    pub top: i32,
+    pub width: usize,
+    pub height: usize,
+    pub coverage: Vec<u8>,
+}
+
+/// A glyph to draw: its bitmap's top-left corner in pixels.
+pub struct PlacedGlyph {
+    pub x: i32,
+    pub y: i32,
+    pub bitmap: Rc<GlyphBitmap>,
+}
+
+/// Shaped glyphs of one line: glyph ids with pen positions in pixels from the line's start.
+struct Shaped {
+    glyphs: Vec<(u16, f32)>,
+    width: f32,
+}
+
+type GlyphKey = (u16, u32, u16, u8);
+
+/// The typeface and its caches. One per thread that lays out or draws text.
+pub struct Fonts {
+    faces: RefCell<Vec<(u16, Rc<Face<'static>>)>>,
+    glyphs: RefCell<FxHashMap<GlyphKey, Rc<GlyphBitmap>>>,
+    /// Shaped lines by the text's hash and the style's key.
+    shaped: RefCell<FxHashMap<(u64, (u32, u16, i32)), Rc<Shaped>>>,
+    /// A shaping plan per weight, made once.
+    plans: RefCell<Vec<(u16, Rc<ShapePlan>)>>,
+    /// Lining figure glyph ids and their tabular forms, in case shaping leaves a lining figure.
+    figures: Vec<(u16, u16)>,
+}
+
+impl Default for Fonts {
+    fn default() -> Self {
+        Fonts::new()
+    }
+}
+
+impl Fonts {
+    pub fn new() -> Fonts {
+        let face = Face::from_slice(MONTSERRAT, 0).expect("Montserrat is a valid font");
+        const DIGITS: [&str; 10] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+        let figures = (0..10)
+            .filter_map(|d| {
+                let lining = face.glyph_index(char::from_digit(d, 10)?)?;
+                let tabular = face.glyph_index_by_name(&format!("{}.tf", DIGITS[d as usize]))?;
+                Some((lining.0, tabular.0))
+            })
+            .collect();
+        Fonts {
+            faces: RefCell::new(Vec::new()),
+            glyphs: RefCell::new(FxHashMap::default()),
+            shaped: RefCell::new(FxHashMap::default()),
+            plans: RefCell::new(Vec::new()),
+            figures,
+        }
+    }
+
+    fn face(&self, weight: u16) -> Rc<Face<'static>> {
+        let mut faces = self.faces.borrow_mut();
+        if let Some((_, face)) = faces.iter().find(|(w, _)| *w == weight) {
+            return face.clone();
+        }
+        let mut face = Face::from_slice(MONTSERRAT, 0).expect("Montserrat is a valid font");
+        face.set_variations(&[Variation { tag: Tag::from_bytes(b"wght"), value: weight as f32 }]);
+        let face = Rc::new(face);
+        faces.push((weight, face.clone()));
+        face
+    }
+
+    fn plan(&self, weight: u16, face: &Face<'static>) -> Rc<ShapePlan> {
+        let mut plans = self.plans.borrow_mut();
+        if let Some((_, plan)) = plans.iter().find(|(w, _)| *w == weight) {
+            return plan.clone();
+        }
+        let features = [Feature::new(Tag::from_bytes(b"tnum"), 1, ..), Feature::new(Tag::from_bytes(b"kern"), 1, ..)];
+        let plan = Rc::new(ShapePlan::new(face, Direction::LeftToRight, Some(script::LATIN), None, &features));
+        plans.push((weight, plan.clone()));
+        plan
+    }
+
+    /// A line shaped, from the cache when it was shaped before.
+    fn shaped(&self, text: &str, style: &TextStyle) -> Rc<Shaped> {
+        let key = (hash_of(text), style.key());
+        if let Some(found) = self.shaped.borrow().get(&key) {
+            return found.clone();
+        }
+        let shaped = Rc::new(self.shape(text, style));
+        let mut cache = self.shaped.borrow_mut();
+        if cache.len() > CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(key, shaped.clone());
+        shaped
+    }
+
+    fn shape(&self, text: &str, style: &TextStyle) -> Shaped {
+        let face = self.face(style.weight);
+        let plan = self.plan(style.weight, &face);
+        let mut buffer = UnicodeBuffer::new();
+        buffer.push_str(text);
+        buffer.set_direction(Direction::LeftToRight);
+        buffer.set_script(script::LATIN);
+        let out = rustybuzz::shape_with_plan(&face, &plan, buffer);
+        let scale = style.size / UNITS_PER_EM;
+        let spacing = style.tracking * style.size;
+        let mut pen = 0.0;
+        let mut glyphs = Vec::with_capacity(out.len());
+        for (info, pos) in out.glyph_infos().iter().zip(out.glyph_positions()) {
+            let mut id = info.glyph_id as u16;
+            // Older shapers may leave lining digits; keep figures tabular whatever the font's GSUB does.
+            if let Some(&(_, tabular)) = self.figures.iter().find(|(lining, _)| *lining == id) {
+                id = tabular;
+            }
+            glyphs.push((id, pen + pos.x_offset as f32 * scale));
+            pen += pos.x_advance as f32 * scale + spacing;
+        }
+        // CSS letter-spacing adds after every character, the last included.
+        Shaped { glyphs, width: pen }
+    }
+
+    /// The advance width of `text` on one line.
+    pub fn measure(&self, text: &str, style: &TextStyle) -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        self.shaped(text, style).width
+    }
+
+    /// `text` cut to fit `max_width` with an ellipsis at the end, as CSS's `truncate`; unchanged when it fits.
+    pub fn truncate(&self, text: &str, style: &TextStyle, max_width: f32) -> String {
+        if self.measure(text, style) <= max_width + 0.01 {
+            return text.to_string();
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let (mut lo, mut hi) = (0usize, chars.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let candidate: String = chars[..mid].iter().collect::<String>() + "…";
+            if self.measure(&candidate, style) <= max_width + 0.01 {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        chars[..lo].iter().collect::<String>().trim_end().to_string() + "…"
+    }
+
+    /// The pixels text in `style` can cover above and below its baseline.
+    pub fn reach(style: &TextStyle) -> (f32, f32) {
+        (REACH_UP * style.size, REACH_DOWN * style.size)
+    }
+
+    /// The glyphs of `text` with their bitmaps placed for a line starting at `x` on `baseline`, one at a time, so
+    /// drawing a line in each band it crosses doesn't allocate a list of them.
+    pub fn layout(
+        &self,
+        text: &str,
+        style: &TextStyle,
+        x: f32,
+        baseline: f32,
+    ) -> impl Iterator<Item = PlacedGlyph> + '_ {
+        let shaped = self.shaped(text, style);
+        let base = baseline.round() as i32;
+        let style = *style;
+        (0..shaped.glyphs.len()).filter_map(move |i| {
+            let (id, dx) = shaped.glyphs[i];
+            let pen = x + dx;
+            let whole = pen.floor();
+            let sub = ((pen - whole) * SUBPIXEL).round() as u8;
+            let (whole, sub) = if sub as f32 >= SUBPIXEL { (whole + 1.0, 0) } else { (whole, sub) };
+            let bitmap = self.glyph(id, &style, sub)?;
+            Some(PlacedGlyph { x: whole as i32 + bitmap.left, y: base + bitmap.top, bitmap })
+        })
+    }
+
+    fn glyph(&self, id: u16, style: &TextStyle, sub: u8) -> Option<Rc<GlyphBitmap>> {
+        let key = (style.weight, (style.size * 64.0).round() as u32, id, sub);
+        if let Some(g) = self.glyphs.borrow().get(&key) {
+            return Some(g.clone());
+        }
+        let face = self.face(style.weight);
+        let scale = style.size / UNITS_PER_EM;
+        let mut outline = Outline {
+            scale,
+            dx: sub as f32 / SUBPIXEL,
+            segments: Vec::new(),
+            start: point(0.0, 0.0),
+            last: point(0.0, 0.0),
+        };
+        face.outline_glyph(GlyphId(id), &mut outline)?;
+        let bitmap = Rc::new(outline.rasterize());
+        let mut glyphs = self.glyphs.borrow_mut();
+        if glyphs.len() > CACHE_LIMIT {
+            glyphs.clear();
+        }
+        glyphs.insert(key, bitmap.clone());
+        Some(bitmap)
+    }
+}
+
+enum Segment {
+    Line(Point, Point),
+    Quad(Point, Point, Point),
+    Cubic(Point, Point, Point, Point),
+}
+
+/// A glyph outline in pixels, y down, collected so its bounds are known before it is rasterized.
+struct Outline {
+    scale: f32,
+    dx: f32,
+    segments: Vec<Segment>,
+    start: Point,
+    last: Point,
+}
+
+impl Outline {
+    fn p(&self, x: f32, y: f32) -> Point {
+        point(x * self.scale + self.dx, -y * self.scale)
+    }
+
+    fn rasterize(self) -> GlyphBitmap {
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        let mut see = |p: &Point| {
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x);
+            y1 = y1.max(p.y);
+        };
+        for s in &self.segments {
+            match s {
+                Segment::Line(a, b) => [a, b].into_iter().for_each(&mut see),
+                Segment::Quad(a, b, c) => [a, b, c].into_iter().for_each(&mut see),
+                Segment::Cubic(a, b, c, d) => [a, b, c, d].into_iter().for_each(&mut see),
+            }
+        }
+        if self.segments.is_empty() {
+            return GlyphBitmap { left: 0, top: 0, width: 0, height: 0, coverage: Vec::new() };
+        }
+        let (left, top) = (x0.floor() as i32, y0.floor() as i32);
+        let (width, height) = ((x1.ceil() as i32 - left).max(1) as usize, (y1.ceil() as i32 - top).max(1) as usize);
+        let mut r = Rasterizer::new(width, height);
+        let o = |p: &Point| point(p.x - left as f32, p.y - top as f32);
+        for s in &self.segments {
+            match s {
+                Segment::Line(a, b) => r.draw_line(o(a), o(b)),
+                Segment::Quad(a, b, c) => r.draw_quad(o(a), o(b), o(c)),
+                Segment::Cubic(a, b, c, d) => r.draw_cubic(o(a), o(b), o(c), o(d)),
+            }
+        }
+        let mut coverage = vec![0u8; width * height];
+        r.for_each_pixel(|i, a| coverage[i] = (a.min(1.0) * 255.0).round() as u8);
+        GlyphBitmap { left, top, width, height, coverage }
+    }
+}
+
+impl OutlineBuilder for Outline {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.start = self.p(x, y);
+        self.last = self.start;
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        let p = self.p(x, y);
+        self.segments.push(Segment::Line(self.last, p));
+        self.last = p;
+    }
+
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let (c, p) = (self.p(x1, y1), self.p(x, y));
+        self.segments.push(Segment::Quad(self.last, c, p));
+        self.last = p;
+    }
+
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        let (c1, c2, p) = (self.p(x1, y1), self.p(x2, y2), self.p(x, y));
+        self.segments.push(Segment::Cubic(self.last, c1, c2, p));
+        self.last = p;
+    }
+
+    fn close(&mut self) {
+        if self.last != self.start {
+            self.segments.push(Segment::Line(self.last, self.start));
+        }
+        self.last = self.start;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn figures_are_tabular() {
+        let fonts = Fonts::new();
+        let style = TextStyle::new(30.0, 700);
+        assert_eq!(fonts.measure("111", &style), fonts.measure("888", &style));
+        // Montserrat's tabular figures are 700 units wide.
+        assert!((fonts.measure("1", &style) - 21.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn weight_changes_width() {
+        let fonts = Fonts::new();
+        let text = "Nozzle";
+        assert!(fonts.measure(text, &TextStyle::new(14.0, 700)) > fonts.measure(text, &TextStyle::new(14.0, 400)));
+    }
+
+    #[test]
+    fn tracking_adds_per_character() {
+        let fonts = Fonts::new();
+        let plain = TextStyle::new(11.0, 700);
+        let spaced = plain.tracking(0.07);
+        let d = fonts.measure("LAST", &spaced) - fonts.measure("LAST", &plain);
+        assert!((d - 4.0 * 0.07 * 11.0).abs() < 0.01, "{d}");
+    }
+
+    #[test]
+    fn truncates_with_ellipsis() {
+        let fonts = Fonts::new();
+        let style = TextStyle::new(20.0, 700);
+        let long = "a_very_long_file_name_for_the_print_card";
+        let cut = fonts.truncate(long, &style, 120.0);
+        assert!(cut.ends_with('…'));
+        assert!(fonts.measure(&cut, &style) <= 120.01);
+        assert_eq!(fonts.truncate("short", &style, 120.0), "short");
+    }
+
+    #[test]
+    fn glyphs_have_ink() {
+        let fonts = Fonts::new();
+        let glyphs: Vec<_> = fonts.layout("Ab", &TextStyle::new(20.0, 600), 10.25, 30.0).collect();
+        assert_eq!(glyphs.len(), 2);
+        assert!(glyphs.iter().all(|g| g.bitmap.coverage.iter().any(|&c| c > 200)));
+        // Capitals sit on the baseline and rise about the cap height (700 units).
+        let a = &glyphs[0];
+        assert_eq!(a.y + a.bitmap.height as i32, 30);
+        assert!((a.bitmap.height as f32 - 14.0).abs() <= 1.0);
+    }
+
+    #[test]
+    fn baseline_matches_css_line_boxes() {
+        // A 20 px line in a 25 px box (leading-tight): half the extra space above.
+        let b = baseline(100.0, 25.0, 20.0);
+        assert!((b - (100.0 + (25.0 - 24.38) / 2.0 + 19.36)).abs() < 0.01);
+    }
+}

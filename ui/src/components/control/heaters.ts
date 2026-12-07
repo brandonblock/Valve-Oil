@@ -21,6 +21,32 @@ export function targetRange(config: HeaterConfig | undefined, boxLimit: number |
   return { min, max, locked: targetMax === 0 && !target }
 }
 
+/**
+ * Where a heater's − and + go from `target`, or null when that button does nothing. They step through stops: off (0),
+ * the lowest target the heater accepts, every multiple of `step` above that and below the highest, and the highest. A
+ * target between stops, as a macro may set, goes to the next stop each way, so 66 with a step of 5 and a highest of 68
+ * goes to 65 or 68. + from off goes to `start`, kept within the range. A locked heater can only be turned off. The VO
+ * screen steps the same way.
+ */
+export function targetSteps(target: number, range: TargetRange, step: number, start: number): { down: number | null; up: number | null } {
+  const cur = Math.round(target)
+  const s = Math.max(1, Math.round(step))
+  const lo = Math.max(0, Math.ceil(range.min))
+  const hi = Math.floor(range.max)
+  const open = !range.locked && hi > 0 && hi >= lo
+  let down: number | null
+  if (cur <= 0) down = null
+  else if (!open || cur <= lo) down = 0
+  else if (cur > hi) down = hi
+  else down = Math.max(lo, (Math.ceil(cur / s) - 1) * s)
+  let up: number | null
+  if (!open || cur >= hi) up = null
+  else if (cur <= 0) up = Math.min(hi, Math.max(lo, 1, Math.round(start)))
+  else if (cur < lo) up = lo
+  else up = Math.min(hi, (Math.floor(cur / s) + 1) * s)
+  return { down, up }
+}
+
 /** Why a target can't be set, or null when it can. 0 always turns the heater off. */
 export function targetError(value: number, range: TargetRange): string | null {
   if (!Number.isFinite(value)) return t('control.heaters.enter_number')

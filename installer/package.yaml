@@ -404,6 +404,9 @@ install:
     - id: print_choice
       source: "klipper/extras/print_choice.py"
       destination: "klippy/extras/vo_print_choice.py"
+    - id: start_stages
+      source: "klipper/extras/start_stages.py"
+      destination: "klippy/extras/vo_start_stages.py"
     - id: shaketune
       source: "klipper/extras/shaketune.py"
       destination: "klippy/extras/vo_shaketune.py"

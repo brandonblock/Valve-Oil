@@ -1,0 +1,31 @@
+{
+ "now": 1796589120.0,
+ "objects": ["webhooks", "print_stats", "virtual_sdcard", "extruder", "heater_bed", "heater_generic chamber"],
+ "identity": {"name": "", "model": "QIDI Max 4", "color": null, "icon": null},
+ "view": {"tab": "settings", "pane": "network"},
+ "status": {
+  "webhooks": {"state": "ready", "state_message": "Printer is ready"},
+  "print_stats": {"state": "standby", "filename": ""},
+  "extruder": {"temperature": 26.2, "target": 0},
+  "heater_bed": {"temperature": 25.1, "target": 0},
+  "heater_generic chamber": {"temperature": 24.3, "target": 0}
+ },
+ "wifi": {
+  "adapter": true,
+  "wifi": {"present": true, "up": true, "address": "192.168.1.166"},
+  "ethernet": {"present": false, "up": false, "address": null},
+  "scan": {
+   "state": "done",
+   "current": {"ssid": "Workshop", "frequency": 5180, "signal": -58, "security": "wpa"},
+   "networks": [
+    {"ssid": "Workshop", "frequency": 5180, "signal": -58, "security": "wpa", "current": true},
+    {"ssid": "Workshop-2G", "frequency": 2437, "signal": -60, "security": "wpa", "current": false},
+    {"ssid": "Neighbors Wifi", "frequency": 2412, "signal": -82, "security": "wpa", "current": false},
+    {"ssid": "Guest", "frequency": 2462, "signal": -70, "security": "open", "current": false}
+   ]
+  },
+  "join": {"state": "idle"},
+  "scan_allowed": true,
+  "blocked_by": []
+ }
+}

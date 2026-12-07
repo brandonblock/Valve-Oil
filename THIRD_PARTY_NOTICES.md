@@ -153,16 +153,28 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 <!-- rust-crates:begin (scripts/rust_licenses.py writes this section) -->
 | Crate | Version | License | Source |
 |---|---|---|---|
+| ab_glyph_rasterizer | 0.1.10 | Apache-2.0 | <https://github.com/alexheretic/ab-glyph> |
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | <https://github.com/oyvindln/adler2> |
+| arrayref | 0.3.9 | BSD-2-Clause | <https://github.com/droundy/arrayref> |
+| arrayvec | 0.7.9 | MIT OR Apache-2.0 | <https://github.com/bluss/arrayvec> |
 | ascii | 1.1.0 | Apache-2.0 OR MIT | <https://github.com/tomprogrammer/rust-ascii> |
+| base64 | 0.22.1 | MIT OR Apache-2.0 | <https://github.com/marshallpierce/rust-base64> |
 | base64 | 0.23.1 | MIT OR Apache-2.0 | <https://github.com/marshallpierce/rust-base64> |
+| bitflags | 1.3.2 | MIT/Apache-2.0 | <https://github.com/bitflags/bitflags> |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | <https://github.com/bitflags/bitflags> |
+| bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | <https://github.com/Lokathor/bytemuck> |
 | bytes | 1.12.2 | MIT | <https://github.com/tokio-rs/bytes> |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | <https://github.com/rust-lang/cfg-if> |
 | chunked_transfer | 1.5.0 | MIT OR Apache-2.0 | <https://github.com/frewsxcv/rust-chunked-transfer> |
+| core_maths | 0.1.1 | MIT | <https://github.com/robertbastian/core_maths> |
+| crc32fast | 1.5.6 | MIT OR Apache-2.0 | <https://github.com/srijs/rust-crc32fast> |
+| data-url | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT | <https://github.com/indexmap-rs/equivalent> |
 | fallible-iterator | 0.3.0 | MIT/Apache-2.0 | <https://github.com/sfackler/rust-fallible-iterator> |
 | fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 | <https://github.com/sfackler/fallible-streaming-iterator> |
+| fdeflate | 0.3.7 | MIT OR Apache-2.0 | <https://github.com/image-rs/fdeflate> |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 | <https://github.com/rust-lang/flate2-rs> |
+| float-cmp | 0.9.0 | MIT | <https://github.com/mikedilger/float-cmp> |
 | foldhash | 0.2.0 | Zlib | <https://github.com/orlp/foldhash> |
 | gcd | 2.3.0 | MIT/Apache-2.0 | <https://github.com/frewsxcv/rust-gcd> |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | <https://github.com/rust-random/getrandom> |
@@ -171,21 +183,29 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | http | 1.6.0 | MIT OR Apache-2.0 | <https://github.com/hyperium/http> |
 | httparse | 1.10.1 | MIT OR Apache-2.0 | <https://github.com/seanmonstar/httparse> |
 | httpdate | 1.0.3 | MIT OR Apache-2.0 | <https://github.com/pyfisch/httpdate> |
+| imagesize | 0.13.0 | MIT | <https://github.com/Roughsketch/imagesize> |
 | indexmap | 2.14.2 | Apache-2.0 OR MIT | <https://github.com/indexmap-rs/indexmap> |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | <https://github.com/dtolnay/itoa> |
+| kurbo | 0.11.3 | Apache-2.0 OR MIT | <https://github.com/linebender/kurbo> |
 | libc | 0.2.191 | MIT OR Apache-2.0 | <https://github.com/rust-lang/libc> |
+| libm | 0.2.16 | MIT | <https://github.com/rust-lang/compiler-builtins> |
 | libsqlite3-sys | 0.40.0 | MIT | <https://github.com/rusqlite/rusqlite> |
 | log | 0.4.35 | MIT OR Apache-2.0 | <https://github.com/rust-lang/log> |
 | memchr | 2.8.4 | Unlicense OR MIT | <https://github.com/BurntSushi/memchr> |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide> |
+| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide> |
 | num-complex | 0.4.6 | MIT OR Apache-2.0 | <https://github.com/rust-num/num-complex> |
 | num-integer | 0.1.47 | MIT OR Apache-2.0 | <https://github.com/rust-num/num-integer> |
 | num-traits | 0.2.19 | MIT OR Apache-2.0 | <https://github.com/rust-num/num-traits> |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | <https://github.com/matklad/once_cell> |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url/> |
+| pico-args | 0.5.0 | MIT | <https://github.com/RazrFalcon/pico-args> |
+| png | 0.17.16 | MIT OR Apache-2.0 | <https://github.com/image-rs/image-png> |
 | primal-check | 0.3.4 | MIT OR Apache-2.0 | <https://github.com/huonw/primal> |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | <https://github.com/dtolnay/proc-macro2> |
 | quote | 1.0.47 | MIT OR Apache-2.0 | <https://github.com/dtolnay/quote> |
+| resvg | 0.45.1 | Apache-2.0 OR MIT | <https://github.com/linebender/resvg> |
+| rgb | 0.8.53 | MIT | <https://github.com/kornelski/rust-rgb> |
 | ring | 0.17.14 | Apache-2.0 AND ISC | <https://github.com/briansmith/ring> |
 | roxmltree | 0.20.0 | MIT OR Apache-2.0 | <https://github.com/RazrFalcon/roxmltree> |
 | rusqlite | 0.43.0 | MIT | <https://github.com/rusqlite/rusqlite> |
@@ -193,25 +213,40 @@ Vendored dependency versions and artifact hashes are recorded in `installer/runt
 | rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT | <https://github.com/rustls/rustls> |
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | <https://github.com/rustls/pki-types> |
 | rustls-webpki | 0.103.17 | ISC | <https://github.com/rustls/webpki> |
+| rustybuzz | 0.20.1 | MIT | <https://github.com/harfbuzz/rustybuzz> |
 | serde | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
 | sha1_smol | 1.0.1 | BSD-3-Clause | <https://github.com/mitsuhiko/sha1-smol> |
+| simd-adler32 | 0.3.10 | MIT | <https://github.com/mcountryman/simd-adler32> |
+| simplecss | 0.2.2 | Apache-2.0 OR MIT | <https://github.com/linebender/simplecss> |
+| siphasher | 1.0.4 | MIT OR Apache-2.0 | <https://github.com/jedisct1/rust-siphash> |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 | <https://github.com/smallvec/smallvec> |
 | strength_reduce | 0.2.4 | MIT OR Apache-2.0 | <http://github.com/ejmahler/strength_reduce> |
+| strict-num | 0.1.1 | MIT | <https://github.com/RazrFalcon/strict-num> |
 | subtle | 2.6.1 | BSD-3-Clause | <https://github.com/dalek-cryptography/subtle> |
+| svgtypes | 0.15.3 | Apache-2.0 OR MIT | <https://github.com/linebender/svgtypes> |
 | syn | 2.0.119 | MIT OR Apache-2.0 | <https://github.com/dtolnay/syn> |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
 | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
+| tiny-skia | 0.11.4 | BSD-3-Clause | <https://github.com/RazrFalcon/tiny-skia> |
+| tiny-skia-path | 0.11.4 | BSD-3-Clause | <https://github.com/RazrFalcon/tiny-skia/tree/master/path> |
 | tiny_http | 0.12.0 | MIT OR Apache-2.0 | <https://github.com/tiny-http/tiny-http> |
 | transpose | 0.2.3 | MIT OR Apache-2.0 | <https://github.com/ejmahler/transpose> |
+| ttf-parser | 0.25.1 | MIT OR Apache-2.0 | <https://github.com/harfbuzz/ttf-parser> |
 | turbojpeg | 1.5.1 | Unlicense OR MIT | <https://github.com/honzasp/rust-turbojpeg> |
 | turbojpeg-sys | 1.2.0 | Unlicense OR MIT | <https://github.com/honzasp/rust-turbojpeg/turbojpeg-sys> |
+| unicode-bidi-mirroring | 0.4.0 | MIT/Apache-2.0 | <https://github.com/RazrFalcon/unicode-bidi-mirroring> |
+| unicode-ccc | 0.4.0 | MIT/Apache-2.0 | <https://github.com/RazrFalcon/unicode-ccc> |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | <https://github.com/dtolnay/unicode-ident> |
+| unicode-properties | 0.1.5 | (MIT OR Apache-2.0) AND Unicode-3.0 | <https://github.com/unicode-rs/unicode-properties> |
+| unicode-script | 0.5.9 | MIT OR Apache-2.0 | <https://github.com/unicode-rs/unicode-script> |
 | untrusted | 0.9.0 | ISC | <https://github.com/briansmith/untrusted> |
 | ureq | 3.6.0 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq> |
 | ureq-proto | 0.7.2 | MIT OR Apache-2.0 | <https://github.com/algesten/ureq-proto> |
+| usvg | 0.45.1 | Apache-2.0 OR MIT | <https://github.com/linebender/resvg> |
 | utf8-zero | 0.8.1 | MIT OR Apache-2.0 | <https://github.com/algesten/utf8-zero> |
+| xmlwriter | 0.1.0 | MIT | <https://github.com/RazrFalcon/xmlwriter> |
 | zeroize | 1.9.2 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
 | zmij | 1.0.23 | MIT | <https://github.com/dtolnay/zmij> |
 <!-- rust-crates:end -->
@@ -238,6 +273,12 @@ ZeroTier is not carried in release bundles either. When the operator installs th
 - Paths:
   - `scripts/fonts/Montserrat-VF.ttf` (unmodified, renamed; used to build, not shipped)
   - `installer/system/touchscreen/touch-ui.bin`, `installer/system/touchscreen/installing.png`, and `installer/system/touchscreen/updating.png`, which carry glyphs that [`scripts/render_touchscreen_images.py`](scripts/render_touchscreen_images.py) rasterizes from it
+  - `installer/system/vo_services/vo-services`, whose VO screen carries the font unmodified and draws text from it
+
+## VO screen
+
+- Source: [`rust/crates/vo-screen/`](rust/crates/vo-screen/), built into `installer/system/vo_services/vo-services` (see "Rust crates in vo-services" above for the crates it links)
+- It carries Montserrat (above) and the path data of the lucide icons in [`rust/crates/vo-screen/src/gfx/icons.rs`](rust/crates/vo-screen/src/gfx/icons.rs), from lucide-react 1.71.0 under the ISC license (some icons MIT, from Feather), with the license text in [`LICENSES/lucide-ISC.txt`](LICENSES/lucide-ISC.txt).
 
 ## Valve Oil UI
 

@@ -15,7 +15,7 @@ npm run dev                            # http://localhost:5173/?moonraker=localh
 
 `?moonraker=<host:port>` points the dev server at any Moonraker, the fake or a printer, and is remembered in development builds. Production builds always use the page's own origin.
 
-The fake Moonraker (`dev/fake-moonraker.mjs`) models a Max 4 on firmware 01.01.07.01 with two Boxes. It simulates printing, temperatures, Box loads and unloads, and the commands the UI sends. Pause turns the nozzle off, as QIDI's does, and Resume heats it back up and purges for 8 seconds before printing, reporting `vo_pause_timeout.resuming` meanwhile. Pick a starting state with `--scenario`:
+The fake Moonraker (`dev/fake-moonraker.mjs`) models a Max 4 on firmware 01.01.07.01 with two Boxes. It simulates printing, temperatures, Box loads and unloads, and the commands the UI sends. Pause turns the nozzle off, as QIDI's does, and Resume heats it back up and purges for 8 seconds before printing, reporting `vo_pause_timeout.resuming` meanwhile. A print started from it runs a Max 4 print start with a Box load first, reporting `vo_start_stages` for 4 seconds a stage. Pick a starting state with `--scenario`:
 
 | Scenario | State |
 |---|---|
@@ -69,6 +69,7 @@ The fake is split by feature: `dev/fake-moonraker.mjs` is the core (printer stat
 | `--lan-mode 0\|1\|none` | QIDI's LAN only mode off, on, or missing |
 | `--wifi <scenario>`, `VO_WIFI NAME=<scenario>` | Settings → Network (`/vo-status/api/wifi`) and Settings → Password (`/vo-status/api/password`): `wifi` (the default: on Wi-Fi, networks with a colon and quotes in their names), `ethernet` (on Ethernet, Wi-Fi not connected), `no-adapter`, `root-refused` (the scan and a password change fail as `systemd-run` can't start them as root), `absent` (404, an older Valve Oil). A scan runs for about 3 seconds and is refused during a print. A join takes about 5 seconds, and every network's password is `valve-oil-1`. Neighbours turns out to be out of range and ☕ Kitchen never answers. On Wi-Fi the printer stops answering the Wi-Fi requests while it joins, as a page that reaches it over Wi-Fi loses it. The `qidi` password starts as `qiditech`, and a change takes about a second |
 | `--klipper <state>`, `VO_KLIPPER_STATE NAME=<state>` | Which Klipper runs, for **Settings → Klipper**: `off` (QIDI's, the default), `on` (Valve Oil's), `fallback` (Valve Oil's chosen, QIDI's running with the printer warning; trying again fails again), `not-installed`, `absent` (a status service without it). Switching, from the screen or with `VO_KLIPPER USE=VALVE_OIL\|QIDI`, restarts Klipper for 4 seconds and is refused during a print |
+| `--screen <state>`, `VO_SCREEN_STATE NAME=<state>` | Which app owns the touchscreen, for **Settings → Touchscreen**: `vo` (the VO screen, the default), `qidi`, `fallback` (the VO screen chosen, QIDI's app running because it kept stopping, with its last error), `unsupported` (the same for a panel it doesn't support), `not-installed`, `switch-fails` (the next switch fails with its output), `absent` (a status service without it). A switch runs for 3 seconds and is refused during a print |
 | `--spoolman` | Loads Moonraker's `spoolman` component with made-up spools. Without this flag, connect it from **Settings → Add-ons** using `http://127.0.0.1:7125/spoolman` (or your fake's port). Any other address simulates an unreachable server. |
 | `VO_SPOOLMAN_TAG SLOT=<n> [TAG=<name>]` | A QIDI read of a slot's spool tag, as vo_box_rfid reports it, for the Spoolman card's slot spools. A tag the fake hasn't given a spool clears the slot's spool and lists it as a new spool; `a1` and `b1` are 1A's and 1B's tags |
 | `--power-loss [layer]`, `VO_POWER_LOSS [LAYER=32] [FILE=<path>]` | A print cut off by a power cut, for Home's **Print interrupted**: the printer starts idle with an interrupted job on top of history and QIDI's recorded layer (32 unless given). The command cuts the power at any time, stopping a running print and restarting Klipper. **Resume print** (`printer.print.power_off_print`) prints the file from that layer, and **Discard** (`server.history.update.one_job_id`) marks the job cancelled |
@@ -81,6 +82,8 @@ The G-code files it serves are generated: OrcaSlicer-style `.gcode` and QIDI Stu
 `npm run build` writes `dist/`, which the fake serves at `http://localhost:7125/valve-oil/`, the same layout as the printer.
 
 To try a build on a printer that already serves `/valve-oil/`, run `dev/sideload.sh qidi@<printer-ip>`. It builds the UI and swaps it into `~/vo-valve-oil-ui` without restarting anything or changing nginx. Open tabs pick it up on refresh. The next real install replaces it.
+
+The VO screen's approved mockups, which the touchscreen app (`rust/crates/vo-screen`) is built to, are at `http://localhost:5173/dev/vo-screen/#home` under `npm run dev`. `dev/vo-screen/main.tsx` lists every screen. They use this stylesheet and its components, so a change to Valve Oil UI's look shows in them too.
 
 ## Translations
 

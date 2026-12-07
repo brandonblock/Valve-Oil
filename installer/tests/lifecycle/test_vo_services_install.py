@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import io
+import json
 import types
 import unittest
 from pathlib import Path
@@ -19,6 +20,8 @@ from installer.runtime import (
     remote_screen,
     status_service,
     system_optimizations,
+    touchscreen,
+    vo_screen_service,
     vo_services,
 )
 from installer.runtime.cli import resolve_runtime_paths
@@ -360,6 +363,55 @@ class StatusMoveTests(MovedServiceTests, unittest.TestCase):
             self.assertIn(f"\n{line}\n", unit)
         self.assertIn(f"\nExecStart={PROGRAM} status\n", unit)
         self.assertNotIn("python", unit)
+
+
+class VoScreenProgramTests(unittest.TestCase):
+    """The VO screen is `vo-services screen`, with no file of its own to run: its unit goes in only once the program is
+    in place, and a new program restarts it as the touchscreen app chosen."""
+
+    def setUp(self) -> None:
+        printer_root = copy_base_runtime(homing_patched=True)
+        self.root = fake_system_root(include_qidiclient=True)
+        self.env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        self.env[SYSTEM_ROOT_ENV] = str(self.root)
+        boot = printer_root / "boot-id"
+        boot.write_text("test-boot\n", encoding="utf-8")
+        self.env["VO_BOOT_ID_PATH"] = str(boot)
+        self.paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=self.env)
+        self.manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        self.commands: list[list[str]] = []
+        self.ledger = {"policy": {"system_optimizations": "disabled", "ai_detection": "unset"}, "restore_preimages": {}, "actions": []}
+
+    def run_host(self, command, **kwargs):
+        actual = list(command[4:] if list(command[:4]) == ["sudo", "-S", "-p", ""] else command)
+        self.commands.append(actual)
+        return fake_host_run(self.root)(command, **kwargs)
+
+    def apply(self, operations) -> None:
+        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations):
+            self.ledger = apply_system_optimizations(
+                paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
+                reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=self.env, source="test",
+                block_qidi_updates=True, run=self.run_host, urlopen=moonraker_urlopen())
+
+    def test_the_unit_goes_in_with_the_program_and_a_new_program_restarts_the_vo_screen(self) -> None:
+        screen = (vo_screen_service.CHECK_OPERATION, vo_screen_service.FALLBACK_UNIT_OPERATION,
+                  vo_screen_service.UNIT_OPERATION, vo_screen_service.QIDI_DROPIN_OPERATION)
+        unit = self.root / vo_screen_service.UNIT_FILE.lstrip("/")
+        self.apply(screen)
+        self.assertFalse(unit.exists(), "never a unit whose program isn't there")
+        with mock.patch.object(vo_services, "bundled", return_value=EARLIER_BUILD):
+            self.apply((vo_services.OPERATION, *screen))
+        self.assertEqual(unit.read_text(), vo_screen_service.UNIT_CONTENT)
+        # The VO screen is on the touchscreen; a new program restarts it, and only it.
+        state = self.root / "systemd" / f"{touchscreen.VO_SCREEN}.json"
+        state.write_text(json.dumps({**json.loads(state.read_text()), "active": "active"}))
+        self.commands.clear()
+        self.apply((vo_services.OPERATION, *screen))
+        self.assertEqual(self.root.joinpath(PROGRAM.lstrip("/")).read_bytes(), vo_services.bundled())
+        restarted = [command[-1] for command in self.commands if command[:2] == ["systemctl", "restart"]]
+        self.assertIn(touchscreen.VO_SCREEN, restarted)
+        self.assertNotIn(touchscreen.QIDI_APP, restarted)
 
 
 if __name__ == "__main__":

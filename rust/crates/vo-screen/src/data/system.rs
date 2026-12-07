@@ -1,0 +1,216 @@
+//! What the Settings screens, Klipper stopped, and standby read beyond the printer: Valve Oil's status from the status
+//! service with the requests in flight and their refusals (as VO UI's `state/valve-oil.ts` and `state/uninstall.ts`
+//! keep them), the printer's Wi-Fi, the VO screen's own settings, and the versions About shows.
+
+use super::vo_status::{Blocker, Job, Status};
+use super::wifi::Wifi;
+use serde_json::Value;
+
+/// The lowest brightness the VO screen sets, in percent.
+pub const BRIGHTNESS_MIN: f64 = 50.0;
+pub const BRIGHTNESS_DEFAULT: f64 = 100.0;
+/// Never, then the minutes offered (VO UI's `SLEEP_CHOICES`).
+pub const SLEEP_CHOICES: [u32; 4] = [0, 5, 10, 30];
+pub const SLEEP_DEFAULT: u32 = 10;
+
+/// The VO screen's own settings, `vo_screen` in the `valve_oil_ui` namespace.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScreenPrefs {
+    /// Percent, 50 to 100.
+    pub brightness: f64,
+    /// 0 for never.
+    pub sleep_minutes: u32,
+}
+
+impl Default for ScreenPrefs {
+    fn default() -> Self {
+        ScreenPrefs { brightness: BRIGHTNESS_DEFAULT, sleep_minutes: SLEEP_DEFAULT }
+    }
+}
+
+impl ScreenPrefs {
+    /// Reads `{brightness, sleep_minutes}`; a value missing or out of range reads as VO UI reads it.
+    pub fn from_value(v: &Value) -> ScreenPrefs {
+        ScreenPrefs { brightness: brightness(&v["brightness"]), sleep_minutes: sleep_minutes(&v["sleep_minutes"]) }
+    }
+}
+
+/// A stored brightness as a whole percent from 50 to 100 (VO UI's `brightness`).
+pub fn brightness(v: &Value) -> f64 {
+    v.as_f64().filter(|b| b.is_finite()).map_or(BRIGHTNESS_DEFAULT, |b| b.round().clamp(BRIGHTNESS_MIN, 100.0))
+}
+
+/// A stored sleep time as one of the choices (VO UI's `sleepMinutes`).
+pub fn sleep_minutes(v: &Value) -> u32 {
+    v.as_u64().map(|m| m as u32).filter(|m| SLEEP_CHOICES.contains(m)).unwrap_or(SLEEP_DEFAULT)
+}
+
+/// Valve Oil's status and what's been asked of it.
+#[derive(Clone, Debug, Default)]
+pub struct Updates {
+    pub status: Option<Status>,
+    /// The status was asked for since the screen showing it opened.
+    pub fresh: bool,
+    /// The service said it isn't there, or answered with something unreadable.
+    pub unavailable: bool,
+    pub failures: u32,
+    /// An update runs or was just started, so failed requests mean the printer is restarting its services.
+    pub expect_update: bool,
+    /// When requests started failing during an update (seconds since the epoch).
+    pub reconnecting_since: Option<f64>,
+    pub auto_request: Option<bool>,
+    pub experimental_request: Option<bool>,
+    pub update_now_pending: bool,
+    pub check_now_pending: bool,
+    pub uninstall_pending: bool,
+    /// The touchscreen app a switch is being asked for.
+    pub screen_request: Option<String>,
+    /// The last refused or failed request on the Updates screen, and the printer's reasons when it gave them.
+    pub error: String,
+    pub blocked_by: Vec<Blocker>,
+    pub screen_error: String,
+    pub screen_blocked_by: Vec<Blocker>,
+    /// Update results closed on this screen.
+    pub dismissed: Vec<String>,
+    /// The uninstall this screen started.
+    pub uninstall_job: Option<Job>,
+    /// A stopped uninstall whose screen was closed.
+    pub uninstall_closed: Option<String>,
+}
+
+impl Updates {
+    /// An update runs, or the printer went quiet during one (VO UI's `updateRunning`).
+    pub fn running(&self) -> bool {
+        self.status.as_ref().is_some_and(|s| s.busy) || (self.expect_update && self.reconnecting_since.is_some())
+    }
+
+    /// The uninstall to show: one this screen started, or one the printer says runs.
+    pub fn uninstall(&self) -> Option<Job> {
+        let from_status = self.status.as_ref().and_then(|s| s.job.clone()).filter(|j| j.kind == "uninstall");
+        match (&self.uninstall_job, from_status) {
+            (Some(mine), Some(seen)) if seen.id == mine.id => Some(seen),
+            (Some(mine), _) => Some(mine.clone()),
+            (None, Some(seen)) if seen.state == "running" && self.uninstall_closed.as_deref() != Some(&seen.id) => {
+                Some(seen)
+            }
+            _ => None,
+        }
+    }
+
+    /// Automatic and experimental updates can't be changed now.
+    pub fn auto_disabled(&self) -> bool {
+        self.status.as_ref().and_then(|s| s.auto_update).is_none()
+            || self.auto_request.is_some()
+            || self.experimental_request.is_some()
+            || self.reconnecting_since.is_some()
+    }
+
+    pub fn update_now_disabled(&self) -> bool {
+        let Some(s) = &self.status else { return true };
+        let v = s.update_now_view();
+        !v.offered
+            || !v.allowed
+            || self.update_now_pending
+            || self.experimental_request.is_some()
+            || self.reconnecting_since.is_some()
+    }
+
+    pub fn check_now_disabled(&self) -> bool {
+        let Some(s) = &self.status else { return true };
+        match s.check_now_view() {
+            Some((allowed, _, _)) => !allowed || s.busy || self.check_now_pending || self.reconnecting_since.is_some(),
+            None => true,
+        }
+    }
+
+    pub fn uninstall_disabled(&self) -> bool {
+        self.status.as_ref().and_then(|s| s.uninstall.as_ref()).is_none_or(|u| !u.allowed)
+            || self.uninstall_pending
+            || self.reconnecting_since.is_some()
+    }
+
+    /// A touchscreen switch is running.
+    pub fn screen_switching(&self) -> bool {
+        self.status.as_ref().and_then(|s| s.job.as_ref()).is_some_and(|j| j.kind == "screen" && j.state == "running")
+    }
+
+    pub fn screen_disabled(&self) -> bool {
+        self.status.as_ref().and_then(|s| s.screen.as_ref()).is_none()
+            || self.screen_request.is_some()
+            || self.screen_switching()
+            || self.reconnecting_since.is_some()
+    }
+}
+
+/// The printer's Wi-Fi as the Network screen has it.
+#[derive(Clone, Debug, Default)]
+pub struct Network {
+    pub wifi: Option<Wifi>,
+    /// The first answer came, or failed.
+    pub loaded: bool,
+    /// The status service has no Wi-Fi (an older Valve Oil).
+    pub absent: bool,
+    pub error: String,
+    /// A scan was asked for and hasn't been answered.
+    pub starting: bool,
+    /// Requests failed while a join ran: the printer may be changing networks.
+    pub lost: bool,
+    pub failures: u32,
+    /// The finished join whose outcome was closed (its `finished_at`).
+    pub dismissed: Option<String>,
+    /// The scan the Network screen starts when it first opens has been asked for.
+    pub scanned_on_open: bool,
+    /// A join is being asked for (the password stays on the keyboard until the printer answers).
+    pub join_pending: bool,
+}
+
+/// What About shows from Moonraker.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Versions {
+    pub klipper: Option<String>,
+    pub moonraker: Option<String>,
+    pub hostname: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct System {
+    pub updates: Updates,
+    pub network: Network,
+    pub prefs: ScreenPrefs,
+    pub versions: Versions,
+}
+
+impl System {
+    /// From a state file (`vo-screen render`): `vo_status`, `wifi`, `vo_screen`, and `versions`, as the status service
+    /// and Moonraker answer them.
+    pub fn from_fixture(v: &Value) -> System {
+        let status = super::vo_status::parse(&v["vo_status"]);
+        let text = |k: &str| v["versions"][k].as_str().map(String::from);
+        System {
+            updates: Updates { fresh: status.is_some(), status, ..Updates::default() },
+            network: Network {
+                loaded: true,
+                wifi: super::wifi::parse(&v["wifi"]),
+                scanned_on_open: true,
+                ..Network::default()
+            },
+            prefs: ScreenPrefs::from_value(&v["vo_screen"]),
+            versions: Versions { klipper: text("klipper"), moonraker: text("moonraker"), hostname: text("hostname") },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn prefs_read_as_vo_ui_reads_them() {
+        let p = ScreenPrefs::from_value(&json!({"brightness": 20, "sleep_minutes": 7}));
+        assert_eq!(p, ScreenPrefs { brightness: 50.0, sleep_minutes: 10 });
+        let p = ScreenPrefs::from_value(&json!({"brightness": 72.4, "sleep_minutes": 0}));
+        assert_eq!(p, ScreenPrefs { brightness: 72.0, sleep_minutes: 0 });
+        assert_eq!(ScreenPrefs::from_value(&Value::Null), ScreenPrefs::default());
+    }
+}

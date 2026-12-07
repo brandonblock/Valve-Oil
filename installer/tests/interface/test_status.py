@@ -35,7 +35,8 @@ from installer.tests.interface.status_printer import (
 
 # The status's keys in order, and those of its blocks (the module's docstring, and ui/src/qidi/vo-status.ts).
 STATUS_KEYS = ["schema", "updated_at", "release", "printer", "auto_update", "check", "check_now", "pending", "boards",
-               "run", "progress", "job", "busy", "printer_busy", "update_now", "uninstall", "klipper", "support"]
+               "run", "progress", "job", "busy", "printer_busy", "update_now", "uninstall", "klipper", "screen",
+               "support"]
 AUTO_UPDATE_KEYS = ["enabled", "experimental", "installed_build", "available_build", "source_checked", "scheduled",
                     "window", "timezone", "timezone_source", "in_window"]
 KLIPPER_KEYS = ["available", "unavailable_reason", "selected", "running", "fallback_reason", "version", "restart_error",
@@ -83,6 +84,11 @@ class Status(StatusCase):
             "klipper": {"available": False, "unavailable_reason": "not installed", "selected": "qidi",
                         "running": "qidi", "fallback_reason": None, "version": None, "restart_error": None,
                         "switch": {"to": "valve_oil", "allowed": False, "blocked_by": [NOT_AVAILABLE]}},
+            # Without the VO screen's unit, nothing asks systemd whether it runs, and the switch can't go to it.
+            "screen": {"selected": "valve_oil", "installed": False, "running": None, "fallback": None,
+                       "switch": {"to": "valve_oil", "allowed": False, "blocked_by": [
+                           {"code": "vo_screen_unavailable",
+                            "message": "the VO screen isn't installed on this printer yet"}]}},
             "support": {"issue_url": ISSUE_PREFIX + query},
         }
 
@@ -590,9 +596,13 @@ class Status(StatusCase):
         self.assertEqual(self.post("/api/update-now")[0], 409)
 
     def test_the_timers_next_check_and_its_check_running_are_read_with_their_cache(self) -> None:
+        def timer_calls() -> list[list[str]]:
+            # The touchscreen's apps are asked about too (test_status_screen.py).
+            return [call for call in self.printer.calls("busctl") if "vo_2dauto_2dupdate" in " ".join(call)]
+
         self.start()
         self.assertIsNone(self.status()["check"]["next_at"])
-        self.assertEqual(self.printer.calls("busctl"), [])
+        self.assertEqual(timer_calls(), [])
         # Once the timer is installed, systemd's properties say when the check runs next and whether it runs now.
         self.printer.write(TIMER, "")
         timer = "get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/vo_2dauto_2dupdate_2etimer " \
@@ -613,9 +623,9 @@ class Status(StatusCase):
             "error": "The update check can't start: an update check is running.",
             "blocked_by": [{"code": "check_running", "message": "an update check is running"}]}))
         # Each is asked again only once its cache runs out: 3 s for whether the check runs, 30 s for the next one.
-        calls = len(self.printer.calls("busctl"))
+        calls = len(timer_calls())
         self.status()
-        self.assertEqual(len(self.printer.calls("busctl")), calls)
+        self.assertEqual(len(timer_calls()), calls)
         self.printer.set_fake_state("busctl", {"answers": {
             f"{timer} NextElapseUSecMonotonic": {"stdout": "t 5000000\n"},
             f"{timer} NextElapseUSecRealtime": {"stdout": "t 0\n"},
