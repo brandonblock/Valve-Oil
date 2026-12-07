@@ -350,7 +350,7 @@ Every install and update SHALL apply the host OS optimizations without asking th
 - **THEN** every change in the operation is in place before any service restarts, and each changed service restarts once
 - **AND** adding or removing package services reloads systemd once, before those restarts, rather than once per service
 - **AND** a failed restart that a change requires fails the operation like any other host-operation failure
-- **AND** after restarting Moonraker, the installer waits a bounded time for Moonraker to answer and then restarts QIDI's touchscreen app, so the app does not keep showing a Moonraker outage
+- **AND** after restarting Moonraker, the installer waits a bounded time for Moonraker to answer and then restarts the touchscreen app the operator chose, so the app does not keep showing a Moonraker outage
 - **AND** a Klipper restart already pending for source activation stands in for the host change's own Klipper restart
 - **AND** a step that rollback cannot undo, such as retiring QIDI bundle patches once the package Fluidd is served, runs only after the restarts before it succeed
 
@@ -930,7 +930,7 @@ Normal install and update SHALL serve the package's Valve Oil UI build at `/valv
 - **AND** the build is removed only while it carries the package marker and nginx no longer serves it; otherwise it is preserved and reported
 
 ### Requirement: Touchscreen app control in Fluidd
-Normal install and update SHALL let Fluidd's service controls restart, stop, and start QIDI's touchscreen app by allowing it in Moonraker's allowed-services list, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.
+Normal install and update SHALL let Fluidd's service controls restart, stop, and start QIDI's touchscreen app by allowing it in Moonraker's allowed-services list, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches. While the VO screen is the operator's choice, starting or restarting QIDI's app from Fluidd SHALL leave the VO screen on the touchscreen, and Fluidd SHALL offer no switch between the two apps.
 
 #### Scenario: The touchscreen app is listed with Fluidd's services
 - **WHEN** install or update finds a recognized allowed-services list without the touchscreen app
@@ -941,6 +941,10 @@ Normal install and update SHALL let Fluidd's service controls restart, stop, and
 - **WHEN** the allowed-services list is missing, is not a plain list of service names, or was modified after installation
 - **THEN** it is left unchanged and recorded without failing other host patches
 - **AND** uninstall restores an unchanged list to its original content and restarts Moonraker
+
+#### Scenario: Fluidd restarts QIDI's app while the VO screen is chosen
+- **WHEN** an operator starts or restarts QIDI's touchscreen app from Fluidd while the VO screen is the chosen app
+- **THEN** QIDI's app does not start and the VO screen keeps running on the touchscreen
 
 ### Requirement: Touchscreen firmware notice accepts package board firmware
 Normal install and update SHALL patch reviewed builds of QIDI's touchscreen executable so its firmware-version notices treat a board version that starts with QIDI's manifest version as current, independently of optional OS optimization policy, with the same preservation and restoration as the other guarded host patches.
