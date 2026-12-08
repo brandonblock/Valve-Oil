@@ -118,12 +118,13 @@ class AgentCase:
         if self.moonraker is None:
             self.moonraker = FakeMoonraker(self.printer, methods=self.methods(), http=False)
             self.addCleanup(self.moonraker.close)
+        # Counted before the agent starts, which can connect before the count is taken.
+        asked = len(self.moonraker.called("machine.timelapse.get_settings"))
         service = Service(self.implementation, self.printer).start()
         self.addCleanup(lambda: service.process.poll() is None and service.stop())
         if connected:
             # The agent asks for the timelapse settings last of all as it connects, once Klipper's status is in.
-            self.moonraker.wait_for("machine.timelapse.get_settings",
-                                    len(self.moonraker.called("machine.timelapse.get_settings")) + 1)
+            self.moonraker.wait_for("machine.timelapse.get_settings", asked + 1)
         return service
 
     def gcode(self) -> list[str]:

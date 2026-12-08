@@ -159,7 +159,22 @@ class FailedRunOneReleaseTests(unittest.TestCase):
                     files[f"{name}/{relative}"] = hashlib.sha256(data).hexdigest()
         return files
 
-    def test_a_failed_system_change_leaves_the_earlier_release(self):
+    # Each kind of run, and each half of its steps, is a test of its own, so the test runner runs the four at once.
+    def test_a_failed_early_system_change_leaves_the_earlier_release(self):
+        self._fails_back_to_the_earlier_release("install", half=0)
+
+    def test_a_failed_late_system_change_or_restart_leaves_the_earlier_release(self):
+        self._fails_back_to_the_earlier_release("install", half=1)
+
+    def test_a_failed_early_system_change_in_an_automatic_update_leaves_the_earlier_release(self):
+        self._fails_back_to_the_earlier_release("automatic update", half=0)
+
+    def test_a_failed_late_system_change_or_restart_in_an_automatic_update_leaves_the_earlier_release(self):
+        self._fails_back_to_the_earlier_release("automatic update", half=1)
+
+    def _fails_back_to_the_earlier_release(self, kind: str, *, half: int) -> None:
+        """Each step in one half of an install or automatic update of the later release, failing in turn, leaves the
+        earlier release; the second half ends with the services' restart."""
         paths, env, root, earlier, later, klipper = self._printer()
         self._install(paths, env, root, earlier, klipper)
         klipper.start()
@@ -189,39 +204,39 @@ class FailedRunOneReleaseTests(unittest.TestCase):
         self.assertIn(klipper_tree.OPERATION, steps)
         self.assertIn(vo_services.OPERATION, steps)
         failures = [*steps, RESTARTS]
-        for kind in ("install", "automatic update"):
-            for failure in failures:
-                with self.subTest(kind=kind, failure=failure):
-                    earlier_release()
-                    failed = []
+        middle = len(failures) // 2
+        for failure in (failures[:middle], failures[middle:])[half]:
+            with self.subTest(kind=kind, failure=failure):
+                earlier_release()
+                failed = []
 
-                    def failing_step(*, operation_id, **kwargs):
-                        if operation_id == failure and not failed:
-                            failed.append(operation_id)
-                            raise SystemOptimizationError(f"{operation_id} failed")
-                        return record(operation_id=operation_id, **kwargs)
+                def failing_step(*, operation_id, **kwargs):
+                    if operation_id == failure and not failed:
+                        failed.append(operation_id)
+                        raise SystemOptimizationError(f"{operation_id} failed")
+                    return record(operation_id=operation_id, **kwargs)
 
-                    host_run = fake_host_run(root)
+                host_run = fake_host_run(root)
 
-                    def failing_start(command, **kwargs):
-                        if failure == RESTARTS and not failed and list(command)[-2:] == ["restart", status_service.UNIT]:
-                            failed.append(failure)
-                            return CompletedProcess(command, 1, stdout="", stderr="Job for vo-status.service failed.")
-                        return host_run(command, **kwargs)
+                def failing_start(command, **kwargs):
+                    if failure == RESTARTS and not failed and list(command)[-2:] == ["restart", status_service.UNIT]:
+                        failed.append(failure)
+                        return CompletedProcess(command, 1, stdout="", stderr="Job for vo-status.service failed.")
+                    return host_run(command, **kwargs)
 
-                    with mock.patch.object(system_optimizations, "_action_record", failing_step):
-                        if kind == "install":
-                            try:
-                                self._install(paths, env, root, later, klipper, run=failing_start)
-                            except InstallerError:
-                                failed.append("the install")
-                        else:
-                            failed.extend(self._auto_update(paths, env, root, later, klipper, failing_start))
-                    self.assertEqual(klipper.state, "ready")
-                    self.assertTrue(klipper.starts())
-                    after = self._release(paths, root)
-                    self.assertEqual(sorted(name for name in {*before, *after} if before.get(name) != after.get(name)), [])
-                    self.assertEqual(failed, [failure, "the install"])
+                with mock.patch.object(system_optimizations, "_action_record", failing_step):
+                    if kind == "install":
+                        try:
+                            self._install(paths, env, root, later, klipper, run=failing_start)
+                        except InstallerError:
+                            failed.append("the install")
+                    else:
+                        failed.extend(self._auto_update(paths, env, root, later, klipper, failing_start))
+                self.assertEqual(klipper.state, "ready")
+                self.assertTrue(klipper.starts())
+                after = self._release(paths, root)
+                self.assertEqual(sorted(name for name in {*before, *after} if before.get(name) != after.get(name)), [])
+                self.assertEqual(failed, [failure, "the install"])
 
     def _auto_update(self, paths, env, root, later, klipper, run) -> list[str]:
         """The earlier release's update check installs the later release's bundle. Returns ["the install"] when that

@@ -66,3 +66,12 @@ opt-level = 3
 # instructions instead of 9.1 million on the printers' target, for about 140 kB more code.
 [profile.release.package.vo-screen]
 opt-level = 3
+
+# Tests and the interface tests' host build: every dependency optimized, as the VO screen's drawing crates run its
+# tests' pixel loops about 20 times slower unoptimized. Dependencies build once per target directory; the workspace's
+# own crates stay quick to rebuild.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.vo-screen]
+opt-level = 2

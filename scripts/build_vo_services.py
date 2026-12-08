@@ -12,6 +12,11 @@ over the committed one; without, it fails when the two differ.
 
 Docker runs the arm64 image natively on an Apple silicon Mac or an arm64 Linux runner, and through emulation
 elsewhere. Crate downloads are kept in ~/.cache/valve-oil/cargo (`VO_CACHE_DIR` moves it).
+
+Since the same source gives the same bytes, each build's digest is kept in ~/.cache/valve-oil/vo-services-builds/
+under a hash of what it was built from: rust/'s files, the two files from outside it, and this script. A check of
+source already built here compares with that digest without building again; `--rebuild` builds anyway. CI keeps
+the digests its own runs built (.github/workflows/check-changed.yml), so it builds only source it hasn't built.
 """
 from __future__ import annotations
 
@@ -41,6 +46,8 @@ TOOLCHAIN = "1.97.1"
 # packages at these versions. Alpine keeps one version of each in a release's repository, so a newer one there fails
 # this build until it is pinned here; it never changes a build silently.
 BUILD_PACKAGES = ("cmake=4.2.3-r0", "make=4.4.1-r4")
+# What the VO screen builds in from outside rust/.
+OUTSIDE_SOURCES = ("scripts/fonts/Montserrat-VF.ttf", "ui/public/favicon.svg")
 DOCKERFILE = f"""FROM {BUILD_IMAGE}
 RUN apk add --no-cache {' '.join(BUILD_PACKAGES)}
 """
@@ -51,6 +58,21 @@ cd /repo/rust
 cargo build --release --locked --target "$TARGET" -p "$PACKAGE"
 cp "$CARGO_TARGET_DIR/$TARGET/release/$PACKAGE" "/out/$PACKAGE"
 """
+
+
+def source_key(repo: Path = REPO_ROOT) -> str:
+    """A hash of every file the build reads: rust/'s files git doesn't ignore, the two from outside it, and this
+    script, which names the image and how it builds."""
+    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "rust"],
+                            cwd=repo, check=True, capture_output=True).stdout.decode().split("\0")
+    names = sorted({*filter(None, listed), *OUTSIDE_SOURCES, str(Path(__file__).resolve().relative_to(repo))})
+    digest = hashlib.sha256()
+    for name in names:
+        path = repo / name
+        if not path.is_file():  # deleted in the working tree
+            continue
+        digest.update(name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
 
 
 def sha256(path: Path) -> str:
@@ -118,23 +140,37 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--install", action="store_true",
                         help=f"copy the build to {PROGRAM.relative_to(REPO_ROOT)} instead of comparing with it")
     parser.add_argument("--output-dir", type=Path, help="keep the build here (default: a temporary directory)")
+    parser.add_argument("--rebuild", action="store_true", help="build even when this source was built here before")
     args = parser.parse_args(argv)
+    key = source_key()
+    built_before = cache_dir("vo-services-builds") / key
+    if not (args.install or args.output_dir or args.rebuild) and built_before.is_file():
+        digest = built_before.read_text().strip()
+        print(f"vo-services {digest} (built from this source before; --rebuild builds it again)")
+        return compare(digest)
     with tempfile.TemporaryDirectory(prefix="vo-services-build-") as temporary:
         built = build(args.output_dir or Path(temporary))
         digest = sha256(built)
         print(f"vo-services {digest} ({built.stat().st_size} bytes)")
+        built_before.parent.mkdir(parents=True, exist_ok=True)
+        built_before.write_text(digest + "\n")
         if args.install:
             PROGRAM.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(built, PROGRAM)
             return 0
-        if not PROGRAM.is_file():
-            print(f"{PROGRAM.relative_to(REPO_ROOT)} is missing; run scripts/build_vo_services.py --install.",
-                  file=sys.stderr)
-            return 1
-        if sha256(PROGRAM) != digest:
-            print(f"{PROGRAM.relative_to(REPO_ROOT)} ({sha256(PROGRAM)}) is not the build of rust/; "
-                  "run scripts/build_vo_services.py --install and commit it.", file=sys.stderr)
-            return 1
+    return compare(digest)
+
+
+def compare(digest: str) -> int:
+    """0 when the committed program is the build with this digest."""
+    if not PROGRAM.is_file():
+        print(f"{PROGRAM.relative_to(REPO_ROOT)} is missing; run scripts/build_vo_services.py --install.",
+              file=sys.stderr)
+        return 1
+    if sha256(PROGRAM) != digest:
+        print(f"{PROGRAM.relative_to(REPO_ROOT)} ({sha256(PROGRAM)}) is not the build of rust/; "
+              "run scripts/build_vo_services.py --install and commit it.", file=sys.stderr)
+        return 1
     return 0
 
 

@@ -649,52 +649,6 @@ class Status(StatusCase):
                                                               "message": "another installer run is in progress"})
         self.assertEqual(self.post("/api/update-now")[0], 409)
 
-    def test_the_timers_next_check_and_its_check_running_are_read_with_their_cache(self) -> None:
-        def timer_calls() -> list[list[str]]:
-            # The touchscreen's apps are asked about too (test_status_screen.py).
-            return [call for call in self.printer.calls("busctl") if "vo_2dauto_2dupdate" in " ".join(call)]
-
-        self.start()
-        self.assertIsNone(self.status()["check"]["next_at"])
-        self.assertEqual(timer_calls(), [])
-        # Once the timer is installed, systemd's properties say when the check runs next and whether it runs now.
-        self.printer.write(TIMER, "")
-        timer = "get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/vo_2dauto_2dupdate_2etimer " \
-                "org.freedesktop.systemd1.Timer"
-        service = "get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/vo_2dauto_2dupdate_2eservice " \
-                  "org.freedesktop.systemd1.Unit ActiveState"
-        self.printer.set_fake_state("busctl", {"answers": {
-            f"{timer} NextElapseUSecRealtime": {"stdout": "t 1800000000000000\n"},
-            service: {"stdout": 's "activating"\n'}}})
-        self.restart()
-        body = self.status()
-        self.assertEqual((body["check"]["next_at"], body["check"]["running"], body["auto_update"]["scheduled"]),
-                         ("2027-01-15T08:00:00Z", True, True))
-        self.assertEqual(self.codes(body["check_now"]["blocked_by"]), ["check_running"])
-        self.assertEqual(self.codes(body["update_now"]["blocked_by"]), ["check_running"])
-        self.assertEqual(self.codes(body["uninstall"]["blocked_by"]), ["check_running"])
-        self.assertEqual(self.post("/api/check-now"), (409, {
-            "error": "The update check can't start: an update check is running.",
-            "blocked_by": [{"code": "check_running", "message": "an update check is running"}]}))
-        # Each is asked again only once its cache runs out: 3 s for whether the check runs, 30 s for the next one.
-        calls = len(timer_calls())
-        self.status()
-        self.assertEqual(len(timer_calls()), calls)
-        self.printer.set_fake_state("busctl", {"answers": {
-            f"{timer} NextElapseUSecMonotonic": {"stdout": "t 5000000\n"},
-            f"{timer} NextElapseUSecRealtime": {"stdout": "t 0\n"},
-            service: {"stdout": 's "inactive"\n'}}})
-        self.wait_until(lambda: not self.status()["check"]["running"], "the check's state read again", timeout=3)
-        self.assertEqual(self.status()["check"]["next_at"], "2027-01-15T08:00:00Z")
-        expected = time.time() + 5 - time.clock_gettime(time.CLOCK_MONOTONIC)
-        next_at = self.wait_until(lambda: (at := self.status()["check"]["next_at"]) != "2027-01-15T08:00:00Z" and at,
-                                  "the next check read again", timeout=5)
-        when = datetime.strptime(next_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
-        self.assertLess(abs(when - expected), 3)
-        # Unreadable properties are no time.
-        self.printer.set_fake_state("busctl", {"answers": {f"{timer} NextElapseUSecRealtime": {"stdout": "s nope\n"}}})
-        self.wait_until(lambda: self.status()["check"]["next_at"] is None, "no next check", timeout=5)
-
     def test_a_job_from_before_a_reboot_is_not_running(self) -> None:
         # The job file outlives a power cut; after it, the job's process ID can belong to something else that is running.
         job = {"id": "job-1", "kind": "update_now", "state": "running", "finished_at": None, "pid": os.getpid(),
@@ -722,3 +676,59 @@ class Status(StatusCase):
 
 
 for_each_implementation("status", globals(), Status)
+
+
+class StatusTimers(StatusCase):
+    # The timer's caches at a fifth of their time: at the usual 0.05, the 3 s one is 150 ms, which a busy machine
+    # outlasts between two requests.
+    time_scale = 0.2
+
+    def test_the_timers_next_check_and_its_check_running_are_read_with_their_cache(self) -> None:
+        def timer_calls() -> list[list[str]]:
+            # The touchscreen's apps are asked about too (test_status_screen.py).
+            return [call for call in self.printer.calls("busctl") if "vo_2dauto_2dupdate" in " ".join(call)]
+
+        self.start()
+        self.assertIsNone(self.status()["check"]["next_at"])
+        self.assertEqual(timer_calls(), [])
+        # Once the timer is installed, systemd's properties say when the check runs next and whether it runs now.
+        self.printer.write(TIMER, "")
+        timer = "get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/vo_2dauto_2dupdate_2etimer " \
+                "org.freedesktop.systemd1.Timer"
+        service = "get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/vo_2dauto_2dupdate_2eservice " \
+                  "org.freedesktop.systemd1.Unit ActiveState"
+        self.printer.set_fake_state("busctl", {"answers": {
+            f"{timer} NextElapseUSecRealtime": {"stdout": "t 1800000000000000\n"},
+            service: {"stdout": 's "activating"\n'}}})
+        self.restart()
+        body = self.status()
+        self.assertEqual((body["check"]["next_at"], body["check"]["running"], body["auto_update"]["scheduled"]),
+                         ("2027-01-15T08:00:00Z", True, True))
+        self.assertEqual(self.codes(body["check_now"]["blocked_by"]), ["check_running"])
+        self.assertEqual(self.codes(body["update_now"]["blocked_by"]), ["check_running"])
+        self.assertEqual(self.codes(body["uninstall"]["blocked_by"]), ["check_running"])
+        self.assertEqual(self.post("/api/check-now"), (409, {
+            "error": "The update check can't start: an update check is running.",
+            "blocked_by": [{"code": "check_running", "message": "an update check is running"}]}))
+        # Each is asked again only once its cache runs out: 3 s for whether the check runs, 30 s for the next one,
+        # 0.6 s and 6 s here.
+        calls = len(timer_calls())
+        self.status()
+        self.assertEqual(len(timer_calls()), calls)
+        self.printer.set_fake_state("busctl", {"answers": {
+            f"{timer} NextElapseUSecMonotonic": {"stdout": "t 5000000\n"},
+            f"{timer} NextElapseUSecRealtime": {"stdout": "t 0\n"},
+            service: {"stdout": 's "inactive"\n'}}})
+        self.wait_until(lambda: not self.status()["check"]["running"], "the check's state read again", timeout=5)
+        self.assertEqual(self.status()["check"]["next_at"], "2027-01-15T08:00:00Z")
+        expected = time.time() + 5 - time.clock_gettime(time.CLOCK_MONOTONIC)
+        next_at = self.wait_until(lambda: (at := self.status()["check"]["next_at"]) != "2027-01-15T08:00:00Z" and at,
+                                  "the next check read again", timeout=12)
+        when = datetime.strptime(next_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        self.assertLess(abs(when - expected), 3)
+        # Unreadable properties are no time.
+        self.printer.set_fake_state("busctl", {"answers": {f"{timer} NextElapseUSecRealtime": {"stdout": "s nope\n"}}})
+        self.wait_until(lambda: self.status()["check"]["next_at"] is None, "no next check", timeout=12)
+
+
+for_each_implementation("status", globals(), StatusTimers)

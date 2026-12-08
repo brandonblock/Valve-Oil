@@ -10,7 +10,7 @@ import threading
 import time
 
 from installer.tests.interface.agent_printer import AgentCase
-from installer.tests.interface.harness import for_each_implementation
+from installer.tests.interface.harness import for_each_implementation, port
 
 REQUEST = (b"GET /stream?zero_data=1 HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n"
            b"User-Agent: vo-camera-keeper\r\nConnection: close\r\n\r\n")
@@ -31,7 +31,7 @@ class FakeStreamer:
     def __init__(self) -> None:
         self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.listener.bind(("127.0.0.1", 8080))
+        self.listener.bind(("127.0.0.1", port(8080)))
         self.listener.listen()
         self.clients: list[Client] = []
         self.changed = threading.Condition()

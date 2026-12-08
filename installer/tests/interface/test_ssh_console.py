@@ -14,9 +14,9 @@ import subprocess
 import time
 import unittest
 
-from installer.tests.interface.harness import Printer, Service, WebSocketClient, for_each_implementation
+from installer.tests.interface.harness import Printer, Service, WebSocketClient, for_each_implementation, port
 
-PORT = 7134
+PORT = port(7134)
 OP_TEXT, OP_BINARY, OP_CLOSE, OP_PING = 0x1, 0x2, 0x8, 0x9
 PASSWORD = "right horse battery"
 QIDI_DEFAULT_PASSWORD = "qiditech"
