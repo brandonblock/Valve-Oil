@@ -43,7 +43,7 @@ export function Scope({
   const waterfall = useRef<HTMLCanvasElement>(null)
   const traces = useRef<HTMLCanvasElement>(null)
   const hudBox = useRef<HTMLDivElement>(null)
-  const hudValue = useRef<HTMLDivElement>(null)
+  const hudValue = useRef<HTMLSpanElement>(null)
   const readout = useRef<HTMLDivElement>(null)
   const hover = useRef<number | null>(null)
   const stats = useStats(live)
@@ -79,10 +79,11 @@ export function Scope({
       if (typeof o.hud.freq === 'number') value = o.hud.freq
       else if (o.hud.freq === 'excitation') value = f?.freq ?? null
       else value = o.peaks.reduce<LivePeak | null>((best, p) => (!best || p.power > best.power ? p : best), null)?.freq ?? null
-      const text = value != null ? value.toFixed(1) : '—'
-      if (hudValue.current && text !== lastValue) {
+      const text = value != null ? value.toFixed(1) : ''
+      if (hudValue.current && hudBox.current && text !== lastValue) {
         lastValue = text
-        hudValue.current.firstChild!.textContent = text
+        hudValue.current.textContent = text
+        hudBox.current.style.opacity = text ? '1' : '0'
       }
       if (g && hudBox.current && time - sideCheck > 500) {
         sideCheck = time
@@ -120,7 +121,7 @@ export function Scope({
       <div className="motion-toolbar">
         <span className={`motion-tag ${tagMuted ? 'muted' : ''}`}>{tag}</span>
         <span className="motion-stat num">
-          {chip && <span>{chip}</span>}
+          {chip && <span className="motion-chip">{chip}</span>}
           <span>
             <b>{rate}</b> Hz
           </span>
@@ -129,36 +130,37 @@ export function Scope({
           {stats.dropped > 0 && <span className="warn">{tr('motion.scope.dropped', { count: stats.dropped }, { b })}</span>}
         </span>
         <span className="flex-1" />
-        <span className="flex gap-1.5">
+        <span className="flex flex-none items-center gap-1.5">
           {axisChips.map(([k, label]) => (
             <button key={k} type="button" className={`motion-ax ${k} ${axes[k] ? 'on' : ''}`} aria-pressed={axes[k]} onClick={() => toggle(k)}>
               <i />
               {label}
             </button>
           ))}
+          <button
+            type="button"
+            className={`iconbtn ${peakHold ? 'on' : ''}`}
+            title={t('motion.scope.peak_hold')}
+            aria-label={t('motion.scope.peak_hold')}
+            aria-pressed={peakHold}
+            onClick={() => {
+              data.resetHold()
+              setPeakHold((p) => !p)
+            }}
+          >
+            <ArrowUpToLine size={16} />
+          </button>
+          <button type="button" className={`iconbtn ${frozen ? 'on' : ''}`} title={frozen ? t('motion.scope.unfreeze') : t('motion.scope.freeze')} aria-label={frozen ? t('motion.scope.unfreeze') : t('motion.scope.freeze')} aria-pressed={frozen} onClick={() => setFrozen((f) => !f)}>
+            {frozen ? <Play size={16} /> : <Pause size={16} />}
+          </button>
         </span>
-        <button
-          type="button"
-          className={`iconbtn ${peakHold ? 'on' : ''}`}
-          title={t('motion.scope.peak_hold')}
-          aria-label={t('motion.scope.peak_hold')}
-          aria-pressed={peakHold}
-          onClick={() => {
-            data.resetHold()
-            setPeakHold((p) => !p)
-          }}
-        >
-          <ArrowUpToLine size={16} />
-        </button>
-        <button type="button" className={`iconbtn ${frozen ? 'on' : ''}`} title={frozen ? t('motion.scope.unfreeze') : t('motion.scope.freeze')} aria-label={frozen ? t('motion.scope.unfreeze') : t('motion.scope.freeze')} aria-pressed={frozen} onClick={() => setFrozen((f) => !f)}>
-          {frozen ? <Play size={16} /> : <Pause size={16} />}
-        </button>
       </div>
       <div className="motion-plot">
-        <div ref={hudBox} className="motion-hud right" aria-live="off">
+        <div ref={hudBox} className="motion-hud right" style={{ opacity: 0 }} aria-live="off">
           <div className="l">{hud.label}</div>
-          <div className="f" ref={hudValue}>
-            —<small>Hz</small>
+          <div className="f">
+            <span ref={hudValue} />
+            <small>Hz</small>
           </div>
         </div>
         <canvas

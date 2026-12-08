@@ -4,15 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { client } from '../../../state/printer'
 import { LiveConnection, type ConnectionState, type LiveEnv } from './live-connection'
 import { LiveData } from './live-data'
+import { liveSocketUrl } from './live-url'
 import { holdMessage, resumeMessage, stopHoldMessage, tapMessage, type LivePeak, type TapState } from './live-protocol'
-
-/** The socket's address on Moonraker's origin, which is the page's own on the printer, with a one-shot token when Moonraker gives one. */
-export function liveSocketUrl(base: string, token: string) {
-  const url = new URL('/vo-status/live', base)
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-  if (token) url.search = `?token=${encodeURIComponent(token)}`
-  return url.toString()
-}
 
 export function browserLiveEnv(): LiveEnv {
   return {

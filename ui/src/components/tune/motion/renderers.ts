@@ -130,7 +130,7 @@ export class SpectrumRenderer {
     }
     ctx.textAlign = 'center'
     ctx.textBaseline = 'top'
-    const ticks = freqTicks(o.fmin, o.fmax)
+    const ticks = freqTicks(o.fmin, o.fmax, pw)
     for (const f of ticks) {
       const x = Math.round(X(f)) + 0.5
       ctx.beginPath()
@@ -221,7 +221,9 @@ export class SpectrumRenderer {
         // Stretches not yet measured break the line, as a hold's jumps leave them.
         ctx.beginPath()
         let joined = false
-        for (let i = i0; i <= i1; i++) {
+        // Up to the excitation: the bins just past it are measured before the response there has risen.
+        const end = r.sweep ? Math.min(i1, Math.floor(r.freq / bw) + 1) : i1
+        for (let i = i0; i <= end; i++) {
           if (!r.seen[i]) {
             joined = false
             continue
@@ -469,10 +471,6 @@ export class TracesRenderer {
       ctx.textAlign = 'left'
       ctx.textBaseline = 'middle'
       ctx.fillText(b.toUpperCase(), 12, y0)
-      ctx.font = `600 10px ${FONT}`
-      ctx.fillStyle = pal.ink3
-      ctx.textAlign = 'right'
-      ctx.fillText(`±${fmtPow(this.scale[b])} mm/s²`, w - 8, li * lh + 11)
       if (data.written < 2) return
       ctx.save()
       ctx.beginPath()
@@ -496,6 +494,19 @@ export class TracesRenderer {
       ctx.lineWidth = 1.1
       ctx.stroke()
       ctx.restore()
+    })
+    // Each lane's scale, over its trace on a backing so the trace doesn't run through it.
+    ctx.font = `600 10px ${FONT}`
+    ctx.textAlign = 'right'
+    ctx.textBaseline = 'middle'
+    axes.forEach((b, li) => {
+      const text = `±${fmtPow(this.scale[b])} mm/s²`
+      const tw = ctx.measureText(text).width
+      ctx.fillStyle = `rgba(${pal.bg.join(',')},0.82)`
+      roundRect(ctx, w - 12 - tw, li * lh + 4, tw + 8, 14, 4)
+      ctx.fill()
+      ctx.fillStyle = pal.ink3
+      ctx.fillText(text, w - 8, li * lh + 11)
     })
   }
 }

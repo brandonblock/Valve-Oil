@@ -13,10 +13,14 @@ export function fmtPow(v: number): string {
   return String(Number(v.toPrecision(1)))
 }
 
-/** Frequency ticks across [fmin, fmax]: every 20 Hz over a range wider than 150 Hz, else every 10, then 50 over 300. */
-export function freqTicks(fmin: number, fmax: number): number[] {
+/**
+ * Frequency ticks across [fmin, fmax]: every 10, 20, 25, 50 or 100 Hz, the finest that leaves `minGap` pixels between
+ * labels over `width` pixels (by default, 20 Hz over a range wider than 150 Hz and 50 over 300, as the mockup).
+ */
+export function freqTicks(fmin: number, fmax: number, width?: number, minGap = 36): number[] {
   const span = fmax - fmin
-  const step = span > 300 ? 50 : span > 150 ? 20 : 10
+  let step = span > 300 ? 50 : span > 150 ? 20 : 10
+  if (width && width > 0) step = [10, 20, 25, 50, 100, 200].find((s) => s >= step && (width * s) / span >= minGap) ?? 200
   const out: number[] = []
   for (let f = Math.ceil(fmin / step) * step; f <= fmax + 1e-9; f += step) out.push(Math.round(f * 1000) / 1000)
   return out
@@ -25,7 +29,7 @@ export function freqTicks(fmin: number, fmax: number): number[] {
 /** Whole decades between two log10 values, for the power axis's lines. */
 export function decadeTicks(lo: number, hi: number): number[] {
   const out: number[] = []
-  for (let d = Math.ceil(lo - 1e-9); d <= Math.floor(hi + 1e-9); d++) out.push(d)
+  for (let d = Math.ceil(lo - 1e-9); d <= Math.floor(hi + 1e-9); d++) out.push(d + 0)
   return out
 }
 

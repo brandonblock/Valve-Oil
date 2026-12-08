@@ -25,6 +25,8 @@ export type Response = {
   seen: Uint8Array
   /** The newest excitation frequency. */
   freq: number
+  /** A test's sweep, which only rises; a hold goes either way. */
+  sweep: boolean
 }
 
 /** The plane a test's measurement reads: X or Y for an axis, the sum for a belt or anything else. */
@@ -100,7 +102,7 @@ export class LiveData {
     const key = `${f.phase}|${plane}`
     const n = f.sum.length
     if (!this.response || this.response.key !== key || this.response.power.length !== n) {
-      this.response = { key, plane, power: new Float32Array(n), seen: new Uint8Array(n), freq: f.freq! }
+      this.response = { key, plane, power: new Float32Array(n), seen: new Uint8Array(n), freq: f.freq!, sweep: !this.holdAxis && !/^hold/i.test(f.phase) }
     }
     const r = this.response
     r.freq = f.freq!
