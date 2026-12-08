@@ -19,6 +19,9 @@ from installer.tests.interface.harness import Printer, Service, WebSocketClient,
 PORT = port(7134)
 OP_TEXT, OP_BINARY, OP_CLOSE, OP_PING = 0x1, 0x2, 0x8, 0x9
 PASSWORD = "right horse battery"
+QIDI_DEFAULT_PASSWORD = "qiditech"
+# The password check: the service runs it for QIDI's default as the first page connects, and for each sign-in.
+SUDO_CHECK = ["sudo", "-k", "-S", "-p", "", "-v"]
 HOME = "/home/tester"
 MARK = re.compile(rb"\x1b\]133;([A-D])(?:;(\d+))?\x07")
 
@@ -104,11 +107,11 @@ class SshConsole:
         self.assertTrue(service.wait_ready(), service.process.poll() is not None and service.process.communicate()[0])
         return service
 
-    def page(self, **options) -> Client:
+    def page(self, default_password: bool = False, **options) -> Client:
         client = Client.connect(**options)
         self.addCleanup(client.close)
         self.assertTrue(client.head.startswith("HTTP/1.1 101 "), client.head)
-        self.assertEqual(client.next_json(), {"type": "ready", "wait": 0})
+        self.assertEqual(client.next_json(), {"type": "ready", "wait": 0, "default_password": default_password})
         return client
 
     def sign_in(self, client: Client, password: str = PASSWORD, **extra) -> dict:
@@ -157,7 +160,7 @@ class Signing(SshConsole):
         client.wait_output(self.user.encode())
         client.wait_output(str(self.printer.path(HOME)).encode())
         self.assertNotIn(PASSWORD.encode(), output)
-        self.assertEqual(self.printer.calls("sudo"), [["sudo", "-k", "-S", "-p", "", "-v"]])
+        self.assertEqual(self.printer.calls("sudo"), [SUDO_CHECK, SUDO_CHECK])
         self.service.stop()
         self.assertNotIn(PASSWORD, self.service.output)
 
@@ -165,7 +168,29 @@ class Signing(SshConsole):
         self.start()
         client = self.page()
         self.assertEqual(self.sign_in(client, f"{PASSWORD}\nmore"), {"type": "wrong_password", "wait": 0})
-        self.assertEqual(self.printer.calls("sudo"), [])
+        self.assertEqual(self.printer.calls("sudo"), [SUDO_CHECK], "only the check for QIDI's default")
+
+    def test_qidis_default_password_signs_in_without_asking(self) -> None:
+        self.printer.set_fake_state("sudo", {"password": QIDI_DEFAULT_PASSWORD})
+        self.start()
+        client = self.page(default_password=True)
+        client.send_json({"type": "sign_in", "default": True, "cols": 100, "rows": 30})
+        self.assertEqual(client.next_json()["type"], "attached")
+        client.wait_output(b"tester$ ")
+        # A second page is told from the check already made.
+        self.page(default_password=True)
+        self.assertEqual(len(self.printer.calls("sudo")), 2)
+        self.service.stop()
+        self.assertNotIn(QIDI_DEFAULT_PASSWORD, self.service.output)
+
+    def test_a_changed_password_is_asked_for_and_the_default_isnt_counted_wrong(self) -> None:
+        self.start()
+        client = self.page()
+        client.send_json({"type": "sign_in", "default": True, "cols": 100, "rows": 30})
+        self.assertEqual(client.next_json(), {"type": "ready", "wait": 0, "default_password": False})
+        self.assertEqual(self.sign_in(client, "wrong"), {"type": "wrong_password", "wait": 0})
+        self.assertEqual(self.sign_in(client, "wrong"), {"type": "wrong_password", "wait": 0})
+        self.assertEqual(self.sign_in(client)["type"], "attached")
 
     def test_history_comes_with_the_shell(self) -> None:
         self.printer.write(f"{HOME}/.bash_history", "ls\n#1733600000\ndf -h\nls\n")
@@ -274,10 +299,10 @@ class Waiting(SshConsole):
         ready = other.next_json()
         self.assertEqual(ready["type"], "ready")
         self.assertGreater(ready["wait"], 0)
-        self.assertEqual(len(self.printer.calls("sudo")), 3)
+        self.assertEqual(len(self.printer.calls("sudo")), 4, "three wrong and the check for QIDI's default")
         time.sleep(30 * 0.05 + 0.3)
         self.assertEqual(self.sign_in(client)["type"], "attached")
-        self.assertEqual(len(self.printer.calls("sudo")), 4)
+        self.assertEqual(len(self.printer.calls("sudo")), 5)
 
 
 class Timers(SshConsole):

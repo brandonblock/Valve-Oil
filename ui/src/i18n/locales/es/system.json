@@ -4,7 +4,6 @@
     "overview": "Resumen",
     "services": "Servicios",
     "logs": "Registros",
-    "screen": "Pantalla de la impresora",
     "ssh": "Consola SSH",
     "diagnostics": "Diagnóstico"
   },
@@ -119,7 +118,7 @@
       "klipper_mcu": "La MCU de host de Klipper, para pines del ordenador de la impresora",
       "qidi_client": "La app de la pantalla táctil de QIDI",
       "crowsnest": "Transmite la cámara",
-      "remote_screen": "Transmite la pantalla táctil a la pestaña Pantalla de la impresora",
+      "remote_screen": "Transmite la pantalla táctil a la ventana Pantalla de la impresora",
       "status": "Estado de actualización de Valve Oil"
     },
     "start": "Iniciar",
@@ -298,13 +297,13 @@
     "not_ready": "Klipper no está listo."
   },
   "screen": {
+    "title": "Pantalla de la impresora",
     "control_title": "Controlar la pantalla de la impresora",
     "control_body": "Los clics, toques y arrastres sobre la imagen pulsarán la pantalla táctil de la impresora, también durante una impresión. ¿Activar el control?",
     "control_confirm": "Activar el control",
     "control_on": "Control activado",
     "view_only": "Solo ver",
     "full_screen": "Pantalla completa",
-    "about": "La pantalla táctil tal como está ahora. Activa el control para pulsarla desde aquí. Para reiniciar la pantalla táctil si se congela, reinicia {{service}} en Servicios.",
     "touch_unavailable": "entrada táctil no disponible",
     "unavailable": "Pantalla de la impresora no disponible: {{message}}",
     "disconnected": "Pantalla de la impresora desconectada. Reconectando…",
@@ -320,7 +319,6 @@
     "smaller": "Texto más pequeño",
     "larger": "Texto más grande",
     "text_size": "Tamaño del texto",
-    "pop_out": "Separar",
     "full_screen": "Pantalla completa",
     "disconnect": "Desconectar",
     "copied": "Copiado",
@@ -357,11 +355,8 @@
     "window": {
       "dock_bottom": "Acoplar abajo",
       "dock_right": "Acoplar a la derecha",
-      "open_in_system": "Abrir en Sistema",
       "minimize": "Minimizar",
-      "close": "Cerrar",
-      "in_window": "La consola está en la ventana separada.",
-      "bring_back": "Traerla aquí"
+      "close": "Cerrar"
     },
     "menu": {
       "copy": "Copiar",
@@ -412,7 +407,7 @@
       "restart_qidi_client": "La app de pantalla táctil de QIDI",
       "restart_vo_status": "El servicio de estado de Valve Oil",
       "restart_vo_screen": "La VO screen, la app de la pantalla táctil",
-      "restart_vo_remote_screen": "La transmisión de la pantalla táctil para Pantalla de la impresora",
+      "restart_vo_remote_screen": "La transmisión de la pantalla táctil para la ventana Pantalla de la impresora",
       "restart_vo_addons": "El servicio de complementos de Valve Oil",
       "reboot": "Reinicia el ordenador de la impresora",
       "disk": "Uso del disco",

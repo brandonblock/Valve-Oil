@@ -6,8 +6,8 @@ Give operators a shell on the printer inside Valve Oil UI, signed in with the `q
 
 ## Requirements
 
-### Requirement: A shell on the printer under System
-Valve Oil UI SHALL have an **SSH console** tab under System, after Printer screen, whose terminal runs an interactive login shell on the printer as `qidi`, with that user's groups, home folder, and environment. Full-screen programs, colors, and resizing SHALL work as they do over SSH, and `sudo` SHALL ask for the password as it does over SSH.
+### Requirement: A shell on the printer
+Valve Oil UI SHALL have an **SSH console** whose terminal runs an interactive login shell on the printer as `qidi`, with that user's groups, home folder, and environment. Full-screen programs, colors, and resizing SHALL work as they do over SSH, and `sudo` SHALL ask for the password as it does over SSH.
 
 #### Scenario: Running a command
 - **WHEN** a signed-in operator types `df -h` and presses Enter
@@ -40,11 +40,15 @@ Pasting text of more than one line SHALL show the lines and ask whether to paste
 - **THEN** the question says which line restarts Klipper and that it stops a print
 
 ### Requirement: Sign-in with the qidi password
-The console SHALL ask only for the `qidi` password before starting a shell, and SHALL start one only when the password is that user's current password. The password SHALL never be stored, logged, or kept in the browser. After three wrong passwords in a row, the next sign-in SHALL wait 30 seconds.
+The console SHALL ask only for the `qidi` password before starting a shell, and SHALL start one only when the password is that user's current password. While that password is QIDI's default, the console SHALL start and unlock shells without asking. The password SHALL never be stored, logged, or kept in the browser. After three wrong passwords in a row, the next sign-in SHALL wait 30 seconds.
 
 #### Scenario: Right password
 - **WHEN** the operator enters the `qidi` password, as changed in Settings or over SSH
 - **THEN** the console connects and shows a new shell
+
+#### Scenario: QIDI's default password
+- **WHEN** the operator opens the console on a printer whose `qidi` password is still QIDI's default
+- **THEN** the console shows a new shell without asking for a password
 
 #### Scenario: Wrong passwords
 - **WHEN** a wrong password is entered three times in a row
@@ -73,7 +77,7 @@ A shell SHALL keep running for 10 minutes after the last page showing it closes,
 - **THEN** its shells end, and the console says the session ended and offers to sign in again
 
 ### Requirement: The console locks when idle
-After 30 minutes without typing in a shell, the console SHALL lock that session and ask for the password before showing or taking input again. The shell SHALL keep running while locked, and the right password SHALL reattach to it.
+After 30 minutes without typing in a shell, the console SHALL lock that session and ask for the password before showing or taking input again, unless the password is QIDI's default. The shell SHALL keep running while locked, and the right password SHALL reattach to it.
 
 #### Scenario: Back after lunch
 - **WHEN** the operator returns after 40 minutes without typing, with the page still open
@@ -86,8 +90,8 @@ A shell SHALL be shown on one page at a time. Opening it on a second page of the
 - **WHEN** the console is open in one tab and the operator opens it in another tab of the same browser
 - **THEN** the second tab shows the shell, and the first says it is open in another tab, with a button to use it here
 
-### Requirement: The console pops out over any screen
-A top-bar button and Ctrl+` SHALL open the console in a window over the current screen that can be moved, resized, docked to the bottom or right, minimized, and closed. It SHALL show the same shell as the System tab and keep it while the operator moves between screens. On a phone it SHALL open full screen.
+### Requirement: The console is a window over any screen
+A top-bar button and Ctrl+` SHALL open the console in a window over the current screen that can be moved, resized, docked to the bottom or right, minimized, and closed, with copy, paste, clear, text size, full screen, and disconnect, and the quick commands. It SHALL keep its shell while the operator moves between screens. On a phone it SHALL open full screen. System SHALL have no console tab; a link to the tab it had SHALL open the window.
 
 #### Scenario: Moving between screens
 - **WHEN** the operator pops out the console, starts `tail -f`, and goes from Home to Files
@@ -95,7 +99,7 @@ A top-bar button and Ctrl+` SHALL open the console in a window over the current 
 
 #### Scenario: Closing the window
 - **WHEN** the operator closes the pop-out window
-- **THEN** the shell keeps running and the System tab or the top-bar button shows it again
+- **THEN** the shell keeps running and the top-bar button shows it again
 
 ### Requirement: Autocomplete at the prompt
 While the operator types a command at the shell's prompt, the console SHALL suggest completions from Valve Oil's list of printer commands and from the shell's history. The best SHALL show as grey text after the cursor and the others in a list, each from Valve Oil's list with a short description. Tab or → SHALL accept, ↑ and ↓ choose, and Esc dismiss. No suggestions SHALL show while a program runs.

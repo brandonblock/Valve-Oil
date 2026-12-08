@@ -4,7 +4,6 @@
     "overview": "Overview",
     "services": "Services",
     "logs": "Logs",
-    "screen": "Printer screen",
     "ssh": "SSH console",
     "diagnostics": "Diagnostics"
   },
@@ -119,7 +118,7 @@
       "klipper_mcu": "Klipper’s host MCU, for pins on the printer’s computer",
       "qidi_client": "QIDI’s touchscreen app",
       "crowsnest": "Streams the camera",
-      "remote_screen": "Streams the touchscreen to the Printer screen tab",
+      "remote_screen": "Streams the touchscreen to the Printer screen window",
       "status": "Valve Oil’s update status"
     },
     "start": "Start",
@@ -298,13 +297,13 @@
     "not_ready": "Klipper isn’t ready."
   },
   "screen": {
+    "title": "Printer screen",
     "control_title": "Control the printer screen",
     "control_body": "Clicks, taps, and drags on the image will press the printer’s touchscreen, including during a print. Turn control on?",
     "control_confirm": "Turn control on",
     "control_on": "Control on",
     "view_only": "View only",
     "full_screen": "Full screen",
-    "about": "The touchscreen as it is now. Turn on control to press it from here. To restart the touchscreen if it freezes, restart {{service}} under Services.",
     "touch_unavailable": "touch input unavailable",
     "unavailable": "Printer screen unavailable: {{message}}",
     "disconnected": "Printer screen disconnected. Reconnecting…",
@@ -320,7 +319,6 @@
     "smaller": "Smaller text",
     "larger": "Larger text",
     "text_size": "Text size",
-    "pop_out": "Pop out",
     "full_screen": "Full screen",
     "disconnect": "Disconnect",
     "copied": "Copied",
@@ -357,11 +355,8 @@
     "window": {
       "dock_bottom": "Dock to the bottom",
       "dock_right": "Dock to the right",
-      "open_in_system": "Open in System",
       "minimize": "Minimize",
-      "close": "Close",
-      "in_window": "The console is in the pop-out window.",
-      "bring_back": "Bring it back"
+      "close": "Close"
     },
     "menu": {
       "copy": "Copy",
@@ -412,7 +407,7 @@
       "restart_qidi_client": "QIDI’s touchscreen app",
       "restart_vo_status": "Valve Oil’s status service",
       "restart_vo_screen": "The VO screen, the touchscreen app",
-      "restart_vo_remote_screen": "The touchscreen stream for Printer screen",
+      "restart_vo_remote_screen": "The touchscreen stream for the Printer screen window",
       "restart_vo_addons": "Valve Oil’s add-ons service",
       "reboot": "Restart the printer’s computer",
       "disk": "Disk use",

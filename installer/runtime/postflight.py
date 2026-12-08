@@ -15,7 +15,7 @@ from .models import (
     PreflightReport,
     RuntimePaths,
 )
-from .patches import SECTION_DELETED, USER_MODIFIED, expects_absent
+from .patches import SECTION_DELETED, USER_MODIFIED, expects_absent, same_value
 
 
 
@@ -181,7 +181,7 @@ def verify_uninstall_postflight(
                 )
             )
             continue
-        if current != result.expected:
+        if not same_value(current, result.expected, result.option):
             patch_target_issues.append(
                 PatchTargetIssue(
                     id=result.id,

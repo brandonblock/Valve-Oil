@@ -19,7 +19,7 @@ If the installer doesn't recognize QIDI's web server configuration for Fluidd, i
 
 ## Printer screen
 
-The installer adds a small `vo-remote-screen` service that streams the printer's touchscreen to Fluidd's **Printer screen** card, and to Valve Oil UI's. It does no work until the card is expanded. Only devices that can already use Fluidd can see the screen.
+The installer adds a small `vo-remote-screen` service that streams the printer's touchscreen to Fluidd's **Printer screen** card, and to Valve Oil UI's [Printer screen](valve-oil-ui.md#printer-screen) window. It does no work until the card is expanded or the window opened. Only devices that can already use Fluidd can see the screen.
 
 If the installer doesn't recognize the printer's web server configuration, the card says the screen is unavailable. Uninstall removes the service.
 

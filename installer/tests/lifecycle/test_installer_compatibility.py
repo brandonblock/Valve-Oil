@@ -56,11 +56,11 @@ class InstallerCompatibilityTests(unittest.TestCase):
             json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
         self.assertEqual(self.envelope.schema_version, 2)
-        self.assertEqual(len(self.envelope.allowed_patch_targets), 39)
+        self.assertEqual(len(self.envelope.allowed_patch_targets), 40)
         self.assertEqual(len(self.envelope.source_patches), 29)
         self.assertEqual(
             digest,
-            "df69036979824b7c1698708cc25c5528480a9509c3e40be748747be631a6724b",
+            "bb87377ead2d663d69438319a0e9962070ccf7ba90eb7d2cbb83cac5aea7e80a",
         )
 
     def test_manifest_rejects_printers_that_share_an_identity(self) -> None:

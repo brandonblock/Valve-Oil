@@ -168,12 +168,14 @@ export type ConsoleState = {
   ended: { reason: string; status?: number } | null
   /** A sign-in sent and not yet answered. */
   pending: boolean
+  /** The printer's password is QIDI's default, so the page signs in without asking. */
+  auto: boolean
 }
 
-export const initialState = (key: string | null): ConsoleState => ({ phase: 'connecting', wait: 0, waitAt: 0, notice: null, key, history: [], ended: null, pending: false })
+export const initialState = (key: string | null): ConsoleState => ({ phase: 'connecting', wait: 0, waitAt: 0, notice: null, key, history: [], ended: null, pending: false, auto: false })
 
 export type ServerMessage =
-  | { type: 'ready'; wait?: number }
+  | { type: 'ready'; wait?: number; default_password?: boolean }
   | { type: 'attached'; session: string; history?: string[] }
   | { type: 'unknown_session' }
   | { type: 'wrong_password'; wait?: number }
@@ -184,6 +186,7 @@ export type ServerMessage =
 
 export type ClientMessage =
   | { type: 'sign_in'; password: string; cols: number; rows: number; session?: string }
+  | { type: 'sign_in'; default: true; cols: number; rows: number; session?: string }
   | { type: 'attach'; session: string; cols: number; rows: number }
   | { type: 'resize'; cols: number; rows: number }
   | { type: 'end' }
@@ -198,9 +201,10 @@ export function onMessage(s: ConsoleState, m: ServerMessage, now = Date.now()): 
   switch (m.type) {
     case 'ready': {
       const wait = Number(m.wait) || 0
+      const auto = m.default_password === true
       // With a key, the attach already sent decides the phase.
-      if (s.key && s.phase === 'connecting') return { ...s, wait, waitAt: now }
-      return { ...s, phase: s.phase === 'locked' ? 'locked' : 'sign_in', wait, waitAt: now }
+      if (s.key && s.phase === 'connecting') return { ...s, wait, waitAt: now, auto }
+      return { ...s, phase: s.phase === 'locked' ? 'locked' : 'sign_in', wait, waitAt: now, auto, pending: false }
     }
     case 'attached':
       return { ...s, phase: 'attached', key: m.session, history: Array.isArray(m.history) ? m.history.map(String) : s.history, notice: null, ended: null, pending: false, wait: 0 }
@@ -219,6 +223,14 @@ export function onMessage(s: ConsoleState, m: ServerMessage, now = Date.now()): 
     default:
       return s
   }
+}
+
+/**
+ * Whether to sign in with QIDI's default password, without asking: the service said the password is the default,
+ * and the page would otherwise show its sign-in. Not after "four consoles are already open", which would ask again.
+ */
+export function autoSignIn(s: ConsoleState): boolean {
+  return s.auto && !s.pending && (s.phase === 'sign_in' || s.phase === 'locked') && s.notice !== 'full'
 }
 
 /** Seconds left of the sign-in wait. */

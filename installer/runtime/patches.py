@@ -133,8 +133,18 @@ def classify_install_section_delete(
 
 
 
+def same_value(current: str, expected: str, option: str) -> bool:
+    """Whether a patch target holds the expected value. A section compares without its final line break: QIDI ends
+    some files on a section with none, and a section put back there by uninstall gains one when another is put back
+    after it."""
+    if current == expected:
+        return True
+    texts = option == "__section__" and SECTION_DELETED not in (current, expected)
+    return texts and current.rstrip("\r\n") == expected.rstrip("\r\n")
+
+
 def classify_uninstall_patch(current: str, entry: PatchLedgerEntry) -> PatchResult:
-    if current == entry.expected:
+    if same_value(current, entry.expected, entry.option):
         classification = UNINSTALL_NOOP_EXPECTED
     elif current == entry.desired:
         classification = UNINSTALL_REVERTED
