@@ -604,6 +604,11 @@ describe('voStatusView update', () => {
       { id: 'auto', kind: 'automatic', state: 'running', log: [] }
     ],
     [
+      'an install that finished after a failed Update now, in its place',
+      { job: { ...finishedJob, state: 'failed', message: 'The downloaded Valve Oil 1.0.0 is older than the installed 2.0.0.' }, run: { ...run, id: 'install', kind: 'install', state: 'succeeded', started_at: '2026-11-12T03:00:00Z', finished_at: '2026-11-12T03:05:00Z', message: 'Valve Oil 2.0.0 is installed.' } },
+      { id: 'install', kind: 'install', state: 'succeeded', message: 'Valve Oil 2.0.0 is installed.', log: [] }
+    ],
+    [
       'an interrupted update and the step it stopped at',
       { run: { ...run, kind: 'automatic', state: 'interrupted', step_label: "Installing QIDI's firmware package", resumed: true } },
       { state: 'interrupted', stepLabel: "Installing QIDI's firmware package", resumed: true, log: [] }
