@@ -63,7 +63,7 @@
 
 ## 6. Docs, credits, version
 
-- [ ] 6.1 Update `docs/tools.md`:
+- [x] 6.1 Update `docs/tools.md`:
   - Shake&Tune now runs from Tune → Motion
   - the live view and its limits
   - tap test and Shake
@@ -72,7 +72,7 @@
 
   Update `docs/valve-oil-ui.md` for Tune's tabs. Verify the docs against `DEVELOPMENT.md` "Writing docs".
 - [x] 6.2 Add WobbleScope's credit and license to `THIRD_PARTY_NOTICES.md`, after checking its copyright line in its repository.
-- [ ] 6.3 Bump the version with `python3 scripts/bump_installer_version.py <version>`, and add a `CHANGELOG.md` section listing what operators see.
+- [x] 6.3 Bump the version with `python3 scripts/bump_installer_version.py <version>`, and add a `CHANGELOG.md` section listing what operators see.
 
 ## 7. Integration
 
