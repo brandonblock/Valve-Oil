@@ -3,6 +3,7 @@ use crate::fixture;
 use crate::gfx::color::Theme;
 use crate::gfx::text::Fonts;
 use crate::screens::{build, Look};
+use serde_json::json;
 use std::path::Path;
 
 fn load(name: &str) -> (State, View) {
@@ -109,34 +110,75 @@ fn filament_page_saves_what_vo_ui_saves() {
 }
 
 #[test]
-fn drying_records_then_starts_and_stops() {
-    let (mut s, mut v) = load("box-dry.json");
+fn heat_starts_with_or_without_a_time() {
+    let (mut s, mut v) = load("box-heat.json");
     let Page::Heater(h) = &v.qbox.page else { panic!("no heater page") };
-    assert_eq!((h.mode, h.dry_temp, h.dry_hours), (Mode::Dry, 55.0, 8.0));
-    let effects = act(&mut v, &mut s, BoxAction::StartDry);
-    let Effect::Send(record) = &effects[0] else { panic!() };
-    assert_eq!(record.method, "server.database.post_item");
-    assert_eq!(record.params["key"], "box_dry");
-    assert_eq!(record.params["value"]["1"]["hours"], 8.0);
-    assert_eq!(scripts(&effects), vec!["BOX_START_DRYING BOX=1 TEMP=55 TIME=8"]);
-    assert_eq!(v.qbox.page, Page::Slots);
+    assert_eq!((h.heat_to, h.turn_off), (45.0, TurnOff::Hours(4)));
+    let sent = scripts(&act(&mut v, &mut s, BoxAction::StartHeat));
+    assert_eq!(sent, vec!["BOX_START_DRYING BOX=1 TEMP=45 TIME=4"]);
+    assert_eq!(v.qbox.page, Page::Slots, "back to the slots, as VO UI's dialog closes");
 
-    let (mut s, mut v) = load("box-drying.json");
-    let effects = act(&mut v, &mut s, BoxAction::StopDry);
-    let Effect::Send(record) = &effects[0] else { panic!() };
-    assert_eq!(record.method, "server.database.delete_item");
-    assert_eq!(scripts(&effects), vec!["BOX_STOP_DRYING BOX=1"]);
+    // Never, the default, holds the target until turned off.
+    let (mut s, mut v) = load("box-heat.json");
+    act(&mut v, &mut s, BoxAction::TurnOff(TurnOff::Never));
+    act(&mut v, &mut s, BoxAction::HeatTo(50));
+    assert_eq!(
+        scripts(&act(&mut v, &mut s, BoxAction::StartHeat)),
+        vec!["SET_HEATER_TEMPERATURE HEATER=heater_box1 TARGET=50"]
+    );
+
+    // The stepper takes any whole number of hours from 1 to 24.
+    let (mut s, mut v) = load("box-heat.json");
+    act(&mut v, &mut s, BoxAction::TurnOff(TurnOff::Hours(30)));
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::StartHeat)), vec!["BOX_START_DRYING BOX=1 TEMP=45 TIME=24"]);
 }
 
 #[test]
-fn drying_is_blocked_by_fed_slots_and_prints() {
+fn a_running_heat_changes_its_target_or_time() {
+    let (s, v) = load("box-heating.json");
+    let Page::Heater(h) = &v.qbox.page else { panic!("no heater page") };
+    assert_eq!((h.heat_to, h.turn_off), (55.0, TurnOff::Keep));
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::HeatOff.into()));
+    assert!(!offered.contains(&BoxAction::StartHeat.into()), "nothing changed yet");
+    // The stepper starts from the hours left, 1 h 50 m rounded up.
+    assert!(offered.contains(&BoxAction::TurnOff(TurnOff::Hours(3)).into()));
+    assert!(offered.contains(&BoxAction::TurnOff(TurnOff::Hours(1)).into()));
+
+    let run = |actions: &[BoxAction]| {
+        let (mut s, mut v) = load("box-heating.json");
+        for a in actions {
+            act(&mut v, &mut s, a.clone());
+        }
+        scripts(&act(&mut v, &mut s, BoxAction::StartHeat))
+    };
+    // Another temperature alone keeps the time running.
+    assert_eq!(run(&[BoxAction::HeatTo(50)]), vec!["SET_HEATER_TEMPERATURE HEATER=heater_box1 TARGET=50"]);
+    // Hours start the time again, with the chosen target.
+    assert_eq!(
+        run(&[BoxAction::HeatTo(50), BoxAction::TurnOff(TurnOff::Hours(8))]),
+        vec!["BOX_START_DRYING BOX=1 TEMP=50 TIME=8"]
+    );
+    // Never ends the time and puts the target straight back.
+    assert_eq!(
+        run(&[BoxAction::TurnOff(TurnOff::Never)]),
+        vec!["BOX_STOP_DRYING BOX=1\nSET_HEATER_TEMPERATURE HEATER=heater_box1 TARGET=55"]
+    );
+    assert!(run(&[]).is_empty(), "nothing changed, nothing sent");
+
+    let (mut s, mut v) = load("box-heating.json");
+    assert_eq!(
+        scripts(&act(&mut v, &mut s, BoxAction::HeatOff)),
+        vec!["SET_HEATER_TEMPERATURE HEATER=heater_box1 TARGET=0"]
+    );
+}
+
+#[test]
+fn heat_is_limited_by_the_filaments_and_not_by_prints() {
     let (mut s, mut v) = load("box.json");
     act(&mut v, &mut s, BoxAction::Heater(1));
     assert!(matches!(v.qbox.page, Page::Heater(_)));
-    assert!(!targets(&s, &v).contains(&BoxAction::StartDry.into()), "1A to 1C are fed");
-    assert!(act(&mut v, &mut s, BoxAction::StartDry).is_empty());
     // Heat goes up to the filaments' lowest Box limit, PLA's 50 °C here.
-    act(&mut v, &mut s, BoxAction::Mode(Mode::Heat));
     act(&mut v, &mut s, BoxAction::HeatTo(60));
     assert!(act(&mut v, &mut s, BoxAction::StartHeat).is_empty());
     act(&mut v, &mut s, BoxAction::HeatTo(50));
@@ -144,15 +186,19 @@ fn drying_is_blocked_by_fed_slots_and_prints() {
         scripts(&act(&mut v, &mut s, BoxAction::StartHeat)),
         vec!["SET_HEATER_TEMPERATURE HEATER=heater_box1 TARGET=50"]
     );
-    // During a print Dry can't be chosen.
-    let (mut s, mut v) = load("box.json");
+    // During a print, timed heat starts as it does between prints.
+    let (mut s, mut v) = load("box-heat.json");
     s.printer.merge(&serde_json::json!({"print_stats": {"state": "printing"}}));
-    act(&mut v, &mut s, BoxAction::Heater(1));
-    let Page::Heater(h) = &v.qbox.page else { panic!() };
-    assert_eq!(h.mode, Mode::Heat);
-    act(&mut v, &mut s, BoxAction::Mode(Mode::Dry));
-    let Page::Heater(h) = &v.qbox.page else { panic!() };
-    assert_eq!(h.mode, Mode::Heat);
+    assert!(targets(&s, &v).contains(&BoxAction::StartHeat.into()));
+    assert_eq!(scripts(&act(&mut v, &mut s, BoxAction::StartHeat)), vec!["BOX_START_DRYING BOX=1 TEMP=45 TIME=4"]);
+    // Without Valve Oil's timed heat there's no time to choose.
+    let (mut s, mut v) = load("box-heat.json");
+    s.printer.objects.retain(|o| o != "vo_box_heat");
+    assert!(!targets(&s, &v).contains(&BoxAction::TurnOff(TurnOff::Never).into()));
+    assert_eq!(
+        scripts(&act(&mut v, &mut s, BoxAction::StartHeat)),
+        vec!["SET_HEATER_TEMPERATURE HEATER=heater_box1 TARGET=45"]
+    );
 }
 
 #[test]
@@ -178,7 +224,7 @@ fn external_spool_without_a_box() {
 #[test]
 fn every_box_page_draws() {
     for name in
-        ["box.json", "box-slot-edit.json", "box-dry.json", "box-drying.json", "box-failed.json", "box-external.json"]
+        ["box.json", "box-slot-edit.json", "box-heat.json", "box-heating.json", "box-failed.json", "box-external.json"]
     {
         let (s, v) = load(name);
         assert!(!targets(&s, &v).is_empty(), "{name}");

@@ -1,7 +1,7 @@
 //! Home between prints (mockup `home`): the heaters with what each is doing and their last ten minutes, and Preheat
 //! beside them (Cool down while any heater has a target); the last print with the slicer's picture and how it ended;
 //! the loaded filament with what's left on the spool when Spoolman is on, and Unload and Eject; and the fans, with a
-//! Box's drying at the end while one dries. The Box's slots are on the Box tab, not here, so any number of Boxes fits.
+//! Box's heat at the end while one heats. The Box's slots are on the Box tab, not here, so any number of Boxes fits.
 
 use super::control::{self, Sub};
 use super::frame::CONTENT;
@@ -32,8 +32,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let b = qbox::derive(&s.printer, s.filament_list.as_ref());
     let (heaters_row, rest) = c.split_top(HEATER_ROW, GAP);
     let fans = crate::data::control::fans(&s.printer);
-    let drying = b.climates.iter().any(|c| c.target.is_some_and(|t| t > 0.0));
-    let middle = if !fans.is_empty() || drying {
+    let box_heat = b.climates.iter().any(|c| c.target.is_some_and(|t| t > 0.0));
+    let middle = if !fans.is_empty() || box_heat {
         let (middle, strip) = rest.split_bottom(STRIP_ROW, GAP);
         fans_strip(ui, strip, s, &b, &fans);
         middle
@@ -351,29 +351,26 @@ fn fan_label(object: &str) -> &'static str {
     }
 }
 
-/// The fans at a glance, which open Control's Fans, and a Box's drying or heating at the right while one runs, which
-/// opens that Box.
+/// The fans at a glance, which open Control's Fans, and a Box's heat at the right while one heats, with its time left
+/// on a timed heat, which opens that Box.
 fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[crate::data::control::Fan]) {
     let t = ui.theme;
     let (ink, ink_2, ink_3, accent_ink, line) = (t.ink, t.ink_2, t.ink_3, t.accent_ink, t.line);
     widgets::card(ui, r);
     let inner = r.inset_xy(16.0, 6.0);
     let mid = inner.center_y();
-    // The drying at the right first, so the fans know where to stop.
+    // The Box heat at the right first, so the fans know where to stop.
     let heating: Vec<_> = b.climates.iter().filter(|c| c.target.is_some_and(|t| t > 0.0)).collect();
     let right;
     if let Some(first) = heating.first() {
         let lh1 = 14.0 * 1.25;
         let lh2 = 13.0 * 1.25;
         let top = mid - (lh1 + lh2) / 2.0;
-        let left_of = |c: &crate::data::qbox::Climate| {
-            crate::data::box_model::dry_left(s.box_dry.get(&c.number), Some(c), s.now)
-                .map(|(l, _)| l)
-                .filter(|l| *l > 0.0)
-        };
+        let left_of =
+            |c: &crate::data::qbox::Climate| crate::data::box_model::heat_left(Some(c), s.now).filter(|l| *l > 0.0);
         let (what, left, second) = if heating.len() == 1 {
             let target = first.target.unwrap_or(0.0);
-            let what = if first.drying { format!("Drying {target:.0}°") } else { format!("Heating {target:.0}°") };
+            let what = format!("Heating {target:.0}°");
             let climate = [first.humidity.map(|v| format!("{v:.0}%")), first.temperature.map(|v| format!("{v:.0} °C"))]
                 .into_iter()
                 .flatten();
@@ -386,7 +383,7 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
                 .filter_map(|c| left_of(c))
                 .fold(None, |m: Option<f64>, l| Some(m.map_or(l, |m| m.min(l))));
             let names = heating.iter().map(|c| format!("Box {}", c.number)).collect::<Vec<_>>().join(", ");
-            (format!("{} Boxes drying", heating.len()), soonest, names)
+            (format!("{} Boxes heating", heating.len()), soonest, names)
         };
         let left = left.map_or(String::new(), |l| format!(" · {}", format::duration(l)));
         let runs = [
@@ -400,7 +397,7 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
         widgets::text_runs(ui, x, baseline(top, lh1, 14.0), &runs);
         widgets::text(ui, x, top + lh1, lh2, &second, TextStyle::new(13.0, 400), ink_2);
         let icon_x = x - 10.0 - 18.0;
-        ui.push(Step::Icon { icon: Icon::Droplets, x: icon_x, y: mid - 9.0, size: 18.0, color: accent_ink });
+        ui.push(Step::Icon { icon: Icon::Flame, x: icon_x, y: mid - 9.0, size: 18.0, color: accent_ink });
         let divider = icon_x - 16.0;
         ui.push(Step::Box { r: Rect::new(divider, r.y + 10.0, 1.0, r.h - 20.0), radius: 0.0, fill: line, ring: None });
         let open = BoxAction::Open(Some((first.number - 1) * 4));
@@ -469,7 +466,7 @@ mod tests {
         );
         assert!(!hits.iter().any(|a| matches!(a, Action::Slot(BoxAction::Load(_)))), "1B is at the toolhead");
         assert!(hits.contains(&Action::ControlTab(Sub::Fans)));
-        assert!(hits.contains(&Action::Box(BoxAction::Open(Some(0)))), "the drying opens Box 1");
+        assert!(hits.contains(&Action::Box(BoxAction::Open(Some(0)))), "the Box heat opens Box 1");
     }
 
     #[test]

@@ -9,17 +9,19 @@ import {
   Flame,
   Info,
   Lock,
+  Minus,
   Monitor,
   Pencil,
+  Plus,
   RefreshCw,
   Router,
+  Thermometer,
   TriangleAlert,
   Wifi,
   WifiHigh,
   WifiLow,
 } from 'lucide-react'
 import { Frame, Segments } from './main'
-import { Bar } from './parts'
 
 export function Back({ children }: { children: ReactNode }) {
   return (
@@ -48,51 +50,87 @@ export function Chip({ children, on, className = '' }: { children: ReactNode; on
 
 // ---- Box ----------------------------------------------------------------------------------------------------------------
 
-export function BoxDry() {
+/** VO UI's `.hd-read`: the Box's temperature and humidity in one strip. */
+function Readings({ temp, humidity }: { temp: number; humidity: number }) {
+  return (
+    <div className="hd-read h-[44px] flex-none items-center gap-[22px]! px-3.5! py-0! text-[16px]">
+      <span><Thermometer size={16} className="text-ink-3" /><b className="num">{temp} °C</b><span className="text-ink-3">in the Box</span></span>
+      <span><Droplets size={16} className="text-info" /><b className="num">{humidity}%</b><span className="text-ink-3">humidity</span></span>
+    </div>
+  )
+}
+
+function Temps({ label, on, max }: { label: string; on?: number; max: number }) {
+  return (
+    <div className="grid gap-2.5">
+      <div className="section-label">{label}</div>
+      <div className="grid grid-cols-6 gap-2">
+        {[40, 45, 50, 55, 60, 65].filter((t) => t <= max).map((t) => <Chip key={t} on={t === on} className="h-[46px]! px-0!">{t} °C</Chip>)}
+      </div>
+    </div>
+  )
+}
+
+/** Never, 4 to 24 h, and a 1–24 h stepper; while a timed heat runs and nothing's chosen, none is marked. */
+function TurnOffAfter({ on, shown }: { on?: 'never' | number; shown: number }) {
+  return (
+    <div className="grid gap-2.5">
+      <div className="section-label">Turn off after</div>
+      <div className="flex gap-2">
+        <Chip on={on === 'never'} className="h-[46px]! w-[84px] flex-none px-0!">Never</Chip>
+        {[4, 8, 12, 24].map((h) => <Chip key={h} on={on === h} className="h-[46px]! w-[84px] flex-none px-0!">{h} h</Chip>)}
+        <div className="ml-2 flex flex-1 gap-1.5">
+          <button className="btn h-[46px] w-[46px] flex-none p-0!"><Minus size={20} /></button>
+          <div className="num flex-1 rounded-[10px] bg-inset text-center leading-[46px] shadow-[inset_0_0_0_1px_var(--line)]">
+            <b className="text-[20px]">{shown}</b> <span className="text-[14px] font-semibold text-ink-3">h</span>
+          </div>
+          <button className="btn h-[46px] w-[46px] flex-none p-0!"><Plus size={20} /></button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** The heater off: the Box now, the temperature under QIDI's limit, and when to turn off. */
+export function BoxHeat() {
   return (
     <Frame tab="box" title={<Back>Box 1 heater</Back>}>
-      <div className="grid h-full grid-cols-[1fr_220px] gap-3">
-        <div className="card flex flex-col gap-3 p-4!">
-          <div className="seg self-start">
-            <button className={`h-[44px]! px-5! text-[16px]! ${chosen}`}>Dry</button>
-            <button className="h-[44px]! px-5! text-[16px]!">Heat</button>
-          </div>
-          <div className="section-label">Temperature</div>
-          <div className="flex gap-2">{[40, 45, 50, 55, 60, 65].map((t) => <Chip key={t} on={t === 55} className="flex-1 px-0!">{t}°</Chip>)}</div>
-          <div className="section-label">Time</div>
-          <div className="flex items-center gap-2">
-            {[4, 8, 12, 24].map((h) => <Chip key={h} on={h === 8} className="flex-1 px-0!">{h} h</Chip>)}
-          </div>
-          <button className="btn btn-primary mt-auto h-[56px] text-[17px]!"><Flame size={20} /> Dry 8 h at 55 °C</button>
+      <div className="card flex h-full flex-col gap-4 p-4!">
+        <Readings temp={26} humidity={14} />
+        <div className="grid gap-2">
+          <Temps label="Temperature" on={45} max={50} />
+          <div className="text-[14px] text-ink-3">Up to 50 °C, QIDI's limit for PLA in 1A and 1B.</div>
         </div>
-        <div className="card flex flex-col gap-3 p-4!">
-          <div className="section-label">Box 1 now</div>
-          <div className="num text-[34px] leading-none font-bold">26°</div>
-          <div className="num flex items-center gap-1.5 text-[18px] font-bold"><Droplets size={18} className="text-ink-3" /> 14%</div>
-          <div className="text-[14px] text-ink-2">The spools turn every 5 minutes while drying.</div>
-          <div className="mt-auto text-[13px] text-ink-3">Drying is for between prints. Heat keeps the Box warm during one.</div>
-        </div>
+        <TurnOffAfter on={4} shown={4} />
+        <button className="btn btn-primary mt-auto h-[56px] flex-none text-[17px]!"><Flame size={20} /> Heat to 45 °C for 4 h</button>
       </div>
     </Frame>
   )
 }
 
-export function BoxDrying() {
+/** The heater running on a timer: how close to its target, the time left, and the ways to change or end it. */
+export function BoxHeating() {
   return (
     <Frame tab="box" title={<Back>Box 1 heater</Back>}>
-      <div className="card flex h-full flex-col gap-4 p-5!">
-        <div className="flex items-baseline gap-3">
-          <span className="text-[22px] font-bold">Drying at 55 °C</span>
-          <span className="text-[15px] text-ink-2">The spools turn every 5 minutes</span>
+      <div className="card flex h-full flex-col gap-3.5 p-4!">
+        <div className="hd-status h-[122px] flex-none content-start gap-1! px-3.5! py-3!">
+          <div className="flex h-[30px] items-center gap-2">
+            <Flame size={20} className="text-accent-ink" />
+            <span className="text-[20px] font-bold text-accent-ink">Heating to 55 °C</span>
+            <span className="num ml-auto flex items-center gap-4 text-[15px] font-semibold">
+              <span className="flex items-center gap-1.5"><Thermometer size={15} className="text-ink-3" /> 54 °C</span>
+              <span className="flex items-center gap-1.5"><Droplets size={15} className="text-info" /> 9%</span>
+            </span>
+          </div>
+          <div className="num text-[15px] text-ink-2"><b className="font-semibold text-ink">1 h 50 m left</b> · ends 16:22</div>
+          <div className="hd-bar mt-1.5 h-[6px]!"><span style={{ width: '100%' }} /></div>
+          <div className="num text-[13px] text-ink-3">At 55 °C</div>
         </div>
-        <div className="grid grid-cols-3 gap-3">
-          <div className="rounded-xl bg-inset p-3"><div className="section-label">Box</div><div className="num text-[30px] font-bold">54°</div></div>
-          <div className="rounded-xl bg-inset p-3"><div className="section-label">Humidity</div><div className="num text-[30px] font-bold">9%</div></div>
-          <div className="rounded-xl bg-inset p-3"><div className="section-label">Left</div><div className="num text-[30px] font-bold">1 h 50 m</div></div>
+        <Temps label="Change to" on={55} max={65} />
+        <TurnOffAfter shown={2} />
+        <div className="mt-auto grid flex-none grid-cols-2 gap-3">
+          <button className="btn btn-danger h-[56px] text-[17px]!">Turn off</button>
         </div>
-        <Bar pct={77} h={12} />
-        <div className="text-[15px] text-ink-2">Ends at 16:22</div>
-        <button className="btn btn-danger mt-auto h-[56px] text-[17px]!">Stop drying</button>
       </div>
     </Frame>
   )

@@ -158,6 +158,8 @@ function baseStatus() {
     'filament_switch_sensor filament_switch_sensor': { filament_detected: true, enabled: true },
     save_variables: { variables },
     box_extras: { boxes: [0, 1].map((b) => ({ filament_info: [0, 1, 2, 3].map((i) => fi(i, ...BOX_SLOTS[b * 4 + i])) })) },
+    // Valve Oil's timed Box heat: when each Box's heater turns off, in epoch seconds, or null.
+    vo_box_heat: { end_times: [null, null] },
     // QIDI's 01.01.07.01 config has [box485] on every printer, with or without RS-485 Boxes.
     box485: { box_count: 0, boxes: [] },
     multi_color_controller: {
@@ -238,6 +240,8 @@ function applyScenario(name) {
     Object.assign(st.heater_bed, { temperature: 60.1, target: 60 })
     Object.assign(st['heater_generic chamber'], { temperature: 34 })
     Object.assign(st['heater_generic heater_box1'], { temperature: 42, target: 45 })
+    // Box 1 heats on a timer through the print.
+    st.vo_box_heat.end_times = [now() + 3 * 3600 + 20 * 60, null]
     Object.assign(st.idle_timeout, { state: 'Printing' })
     st.toolhead.homed_axes = 'xyz'
     st.fan.speed = 1
@@ -335,6 +339,14 @@ function set(obj, fields) {
   sendStatus({ [obj]: fields })
 }
 
+/** Sets when Box b's timed heat ends (epoch seconds) or clears it (null), publishing vo_box_heat only on a change. */
+function setHeatEnd(b, end) {
+  const ends = [...(state.status.vo_box_heat?.end_times ?? [])]
+  if ((ends[b - 1] ?? null) === end) return
+  ends[b - 1] = end
+  set('vo_box_heat', { end_times: ends })
+}
+
 const temps = {}
 for (const k of ['extruder', 'heater_bed', 'heater_generic chamber', 'heater_generic heater_box1', 'heater_generic heater_box2']) temps[k] = { temperatures: [], targets: [] }
 
@@ -379,14 +391,19 @@ async function gcode(script) {
       set('save_variables', { variables: { ...vars(), [p.VARIABLE]: v } })
       if (p.VARIABLE.startsWith('filament_slot') || p.VARIABLE.startsWith('color_slot')) refreshBoxInfo()
     } else if (C === 'BOX_START_DRYING' || C === 'BOX_STOP_DRYING') {
-      // QIDI's timed drying: TIME is whole hours, and end_time reads the minutes left (hours × 60 − 1 at the start).
+      // Valve Oil's timed heat (vo_box_heat) in place of QIDI's drying: start sets the Box heater's target and when it
+      // turns off, TIME in whole hours, replacing any timer the Box had; stop turns the heater off and ends the timer.
       const b = Number(p.BOX)
+      if (!state.status[`heater_generic heater_box${b}`]) throw rpcError(`Box ${b} has no heater`)
       const on = C === 'BOX_START_DRYING'
-      set('box_extras', { boxes: state.status.box_extras.boxes.map((x, i) => (i === b - 1 ? { ...x, dry_state: on ? 1 : 0, end_time: on ? Number(p.TIME) * 60 - 1 : 0 } : x)) })
+      setHeatEnd(b, on ? now() + Number(p.TIME) * 3600 : null)
       set(`heater_generic heater_box${b}`, { target: on ? Number(p.TEMP) : 0 })
     } else if (C === 'SET_HEATER_TEMPERATURE') {
       const obj = p.HEATER === 'extruder' || p.HEATER === 'heater_bed' ? p.HEATER : `heater_generic ${p.HEATER}`
       set(obj, { target: Number(p.TARGET) })
+      // A Box heater set to 0 ends its timer; any other target keeps it running.
+      const box = /^heater_box(\d+)$/.exec(p.HEATER ?? '')
+      if (box && Number(p.TARGET) === 0) setHeatEnd(Number(box[1]), null)
     } else if (C === 'M220') set('gcode_move', { speed_factor: Number(p.S ?? rest[0]?.slice(1)) / 100 })
     else if (C === 'M221') set('gcode_move', { extrude_factor: Number(p.S ?? rest[0]?.slice(1)) / 100 })
     else if (C === 'SET_GCODE_OFFSET') {
@@ -750,6 +767,12 @@ setInterval(() => {
   }
   set('extruder', { can_extrude: st.extruder.temperature >= 135 })
   for (const b of [1, 2]) set(`aht20_f heater_box${b}`, { temperature: st[`heater_generic heater_box${b}`].temperature })
+  // A timed Box heat whose time has run out turns its heater off.
+  for (const [i, end] of (st.vo_box_heat?.end_times ?? []).entries()) {
+    if (end == null || end > now()) continue
+    setHeatEnd(i + 1, null)
+    set(`heater_generic heater_box${i + 1}`, { target: 0 })
+  }
   uptime++
   broadcast('notify_proc_stat_update', [procStats(false)])
   set('vo_klipper_health', { main_thread_load: 0.18 + Math.random() * 0.12 })

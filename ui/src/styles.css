@@ -265,20 +265,9 @@
   .sp-edit:disabled { cursor: default; }
   .sp-edit:disabled svg { display: none; }
 
-  /* The Box heater dialog: a readings strip, Dry and Heat as two cards, the running heater's status, and its fields. */
+  /* The Box heater dialog: a readings strip, the running heater's status, and its fields. */
   .hd-read { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 8px 12px; border-radius: 12px; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); }
   .hd-read > span { display: inline-flex; align-items: center; gap: 6px; }
-  .hd-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .hd-mode { display: grid; gap: 3px; padding: 10px 12px; border: 0; border-radius: 12px; background: var(--inset); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line); text-align: left; font: inherit; cursor: pointer; }
-  .hd-mode:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--line-strong); }
-  .hd-mode:disabled { cursor: default; opacity: 0.5; }
-  .hd-mode .t { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; color: var(--ink); }
-  .hd-mode .t .w { margin-left: auto; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
-  .hd-mode .d { font-size: 12.5px; line-height: 1.35; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .hd-mode.on .t .w { color: var(--accent-ink); }
-  .hd-mode.on { background: var(--accent-tint); box-shadow: inset 0 0 0 1.5px var(--accent); }
-  .hd-mode.on .t { color: var(--accent-ink); }
-  .hd-mode.on .d { color: var(--ink-2); }
   .hd-status { display: grid; gap: 8px; padding: 12px 14px; border-radius: 12px; background: var(--accent-tint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
   .hd-bar { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--accent) 18%, transparent); overflow: hidden; }
   .hd-bar > span { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width 0.6s; }

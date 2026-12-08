@@ -1,153 +1,126 @@
-// A Box's heater, which does two different things. Dry is QIDI's timed drying (BOX_START_DRYING): it heats the Box for
-// a set number of hours and turns the spools every 5 minutes; it needs no filament in any slot and no print running. Heat
-// holds a temperature until it's turned off, as QIDI does during a print; it can't go above the lowest Box limit among
-// the filaments loaded in that Box, as on the touchscreen, and a limit of 0 forbids it.
+// A Box's heater. Heat holds a temperature, during a print or between prints, and can turn itself off after a number
+// of hours through Valve Oil's timed heat (vo_box_heat, which takes over QIDI's BOX_START_DRYING). It can't go above the
+// lowest Box limit among the filaments loaded in that Box, as on the touchscreen, and a limit of 0 forbids it.
 //
-// While the heater runs, the dialog is that run: what it's doing, how close to its target, and the one way to stop it.
-// While it's off, Dry and Heat are two cards, and the chosen one's settings sit under them.
+// While the heater runs, the dialog is that run: how close to its target, the time left when it has one, and the ways
+// to change it. While it's off, it's the temperature and when to turn off.
 import { useState, type ReactNode } from 'react'
-import { Droplet, Flame, Sun, Thermometer, TriangleAlert } from 'lucide-react'
+import { Droplet, Flame, Thermometer, TriangleAlert } from 'lucide-react'
 import { Choices, Dialog, Stepper } from '../ui'
-import { attempt } from '../toast'
 import { send } from '../control/common'
-import { boxCommands, boxHeatLimiters, boxHeaterMax, dryBlocker, type BoxState } from '../../state/box'
+import { boxCommands, boxHeatLimiters, boxHeaterMax, useHeatLeft, type BoxState } from '../../state/box'
 import { listAnd } from '../../state/box-model'
-import { runGcode, usePrinter } from '../../state/printer'
-import { useJobActive } from '../../state/job'
-import { startDryRun, stopDryRun, useDryLeft } from '../../state/box-dry'
+import { usePrinter } from '../../state/printer'
 import { fmtDuration, fmtEta } from '../../lib/format'
 import { humidityLevel } from './BoxUnits'
 import { t } from '../../i18n'
 
 const TEMPS = [40, 45, 50, 55, 60, 65]
-const DRY_HOURS = [4, 8, 12, 24]
-// The defaults: QIDI's filament list dries every filament in the Box at 45 °C for 12 hours.
-const DRY_TEMP = 45
-const DRY_TIME = 12
+const HOURS = [4, 8, 12, 24]
+// The stepper's hours before any are chosen, as QIDI's filament list dries for 12 hours.
+const HOURS_SHOWN = 12
 
-type Mode = 'dry' | 'heat'
+/** When the heat turns off: as it is now (keep), never, or after a number of hours from when it's sent. */
+type TurnOff = 'keep' | 'never' | number
+
+const clampHours = (h: number) => Math.max(1, Math.min(24, Math.round(h)))
 
 export function HeaterDialog({ box, boxNumber, onClose }: { box: BoxState; boxNumber: number; onClose: () => void }) {
   const c = box.climates.find((x) => x.box === boxNumber)
   const cfg = usePrinter((s) => (c?.heater ? s.heaterSettings[c.heater] : undefined))
   const cfgMax = cfg?.target_max_temp ?? cfg?.max_temp ?? 65
   const max = boxHeaterMax(box, boxNumber, cfgMax)
-  const inPrint = useJobActive()
-  const [mode, setMode] = useState<Mode>(box.canDry && !inPrint ? 'dry' : 'heat')
-  const [heatTo, setHeatTo] = useState<number>(c?.target && !c.drying ? c.target : Math.min(max, 45))
-  const [dryTemp, setDryTemp] = useState(Math.min(DRY_TEMP, cfgMax))
-  const [dryHours, setDryHours] = useState(DRY_TIME)
-  const timer = useDryLeft(c)
+  const [heatTo, setHeatTo] = useState<number>(c?.target ? c.target : Math.min(max, 45))
+  const [turnOff, setTurnOff] = useState<TurnOff>(c?.target ? 'keep' : 'never')
+  const left = useHeatLeft(c)
   if (!c) return null
-  const blocked = dryBlocker(box, boxNumber)
   const limiters = boxHeatLimiters(box, boxNumber)
   const types = listAnd([...new Set(limiters.map((sl) => sl.type ?? sl.name ?? t('box.heater.filament')))])
   const where = listAnd(limiters.map((sl) => sl.label))
   const heater = c.heater
-  const heating = !!c.target && !c.drying
+  const timed = left != null
+  const hours = typeof turnOff === 'number' ? turnOff : null
+  const fits = heatTo > 0 && heatTo <= max
+  const startLabel = hours != null ? t('box.heater.heat_for', { temp: heatTo, hours }) : t('box.heater.heat_to', { temp: heatTo })
+  // With hours, the heat starts again for them; clearing the time puts the target back at once; otherwise only the
+  // target changes, which keeps any time running.
+  const apply = () => {
+    if (!heater) return
+    if (hours != null) send(boxCommands.heatFor(boxNumber, heatTo, hours))
+    else if (turnOff === 'never' && timed) send(boxCommands.clearTime(boxNumber, heater, heatTo))
+    else send(boxCommands.heater(heater, heatTo))
+    onClose()
+  }
+  const turnOffField = box.canTimeHeat && (
+    <TurnOffAfter value={turnOff} timed={timed} shown={hours ?? (left ? clampHours(Math.ceil(left / 3600)) : HOURS_SHOWN)} onChange={setTurnOff} />
+  )
 
   // ---- running: the run itself ----
-  if (c.drying || heating) {
+  if (c.target) {
+    const changed = heatTo !== c.target || hours != null || (turnOff === 'never' && timed)
     return (
       <Dialog
         open
         onClose={onClose}
         title={t('box.heater.dialog_title', { n: boxNumber })}
         footer={
-          c.drying ? (
-            <button className="btn btn-danger" onClick={() => attempt(() => stopDryRun(boxNumber, () => runGcode(boxCommands.stopDry(boxNumber))))}>
-              {t('box.heater.stop_drying')}
+          <>
+            <button className="btn btn-danger mr-auto" onClick={() => heater && send(boxCommands.heater(heater, 0))}>
+              {t('box.heater.turn_off')}
             </button>
-          ) : (
-            <>
-              <button className="btn btn-danger mr-auto" onClick={() => heater && send(boxCommands.heater(heater, 0))}>
-                {t('box.heater.turn_off')}
+            {changed && max > 0 && (
+              <button className="btn btn-primary" disabled={!heater || !fits} onClick={apply}>
+                {startLabel}
               </button>
-              {heatTo !== c.target && max > 0 && (
-                <button className="btn btn-primary" onClick={() => heater && (send(boxCommands.heater(heater, heatTo)), onClose())}>
-                  {t('box.heater.heat_to', { temp: heatTo })}
-                </button>
-              )}
-            </>
-          )
+            )}
+          </>
         }
       >
         <div className="grid gap-4">
           <Readings temp={c.temperature} humidity={c.humidity} />
           <div className="hd-status">
             <div className="flex items-center gap-2 text-[15px] font-semibold text-accent-ink">
-              {c.drying ? <Sun size={16} /> : <Flame size={16} />}
-              {c.drying ? t('box.units.drying', { temp: c.target }) : t('box.heater.heating_to', { temp: c.target })}
+              <Flame size={16} />
+              {t('box.heater.heating_to', { temp: c.target })}
             </div>
-            <div className="text-ink-2">{c.drying ? (box.dryRolls ? t('box.heater.spools_turn') : t('box.heater.spools_still')) : t('box.heater.holds')}</div>
-            {timer ? <TimeLeft left={timer.left} hours={timer.hours} temp={c.temperature} target={c.target!} /> : <Progress temp={c.temperature} target={c.target!} />}
+            {left != null ? <TimeLeft left={left} /> : <div className="text-ink-2">{t('box.heater.holds')}</div>}
+            <Progress temp={c.temperature} target={c.target} />
           </div>
-          {heating && max > 0 && <Temps label={t('box.heater.change_to')} value={heatTo} onChange={setHeatTo} max={max} />}
+          {max > 0 && (
+            <>
+              <Temps label={t('box.heater.change_to')} value={heatTo} onChange={setHeatTo} max={max} />
+              {turnOffField}
+            </>
+          )}
         </div>
       </Dialog>
     )
   }
 
-  // ---- off: choose Dry or Heat ----
+  // ---- off: the temperature and when to turn off ----
   const heatLocked = max === 0
-  const dryOk = !blocked && dryTemp > 0
   return (
     <Dialog
       open
       onClose={onClose}
       title={t('box.heater.dialog_title', { n: boxNumber })}
       footer={
-        mode === 'dry' ? (
-          <button className="btn btn-primary" disabled={!dryOk} onClick={() => (attempt(() => startDryRun(boxNumber, dryTemp, dryHours, () => runGcode(boxCommands.dry(boxNumber, dryTemp, dryHours)))), onClose())}>
-            {t('box.heater.dry_for', { hours: dryHours, temp: dryTemp })}
-          </button>
-        ) : heatLocked ? undefined : (
-          <button className="btn btn-primary" disabled={!heater || heatTo <= 0} onClick={() => heater && (send(boxCommands.heater(heater, heatTo)), onClose())}>
-            {t('box.heater.heat_to', { temp: heatTo })}
+        heatLocked ? undefined : (
+          <button className="btn btn-primary" disabled={!heater || !fits} onClick={apply}>
+            {startLabel}
           </button>
         )
       }
     >
       <div className="grid gap-4">
         <Readings temp={c.temperature} humidity={c.humidity} />
-        {box.canDry && (
-          <div className="hd-modes" role="radiogroup" aria-label={t('box.heater.mode')}>
-            <ModeCard on={mode === 'dry'} disabled={inPrint} onClick={() => setMode('dry')} icon={<Sun size={16} />} title={t('box.units.dry')} when={t('box.heater.between_prints')}>
-              {inPrint ? t('box.heater.not_during_print') : box.dryRolls ? t('box.heater.dry_rolls') : t('box.heater.dry_timed')}
-            </ModeCard>
-            <ModeCard on={mode === 'heat'} onClick={() => setMode('heat')} icon={<Flame size={16} />} title={t('box.heater.heat')} when={t('box.heater.during_prints')}>
-              {t('box.heater.holds_card')}
-            </ModeCard>
-          </div>
-        )}
-
-        {mode === 'dry' ? (
-          <>
-            {blocked && <Warn>{blocked}</Warn>}
-            <Temps label={t('box.heater.temperature')} value={dryTemp} onChange={setDryTemp} max={cfgMax} />
-            <div className="hd-field">
-              <span className="k">{t('box.heater.time')}</span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {DRY_HOURS.map((h) => (
-                  <button key={h} type="button" className={`choice ${dryHours === h ? 'on' : ''}`} onClick={() => setDryHours(h)}>
-                    {t('box.heater.hours', { h })}
-                  </button>
-                ))}
-                <div className="w-[156px]">
-                  <Stepper value={dryHours} onChange={(v) => setDryHours(Math.max(1, Math.min(24, Math.round(v))))} step={1} min={1} max={24} unit={t('box.heater.hours_unit')} label={t('box.heater.drying_time')} />
-                </div>
-              </div>
-            </div>
-          </>
-        ) : heatLocked ? (
-          <Warn>
-            {t('box.heater.zero_limit', { types, where })}
-            {box.canDry && ` ${inPrint ? t('box.heater.dry_after_print') : t('box.heater.dry_instead')}`}
-          </Warn>
+        {heatLocked ? (
+          <Warn>{t('box.heater.zero_limit', { types, where })}</Warn>
         ) : (
           <>
             <Temps label={t('box.heater.temperature')} value={heatTo} onChange={setHeatTo} max={max} />
             {limiters.length > 0 && max < cfgMax && <div className="text-ink-3">{t('box.heater.limit', { max, types, where })}</div>}
+            {turnOffField}
           </>
         )}
       </div>
@@ -188,32 +161,39 @@ function Progress({ temp, target }: { temp: number | null; target: number }) {
   )
 }
 
-/** A dry's time: the bar fills as it runs, with the time left, when it ends, and the temperature until it's reached. */
-function TimeLeft({ left, hours, temp, target }: { left: number; hours: number; temp: number | null; target: number }) {
-  const total = hours * 3600
-  const warming = temp != null && target - temp > 1
+/** A timed heat's time left and when it turns off. */
+function TimeLeft({ left }: { left: number }) {
   return (
-    <div className="grid gap-1">
-      <div className="hd-bar" aria-hidden>
-        <span style={{ width: `${Math.max(0, Math.min(1, 1 - left / total)) * 100}%` }} />
-      </div>
-      <div className="num text-[12px] text-ink-3">
-        <b className="font-semibold text-ink">{left > 0 ? t('box.heater.time_left', { time: fmtDuration(left) }) : t('box.heater.ending')}</b>
-        {[left > 0 && t('box.heater.ends', { time: fmtEta(left) }), warming && t('box.heater.temp_of', { temp: Math.round(temp), target })].filter(Boolean).map((x) => ` · ${x}`)}
-      </div>
+    <div className="num text-ink-2">
+      <b className="font-semibold text-ink">{left > 0 ? t('box.heater.time_left', { time: fmtDuration(left) }) : t('box.heater.ending')}</b>
+      {left > 0 && ` · ${t('box.heater.ends', { time: fmtEta(left) })}`}
     </div>
   )
 }
 
-function ModeCard({ on, disabled, onClick, icon, title, when, children }: { on: boolean; disabled?: boolean; onClick: () => void; icon: ReactNode; title: string; when: string; children: ReactNode }) {
+/**
+ * Never, a few common lengths, or any whole number of hours from 1 to 24. While a timed heat runs and nothing's chosen
+ * yet, none is picked and the stepper starts from the hours left.
+ */
+function TurnOffAfter({ value, timed, shown, onChange }: { value: TurnOff; timed: boolean; shown: number; onChange: (v: TurnOff) => void }) {
+  const never = value === 'never' || (value === 'keep' && !timed)
   return (
-    <button type="button" role="radio" aria-checked={on} disabled={disabled} className={`hd-mode ${on ? 'on' : ''}`} onClick={onClick}>
-      <span className="t">
-        {icon} {title}
-        <span className="w">{when}</span>
-      </span>
-      <span className="d">{children}</span>
-    </button>
+    <div className="hd-field">
+      <span className="k">{t('box.heater.turn_off_after')}</span>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" className={`choice ${never ? 'on' : ''}`} onClick={() => onChange('never')}>
+          {t('box.heater.never')}
+        </button>
+        {HOURS.map((h) => (
+          <button key={h} type="button" className={`choice ${value === h ? 'on' : ''}`} onClick={() => onChange(h)}>
+            {t('box.heater.hours', { h })}
+          </button>
+        ))}
+        <div className="w-[156px]">
+          <Stepper value={shown} onChange={(v) => onChange(clampHours(v))} step={1} min={1} max={24} unit={t('box.heater.hours_unit')} label={t('box.heater.turn_off_after')} />
+        </div>
+      </div>
+    </div>
   )
 }
 

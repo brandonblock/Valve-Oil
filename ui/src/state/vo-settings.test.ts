@@ -21,7 +21,7 @@ describe('Valve Oil settings', () => {
     expect(voSettingValue(setting('vo_step_loss_monitor'), {})).toBe(true)
     expect(voSettingValue(setting('vo_step_loss_recovery'), {})).toBe(false)
     expect(voSettingValue(setting('vo_step_loss_monitor'), { vo_step_loss_monitor: 0 })).toBe(false)
-    expect(voSettingValue(setting('vo_box_spool_roll'), { vo_box_spool_roll: 'on' })).toBe(true)
+    expect(voSettingValue(setting('vo_box_humidity_warning'), { vo_box_humidity_warning: 'on' })).toBe(true)
     expect(voSettingValue(setting('vo_box_humidity_threshold'), { vo_box_humidity_threshold: 95 })).toBe(90)
     expect(voSettingValue(setting('vo_pause_timeout_hours'), { vo_pause_timeout_hours: 'x' })).toBe(72)
     expect(voSettingValue(setting('vo_start_bed_mesh_profile'), { vo_start_bed_mesh_profile: 'kamp' })).toBe('kamp')
@@ -29,7 +29,7 @@ describe('Valve Oil settings', () => {
 
   it('leaves out settings the printer has no use for', () => {
     const shown = (c: VoSettingContext) => VO_SETTINGS.filter((s) => !s.when || s.when(c)).map((s) => s.name)
-    const max4 = shown({ closedLoop: true, box: true, objects: ['output_pin polar_cooler', 'vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_box_spool_roll', 'vo_box_humidity', 'vo_box_circulation', 'vo_resonance_sweep', 'vo_box_link_monitor'] })
+    const max4 = shown({ closedLoop: true, box: true, objects: ['output_pin polar_cooler', 'vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_box_humidity', 'vo_box_circulation', 'vo_resonance_sweep', 'vo_box_link_monitor'] })
     expect(max4).toHaveLength(VO_SETTINGS.length)
     const plus5NoBox = shown({ closedLoop: false, box: false, objects: ['vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_resonance_sweep'] })
     expect(plus5NoBox).toEqual(['vo_start_bed_mesh_profile', 'vo_staggered_start_heating', 'vo_staggered_start_heating_dwell_seconds', 'vo_pause_timeout_hours', 'vo_bed_mesh_fade_end', 'vo_resonance_sweep'])

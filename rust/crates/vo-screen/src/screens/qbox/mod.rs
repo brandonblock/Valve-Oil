@@ -1,6 +1,6 @@
-//! The Box tab (mockups `box`, `box-slot-edit`, `box-dry`, `box-drying`, approved 2026-12-06): each Box's slots and
-//! the selected slot's filament and actions, setting a slot's material, brand, and color, and the Box heater's Dry and
-//! Heat. Everything does what VO UI's Box card does (`components/home-deck/BoxDeck.tsx`, `components/box/*`), with its
+//! The Box tab (mockups `box`, `box-slot-edit`, approved 2026-12-06, and `box-heat`, `box-heating`): each Box's slots
+//! and the selected slot's filament and actions, setting a slot's material, brand, and color, and the Box heater's
+//! Heat with its optional time. Everything does what VO UI's Box card does (`components/home-deck/BoxDeck.tsx`, `components/box/*`), with its
 //! commands and guards. Use QIDI Box, which every later print follows, sits in the top bar over the slots.
 //!
 //! The Box tab's own state (which Box, which slot, and a page over the slots) lives in [`BoxView`], part of the
@@ -13,7 +13,7 @@ mod slots;
 pub mod tag;
 
 use super::{Action, Tab, View};
-use crate::data::box_model::{self as model, cmd, BoxModel, DryRun};
+use crate::data::box_model::{self as model, cmd, BoxModel};
 use crate::data::commands::{self, Call};
 use crate::data::filaments;
 use crate::data::qbox::{self, EXTERNAL_SLOT};
@@ -24,10 +24,11 @@ use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
 use crate::ui::toggle;
 use crate::ui::widgets::{self, lh, SEMIBOLD};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 pub use edit::Edit;
-pub use heater::{HeaterSetup, Mode};
+use heater::Heat;
+pub use heater::{HeaterSetup, TurnOff};
 
 /// What the Box tab shows.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -96,13 +97,10 @@ pub enum BoxAction {
     /// Back to the filament page after a failed write, to try again.
     TagAgain,
     // The heater page.
-    Mode(Mode),
-    DryTemp(u32),
-    DryHours(u32),
     HeatTo(u32),
-    StartDry,
+    TurnOff(TurnOff),
+    /// Heat as chosen: start, change the target, or set or clear the time.
     StartHeat,
-    StopDry,
     HeatOff,
 }
 
@@ -371,54 +369,24 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
                 }
             }
         }
-        a @ (BoxAction::Mode(_) | BoxAction::DryTemp(_) | BoxAction::DryHours(_) | BoxAction::HeatTo(_)) => {
+        a @ (BoxAction::HeatTo(_) | BoxAction::TurnOff(_)) => {
             if let Page::Heater(h) = &mut v.page {
-                h.apply(&b, a);
-            }
-        }
-        BoxAction::StartDry => {
-            if let Page::Heater(h) = &v.page {
-                let n = h.number;
-                if !b.ready || !b.can_dry || model::dry_blocker(&b, n).is_some() || h.dry_temp <= 0.0 {
-                    return Vec::new();
-                }
-                let (temp, hours) = (h.dry_temp, h.dry_hours);
-                // The record first, then the command, as VO UI's startDryRun; then back to the slots, as its dialog
-                // closes.
-                s.box_dry.insert(n, DryRun { start: s.now, hours, temp });
-                v.page = Page::Slots;
-                return vec![Effect::Send(post_dry_runs(s)), gcode(cmd::dry(n, temp, hours))];
+                h.apply(a);
             }
         }
         BoxAction::StartHeat => {
             if let Page::Heater(h) = &v.page {
-                let c = b.climate(h.number);
-                let Some(heater) = c.and_then(|c| c.heater.clone()) else { return Vec::new() };
-                let max = heater::heat_max(s, &b, h.number);
-                if !b.ready || max <= 0.0 || h.heat_to <= 0.0 || h.heat_to > max {
-                    return Vec::new();
-                }
-                let to = h.heat_to;
-                v.page = Page::Slots;
-                return vec![gcode(cmd::heater(&heater, to))];
-            }
-        }
-        BoxAction::StopDry => {
-            if let Page::Heater(h) = &v.page {
-                if !b.ready {
-                    return Vec::new();
-                }
                 let n = h.number;
-                s.box_dry.remove(&n);
-                let record = if s.box_dry.is_empty() {
-                    Call {
-                        method: "server.database.delete_item",
-                        params: json!({"namespace": "valve_oil_ui", "key": "box_dry"}),
-                    }
-                } else {
-                    post_dry_runs(s)
+                let Some(heater) = b.climate(n).and_then(|c| c.heater.clone()) else { return Vec::new() };
+                let script = match h.heat(s, &b) {
+                    Some(Heat::For(hours)) => cmd::heat_for(n, h.heat_to, hours),
+                    Some(Heat::ClearTime) => cmd::clear_time(n, &heater, h.heat_to),
+                    Some(Heat::Target) => cmd::heater(&heater, h.heat_to),
+                    None => return Vec::new(),
                 };
-                return vec![Effect::Send(record), gcode(cmd::stop_dry(n))];
+                // Back to the slots, as VO UI's dialog closes.
+                v.page = Page::Slots;
+                return vec![gcode(script)];
             }
         }
         BoxAction::HeatOff => {
@@ -432,15 +400,8 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
     Vec::new()
 }
 
-fn post_dry_runs(s: &State) -> Call {
-    Call {
-        method: "server.database.post_item",
-        params: json!({"namespace": "valve_oil_ui", "key": "box_dry", "value": model::dry_runs_value(&s.box_dry)}),
-    }
-}
-
 /// Picks the filament page's choices from a fixture: `{"page": "edit", "slot": 1, "color": "#rrggbb"}` or
-/// `{"page": "heater", "box": 1, "mode": "dry", "temp": 55, "hours": 8}`.
+/// `{"page": "heater", "box": 1, "temp": 45, "hours": 4}` (`"hours": "never"` for Never).
 pub fn view_from_json(v: &Value, s: &State) -> BoxView {
     let mut view = BoxView {
         unit: v["unit"].as_u64().map(|n| n as usize),
@@ -469,14 +430,13 @@ pub fn view_from_json(v: &Value, s: &State) -> BoxView {
         Some("heater") => {
             let n = v["box"].as_u64().unwrap_or(1) as usize;
             let mut h = HeaterSetup::open(s, &b, n);
-            if v["mode"].as_str() == Some("heat") {
-                h.mode = Mode::Heat;
-            }
             if let Some(t) = v["temp"].as_f64() {
-                h.dry_temp = t;
+                h.heat_to = t;
             }
-            if let Some(hours) = v["hours"].as_f64() {
-                h.dry_hours = hours;
+            if let Some(hours) = v["hours"].as_u64() {
+                h.turn_off = TurnOff::Hours(hours as u32);
+            } else if v["hours"] == "never" {
+                h.turn_off = TurnOff::Never;
             }
             view.page = Page::Heater(h);
         }

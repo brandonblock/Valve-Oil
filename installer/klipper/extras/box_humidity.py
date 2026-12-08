@@ -187,10 +187,10 @@ class BoxHumidity:
         return humidity, _number(status.get("temperature"))
 
     def _drying(self, box, eventtime):
-        boxes = self._status("box_extras", eventtime).get("boxes")
-        return isinstance(boxes, list) and box <= len(boxes) \
-            and hasattr(boxes[box - 1], "get") \
-            and boxes[box - 1].get("dry_state") == 1
+        """Whether the Box heats on a timer (vo_box_heat), as drying does."""
+        ends = self._status("vo_box_heat", eventtime).get("end_times")
+        return isinstance(ends, list) and box <= len(ends) \
+            and ends[box - 1] is not None
 
     def _tool_slot(self, tool):
         """The Box slot QIDI loads for a tool, or None for the external
@@ -422,7 +422,7 @@ class BoxHumidity:
                 parts.append("at or above the warning level for %d min"
                              % box["humid_minutes"])
             if box["drying"]:
-                parts.append("drying")
+                parts.append("heating on a timer")
             lines.append("Box %d: %s" % (box["box"], ", ".join(parts)))
         if not lines:
             lines.append("No QIDI Box humidity sensor found.")

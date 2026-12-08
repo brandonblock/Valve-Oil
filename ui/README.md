@@ -15,11 +15,11 @@ npm run dev                            # http://localhost:5173/?moonraker=localh
 
 `?moonraker=<host:port>` points the dev server at any Moonraker, the fake or a printer, and is remembered in development builds. Production builds always use the page's own origin.
 
-The fake Moonraker (`dev/fake-moonraker.mjs`) models a Max 4 on firmware 01.01.07.01 with two Boxes. It simulates printing, temperatures, Box loads and unloads, and the commands the UI sends. Pause turns the nozzle off, as QIDI's does, and Resume heats it back up and purges for 8 seconds before printing, reporting `vo_pause_timeout.resuming` meanwhile. A print started from it runs a Max 4 print start with a Box load first, reporting `vo_start_stages` for 4 seconds a stage. Pick a starting state with `--scenario`:
+The fake Moonraker (`dev/fake-moonraker.mjs`) models a Max 4 on firmware 01.01.07.01 with two Boxes. It simulates printing, temperatures, Box loads and unloads, Valve Oil's timed Box heat (`vo_box_heat`), and the commands the UI sends. Pause turns the nozzle off, as QIDI's does, and Resume heats it back up and purges for 8 seconds before printing, reporting `vo_pause_timeout.resuming` meanwhile. A print started from it runs a Max 4 print start with a Box load first, reporting `vo_start_stages` for 4 seconds a stage. Pick a starting state with `--scenario`:
 
 | Scenario | State |
 |---|---|
-| `printing` | A two-color print at 62% |
+| `printing` | A two-color print at 62%, with Box 1 heating on a timer |
 | `idle` | Ready, with print history and a printer warning |
 | `box-busy` | A Box load running |
 | `box-failed` | A Box unload paused on `QDE_004_008` |

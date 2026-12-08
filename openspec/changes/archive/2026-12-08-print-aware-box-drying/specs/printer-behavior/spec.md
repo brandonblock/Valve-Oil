@@ -20,9 +20,13 @@ On USB QIDI Boxes, Valve Oil configuration SHALL run QIDI's drying start command
 - **THEN** that Box's heater target is set to 0 and nothing else changes
 
 #### Scenario: The heater set by another command
-- **WHEN** a Box heater target on a timer is set to 0 by any command
+- **WHEN** a Box heater target on a timer is set to 0 by any command other than print end, cancel, or Klipper's idle timeout
 - **THEN** its timer ends
 - **AND** a target set to another nonzero value keeps the timer running at the new target
+
+#### Scenario: A print ends, is cancelled, or the printer goes idle
+- **WHEN** a print ends or is cancelled, or Klipper's idle timeout runs, while Box 1 heats on a timer and Box 2 heats without one
+- **THEN** Box 2's heater target is 0 afterwards, and Box 1 keeps its target and its end time
 
 #### Scenario: Started again
 - **WHEN** a drying start command runs for a Box that already heats on a timer

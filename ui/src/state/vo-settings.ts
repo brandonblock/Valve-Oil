@@ -48,7 +48,6 @@ export const VO_SETTINGS: VoSetting[] = [
   { name: 'vo_step_loss_monitor', group: 'motion', kind: 'switch', default: true, when: (c) => c.closedLoop, doc: 'tools.md#xy-step-loss-monitor' },
   { name: 'vo_step_loss_recovery', group: 'motion', kind: 'switch', default: false, needs: 'vo_step_loss_monitor', when: (c) => c.closedLoop, doc: 'tools.md#correcting-the-position-after-a-slip' },
 
-  { name: 'vo_box_spool_roll', group: 'box', kind: 'switch', default: false, when: (c) => c.box && c.objects.includes('vo_box_spool_roll'), doc: 'qidi-box.md#turning-spools-while-the-box-heats' },
   { name: 'vo_box_humidity_warning', group: 'box', kind: 'switch', default: true, when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
   { name: 'vo_box_humidity_threshold', group: 'box', kind: 'number', default: 40, min: 10, max: 90, step: 5, digits: 0, unit: '%', needs: 'vo_box_humidity_warning', when: (c) => c.box && c.objects.includes('vo_box_humidity'), doc: 'qidi-box.md#box-humidity' },
   { name: 'vo_box_fan_threshold', group: 'box', kind: 'number', default: 35, min: 35, max: 45, step: 1, digits: 0, unit: '°C', when: usbBox, doc: 'qidi-box.md#box-fans-on-a-warm-printer' },

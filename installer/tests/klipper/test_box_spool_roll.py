@@ -198,12 +198,11 @@ class Box:
     """One USB QIDI Box: 1A and 1D empty, 1B loaded to the toolhead, 1C parked."""
 
     def __init__(self, *, target=40., variables=None, print_state="printing", task=None,
-                 dry_state=0, inlets=(True, False, False, True), saved=(0, 2, 1, 0)):
+                 inlets=(True, False, False, True), saved=(0, 2, 1, 0)):
         self.ffi = Ffi()
         self.module = load_module(self.ffi)
         self.variables = {"slot%d" % i: state for i, state in enumerate(saved)}
-        self.variables.update({"slot_sync": "slot1", "last_load_slot": "slot1",
-                               "vo_box_spool_roll": 1})
+        self.variables.update({"slot_sync": "slot1", "last_load_slot": "slot1"})
         self.variables.update(variables or {})
         for name in [name for name, value in self.variables.items() if value is None]:
             del self.variables[name]
@@ -218,7 +217,7 @@ class Box:
             "print_stats": Status({"state": print_state}),
             "multi_color_controller": Status({"task": task or {
                 "flow_id": None, "current_queue": [], "current_step": "", "is_paused": False}}),
-            "box_extras": Status({"is_tool_change": 0, "boxes": [{"dry_state": dry_state}]}),
+            "box_extras": Status({"is_tool_change": 0}),
             "extruder": types.SimpleNamespace(get_trapq=lambda: "extruder-tq"),
         }
         self.printer = Printer(objects)
@@ -265,16 +264,20 @@ class BoxSpoolRollTests(unittest.TestCase):
                 box = Box(**kwargs)
                 self.assertEqual(box.run(box.module.ROLL_INTERVAL + 30), [])
 
-    def test_nothing_rolls_while_off_unheated_paused_busy_or_drying(self):
+    def test_a_saved_switch_from_an_earlier_release_is_ignored(self):
+        for value in (0, 1, None):
+            with self.subTest(value):
+                box = Box(variables={"vo_box_spool_roll": value})
+                self.assertEqual([slot for _, slot in box.run(box.module.ROLL_INTERVAL + 30)], [0, 3])
+                self.assertEqual(set(box.roll.get_status(0.)), {"rolling"})
+
+    def test_nothing_rolls_while_unheated_paused_or_busy(self):
         busy = {"flow_id": 13, "current_queue": ["BOX_LOAD"], "current_step": "BOX_LOAD",
                 "is_paused": False}
         cases = {
-            "setting off": dict(variables={"vo_box_spool_roll": 0}),
-            "setting missing": dict(variables={"vo_box_spool_roll": None}),
             "heater off": dict(target=0.),
             "print paused": dict(print_state="paused"),
             "Box flow running": dict(task=busy),
-            "QIDI drying": dict(dry_state=1),
         }
         for name, kwargs in cases.items():
             with self.subTest(name):

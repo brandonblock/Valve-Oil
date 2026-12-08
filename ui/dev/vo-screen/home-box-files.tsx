@@ -127,19 +127,19 @@ function FanRead({ name, pct }: { name: string; pct: number }) {
   )
 }
 
-/** Fans, and a Box's drying while one dries. The whole strip opens Control → Fans. */
-function FansStrip({ drying }: { drying?: boolean }) {
+/** Fans, and a Box's heat while one heats, with the time left on a timed heat. The whole strip opens Control → Fans. */
+function FansStrip({ boxHeat }: { boxHeat?: boolean }) {
   return (
     <div className="card flex h-[58px] items-center gap-4 px-4!">
       <span className="section-label">Fans</span>
       <FanRead name="Part" pct={0} />
       <FanRead name="Aux" pct={40} />
       <FanRead name="Exhaust" pct={35} />
-      {drying ? (
+      {boxHeat ? (
         <span className="ml-auto flex items-center gap-3 border-l border-line pl-4">
-          <Droplets size={18} className="text-accent-ink" />
+          <Flame size={18} className="text-accent-ink" />
           <span className="flex flex-col leading-tight">
-            <span className="num text-[14px] font-semibold whitespace-nowrap"><span className="text-accent-ink">Drying 55°</span> · 1 h 50 m</span>
+            <span className="num text-[14px] font-semibold whitespace-nowrap"><span className="text-accent-ink">Heating 55°</span> · 1 h 50 m</span>
             <span className="num text-[13px] whitespace-nowrap text-ink-2">Box 1 · 14% · 26 °C</span>
           </span>
         </span>
@@ -150,7 +150,7 @@ function FansStrip({ drying }: { drying?: boolean }) {
   )
 }
 
-function Home({ heating, drying }: { heating?: boolean; drying?: boolean }) {
+function Home({ heating, boxHeat }: { heating?: boolean; boxHeat?: boolean }) {
   return (
     <Frame tab="home" sub={heating ? 'Heating' : 'Ready'}>
       <div className="grid h-full grid-rows-[auto_1fr_auto] gap-3">
@@ -172,7 +172,7 @@ function Home({ heating, drying }: { heating?: boolean; drying?: boolean }) {
           <LastPrint />
           <Loaded />
         </div>
-        <FansStrip drying={drying} />
+        <FansStrip boxHeat={boxHeat} />
       </div>
     </Frame>
   )
@@ -275,7 +275,7 @@ function BoxScreen({ sel }: { sel: number }) {
               <div className="text-[14px] text-ink-2">Not set</div>
             </div>
           </div>
-          <button className="btn h-[46px] px-4! text-[15px]!"><Flame size={18} /> Dry or heat</button>
+          <button className="btn h-[46px] px-4! text-[15px]!"><Flame size={18} /> Heat</button>
         </div>
         <div className="grid grid-cols-4 gap-3">
           {SLOTS.map((x, i) => (
@@ -475,7 +475,7 @@ function FilesFolders() {
 }
 
 export const HOME_BOX_FILES: Record<string, () => ReactNode> = {
-  home: () => <Home drying />,
+  home: () => <Home boxHeat />,
   'home-heating': () => <Home heating />,
   preheat: Preheat,
   box: () => <BoxScreen sel={1} />,

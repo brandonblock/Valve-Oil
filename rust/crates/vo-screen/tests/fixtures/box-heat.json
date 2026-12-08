@@ -28,7 +28,8 @@
   "box_stepper slot6",
   "box_stepper slot7",
   "aht20_f heater_box2",
-  "heater_generic heater_box2"
+  "heater_generic heater_box2",
+  "vo_box_heat"
  ],
  "settings": {
   "extruder": {
@@ -60,8 +61,8 @@
   "box": {
    "page": "heater",
    "box": 1,
-   "temp": 55,
-   "hours": 8
+   "temp": 45,
+   "hours": 4
   }
  },
  "status": {
@@ -98,8 +99,8 @@
    "variables": {
     "box_count": 2,
     "enable_box": 1,
-    "slot_sync": "slot4",
-    "last_load_slot": "slot4",
+    "slot_sync": "slot1",
+    "last_load_slot": "slot1",
     "auto_reload_detect": 1,
     "value_t0": "slot0",
     "value_t1": "slot1",
@@ -110,15 +111,15 @@
    }
   },
   "box_stepper slot0": {
-   "runout_button": 1,
+   "runout_button": 0,
    "rfid_state": 0
   },
   "box_stepper slot1": {
-   "runout_button": 1,
+   "runout_button": 0,
    "rfid_state": 0
   },
   "box_stepper slot2": {
-   "runout_button": 1,
+   "runout_button": 0,
    "rfid_state": 0
   },
   "box_stepper slot3": {
@@ -286,6 +287,12 @@
    "temperature": 24.6,
    "target": 0,
    "power": 0
+  },
+  "vo_box_heat": {
+   "end_times": [
+    null,
+    null
+   ]
   }
  },
  "temperature_store": {

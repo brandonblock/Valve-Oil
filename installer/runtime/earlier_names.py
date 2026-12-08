@@ -485,16 +485,25 @@ def _map(root: Path, absolute: str) -> Path:
 
 
 # ---- Klipper modules -------------------------------------------------------------------------------------------------
+# Modules earlier releases installed that this one doesn't, under klippy/extras/. Their config sections are gone, so
+# they load nothing. vo_box_dry_guard: vo_box_heat runs QIDI's drying commands as timed Box heat, which needs no guard.
+RETIRED_KLIPPER_MODULES = ("vo_box_dry_guard.py",)
+
+
 def remove_earlier_klipper_modules(paths: RuntimePaths, module_destinations: list[str], *, journal) -> list[Path]:
-    """Remove klippy/extras/tltg_<name>.py for each klippy/extras/vo_<name>.py module the package installs. Klipper
-    loads a module only for its config section, so the earlier ones load nothing once their sections are renamed."""
+    """Remove klippy/extras/tltg_<name>.py for each klippy/extras/vo_<name>.py module the package installs, and the
+    retired modules under both names. Klipper loads a module only for its config section, so the earlier ones load
+    nothing once their sections are renamed."""
     removed = []
-    for destination in module_destinations:
-        directory, _, name = destination.rpartition("/")
-        if directory != "klippy/extras" or not name.startswith("vo_"):
+    names = [destination.rpartition("/")[2] for destination in module_destinations
+             if destination.rpartition("/")[0] == "klippy/extras"]
+    for name in [*names, *RETIRED_KLIPPER_MODULES]:
+        if not name.startswith("vo_"):
             continue
-        for candidate in (f"tltg_{name[len('vo_'):]}", f"tltg_{name[len('vo_'):]}c"):
-            target = paths.managed_klipper_root / directory / candidate
+        retired = name in RETIRED_KLIPPER_MODULES
+        for candidate in (f"tltg_{name[len('vo_'):]}", f"tltg_{name[len('vo_'):]}c",
+                          *((name, f"{name}c") if retired else ())):
+            target = paths.managed_klipper_root / "klippy/extras" / candidate
             if target.is_file() and not target.is_symlink():
                 journal.track_file(target)
                 journal.note_write()

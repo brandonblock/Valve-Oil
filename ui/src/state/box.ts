@@ -1,15 +1,15 @@
 // QIDI Box state for the UI, derived with the logic ported from the Fluidd fork (src/qidi/). The derivation and the
 // commands are in box-model.ts, which has no import-time side effects; this file adds the stores and hooks.
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { createStore, useStore } from '../lib/store'
 import { client, onKlippyReady, printer, usePrinter } from './printer'
 import { QIDI_BOX_EXTERNAL_SLOT, parseQidiFilamentDatabase, parseQidiFilamentList, qidiBoxSlotLabel, type QidiBoxToolButton, type QidiBoxSlot, type QidiFilament } from '../qidi/qidi-box'
 import { qidiBoxTask } from '../qidi/qidi-box-task'
-import { deriveBox, type BoxState, type Lists } from './box-model'
+import { deriveBox, heatLeft, type BoxClimate, type BoxState, type Lists } from './box-model'
 
 export { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel }
 export type { QidiBoxSlot, QidiFilament, QidiBoxToolButton }
-export { boxCommands, boxHeaterMax, boxHeatLimiters, boxSwitch, deriveBox, dryBlocker, externalIdle, externalSpoolLoads, externalSpoolUnloadsWithBox, reloadText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus } from './box-model'
+export { boxCommands, boxHeaterMax, boxHeatLimiters, boxSwitch, deriveBox, externalIdle, externalSpoolLoads, externalSpoolUnloadsWithBox, heatLeft, reloadText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus } from './box-model'
 export type { BoxClimate, BoxSetting, BoxState, ShownButtons, SlotActions, SpoolRoll } from './box-model'
 
 // ---- QIDI's filament lists, read through Moonraker's file API ----
@@ -93,4 +93,16 @@ export function useBoxBusy() {
     const st = s.status
     return !!st.box_extras?.box_button_state || qidiBoxTask(st) != null
   })
+}
+
+/** heatLeft for a Box, from the clock at each render, which runs again every 15 seconds while the Box heats on a timer. */
+export function useHeatLeft(c: BoxClimate | undefined): number | null {
+  const [, tick] = useState(0)
+  const timed = !!c?.target && c.endsAt != null
+  useEffect(() => {
+    if (!timed) return
+    const t = setInterval(() => tick((n) => n + 1), 15_000)
+    return () => clearInterval(t)
+  }, [timed])
+  return heatLeft(c, Date.now() / 1000)
 }

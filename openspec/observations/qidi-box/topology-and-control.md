@@ -95,7 +95,7 @@ The observed controller mode is `local`. `LocalAdapter` maps public operations t
 | RFID | `SLOT_RFID_READ SLOT=slotN`, `INIT_RFID_READ` |
 | sync / unsync | saves `slot_sync='slotN'` / `slot_sync='slot16'` |
 | cleanup | `CLEAR_FLUSH`, `CLEAR_OOZE`, `CUT_FILAMENT` |
-| heater/dryer | `BOX_TEMP_SET`, `ENABLE_BOX_DRY`, `DISABLE_BOX_DRY`, `DISABLE_BOX_HEATER` |
+| heater/dryer | `BOX_TEMP_SET`, `DISABLE_BOX_HEATER`, and `BOX_START_DRYING`, `BOX_STOP_DRYING`, `SET_BOX_TEMP_CONTROL` (`01.01.07`, `01.01.02`) or `ENABLE_BOX_DRY`, `DISABLE_BOX_DRY` (Max 4 `01.01.06`); see [Heater/dryer](state-and-commands.md#heaterdryer) |
 
 Stock `T0` through `T15` and `UNLOAD_T0` through `UNLOAD_T15` resolve `value_tN` and dispatch load/unload only when `enable_box=1`.
 

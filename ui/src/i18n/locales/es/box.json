@@ -75,15 +75,11 @@
     "unknown_type": "Desconocido",
     "empty_title": "{{slot}} · Vacía",
     "reload_group": "Grupo de recarga automática {{group}}",
-    "drying": "Secando a {{temp}} °C",
-    "dry": "Secar",
     "not_set": "Sin definir",
-    "drying_temp": "Secando {{temp}} °C",
     "heating_temp": "Calentando {{temp}} °C",
-    "dry_or_heat": "Secar o calentar",
-    "heater_drying_title": "Secando: cambiar o detener",
+    "heating_temp_left": "Calentando {{temp}} °C · {{time}}",
     "heater_heating_title": "Calentando: cambiar o apagar",
-    "heater_off_title": "Secar las bobinas o calentar el Box"
+    "heater_off_title": "Calentar el Box"
   },
   "settings": {
     "enable_box": "Usar QIDI Box",
@@ -93,8 +89,6 @@
     "auto_init_detect_help": "En cada arranque, el Box lee la información del filamento de todas las ranuras, lo que tarda alrededor de 1 minuto.",
     "auto_reload_detect": "Recarga automática",
     "auto_reload_detect_help": "Cuando se acaba el filamento, el Box cambia a una ranura con el mismo filamento, fabricante y color.",
-    "vo_box_spool_roll": "Girar las bobinas al calentar",
-    "vo_box_spool_roll_help": "Mientras el calentador del Box está encendido, también durante una impresión, cada ranura vacía gira su bobina cada 5 minutos. Las ranuras con filamento introducido nunca giran.",
     "no_reload_groups": "Ninguna ranura cargada comparte filamento, fabricante y color, así que ninguna puede sustituir a otra."
   },
   "motion": {
@@ -153,29 +147,17 @@
     "turn_off": "Apagar",
     "temperature": "Temperatura",
     "dialog_title": "Calentador del Box {{n}}",
-    "stop_drying": "Detener el secado",
     "heat_to": "Calentar a {{temp}} °C",
+    "heat_for": "Calentar a {{temp}} °C durante {{hours}} h",
     "heating_to": "Calentando a {{temp}} °C",
-    "spools_turn": "Las bobinas giran cada 5 minutos.",
-    "spools_still": "Las bobinas no se mueven.",
     "holds": "Se mantiene hasta que lo apagues.",
-    "holds_card": "Se mantiene hasta que lo apagues",
     "change_to": "Cambiar a",
-    "dry_for": "Secar {{hours}} h a {{temp}} °C",
-    "mode": "Modo del calentador",
+    "turn_off_after": "Apagar después de",
+    "never": "Nunca",
     "heat": "Calentar",
-    "between_prints": "Entre impresiones",
-    "during_prints": "Durante las impresiones",
-    "not_during_print": "No durante una impresión",
-    "dry_rolls": "Tiempo fijo, girando las bobinas",
-    "dry_timed": "Funciona durante un tiempo fijo",
-    "time": "Tiempo",
     "hours": "{{h}} h",
     "hours_unit": "h",
-    "drying_time": "Tiempo de secado",
     "zero_limit": "Los ajustes de filamento de QIDI dan a {{types}} un límite de calentamiento del Box de 0 °C, así que Calentar queda desactivado mientras esté en {{where}}.",
-    "dry_instead": "Para secarlo, usa Secar.",
-    "dry_after_print": "Para secarlo, usa Secar después de la impresión.",
     "limit": "Hasta {{max}} °C, el límite de QIDI para {{types}} en {{where}}.",
     "filament": "filamento",
     "in_box": "en el Box",
@@ -350,10 +332,5 @@
     "sketch_ab": "Un boceto de un QIDI Box con la tapa abierta. El lector de la ranura {{slot}} está en el separador entre las ranuras A y B, y la etiqueta va en el lado de la bobina que mira hacia él.",
     "sketch_cd": "Un boceto de un QIDI Box con la tapa abierta. El lector de la ranura {{slot}} está en el separador entre las ranuras C y D, y la etiqueta va en el lado de la bobina que mira hacia él.",
     "replay": "Reproducir de nuevo"
-  },
-  "dry_blocked": {
-    "printing": "El secado no puede empezar durante una impresión.",
-    "busy": "Espera a que el Box termine lo que está haciendo.",
-    "fed": "Primero expulsa {{slots}}. El secado gira el motor de cada ranura, lo que movería el filamento introducido en el Box. Deja las bobinas sobre los rodillos."
   }
 }

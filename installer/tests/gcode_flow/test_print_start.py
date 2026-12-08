@@ -499,24 +499,6 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assert_uses_the_settings(printer)
                 self.assertEqual(printer.status("vo_print_choice")["pending_file"], "")
 
-    def test_no_print_starts_while_a_box_dries(self):
-        """QIDI's timed drying turns every slot of the Box every 5 minutes and holds the toolhead 5 seconds for each;
-        a turn during print start's Z homing shut Klipper down with an internal error on RUN_STEPPER (operator
-        klippy.log, 2026-11-23). Valve Oil refuses to start a print while a Box dries, before anything moves or
-        heats."""
-        for printer_id in FIRMWARE:
-            with self.subTest(printer=printer_id):
-                box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0,
-                               drying=frozenset({0}))
-                printer = FlowPrinter(printer_id, box=box)
-                job = slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()], tool=0)
-                with self.assertRaisesRegex(printer.command_error, "Box 1 is drying"):
-                    printer.print_file(job.text)
-                self.assertEqual(printer.status("print_stats")["state"], "standby")
-                self.assertEqual(printer.toolhead.moves, [])
-                self.assertEqual(printer.status("extruder")["target"], 0.)
-                self.assertEqual(printer.status("heater_bed")["target"], 0.)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -98,7 +98,7 @@ class Box:
     """Two USB QIDI Boxes on QIDI firmware that resolves each slot's filament: Box 1 holds PETG in 1A, PLA in 1B,
     PA12-CF in 1C and TPU in 1D; Box 2 holds PLA. T0-T7 map to 1A-2D."""
 
-    def __init__(self, *, humidity=(52., 30.), variables=None, print_state="printing", dry_state=(0, 0),
+    def __init__(self, *, humidity=(52., 30.), variables=None, print_state="printing", drying=(False, False),
                  types_box1=("PETG", "PLA", "PA12-CF", "TPU"), filament_info=True, config_file=None,
                  broken_status=False, controller=True):
         self.gcode = GCode()
@@ -107,7 +107,7 @@ class Box:
             self.gcode.register_command(name, lambda gcmd, name=name: self.ran.append((name, dict(gcmd.params))))
         self.variables = {"box_count": 2, **{"value_t%d" % tool: "slot%d" % tool for tool in range(8)}}
         self.variables.update(variables or {})
-        boxes = [{"dry_state": dry_state[0]}, {"dry_state": dry_state[1]}]
+        boxes = [{"dry_state": 0}, {"dry_state": 0}]
         if filament_info:
             boxes[0]["filament_info"] = [info(i, kind, "Generic " + kind) for i, kind in enumerate(types_box1)]
             boxes[1]["filament_info"] = [info(i, "PLA", "QIDI PLA Basic") for i in range(4)]
@@ -119,6 +119,7 @@ class Box:
             "save_variables": types.SimpleNamespace(allVariables=self.variables),
             "print_stats": self.print_stats,
             "box_extras": Status({"boxes": boxes}) if not broken_status else None,
+            "vo_box_heat": Status({"end_times": [1796890000 if on else None for on in drying]}),
             "aht20_f heater_box1": self.sensors[0],
             "aht20_f heater_box2": self.sensors[1],
             "heater_generic heater_box1": Status({"target": 0.}),
@@ -300,12 +301,12 @@ class BoxHumidityTests(QuietTestCase):
         self.assertEqual((status["warning_enabled"], status["threshold"]), (True, 40.))
 
     def test_status_command_lists_each_box_and_the_settings(self):
-        box = Box(dry_state=(0, 1), variables={"vo_box_humidity_threshold": 50})
+        box = Box(drying=(False, True), variables={"vo_box_humidity_threshold": 50})
         box.run("BOX_PRINT_START EXTRUDER=0")
         box.run("VO_BOX_HUMIDITY")
         report = box.gcode.responses[-1]
         for part in ("Box 1: 52 % humidity, 31.2 °C, at or above the warning level for 0 min",
-                     "Box 2: 30 % humidity, 29.0 °C, drying",
+                     "Box 2: 30 % humidity, 29.0 °C, heating on a timer",
                      "Warning level: 50 % (vo_box_humidity_threshold).",
                      "Humidity check at print start: on (vo_box_humidity_warning).",
                      "Warning: 1A, Generic PETG (PETG), at 52 %."):

@@ -4,7 +4,7 @@
 
 use super::parts::{idle_spool, pill, pill_width, slot_spool};
 use super::{selected, unit, BoxAction, BoxView};
-use crate::data::box_model::{self as model, dry_left, gnum, humidity_level, BoxModel, Humidity, SlotStatus};
+use crate::data::box_model::{self as model, gnum, heat_left, humidity_level, BoxModel, Humidity, SlotStatus};
 use crate::data::format;
 use crate::data::qbox::{Slot, EXTERNAL_SLOT};
 use crate::data::state::State;
@@ -74,17 +74,10 @@ fn top_row(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, unit: usize, s
     let mut right = r.right();
     if let Some(c) = climate.filter(|c| c.heater.is_some()) {
         let target = c.target.filter(|t| *t > 0.0);
-        let text = if c.drying {
-            let left = dry_left(s.box_dry.get(&unit), Some(c), s.now)
-                .filter(|(left, _)| *left > 0.0)
-                .map_or(String::new(), |(left, _)| format!(" · {}", format::duration(left)));
-            format!("Drying {} °C{left}", gnum(c.target.unwrap_or(0.0)))
-        } else if let Some(t) = target {
-            format!("Heating {} °C", gnum(t))
-        } else if b.can_dry && !b.in_print() {
-            "Dry or heat".into()
-        } else {
-            "Heat".into()
+        let text = match (target, heat_left(Some(c), s.now).filter(|l| *l > 0.0)) {
+            (Some(t), Some(left)) => format!("Heating {} °C · {}", gnum(t), format::duration(left)),
+            (Some(t), None) => format!("Heating {} °C", gnum(t)),
+            (None, _) => "Heat".into(),
         };
         let style = TextStyle::new(15.0, CONTROL);
         let w = 16.0 + 18.0 + 7.0 + ui.measure(&text, &style) + 16.0;
