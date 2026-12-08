@@ -29,7 +29,7 @@
 - Spools turns at 2 fps. The turning hub sits under each spool's rings, so each spool redraws, about 100,000 px a frame.
 - Rain runs at 6 fps. It writes each line where it stays, as terminal rain does, and fades in steps (the newest line, two near it, the body, and the last two), so a frame changes only the lines that cross a step. Its lines are 24 px apart so each line's area doesn't take in its neighbours, and a frame redraws about 60,000 px.
 - Gallery's line toward the next print redraws once a second.
-The redraw test holds these to limits, and the hardware pass checks the idle budget on a printer.
+The redraw test holds these to limits.
 
 **Data.**
 - When the screen sleeps, or Settings → Screen or the screensaver page opens, the app reads `server.history.list` (40 newest, for up to 12 finished prints), `server.history.totals`, the first job, and the last 8 days' jobs. It reads at most once each 10 minutes.
@@ -43,5 +43,5 @@ The redraw test holds these to limits, and the hardware pass checks the idle bud
 
 ## Risks / Trade-offs
 
-- **CPU on the printer.** The pixel counts are measured here, but time per pixel on the printers' CPUs isn't. The hardware pass measures each moving screensaver against the 1% idle budget, and frame rates are the knob if one is over.
+- **CPU on the printer.** The pixel counts are measured here, but time per pixel on the printers' CPUs isn't. No hardware pass measured each moving screensaver against the 1% idle budget, so frame rates are the knob if one turns out to be over.
 - **A timelapse picture of another print of the same file** written within 3 hours of this one's end could be taken for this one's. The newest within the window wins, which is the latest print's.

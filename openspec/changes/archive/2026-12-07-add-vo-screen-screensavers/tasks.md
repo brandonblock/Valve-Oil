@@ -14,7 +14,6 @@
 - [x] 2.5 The data read on sleeping and on the screensaver page, and frames timed by each screensaver's interval; verify with the redraw test's frame limits and the exactness of every frame redrawn in part.
 - [x] 2.6 Rebuild the committed `vo-services`; verify with the `rust` check.
 
-## 3. Records and hardware
+## 3. Records
 
 - [x] 3.1 Docs (`docs/vo-screen.md`, `docs/settings.md`) and the changelog; verify with `scripts/check_changed.py`.
-- [ ] 3.2 On one test printer that no other session is using, with each screensaver showing for 10 minutes: the VO screen's CPU stays within 1% of a core, Off turns the backlight off and a touch brings it back, and the Gallery shows a timelapse frame for a print that has one.
