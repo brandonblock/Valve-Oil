@@ -10,7 +10,7 @@ mod axes_map;
 mod belts;
 mod capture;
 mod common;
-mod dsp;
+pub(crate) mod dsp;
 mod input_shaper;
 mod result;
 mod shaper;
