@@ -27,10 +27,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use vo_common::{clock, command, listen, notify, signals::Stop};
 
-use crate::websocket::{self, Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 use peer::Peer;
 use session::{Reason, Session};
 use shell::Account;
+use vo_http::websocket::{self, Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 
 const LISTEN: &str = "127.0.0.1:7134";
 const MAX_SESSIONS: usize = 4;

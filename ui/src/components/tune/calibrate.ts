@@ -1,5 +1,5 @@
-// Results Klipper reports only in the console (probe accuracy, input shaper calibration), and screws_tilt_adjust's
-// status, read into something the Calibrate tab can draw.
+// Probe accuracy, which Klipper reports only in the console, and screws_tilt_adjust's status, read into something
+// Tune's Probe and Bed tabs can draw.
 import { t } from '../../i18n'
 
 /** Console entries as lines, without Klipper's "// " prefix. An entry can hold several lines. */
@@ -31,38 +31,6 @@ export function lastProbeAccuracy(lines: { text: string; time: number }[]): Prob
     return { maximum, minimum, range, average, median, deviation, samples, at, time: lines[i].time }
   }
   return null
-}
-
-export type FittedShaper = { type: string; freq: number; vibrations: number; smoothing: number; maxAccel: number | null }
-export type ShaperResult = { axis: string; fitted: FittedShaper[]; recommended: { type: string; freq: number } | null; time: number }
-
-/** The latest SHAPER_CALIBRATE results for each axis: every shaper it fitted and the one it recommends. */
-export function shaperResults(lines: { text: string; time: number }[]): Record<string, ShaperResult> {
-  const out: Record<string, ShaperResult> = {}
-  let current: ShaperResult | null = null
-  for (const { text, time } of lines) {
-    let m = /^Calculating the best input shaper parameters for (\w+) axis/i.exec(text)
-    if (m) {
-      current = { axis: m[1].toLowerCase(), fitted: [], recommended: null, time }
-      out[current.axis] = current
-      continue
-    }
-    if (!current) continue
-    m = /^Fitted shaper '(\w+)' frequency = ([\d.]+) Hz \(vibrations = ([\d.]+)%, smoothing ~= ([\d.]+)\)/.exec(text)
-    if (m) {
-      current.fitted.push({ type: m[1], freq: Number(m[2]), vibrations: Number(m[3]), smoothing: Number(m[4]), maxAccel: null })
-      continue
-    }
-    m = /^To avoid too much smoothing with '(\w+)', suggested max_accel <= ([\d.]+)/.exec(text)
-    if (m) {
-      const f = current.fitted.find((s) => s.type === m![1])
-      if (f) f.maxAccel = Number(m[2])
-      continue
-    }
-    m = /^Recommended shaper_type_(\w+) = (\w+), shaper_freq_\w+ = ([\d.]+) Hz/.exec(text)
-    if (m && m[1].toLowerCase() === current.axis) current.recommended = { type: m[2], freq: Number(m[3]) }
-  }
-  return out
 }
 
 export type TiltScrew = { key: string; name: string; x: number; y: number; z: number | null; sign: 'CW' | 'CCW' | null; adjust: string | null; minutes: number | null; isBase: boolean; relativeZ: number | null }

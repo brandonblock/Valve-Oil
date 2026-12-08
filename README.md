@@ -113,7 +113,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 - On the Max 4, an optional monitor that pauses the print when an X or Y motor slips, or corrects the position and keeps printing.
 - Input shaper calibration with newer Klipper's sweeping resonance test, with a switch back to QIDI's.
 - A bed soak test that shows how long the bed and chamber take to reach temperature and the bed to stop moving.
-- Shake&Tune's belt comparison, input shaper graphs, vibrations profile, and accelerometer check, built in and drawn in Valve Oil UI, without slowing Klipper down.
+- Shake&Tune's belt comparison, input shaper graphs, vibrations profile, and accelerometer check, built in and drawn in Valve Oil UI, without slowing Klipper down, and the toolhead's accelerometer live while you watch.
 - A [Diagnostics](docs/troubleshooting.md#diagnostics) check in Valve Oil UI that finds known faults in the printer's logs and says what to do.
 
 [Tools →](docs/tools.md)

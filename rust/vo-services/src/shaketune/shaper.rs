@@ -8,7 +8,7 @@ use super::dsp::{arange, interp};
 pub const SHAPER_VIBRATION_REDUCTION: f64 = 20.;
 pub const DEFAULT_DAMPING_RATIO: f64 = 0.1;
 const MAX_FREQ: f64 = 200.;
-const MAX_SHAPER_FREQ: f64 = 150.;
+pub const MAX_SHAPER_FREQ: f64 = 150.;
 const TEST_DAMPING_RATIOS: [f64; 3] = [0.075, 0.1, 0.15];
 pub const AUTOTUNE_SHAPERS: [&str; 5] = ["zv", "mzv", "ei", "2hump_ei", "3hump_ei"];
 
@@ -22,6 +22,16 @@ fn min_freq(name: &str) -> f64 {
         "zvd" | "ei" => 29.,
         "2hump_ei" => 39.,
         _ => 48.,
+    }
+}
+
+/// The damping ratio a shaper's formulas hold up to, exclusive (`max_damping_ratio` in Klipper's `shaper_defs.py`).
+pub fn max_damping(name: &str) -> f64 {
+    match name {
+        "ei" | "zvd" => 0.4,
+        "2hump_ei" => 0.3,
+        "3hump_ei" => 0.2,
+        _ => 0.99,
     }
 }
 
@@ -350,13 +360,13 @@ fn fit_shaper(
     scv: f64,
     max_smoothing: Option<f64>,
     max_freq: Option<f64>,
+    freq_end: f64,
 ) -> Vec<Fitted> {
     let damping_ratio = if damping_ratio != 0. {
         damping_ratio
     } else {
         DEFAULT_DAMPING_RATIO
     };
-    let freq_end = MAX_SHAPER_FREQ;
     let freq_start = min_freq(name).min(freq_end - 1e-7);
     let test_freqs = arange(freq_start, freq_end, 0.2);
     let test_max = test_freqs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -422,19 +432,38 @@ fn fit_shaper(
     out
 }
 
-/// Klipper's `find_best_shaper`: (the recommended shaper, the best fit of each shaper type).
+/// The top of the frequencies a shaper search tries: those below `freq_end` in 0.2 Hz steps from the shaper's lowest.
+pub fn top_test_freq(name: &str, freq_end: f64) -> f64 {
+    let freq_start = min_freq(name).min(freq_end - 1e-7);
+    arange(freq_start, freq_end, 0.2).last().copied().unwrap_or(freq_start)
+}
+
+/// Klipper's `find_best_shaper` over `shapers`, trying frequencies below `freq_end` (Klipper's `shaper_freqs` end):
+/// (the recommended shaper, the best fit of each shaper type).
+#[allow(clippy::too_many_arguments)]
 pub fn find_best_shaper(
+    shapers: &[&str],
     freq_bins: &[f64],
     psd_sum: &[f64],
     damping_ratio: f64,
     scv: f64,
     max_smoothing: Option<f64>,
     max_freq: Option<f64>,
+    freq_end: f64,
 ) -> Option<(Fitted, Vec<Fitted>)> {
     let mut best: Option<Fitted> = None;
     let mut all = Vec::new();
-    for name in AUTOTUNE_SHAPERS {
-        let fit = fit_shaper(name, freq_bins, psd_sum, damping_ratio, scv, max_smoothing, max_freq);
+    for &name in shapers {
+        let fit = fit_shaper(
+            name,
+            freq_bins,
+            psd_sum,
+            damping_ratio,
+            scv,
+            max_smoothing,
+            max_freq,
+            freq_end,
+        );
         if fit.is_empty() {
             continue;
         }

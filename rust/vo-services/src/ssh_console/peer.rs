@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use serde_json::Value;
 use vo_common::pyjson;
 
-use crate::websocket::{self, OP_BINARY, OP_CLOSE, OP_PING, OP_TEXT};
+use vo_http::websocket::{self, OP_BINARY, OP_CLOSE, OP_PING, OP_TEXT};
 
 pub struct Peer {
     pub id: u64,
