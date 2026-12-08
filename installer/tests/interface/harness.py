@@ -168,7 +168,11 @@ class Printer:
             return {}
 
     def set_fake_state(self, command: str, state: dict) -> None:
-        (self.fake_dir / f"{command}.json").write_text(json.dumps(state))
+        """Replaces the file whole, as `fakes.save` does: a fake that polls it, such as a held `addons.sh`, would
+        otherwise read it empty or cut short while it's written, fail, and fail the test's job."""
+        temporary = self.fake_dir / f".{command}.{os.getpid()}.tmp"
+        temporary.write_text(json.dumps(state))
+        temporary.replace(self.fake_dir / f"{command}.json")
 
     def calls(self, command: str | None = None) -> list[list[str]]:
         """The fakes' calls in order: [command, *args]."""
