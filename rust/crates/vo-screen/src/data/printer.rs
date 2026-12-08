@@ -163,17 +163,15 @@ impl Printer {
         self.status.retain(|k, _| self.objects.contains(k) || k == "webhooks");
     }
 
-    /// Merges a status (`printer.objects.subscribe`'s `status`, or a `notify_status_update`'s first param). Klipper
-    /// sends whole field values, so each field replaces the last.
+    /// Merges a status (`printer.objects.subscribe`'s `status`, or a `notify_status_update`'s first param), as
+    /// [`vo_moonraker::status::merge_fields`] does: whole fields, but `multi_color_controller`'s changes merged in.
     pub fn merge(&mut self, status: &Value) {
         let Some(objects) = status.as_object() else { return };
         for (name, fields) in objects {
             let Some(fields) = fields.as_object() else { continue };
             let entry = self.status.entry(name.clone()).or_insert_with(|| Value::Object(Map::new()));
             if let Some(target) = entry.as_object_mut() {
-                for (k, v) in fields {
-                    target.insert(k.clone(), v.clone());
-                }
+                vo_moonraker::status::merge_fields(name, target, fields);
             }
             if name == "webhooks" {
                 if let Some(state) = fields.get("state").and_then(Value::as_str) {
@@ -482,6 +480,31 @@ mod tests {
         p.merge(&json!({"webhooks": {"state": "shutdown", "state_message": "MCU 'mcu' shutdown: Timer too close"}}));
         assert_eq!(p.klippy, Klippy::Shutdown);
         assert!(p.klippy_message.contains("Timer too close"));
+    }
+
+    #[test]
+    fn box_controller_updates_keep_the_nested_keys_they_leave_out() {
+        // The Max 4 sends `box` with only the changed keys once a second (box0_aht20_temp and the like).
+        let mut p = max4();
+        p.merge(&json!({"multi_color_controller": {"box": {"b_endstop_state": 0, "last_load_slot": "slot4", "box0_aht20_temp": 25.7}, "task": {"flow_id": null, "is_paused": false}}}));
+        p.merge(&json!({"multi_color_controller": {"box": {"box0_aht20_temp": 25.76}}}));
+        let b = p.get("multi_color_controller", "box");
+        assert_eq!(b["b_endstop_state"], json!(0));
+        assert_eq!(b["box0_aht20_temp"], json!(25.76));
+        assert_eq!(p.get("multi_color_controller", "task")["is_paused"], json!(false));
+        // A level further down, as `extra.filament_info`.
+        p.merge(
+            &json!({"multi_color_controller": {"extra": {"filament_info": {"filament_id": "QFA00", "min_temp": 190}}}}),
+        );
+        p.merge(&json!({"multi_color_controller": {"extra": {"filament_info": {"min_temp": 200}}}}));
+        assert_eq!(
+            p.get("multi_color_controller", "extra")["filament_info"],
+            json!({"filament_id": "QFA00", "min_temp": 200})
+        );
+        // Other objects' fields still arrive whole.
+        p.merge(&json!({"box_extras": {"buffer": {"photo0": true, "photo1": false}}}));
+        p.merge(&json!({"box_extras": {"buffer": {"photo0": false}}}));
+        assert_eq!(p.get("box_extras", "buffer"), &json!({"photo0": false}));
     }
 
     #[test]
