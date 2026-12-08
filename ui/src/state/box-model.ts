@@ -5,7 +5,7 @@ import type { PrinterState } from './printer'
 import { gcode } from '../components/control/gcode'
 import { locale, t, type MessageKey } from '../i18n'
 import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxReloadGroups, qidiBoxSlotLabel, qidiBoxSlotNumber, qidiBoxSlots, qidiBoxToolButtons, type QidiBoxReloadGroups, type QidiBoxToolButton, type QidiBoxSlot, type QidiFilament, type QidiFilamentList } from '../qidi/qidi-box'
-import { qidiBoxHubSensor, qidiBoxHubSlot, qidiBoxLastError, qidiBoxLoadedSlot, qidiBoxStrandedRecovery, qidiBoxTask, qidiBoxTaskText, qidiBoxWarnings, QIDI_BOX_STEP_UNKNOWN, type QidiBoxStepText, type QidiBoxTask } from '../qidi/qidi-box-task'
+import { qidiBoxExternalAtToolhead, qidiBoxHubSensor, qidiBoxHubSlot, qidiBoxLastError, qidiBoxLoadedSlot, qidiBoxStrandedRecovery, qidiBoxTask, qidiBoxTaskText, qidiBoxWarnings, QIDI_BOX_STEP_UNKNOWN, type QidiBoxStepText, type QidiBoxTask } from '../qidi/qidi-box-task'
 
 /** QIDI's filament lists as read from the printer (box.ts's filamentLists store). */
 export type Lists = { legacy: QidiFilamentList | null; database: QidiFilament[] | null; databaseError: boolean }
@@ -35,6 +35,8 @@ export type BoxState = {
   /** Slot whose filament reaches the toolhead. */
   toolheadSlot: number | null
   toolheadFilament: boolean | null
+  /** Filament at the toolhead with the Box hub clear, outside a print: the external spool's. */
+  externalAtToolhead: boolean
   task: QidiBoxTask | null
   taskText: string | null
   warnings: string[]
@@ -154,6 +156,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     hubSlot,
     toolheadSlot: toolheadFilament ? loadedSlot : null,
     toolheadFilament,
+    externalAtToolhead: qidiBoxExternalAtToolhead(st),
     task,
     taskText: text ? stepText(text, task?.paused ?? false) : null,
     warnings,
@@ -200,10 +203,24 @@ export type SlotActions = { load: boolean; unload: boolean; eject: boolean; rfid
 
 /**
  * With no Box connected, the external spool loads and unloads through QIDI's controller, as from the touchscreen:
- * LOAD_FILAMENT_CONTROL and UNLOAD_FILAMENT_CONTROL with slot 16. With a Box, the Box card leaves it to the Box's
- * own flows.
+ * LOAD_FILAMENT_CONTROL and UNLOAD_FILAMENT_CONTROL with slot 16. With a Box, the Box card leaves loading it to the
+ * Box's own flows.
  */
 export const externalSpoolLoads = (box: BoxState) => box.boxCount === 0 && box.hasController
+
+/**
+ * With a Box connected, the external spool has Unload, offered for filament at the toolhead while the Box hub is clear
+ * (externalAtToolhead), which can't be the Box's. QIDI refuses that unload when it still records a Box slot as loaded;
+ * Valve Oil's vo_box_flow_recovery records the external spool first.
+ */
+export const externalSpoolUnloadsWithBox = (box: BoxState) => box.boxCount > 0 && box.hasController
+
+/**
+ * The external spool's filament isn't at the toolhead, as far as the printer can tell. No sensor sees a spool on the
+ * external holder, so its saved filament is only what it will be once loaded, and it's shown as not loaded.
+ */
+export const externalIdle = (box: BoxState, slot: QidiBoxSlot) =>
+  slot.index === QIDI_BOX_EXTERNAL_SLOT && box.loadedSlot !== slot.index && box.toolheadFilament != null
 
 /** Which actions the selected slot allows right now, matching the Fluidd fork's QIDI Box card. */
 export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
@@ -212,7 +229,8 @@ export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
   const atHubLoaded = box.hubSensor === 0 && box.lastLoadSlot === slot.index
   // The external spool loads into an empty toolhead and unloads what the toolhead sensor detects.
   const external = !isBox && !box.busy && externalSpoolLoads(box)
-  let unload = (base && atHubLoaded) || (external && box.toolheadFilament === true)
+  const externalWithBox = !isBox && !box.mappingLocked && externalSpoolUnloadsWithBox(box) && box.externalAtToolhead
+  let unload = (base && atHubLoaded) || (external && box.toolheadFilament === true) || externalWithBox
   let eject = base
   // Filament stranded between the hub and the toolhead can be unloaded or ejected even while a failed flow is paused,
   // from the slot at the hub when that's known, as Valve Oil refuses any other.
@@ -235,6 +253,27 @@ export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
   }
 }
 
+export type ShownButtons = { load: boolean; unload: boolean; eject: boolean; cut: boolean }
+
+/**
+ * Which of Load, Unload, Eject, and Cut a slot shows: only those that fit where its filament is. Unload and Eject once
+ * it's at the toolhead, Load and Eject while it's at its slot, and Cut only for the filament at the toolhead. An empty
+ * slot has none of them. With no Box, the external spool shows Load or Unload as the toolhead sensor says, and both
+ * when it says nothing. The VO screen's `shown_buttons` is the same.
+ */
+export function shownButtons(box: BoxState, slot: QidiBoxSlot): ShownButtons {
+  const a = slotActions(box, slot)
+  if (slot.index === QIDI_BOX_EXTERNAL_SLOT) {
+    const cut = box.canCut && box.loadedSlot === slot.index
+    if (externalSpoolLoads(box)) return { load: box.toolheadFilament !== true, unload: box.toolheadFilament !== false, eject: false, cut }
+    return { load: false, unload: externalSpoolUnloadsWithBox(box), eject: false, cut }
+  }
+  if (!slot.present) return { load: false, unload: false, eject: false, cut: false }
+  // At the toolhead: the hub sensor has it from this slot, stranded filament from it, or QIDI's loaded slot.
+  const atToolhead = a.unload || (!a.load && box.loadedSlot === slot.index)
+  return { load: !atToolhead, unload: atToolhead, eject: true, cut: box.canCut && atToolhead }
+}
+
 function strandedHint(box: BoxState, slot: QidiBoxSlot) {
   const at = box.strandedSlot
   if (at == null) return t('box.slot.stranded')
@@ -248,7 +287,8 @@ export function slotOverline(box: BoxState, slot: QidiBoxSlot) {
   if (box.boxCount === 0) return box.loadedSlot === slot.index ? t('box.slot.at_toolhead') : t('box.slot.not_at_toolhead')
   const tools = box.toolsBySlot[slot.index] ?? []
   const where = slot.index === QIDI_BOX_EXTERNAL_SLOT ? [t('box.external_spool')] : [t('box.box_n', { n: Math.floor(slot.index / 4) + 1 }), slot.label]
-  return [...where, ...tools, box.loadedSlot === slot.index ? t('box.slot.loaded') : null].filter(Boolean).join(' · ')
+  const state = box.loadedSlot === slot.index ? t('box.slot.loaded') : externalIdle(box, slot) ? t('box.slot.not_loaded') : null
+  return [...where, ...tools, state].filter(Boolean).join(' · ')
 }
 
 /** Automatic reload for a slot, as the fork's card says it. */
@@ -267,16 +307,24 @@ export function slotStatus(box: BoxState, slot: QidiBoxSlot): 'loaded' | 'hub' |
   return slot.present ? 'ready' : 'empty'
 }
 
+/**
+ * The Box card's Use QIDI Box switch (enable_box), which sets every later print's filament source: shown with a Box
+ * attached, and fixed, showing what the print uses, while Klipper isn't ready or a print is running or paused.
+ */
+export function boxSwitch(box: Pick<BoxState, 'boxCount' | 'printState'>, klippyReady: boolean): { shown: boolean; locked: boolean } {
+  return { shown: box.boxCount > 0, locked: !klippyReady || box.printState === 'printing' || box.printState === 'paused' }
+}
+
 // QIDI's Box settings are saved variables its Box modules read; vo_box_spool_roll is Valve Oil's turn spools while heating.
 export type BoxSetting = 'auto_read_rfid' | 'auto_init_detect' | 'auto_reload_detect' | 'enable_box' | 'vo_box_spool_roll'
 
-// The external spool's unload always heats: Valve Oil's cold flows run Box steps only.
-const cold = (box: BoxState, slot: number) => (box.canCold && box.printState !== 'paused' && slot !== QIDI_BOX_EXTERNAL_SLOT ? ' COLD=1' : '')
+// Unloads and ejects run cold between prints, the external spool's too, wherever Valve Oil can cut cold.
+const cold = (box: BoxState) => (box.canCold && box.printState !== 'paused' ? ' COLD=1' : '')
 
 export const boxCommands = {
   load: (box: BoxState, slot: number) => (box.hasController ? gcode`LOAD_FILAMENT_CONTROL SLOT=${slot}` : gcode`E_LOAD slot=${slot}`),
-  unload: (box: BoxState, slot: number) => (box.hasController ? gcode`UNLOAD_FILAMENT_CONTROL SLOT=${slot}${cold(box, slot)}` : gcode`E_UNLOAD slot=${slot}`),
-  eject: (box: BoxState, slot: number) => (box.hasController ? gcode`EJECT_FILAMENT_CONTROL SLOT=${slot}${cold(box, slot)}` : gcode`E_BOX slot=${slot}`),
+  unload: (box: BoxState, slot: number) => (box.hasController ? gcode`UNLOAD_FILAMENT_CONTROL SLOT=${slot}${cold(box)}` : gcode`E_UNLOAD slot=${slot}`),
+  eject: (box: BoxState, slot: number) => (box.hasController ? gcode`EJECT_FILAMENT_CONTROL SLOT=${slot}${cold(box)}` : gcode`E_BOX slot=${slot}`),
   rfid: (box: BoxState, slot: number) => (box.hasController ? gcode`READ_RFID SLOT=${slot}` : gcode`RFID_READ SLOT=slot${slot}`),
   writeTag: (slot: number, filamentId: string, colors: string[]) => gcode`VO_BOX_RFID_WRITE SLOT=${slot} FILAMENT=${filamentId} COLORS=${colors.map((c) => c.replace('#', '').toUpperCase()).join(',')}`,
   cut: () => 'VO_CUT_FILAMENT',
@@ -337,4 +385,23 @@ export function boxHeatLimiters(box: BoxState, boxNumber: number): QidiBoxSlot[]
 
 export function slotByIndex(box: BoxState, index: number | null | undefined) {
   return index == null ? undefined : box.slots.find((s) => s.index === index)
+}
+
+// ---- continuing a print paused by a Box slot runout (VO_RUNOUT_CONTINUE) ----
+export interface RunoutChoices {
+  ranOut: QidiBoxSlot | null
+  /** A loaded slot holding the same filament as the one that ran out. */
+  suggested: QidiBoxSlot | null
+  /** Every other loaded slot, the refilled one that ran out among them, in slot order. */
+  others: QidiBoxSlot[]
+}
+
+// The filament QIDI's automatic reload matches on: color, filament, and vendor (as qidiBoxReloadGroups).
+const sameFilament = (a: QidiBoxSlot, b: QidiBoxSlot) => !!a.color && !!a.name && a.color === b.color && a.name === b.name && a.vendor === b.vendor
+
+export function runoutChoices(slots: QidiBoxSlot[], runoutSlot: number): RunoutChoices {
+  const ranOut = slots.find((s) => s.index === runoutSlot) ?? null
+  const loaded = slots.filter((s) => s.index !== QIDI_BOX_EXTERNAL_SLOT && s.present)
+  const suggested = (ranOut && loaded.find((s) => s.index !== runoutSlot && sameFilament(ranOut, s))) ?? null
+  return { ranOut, suggested, others: loaded.filter((s) => s !== suggested) }
 }

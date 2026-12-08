@@ -1,7 +1,9 @@
 // Ported from the Valve Oil Fluidd fork, src/util/__tests__/vo-status.spec.ts at qidi@6405679. Unchanged but for the vitest imports
-// (the fork's tests use globals), and the klipper block's tests at the end, which the fork doesn't have yet.
+// (the fork's tests use globals), and the klipper block's, Check now's, and the touchscreen's tests at the end, which the
+// fork doesn't have.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
+  parseVoCheckNowAnswer,
   parseVoKlipperAnswer,
   parseVoStatus,
   parseVoStatusJob,
@@ -151,8 +153,9 @@ describe('parseVoStatus', () => {
       updated_at: null,
       release: { installed: null, channel: null, commit: null },
       printer: { id: null, name: null, firmware: null, target_firmware: null },
-      auto_update: { enabled: null, scheduled: null, window: null },
-      check: { at: null, result: null, message: '', next_at: null },
+      auto_update: { enabled: null, experimental: null, installed_build: null, available_build: null, source_checked: null, scheduled: null, window: null },
+      check: { at: null, result: null, message: '', next_at: null, running: false },
+      check_now: null,
       pending: [],
       boards: [],
       run: null,
@@ -163,7 +166,8 @@ describe('parseVoStatus', () => {
       update_now: null,
       uninstall: null,
       support_issue_url: null,
-      klipper: null
+      klipper: null,
+      screen: null
     })
   })
 
@@ -180,6 +184,7 @@ describe('parseVoStatus', () => {
 
     expect(status?.pending).toEqual([{
       ...firmware,
+      source_change: false,
       blocked_by: [heaters, { code: 'free_space', message: 'free_space' }]
     }])
   })
@@ -300,6 +305,45 @@ describe('voIssueUrlValid', () => {
 })
 
 describe('voStatusView', () => {
+  it('offers Update now right after experimental updates are turned on, before a check reads the dev feed', () => {
+    const status = parseVoStatus({ ...base, release: { ...base.release, channel: 'release' },
+      auto_update: { ...base.auto_update, experimental: true, installed_build: 'a'.repeat(64), available_build: null, source_checked: false } })!
+    expect(voStatusView(status).sourceChanged).toBe(true)
+    expect(voStatusView(status).updateNow).toMatchObject({ offered: true, action: 'install', allowed: true })
+    // Once a check has read the dev feed, what it found waiting decides, as a dev build older than the installed release isn't.
+    status.auto_update.source_checked = true
+    expect(voStatusView(status).sourceChanged).toBe(false)
+    expect(voStatusView(status).updateNow.offered).toBe(false)
+  })
+
+  it.each([
+    ['a fresh install before its first check', { experimental: false, source_checked: null }, 'release'],
+    ['a stable install with no build recorded yet', { experimental: false, source_checked: true, available_build: null }, 'release'],
+    ['a dev build just after experimental updates were turned off', { experimental: false, source_checked: false }, 'dev']
+  ])('offers nothing for %s', (_, autoUpdate, channel) => {
+    const status = parseVoStatus({ ...base, release: { ...base.release, channel },
+      auto_update: { ...base.auto_update, installed_build: 'a'.repeat(64), ...autoUpdate } })!
+    expect(voStatusView(status).sourceChanged).toBe(false)
+    expect(voStatusView(status).updateNow.offered).toBe(false)
+  })
+
+  it('says a dev build with experimental updates off stays until a stable release at least as new', () => {
+    const status = parseVoStatus({ ...base, release: { ...base.release, channel: 'dev' },
+      auto_update: { ...base.auto_update, experimental: false, source_checked: true } })!
+    expect(voStatusView(status).leavingDev).toBe(true)
+    status.pending = [{ kind: 'release', version: '26.11.30.1', current: '26.11.30.1', board: null, reinstall: false,
+      source_change: true, blocked_by: [] }]
+    expect(voStatusView(status).leavingDev).toBe(false)
+    expect(voStatusView(status).updateNow.offered).toBe(true)
+  })
+
+  it('shows experimental feed failures when the printer supports feed selection', () => {
+    const status = parseVoStatus({ ...base, release: { ...base.release, channel: 'dev' },
+      auto_update: { ...base.auto_update, experimental: true },
+      check: { ...base.check, result: 'failed', message: 'Checksum fetch failed' } })!
+    expect(voStatusView(status).checkFailed).toBe('Checksum fetch failed')
+  })
+
   it.each([
     ['nothing waiting', {}, { notice: 'none', reasons: [], firmwareWaiting: false }],
     [
@@ -558,6 +602,11 @@ describe('voStatusView update', () => {
       'an automatic update after an earlier Update now',
       { job: finishedJob, run: { ...run, id: 'auto', kind: 'automatic', started_at: '2026-11-12T03:00:00Z' } },
       { id: 'auto', kind: 'automatic', state: 'running', log: [] }
+    ],
+    [
+      'an install that finished after a failed Update now, in its place',
+      { job: { ...finishedJob, state: 'failed', message: 'The downloaded Valve Oil 1.0.0 is older than the installed 2.0.0.' }, run: { ...run, id: 'install', kind: 'install', state: 'succeeded', started_at: '2026-11-12T03:00:00Z', finished_at: '2026-11-12T03:05:00Z', message: 'Valve Oil 2.0.0 is installed.' } },
+      { id: 'install', kind: 'install', state: 'succeeded', message: 'Valve Oil 2.0.0 is installed.', log: [] }
     ],
     [
       'an interrupted update and the step it stopped at',
@@ -837,5 +886,87 @@ describe('klipper', () => {
   it("reads a switch's answer", () => {
     expect(parseVoKlipperAnswer({ klipper: { ...klipper, selected: 'valve_oil', running: null } })).toMatchObject({ selected: 'valve_oil', running: null })
     expect(parseVoKlipperAnswer({ job: {} })).toBeNull()
+  })
+})
+
+describe('check now', () => {
+  const checkNow = { allowed: true, blocked_by: [], last: null }
+  const running = { code: 'check_running', message: 'an update check is running' }
+
+  it('is missing from a service without it', () => {
+    expect(voStatusView(parseVoStatus(base)!, now).checkNow).toBeNull()
+  })
+
+  it('says while a check runs, from the timer or Check now, and polls faster meanwhile', () => {
+    const timer = parseVoStatus({ ...base, check: { ...base.check, running: true }, check_now: { allowed: false, blocked_by: [running], last: null } })!
+    expect(voStatusView(timer, now).checkNow).toEqual({ checking: true, allowed: false, blockedBy: [], failed: null })
+    expect(voStatusPollInterval(timer)).toBe(2000)
+    // An older service's check block without running: the check Check now started says it runs.
+    const started = parseVoStatus({ ...base, check_now: { ...checkNow, allowed: false, last: { state: 'running', started_at: '2026-11-11T08:29:00Z' } } })!
+    expect(started.check.running).toBe(true)
+  })
+
+  it("passes on every other reason it can't start", () => {
+    const busy = parseVoStatus({ ...base, check_now: { allowed: false, blocked_by: [{ code: 'run_in_progress', message: 'another update is still running' }], last: null } })!
+    expect(voStatusView(busy, now).checkNow).toMatchObject({ checking: false, allowed: false, blockedBy: [{ code: 'run_in_progress' }] })
+  })
+
+  it("says why the last check didn't finish, until a check since says what's waiting", () => {
+    const last = { state: 'failed', started_at: '2026-11-11T08:10:00Z', finished_at: '2026-11-11T08:10:04Z', error: 'Update check skipped because another installer run is in progress.' }
+    const failed = parseVoStatus({ ...base, check_now: { ...checkNow, last } })!
+    expect(voStatusView(failed, now).checkNow?.failed).toBe(last.error)
+    const since = parseVoStatus({ ...base, check: { ...base.check, at: '2026-11-11T08:20:00Z' }, check_now: { ...checkNow, last } })!
+    expect(voStatusView(since, now).checkNow?.failed).toBeNull()
+    const done = parseVoStatus({ ...base, check_now: { ...checkNow, last: { ...last, state: 'done', error: null } } })!
+    expect(voStatusView(done, now).checkNow?.failed).toBeNull()
+  })
+
+  it("reads a Check now answer, and leaves out a state it doesn't know", () => {
+    expect(parseVoCheckNowAnswer({ check_now: { allowed: false, blocked_by: [running], last: { state: 'running', started_at: '2026-11-11T08:29:00Z' } } })).toEqual({
+      allowed: false,
+      blocked_by: [running],
+      last: { state: 'running', started_at: '2026-11-11T08:29:00Z', finished_at: null, error: null }
+    })
+    expect(parseVoCheckNowAnswer({ check_now: { allowed: true, blocked_by: [], last: { state: 'queued' } } })?.last).toBeNull()
+    expect(parseVoCheckNowAnswer({ job: {} })).toBeNull()
+  })
+})
+
+describe('touchscreen', () => {
+  const screen = {
+    selected: 'valve_oil',
+    installed: true,
+    running: 'valve_oil',
+    fallback: null,
+    switch: { to: 'qidi', allowed: true, blocked_by: [] }
+  }
+  const job = (state: string) => ({ id: 'screen-1', kind: 'screen', state, started_at: '2026-11-11T08:30:00Z', finished_at: null, log: [] })
+
+  it('is missing from a service without it, or with a choice this page does not know', () => {
+    expect(parseVoStatus(base)?.screen).toBeNull()
+    expect(parseVoStatus({ ...base, screen: { ...screen, selected: 'fluidd' } })?.screen).toBeNull()
+  })
+
+  it('reads a fallback with its reason and last error, and never allows a switch the printer gave reasons against', () => {
+    const parsed = parseVoStatus({
+      ...base,
+      screen: {
+        ...screen,
+        running: 'qidi',
+        fallback: { reason: 'unsupported_panel', error: 'the panel is 1024x600', at: '2026-11-11T08:00:00Z' },
+        switch: { to: 'valve_oil', allowed: true, blocked_by: [printing, { message: 'no code' }] }
+      }
+    })?.screen
+
+    expect(parsed?.fallback).toEqual({ reason: 'unsupported_panel', error: 'the panel is 1024x600', at: '2026-11-11T08:00:00Z' })
+    expect(parsed?.switch).toEqual({ to: 'valve_oil', allowed: false, blocked_by: [printing] })
+  })
+
+  it('takes a running switch for neither an update nor the printer being busy', () => {
+    const status = parseVoStatus({ ...base, busy: true, job: job('running') })!
+    expect(status.job?.kind).toBe('screen')
+    expect(status.busy).toBe(false)
+    expect(voStatusView(status, now).update).toBeNull()
+    expect(parseVoStatusJob({ job: job('failed') })?.kind).toBe('screen')
   })
 })

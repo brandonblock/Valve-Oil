@@ -34,8 +34,12 @@ DEVICE = "/dev/ttyS4"
 UNSUPPORTED_BOOTLOADER = 3
 FELL_BACK = 4
 END_UNCONFIRMED = 5
-# The update check's timer, under its name before 26.11.22.3 too; either may be absent.
-SERVICES = ("klipper.service", "qidi-client.service", "vo-auto-update.timer", "tltg-optimized-auto-update.timer")
+# installer/runtime/board_guard.py SERVICES: Klipper, both touchscreen apps, and the update check's timer, under its
+# name before 26.11.22.3 too. The VO screen and either timer may be absent, and a touchscreen app that failed is stopped.
+SERVICES = ("klipper.service", "vo-screen.service", "qidi-client.service", "vo-auto-update.timer",
+            "tltg-optimized-auto-update.timer")
+OPTIONAL_SERVICES = frozenset({"vo-screen.service", "vo-auto-update.timer", "tltg-optimized-auto-update.timer"})
+STOPPED_STATES = {"vo-screen.service": ("inactive", "failed"), "qidi-client.service": ("inactive", "failed")}
 
 
 def digest(data: bytes) -> str:
@@ -82,14 +86,14 @@ def require_ownership(idle_confirmed: bool, *, at_boot: bool = False) -> None:
             ["systemctl", "show", service, "--property=ActiveState", "--value"],
             capture_output=True, text=True, timeout=5,
         )
-        if result.returncode and service.endswith(".timer"):
+        if result.returncode and service in OPTIONAL_SERVICES:
             load = subprocess.run(
                 ["systemctl", "show", service, "--property=LoadState", "--value"],
                 capture_output=True, text=True, timeout=5,
             )
             if load.stdout.strip() == "not-found":
                 continue
-        if result.returncode or result.stdout.strip() != "inactive":
+        if result.returncode or result.stdout.strip() not in STOPPED_STATES.get(service, ("inactive",)):
             raise ValueError(f"Stop {service} before UART access")
 
 
@@ -577,6 +581,21 @@ class Bootloader:
         return "done" if got else "unconfirmed-end"
 
 
+def read_application_region(block, manifest: dict, *, supported: bool) -> bytes:
+    """The application flash a snapshot keeps, read with block(start, end): the admitted image's size on an admitted
+    bootloader, unless that isn't an admitted image, and otherwise the whole region, since an image Valve Oil doesn't
+    know, such as another printer's, can be longer than the admitted one."""
+    size = manifest["thr"]["size"]
+    if not supported:
+        return block(0x08008000, 0x08008000 + 0x18000)
+    region = block(0x08008000, 0x08008000 + size)
+    try:
+        admitted_image(region, manifest)
+    except ValueError:
+        return region + block(0x08008000 + size, 0x08008000 + 0x18000)
+    return region
+
+
 def application_session(manifest: dict, *, reset: bool = False,
                         expected_boot: bytes | None = None, capture_root: Path | None = None):
     # Reuse the installed vendor transport without its unrelated AVR reset preamble.
@@ -611,8 +630,8 @@ def application_session(manifest: dict, *, reset: bool = False,
                             ("flash_size_kib", 0x1ffff7e0, 1))}}
             boot = read_bytes(reader, 0x08000000, 0x08008000)
             supported = len(boot) == 0x8000 and digest(boot) in thr_bootloaders.ADMITTED_BOOTLOADERS
-            length = manifest["thr"]["size"] if supported else 0x18000
-            region = read_bytes(reader, 0x08008000, 0x08008000 + length)
+            region = read_application_region(lambda start, end: read_bytes(reader, start, end), manifest,
+                                             supported=supported)
             app = region[:manifest["thr"]["size"]]
             result["snapshot"] = boot, app, metadata, region
             if reset:

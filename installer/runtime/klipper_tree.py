@@ -37,9 +37,9 @@ TREE_ROOT = "/home/qidi/vo-klipper"
 CHELPER_PAYLOAD_SUBDIR = "system/klipper_tree"
 CHELPER_PAYLOAD = Path(__file__).resolve().parents[1] / CHELPER_PAYLOAD_SUBDIR / "c_helper.so"
 # klipper/klippy/chelper's sources and the library scripts/build_klipper_chelper.py builds from them.
-CHELPER_SOURCES_SHA256 = "aad2932c4a653038a22506cec17c0c3bf15fb20fdebed79881353b202be32d3e"
-CHELPER_SHA256 = "0a6a093e38e7891efad52828b08c76d366795eca9ba8242b9d88e9b1ce9d4ffe"
-CHELPER_SIZE = 394840
+CHELPER_SOURCES_SHA256 = "04666904448380a572f1389d9503a52eb16d00459fd08201fc1d6b93a17da92a"
+CHELPER_SHA256 = "eb12203c91c4e3f767785d4b3ecc9b6704ab10edc1b00de41c37f83023954d2c"
+CHELPER_SIZE = 416232
 # The upstream release the tree is built on (klipper/README.md); klippy/.version adds the package version.
 KLIPPER_VERSION = "v0.14.0"
 

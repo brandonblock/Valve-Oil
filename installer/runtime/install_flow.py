@@ -16,17 +16,16 @@ from __future__ import annotations
 import json
 import subprocess
 import urllib.request
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
-from . import messages, progress
+from . import messages, progress, touchscreen
 from .auto_update import auto_update_enrolled
 from .errors import OperationCancelled
 from .fs_atomic import atomic_delete, atomic_write_text
 from .interaction import prompt_yes
-from .models import SystemOptimizationCliOptions
 
 AUTO_UPDATES = "auto_updates"
-AI_DETECTION = "ai_detection"
+VO_SCREEN = "vo_screen"
 PENDING_ANSWERS = ".vo_install_answers.json"  # in printer_data, for the install a firmware update runs
 
 # The two kinds of run a front end offers on a printer: install or update with the settings it has, or change them.
@@ -39,7 +38,7 @@ class Question:
     id: str
     title: str  # the touchscreen's heading and the terminal's question
     text: str  # what it means
-    yes: str  # the answer that turns the feature on (auto updates) or off (AI detection)
+    yes: str  # the answer that turns the feature on
     no: str
     instruction: str  # how to answer in the terminal
 
@@ -54,15 +53,15 @@ QUESTIONS = {
         "No, I'll update by hand",
         messages.AUTO_UPDATE_PROMPT_INSTRUCTION,
     ),
-    AI_DETECTION: Question(
-        AI_DETECTION,
-        "Turn off QIDI AI detection?",
-        "QIDI's spaghetti and foreign object detection can use about 190 MB of the printer's 486 MB of memory "
-        "during a print. If you turn it off, also switch off Spaghetti Detection and Foreign Object Detection in the "
-        "touchscreen's Settings → Printing Options afterwards, so the screen matches.",
-        "Turn it off",
-        "Keep it on",
-        messages.AI_DETECTION_PROMPT_INSTRUCTION,
+    VO_SCREEN: Question(
+        VO_SCREEN,
+        "Use the VO screen?",
+        "The VO screen is Valve Oil's own touchscreen app, in place of QIDI's. It shows the print start's steps, "
+        "Klipper's own error messages, and Valve Oil's Box and calibration tools. QIDI's app stays on the printer, "
+        "and you can switch between the two in Valve Oil UI or on the VO screen.",
+        "Use the VO screen",
+        "Keep QIDI's app",
+        messages.VO_SCREEN_PROMPT_INSTRUCTION,
     ),
 }
 
@@ -80,13 +79,16 @@ class Overview:
     installed_version: str | None  # the Valve Oil installed now, None for a new install
     new_install: bool
     auto_updates_on: bool
-    ai_detection_on: bool  # QIDI's AI detection service runs now
+    ai_detection_on: bool  # QIDI's AI detection service runs now; the install turns it off
     box_count: int | None  # QIDI Boxes in the saved variables; None when Klipper couldn't say
     box_support_on: bool | None
     legacy_manual_install: bool  # hand-copied configs that the install resets to QIDI's first
     boards: tuple[str, ...] = ()  # boards that get firmware: "Toolhead", "mainboard", "Box 1", ...
     questions: tuple[Question, ...] = ()
     community_supported: bool = False  # releases may ship untested on this printer (PrinterSpec.support)
+    vo_screen_on: bool = True  # the VO screen is the touchscreen app recorded (touchscreen.read_choice)
+    screen_recorded: bool = True  # a touchscreen app is recorded; an install from before the VO screen has none
+    screen_flag: str | None = None  # the app --use-vo-screen or --keep-stock-screen chose
 
     @property
     def turns_box_support_on(self) -> bool:
@@ -96,27 +98,28 @@ class Overview:
 @dataclass(frozen=True)
 class Answers:
     auto_updates: bool | None = None  # None leaves automatic updates as they are
-    disable_ai_detection: bool | None = None  # None keeps the recorded choice
+    vo_screen: bool | None = None  # None keeps the touchscreen app chosen
     asked: tuple[str, ...] = field(default=())
 
     def to_json(self) -> dict:
-        return {"auto_updates": self.auto_updates, "disable_ai_detection": self.disable_ai_detection}
+        return {"auto_updates": self.auto_updates, "vo_screen": self.vo_screen}
 
     @classmethod
     def from_json(cls, data) -> "Answers":
         if not isinstance(data, dict):
             return cls()
-        values = {key: data.get(key) for key in ("auto_updates", "disable_ai_detection")}
+        values = {key: data.get(key) for key in ("auto_updates", "vo_screen")}
         return cls(**{key: value if isinstance(value, bool) else None for key, value in values.items()})
 
 
-def plan_install(paths, manifest, *, environ, system_options: SystemOptimizationCliOptions | None = None,
-                 admission=None, kind: str = INSTALL, run=subprocess.run,
-                 urlopen=urllib.request.urlopen) -> Overview:
+def plan_install(paths, manifest, *, environ, admission=None, kind: str = INSTALL, run=subprocess.run,
+                 urlopen=urllib.request.urlopen, screen_flag: str | None = None) -> Overview:
     """Look at the printer and return what the install found and asks. Changes nothing.
 
     kind CHANGE_SETTINGS asks about automatic updates whatever they are now; an install asks only while they are off.
-    Either asks about QIDI's AI detection only while its service runs, and not when a command-line flag answered it.
+    Which touchscreen app to use is asked by a new install and a change of settings, unless a flag answered it
+    (screen_flag, touchscreen.VALVE_OIL or QIDI); an update keeps the app chosen, and
+    an install from before the VO screen, which has none recorded, gets the VO screen (screen_choice).
     """
     from .board_firmware import NEEDS_IMAGE, existing_installation
     from .firmware import detect_supported_firmware
@@ -124,7 +127,6 @@ def plan_install(paths, manifest, *, environ, system_options: SystemOptimization
     from .state_file import load_installed_state
     from .system_optimizations import ai_detection_running
 
-    system_options = system_options or SystemOptimizationCliOptions()
     printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
     target = printer.target_firmware
     installed_version = None
@@ -145,8 +147,9 @@ def plan_install(paths, manifest, *, environ, system_options: SystemOptimization
     questions = []
     if kind == CHANGE_SETTINGS or not enrolled:
         questions.append(QUESTIONS[AUTO_UPDATES])
-    if ai_on and not (system_options.disable_ai_detection or system_options.keep_ai_detection):
-        questions.append(QUESTIONS[AI_DETECTION])
+    recorded = touchscreen.choice_recorded(paths.printer_data_root)
+    if screen_flag is None and (kind == CHANGE_SETTINGS or new_install):
+        questions.append(QUESTIONS[VO_SCREEN])
     return Overview(
         printer_id=printer.id,
         printer_name=printer.display_name,
@@ -164,6 +167,9 @@ def plan_install(paths, manifest, *, environ, system_options: SystemOptimization
         boards=boards,
         questions=tuple(questions),
         community_supported=printer.community_supported,
+        vo_screen_on=touchscreen.read_choice(paths.printer_data_root) == touchscreen.VALVE_OIL,
+        screen_recorded=recorded,
+        screen_flag=screen_flag,
     )
 
 
@@ -196,7 +202,8 @@ def summary_rows(overview: Overview, answers: Answers) -> list[tuple[str, str]]:
         rows.append(("QIDI firmware", f"{overview.firmware} updated to {overview.target_firmware} first"))
     rows.append(("Automatic updates", "On" if _auto_updates_after(overview, answers) else "Off"))
     if overview.ai_detection_on:
-        rows.append(("QIDI AI detection", "Turned off" if answers.disable_ai_detection else "Kept on"))
+        rows.append(("QIDI AI detection", "Turned off"))
+    rows.append(("Touchscreen", "VO screen" if vo_screen_after(overview, answers) else "QIDI's app"))
     if overview.box_count:
         support = ("Box support turned on" if overview.turns_box_support_on else
                    "Box support on" if overview.box_support_on else "Box support off")
@@ -212,6 +219,24 @@ def _auto_updates_after(overview: Overview, answers: Answers) -> bool:
     return overview.auto_updates_on if answers.auto_updates is None else answers.auto_updates
 
 
+def vo_screen_after(overview: Overview, answers: Answers) -> bool:
+    """Whether the VO screen is on the touchscreen after the install."""
+    choice = screen_choice(overview, answers) or (touchscreen.VALVE_OIL if overview.vo_screen_on else touchscreen.QIDI)
+    return choice == touchscreen.VALVE_OIL
+
+
+def screen_choice(overview: Overview | None, answers: Answers) -> str | None:
+    """The touchscreen app to record for this install: a flag's, or the operator's answer. Without either, an install
+    with none recorded, new or from before the VO screen, records the VO screen. None leaves the recorded choice."""
+    if overview is not None and overview.screen_flag is not None:
+        return overview.screen_flag
+    if answers.vo_screen is not None:
+        return touchscreen.VALVE_OIL if answers.vo_screen else touchscreen.QIDI
+    if overview is None or overview.screen_recorded:
+        return None
+    return touchscreen.VALVE_OIL
+
+
 def ask_in_terminal(overview: Overview, *, reporter, input_stream) -> Answers:
     """Ask the questions, show the summary, and return the answers once the operator confirms it.
 
@@ -224,8 +249,7 @@ def ask_in_terminal(overview: Overview, *, reporter, input_stream) -> Answers:
         values[question.id] = prompt_yes(reporter=reporter, input_stream=input_stream, question=question.title,
                                          instruction=question.instruction)
         reporter.debug(event="install.answer", question=question.id, answer=values[question.id])
-    answers = Answers(auto_updates=values.get(AUTO_UPDATES), disable_ai_detection=values.get(AI_DETECTION),
-                      asked=tuple(values))
+    answers = Answers(auto_updates=values.get(AUTO_UPDATES), vo_screen=values.get(VO_SCREEN), asked=tuple(values))
     reporter.line("")
     reporter.line(messages.INSTALL_SUMMARY_HEADER)
     for label, value in summary_rows(overview, answers):
@@ -239,14 +263,6 @@ def ask_in_terminal(overview: Overview, *, reporter, input_stream) -> Answers:
         raise OperationCancelled(messages.INSTALL_SUMMARY_DECLINED)
     reporter.debug(event="install.summary.confirmed")
     return answers
-
-
-def system_options_for(answers: Answers, options: SystemOptimizationCliOptions) -> SystemOptimizationCliOptions:
-    """The run's system options with the AI detection answer in them; a command-line flag already chose."""
-    if answers.disable_ai_detection is None or options.disable_ai_detection or options.keep_ai_detection:
-        return options
-    return replace(options, disable_ai_detection=answers.disable_ai_detection,
-                   keep_ai_detection=not answers.disable_ai_detection)
 
 
 def install_steps(overview: Overview | None) -> list[str]:

@@ -1,0 +1,77 @@
+# Valve Oil's native programs: vo-services, whose subcommands are Valve Oil's background services, and the library
+# crates they share. scripts/build_vo_services.py builds the printer's program; rust/README.md describes the layout.
+[workspace]
+resolver = "2"
+members = ["vo-services", "crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+rust-version = "1.97"
+
+[workspace.dependencies]
+vo-common = { path = "crates/vo-common" }
+vo-http = { path = "crates/vo-http" }
+vo-moonraker = { path = "crates/vo-moonraker" }
+vo-screen = { path = "crates/vo-screen" }
+libc = "0.2"
+# The VO screen's drawing: shapes and pictures, SVG, text shaping, glyph coverage, and PNG thumbnails.
+ab_glyph_rasterizer = "0.1"
+bytemuck = "1"
+png = "0.17"
+resvg = { version = "0.45", default-features = false }
+rustybuzz = "0.20"
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+# Inflates the .gcode.3mf members the QIDI agent reads; pure Rust, as Python's zlib does it.
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+roxmltree = { version = "0.20", default-features = false, features = ["std"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+# The FFT for the Shake&Tune analysis (`vo-services shaketune`); pure Rust, as numpy's pocketfft is C.
+rustfft = { version = "6", default-features = false }
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha1_smol = "1"
+tiny_http = "0.12"
+# libjpeg-turbo built from source with CMake and linked statically, with its SIMD code, never a system library.
+turbojpeg = { version = "1.5", default-features = false, features = ["cmake", "require-simd"] }
+# HTTPS through rustls with ring, trusting the printer's own CA store (vo-addons' OctoEverywhere calls and Spoolman
+# check), so no OpenSSL is linked.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3", default-features = false, features = ["json", "rustls-no-provider"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# The printer's build: small, with no unwinding, and the same bytes from the same source.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+incremental = false
+
+# libjpeg-turbo, built by CMake, follows its crate's opt-level: "s" would make it MinSizeRel, and the remote screen
+# encodes every changed screen with it.
+[profile.release.package.turbojpeg-sys]
+opt-level = 3
+
+# The VO screen's pixel loops stay a pixel at a time at "s": level 3 draws a whole Home screen in 5.3 million
+# instructions instead of 9.1 million on the printers' target, for about 140 kB more code.
+[profile.release.package.vo-screen]
+opt-level = 3
+
+# Tests and the interface tests' host build: every dependency optimized, as the VO screen's drawing crates run its
+# tests' pixel loops about 20 times slower unoptimized. Dependencies build once per target directory; the workspace's
+# own crates stay quick to rebuild.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.vo-screen]
+opt-level = 2

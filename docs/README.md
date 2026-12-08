@@ -5,14 +5,15 @@
 ## Using it
 
 - [Installing, updating, and uninstalling](install.md): dry run, boards Valve Oil doesn't support yet, OS optimizations, slicer start G-code, QIDI firmware updates, automatic updates
-- [Print start and end](print-start.md): what's faster, saved bed mesh, minimum chamber temperature, exhaust fan at start and end and with a heated chamber, staggered heating, keeping filament loaded, long pauses
+- [Print start and end](print-start.md): what's faster, saved bed mesh, minimum chamber temperature, exhaust fan at start and end and with a heated chamber, staggered heating, keeping filament loaded, long pauses, cleaning the nozzle outside a print
 - [QIDI Box](qidi-box.md): load and unload speed, eject, stuck and failed loads, Box heater, editing QIDI's filament list, spool tags from Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, and OpenTag3D, writing spool tags, RS-485 Boxes
 - [Spoolman](spoolman.md): setting it up, a spool for each Box slot
 - [Fluidd](fluidd.md): installing this project's Fluidd build, the Printer screen service, restarting the touchscreen app. For using Fluidd itself, see [thelegendtubaguy/fluidd](https://github.com/thelegendtubaguy/fluidd).
 - [Add-ons](addons.md): installing OctoEverywhere, Obico, Tailscale, ZeroTier, and other optional programs from Fluidd
-- [Valve Oil UI](valve-oil-ui.md): this project's own web interface at `/valve-oil/`, alongside Fluidd, with everything Fluidd does on these printers and the Updates screen
+- [Valve Oil UI](valve-oil-ui.md): this project's own web interface, at the printer's address, with everything Fluidd does on these printers and the Updates screen. Fluidd is at `/fluidd/`.
+- [The VO screen](vo-screen.md): Valve Oil's touchscreen app in place of QIDI's, switching between the two, and what happens when it can't run
 - [Valve Oil's Klipper](klipper.md): upstream Klipper v0.14 with QIDI's changes, beside QIDI's Klipper and run in its place, with a switch back
-- [Tools](tools.md): load-cell check, probe and bed screw helpers, external spool runout sensor, input shaper calibration, bed soak test
+- [Tools](tools.md): load-cell check, probe and bed screw helpers, external spool runout sensor, input shaper calibration, Shake&Tune, bed soak test
 - [Settings and commands](settings.md): everything you can change, in one table
 
 ## When something's wrong
@@ -27,4 +28,4 @@
 - [What the installer changes](under-the-hood.md)
 - [Changelog](../CHANGELOG.md)
 - [Community-supported printers](community-printers.md): what they are, and what adding a printer takes
-- [Help test releases](../TESTING.md) and [run the dev branch](../DEVELOPMENT.md)
+- [Run the dev branch and help test releases](../DEVELOPMENT.md)

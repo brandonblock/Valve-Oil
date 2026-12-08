@@ -4,7 +4,7 @@
     "overview": "Resumen",
     "services": "Servicios",
     "logs": "Registros",
-    "screen": "Pantalla de la impresora",
+    "ssh": "Consola SSH",
     "diagnostics": "Diagnóstico"
   },
   "refresh": "Actualizar",
@@ -118,7 +118,7 @@
       "klipper_mcu": "La MCU de host de Klipper, para pines del ordenador de la impresora",
       "qidi_client": "La app de la pantalla táctil de QIDI",
       "crowsnest": "Transmite la cámara",
-      "remote_screen": "Transmite la pantalla táctil a la pestaña Pantalla de la impresora",
+      "remote_screen": "Transmite la pantalla táctil a la ventana Pantalla de la impresora",
       "status": "Estado de actualización de Valve Oil"
     },
     "start": "Iniciar",
@@ -297,18 +297,168 @@
     "not_ready": "Klipper no está listo."
   },
   "screen": {
+    "title": "Pantalla de la impresora",
     "control_title": "Controlar la pantalla de la impresora",
     "control_body": "Los clics, toques y arrastres sobre la imagen pulsarán la pantalla táctil de la impresora, también durante una impresión. ¿Activar el control?",
     "control_confirm": "Activar el control",
     "control_on": "Control activado",
     "view_only": "Solo ver",
     "full_screen": "Pantalla completa",
-    "about": "La pantalla táctil tal como está ahora. Activa el control para pulsarla desde aquí. Para reiniciar la pantalla táctil si se congela, reinicia {{service}} en Servicios.",
     "touch_unavailable": "entrada táctil no disponible",
     "unavailable": "Pantalla de la impresora no disponible: {{message}}",
     "disconnected": "Pantalla de la impresora desconectada. Reconectando…",
     "paused": "En pausa mientras esta pestaña está oculta.",
     "connecting": "Conectando con la pantalla de la impresora…",
     "view_only_notice": "Solo ver: {{message}}"
+  },
+  "ssh": {
+    "title": "Consola SSH",
+    "copy": "Copiar",
+    "paste": "Pegar",
+    "clear": "Limpiar",
+    "smaller": "Texto más pequeño",
+    "larger": "Texto más grande",
+    "text_size": "Tamaño del texto",
+    "full_screen": "Pantalla completa",
+    "disconnect": "Desconectar",
+    "copied": "Copiado",
+    "copy_failed": "No se pudo copiar.",
+    "status": {
+      "connected": "Conectado",
+      "locked": "Bloqueada",
+      "connecting": "Conectando…",
+      "offline": "Sin conexión"
+    },
+    "select_to_copy": "Selecciona para copiar",
+    "paste_keys": "<k>Ctrl</k> <k>Shift</k> <k>V</k> pegar",
+    "paste_keys_mac": "<k>⌘</k> <k>V</k> pegar",
+    "sign_in": {
+      "title": "Inicia sesión en la impresora",
+      "locked_title": "Bloqueada",
+      "password": "Contraseña",
+      "connect": "Conectar",
+      "wrong": "Contraseña incorrecta.",
+      "wait": "Espera {{seconds}} s.",
+      "full": "Ya hay cuatro consolas abiertas.",
+      "session_ended": "La sesión terminó."
+    },
+    "state": {
+      "connecting": "Conectando…",
+      "elsewhere": "Abierta en otra pestaña.",
+      "use_here": "Usar aquí",
+      "exited": "El shell terminó.",
+      "ended": "La sesión terminó.",
+      "sign_in": "Iniciar sesión",
+      "unavailable": "La consola SSH no está disponible.",
+      "retry": "Reintentar"
+    },
+    "window": {
+      "dock_bottom": "Acoplar abajo",
+      "dock_right": "Acoplar a la derecha",
+      "minimize": "Minimizar",
+      "close": "Cerrar"
+    },
+    "menu": {
+      "copy": "Copiar",
+      "paste": "Pegar",
+      "paste_run": "Pegar y ejecutar",
+      "select_all": "Seleccionar todo",
+      "find": "Buscar",
+      "clear": "Limpiar"
+    },
+    "find": {
+      "placeholder": "Buscar",
+      "next": "Siguiente",
+      "previous": "Anterior",
+      "close": "Cerrar"
+    },
+    "ac": {
+      "accept": "aceptar",
+      "choose": "elegir",
+      "dismiss": "descartar",
+      "source": "Lista de Valve Oil y tu historial",
+      "history": "Historial",
+      "stops": "Detiene la impresión"
+    },
+    "groups": {
+      "logs": "Registros",
+      "services": "Servicios",
+      "system": "Sistema",
+      "network": "Red",
+      "files": "Archivos"
+    },
+    "commands": {
+      "klippy_follow": "Sigue el registro de Klipper mientras crece",
+      "klippy_tail": "Las últimas 200 líneas del registro de Klipper",
+      "moonraker_log": "Las últimas 200 líneas del registro de Moonraker",
+      "logs_folder": "Los archivos de registro y sus tamaños",
+      "kernel": "Los últimos mensajes del kernel: USB, discos y controladores",
+      "journal_klipper": "El registro del servicio de Klipper",
+      "journal_moonraker": "El registro del servicio de Moonraker",
+      "journal_vo_status": "El servicio de estado de Valve Oil: actualizaciones, Wi-Fi, diagnóstico",
+      "journal_vo_screen": "La VO screen, la app de la pantalla táctil",
+      "journal_vo_box_monitor": "Vigila el enlace RS-485 de la Box",
+      "journal_vo_qidi_agent": "El sustituto de Valve Oil para el agente de nube de QIDI",
+      "status_services": "Si Klipper y Moonraker están en marcha",
+      "failed": "Servicios que fallaron",
+      "restart_klipper": "Reinicia Klipper.",
+      "restart_moonraker": "Reinicia Moonraker. Fluidd y esta página se reconectan solas.",
+      "restart_nginx": "Reinicia el servidor web",
+      "restart_qidi_client": "La app de pantalla táctil de QIDI",
+      "restart_vo_status": "El servicio de estado de Valve Oil",
+      "restart_vo_screen": "La VO screen, la app de la pantalla táctil",
+      "restart_vo_remote_screen": "La transmisión de la pantalla táctil para la ventana Pantalla de la impresora",
+      "restart_vo_addons": "El servicio de complementos de Valve Oil",
+      "reboot": "Reinicia el ordenador de la impresora",
+      "disk": "Uso del disco",
+      "memory": "Uso de la memoria",
+      "top": "Los procesos más activos",
+      "uptime": "Cuánto lleva encendida la impresora y su carga",
+      "usb": "Dispositivos USB",
+      "serial": "Los puertos serie de las placas",
+      "network": "Interfaces y direcciones de red",
+      "ping": "Si internet responde",
+      "config": "La carpeta de configuración",
+      "printer_cfg": "Lee printer.cfg; q sale"
+    },
+    "quick": {
+      "label": "Comandos rápidos",
+      "klippy_follow": "Seguir klippy.log",
+      "moonraker_log": "Registro de Moonraker",
+      "status_services": "Estado de servicios",
+      "disk": "Uso del disco",
+      "memory": "Memoria",
+      "top": "Procesos activos",
+      "network": "Red",
+      "config": "Carpeta de configuración",
+      "add": "Añadir",
+      "add_title": "Añadir un comando rápido",
+      "edit_title": "Comando rápido",
+      "edit": "Editar {{name}}",
+      "name": "Nombre",
+      "command": "Comando",
+      "at_prompt": "Se ejecuta cuando el shell espera en su prompt."
+    },
+    "paste_ask": {
+      "title_one": "¿Pegar {{count}} línea?",
+      "title_other": "¿Pegar {{count}} líneas?",
+      "body": "Cada línea se ejecuta como comando en cuanto llega.",
+      "flagged_one": "La línea {{lines}} detiene la impresión.",
+      "flagged_other": "Las líneas {{lines}} detienen la impresión.",
+      "insert": "Pegar sin ejecutar",
+      "run": "Pegar y ejecutar",
+      "no_bracketed": "El programa en marcha recibe cada línea en cuanto llega."
+    },
+    "paste_input": {
+      "title": "Pegar",
+      "placeholder": "Pega aquí",
+      "paste": "Pegar",
+      "paste_run": "Pegar y ejecutar"
+    },
+    "stop": {
+      "title": "Esto detiene la impresión",
+      "body": "{{command}} detiene la impresión en curso. ¿Ejecutarlo?",
+      "confirm": "Ejecutar"
+    }
   }
 }

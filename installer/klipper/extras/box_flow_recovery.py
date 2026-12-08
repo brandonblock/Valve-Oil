@@ -30,6 +30,17 @@
 # filament at its inlet; anything else is refused with the reason. Whenever
 # neither QIDI nor this module would move anything, the console says why.
 #
+# The external spool's unload with a Box attached: QIDI's unload decision
+# reads the toolhead sensor, the Box hub sensor, and last_load_slot. With
+# filament at the toolhead, the hub clear, and last_load_slot still naming a
+# Box slot, as after filament from the external spool was fed by hand over a
+# Box slot's load, it runs no flow and says `传感器状态错误，请先清理耗材。`
+# ("sensor state error, clear the filament first"), so the external spool
+# could only be pulled out by hand. Filament at the toolhead with the hub
+# clear can't be the Box's, so outside a print UNLOAD_FILAMENT_CONTROL SLOT=16
+# first saves last_load_slot as slot16, the external spool, and QIDI then
+# runs its external-spool unload (heat, cut, pull back).
+#
 # Tool changes outside a print: T0-T15 call T_MANAGER, QIDI's print-time tool
 # change, whose flow cuts, unloads, and loads without heating the nozzle.
 # Outside a print, such as from Fluidd's tool buttons, it ran with the nozzle
@@ -45,11 +56,11 @@
 # positioning first, as G90 does; a print keeps its own.
 #
 # Cold unload and eject: UNLOAD_FILAMENT_CONTROL and EJECT_FILAMENT_CONTROL
-# of a Box slot, outside a print, run QIDI's flow without heating the nozzle.
-# That is the default, so QIDI's touchscreen, which never sends COLD, unloads
-# cold too; COLD=0 heats as QIDI does, and COLD=1 asks for cold and says why
-# when it can't be. The external spool's unload and anything run during a
-# print heat as usual, and so does every unload without vo_cold_cut.
+# of a Box slot or the external spool, outside a print, run QIDI's flow
+# without heating the nozzle. That is the default, so QIDI's touchscreen,
+# which never sends COLD, unloads cold too; COLD=0 heats as QIDI does, and
+# COLD=1 asks for cold and says why when it can't be. Anything run during a
+# print heats as usual, and so does every unload without vo_cold_cut.
 # The Max 4's cutter cuts cold filament and the extruder sits above it, so
 # the cut and the extruder's pull-back move only filament that never enters
 # the hotend. QIDI's flows never read the nozzle temperature: they heat with
@@ -59,9 +70,27 @@
 # inside vo_cold_cut's cold_retracts(), which lets those pull-backs through
 # and still refuses extrusion, with every M109 skipped and the flow's
 # temperature cleared, so its completion turns the nozzle off without QIDI's
-# wipe (and, before 01.01.07.02, its 5 s dwell). FLOW_RETRY of a paused cold flow retries it cold. Only
-# flows made of Box heat, cut, unload, and eject steps run cold; any other,
-# such as an unload of the external spool, heats as usual and says so.
+# wipe (and, before 01.01.07.02, its 5 s dwell). The external spool's unload
+# still wipes, as its unload step always does. FLOW_RETRY of a paused cold
+# flow retries it cold. Only flows made of heat, cut, unload, and eject steps
+# run cold; any other, such as a load, heats as usual and says so.
+#
+# Homing in a flow: QIDI's external-spool heat step sends a bare G28 O, which
+# homes every axis that isn't homed. PRINT_END turns the motors off, so the
+# first such flow after a print homed Z, probing the middle of the bed and
+# landing on a part still on the plate. Nothing in QIDI's flows moves Z, so a
+# G28 inside a flow homes only X and Y.
+#
+# An unload between prints keeps the nozzle 10 mm off the bed. A failed print
+# start can leave the nozzle on the part or the bed, and QIDI's unload then
+# homes X and Y and goes to the cutter and the chute at that height, dragging
+# the nozzle across them (#565). Before a flow with a cut or unload step
+# starts, with no print running or paused, a homed Z below 10 mm goes to 10 mm
+# (or the end of its travel). With Z not homed, nothing knows where the bed
+# is, so it moves 10 mm down from wherever it is and Z stays not homed; the
+# bed is very unlikely to be within 10 mm of the bottom then. A paused print's
+# PAUSE has already lifted the nozzle, and a print's own tool changes don't
+# start a flow here.
 #
 # During a print, T_MANAGER runs its steps itself and reports them as flow 13.
 # A step that fails pauses that flow (box_extras._pause_print_retry_flow) and
@@ -204,7 +233,16 @@ MAX_HUB_RETRACT = 1500.
 PARK_DISTANCE = 260. - RETRACT_PIECE
 SLOT_STATE_LOADED = 1
 # Steps a cold flow may run; heat steps only park once M109 is skipped.
-COLD_STEPS = ("BOX_HEAT", "BOX_CUT", "BOX_UNLOAD", "BOX_EJECT")
+COLD_STEPS = ("BOX_HEAT", "BOX_CUT", "BOX_UNLOAD", "BOX_EJECT",
+              "EXT_HEAT", "EXT_CUT", "EXT_UNLOAD")
+# Steps that take filament out of the toolhead; a flow with one drops the bed
+# first between prints.
+UNLOAD_STEPS = ("BOX_CUT", "BOX_UNLOAD", "EXT_CUT", "EXT_UNLOAD")
+# Before such a flow: the least Z with Z homed, and how far the bed drops with
+# Z not homed, mm; and how fast it moves, mm/s.
+UNLOAD_MIN_Z = 10.
+UNLOAD_BED_DROP = 10.
+BED_DROP_SPEED = 8.
 # QIDI's chute wipes in its Box flows, run with the part fan at full speed.
 CHUTE_WIPES = ("DROP_TRASH", "WIPE_NOZZLE_DROP")
 PART_FAN = "cooling_fan"
@@ -470,11 +508,21 @@ class _ChuteExit:
     Max 4's cable meets the cable chain's mount; the slicer's straight exit
     from the chute is dropped with the rest of a change between two tools on
     one Box slot, and a travel after a pause or a cancelled part comes from
-    wherever the toolhead was. Moves a cancelled part drops never get here."""
+    wherever the toolhead was. Moves a cancelled part drops never get here.
 
-    def __init__(self, gcode_move, rear_y):
+    Asking the next transform for its position costs Klipper's bed mesh a Z
+    lookup, so when only the bed mesh, which changes Z alone, is below, the
+    toolhead's Y is checked first and most moves never ask."""
+
+    def __init__(self, gcode_move, rear_y, toolhead=None):
         self.rear_y = rear_y
         self.next_transform = gcode_move.set_move_transform(self, force=True)
+        # The toolhead, when its Y is the next transform's.
+        self.toolhead = None
+        if toolhead is not None and (
+                self.next_transform is toolhead
+                or type(self.next_transform).__name__ == "BedMesh"):
+            self.toolhead = toolhead
 
     @classmethod
     def install(cls, printer):
@@ -488,12 +536,18 @@ class _ChuteExit:
             return None
         if gcode_move is None:
             return None
-        return cls(gcode_move, rear_y)
+        return cls(gcode_move, rear_y,
+                   printer.lookup_object("toolhead", None))
 
     def get_position(self):
         return self.next_transform.get_position()
 
     def move(self, newpos, speed):
+        toolhead = self.toolhead
+        if toolhead is not None \
+                and not toolhead.commanded_pos[1] > self.rear_y >= newpos[1]:
+            self.next_transform.move(newpos, speed)
+            return
         pos = self.next_transform.get_position()
         if pos[1] > self.rear_y >= newpos[1] and newpos[0] != pos[0]:
             # The exit pushes no filament; the move keeps all of its own,
@@ -532,6 +586,8 @@ class BoxFlowRecovery:
         self._cooldown_timer = None
         # A chute wipe has started in the running Box flow or tool change.
         self._wiping = False
+        # QIDI flows running, whose G28 homes only X and Y.
+        self._flows = 0
         # Klipper's exclude_object and its own test for a cancelled part.
         self._exclude = None
         self._in_cancelled_part = None
@@ -589,7 +645,8 @@ class BoxFlowRecovery:
                 ("FLOW_STOP", self.cmd_FLOW_STOP),
                 ("UNLOAD_FILAMENT_CONTROL", self.cmd_UNLOAD_FILAMENT_CONTROL),
                 ("EJECT_FILAMENT_CONTROL", self.cmd_EJECT_FILAMENT_CONTROL),
-                ("T_MANAGER", self.cmd_T_MANAGER)):
+                ("T_MANAGER", self.cmd_T_MANAGER),
+                ("G28", self.cmd_G28)):
             self._wrap_command(name, handler)
         for name in CHUTE_WIPES:
             self._wrap_command(name, self._chute_wipe(name))
@@ -678,13 +735,15 @@ class BoxFlowRecovery:
                 logging.exception("vo_box_flow_recovery: switching to "
                                   "absolute positioning failed")
             if name == "start_flow":
+                flow_id = args[0] if args else kwargs.get("flow_id")
                 cold = self._cold_requested is not None and self._cold_flow(
-                    args[0] if args else kwargs.get("flow_id"),
-                    self._cold_requested == "asked")
+                    flow_id, self._cold_requested == "asked")
                 self._cold_task = None
+                self._drop_bed_before_unload(flow_id)
             else:
                 cold = self._cold_task is not None \
                     and self._task() is self._cold_task
+            self._flows += 1
             try:
                 with self._fan_scope():
                     if not cold:
@@ -700,12 +759,77 @@ class BoxFlowRecovery:
                                       "flow after a step error failed")
                 raise
             finally:
+                self._flows -= 1
                 # After a step error is paused, so its retry stays cold too.
                 if cold:
                     task = self._task()
                     self._cold_task = task if getattr(
                         task, "is_paused", False) else None
         return run
+
+    # ------------------------------------------------- bed drop on unload
+    def _drop_bed_before_unload(self, flow_id):
+        """Drops the bed before flow FLOW_ID when it cuts or unloads and no
+        print is running or paused."""
+        steps = (getattr(self.manager, "FLOW_MAP", None) or {}).get(flow_id)
+        if not steps or not any(step in UNLOAD_STEPS for step in steps):
+            return
+        if self._print_state() in ("printing", "paused"):
+            return
+        self._drop_bed(UNLOAD_MIN_Z, UNLOAD_BED_DROP)
+
+    def _drop_bed(self, min_z, distance):
+        """With Z homed, moves the bed down to MIN_Z, or the end of Z's
+        travel, when it is higher. With Z not homed, moves it DISTANCE mm
+        down from wherever it is, leaving Z not homed."""
+        toolhead = self.printer.lookup_object("toolhead")
+        kin = toolhead.get_kinematics()
+        status = toolhead.get_status(self.reactor.monotonic())
+        pos = toolhead.get_position()
+        if "z" in status["homed_axes"]:
+            target = min(min_z, status["axis_maximum"][2])
+            if pos[2] < target:
+                toolhead.manual_move([None, None, target], BED_DROP_SPEED)
+                logging.info("vo_box_flow_recovery: bed dropped from Z%.2f "
+                             "to Z%.2f before the unload", pos[2], target)
+            return
+        # Z counts as homed for the move only, where Klipper last had it when
+        # that leaves room for the move inside the range Klipper checks.
+        if callable(getattr(kin, "clear_homing_state", None)):
+            clear = lambda: kin.clear_homing_state("z")
+        elif callable(getattr(kin, "note_z_not_homed", None)):
+            clear = kin.note_z_not_homed
+        else:
+            raise self.printer.command_error(
+                "Unload not run: Z isn't homed and this Klipper can't move "
+                "the bed down without homing it. Home Z first.")
+        low, high = status["axis_minimum"][2], status["axis_maximum"][2]
+        start = max(low, min(pos[2], high - distance))
+        toolhead.set_position(pos[:2] + [start] + pos[3:], homing_axes=(2,))
+        try:
+            toolhead.manual_move([None, None, start + distance],
+                                 BED_DROP_SPEED)
+        finally:
+            clear()
+        logging.info("vo_box_flow_recovery: bed dropped %.1f mm before the "
+                     "unload, Z not homed", distance)
+
+    def cmd_G28(self, gcmd):
+        """G28, which homes only X and Y while a QIDI flow runs."""
+        original = self.originals["G28"]
+        params = gcmd.get_command_parameters()
+        if not self._flows or "Z" not in params and any(
+                axis in params for axis in "XY"):
+            return original(gcmd)
+        params = dict((key, value) for key, value in params.items()
+                      if key != "Z")
+        if not any(axis in params for axis in "XY"):
+            params.update(X="", Y="")
+        line = " ".join(["G28"] + ["%s%s" % (key, value)
+                                   for key, value in params.items()])
+        logging.info("vo_box_flow_recovery: %s in a Box flow runs as %s",
+                     gcmd.get_commandline(), line)
+        return original(self.gcode.create_gcode_command("G28", line, params))
 
     # ------------------------------------------- unload from the toolhead
     def _watch_toolhead_unloads(self):
@@ -1277,7 +1401,7 @@ class BoxFlowRecovery:
                 "command without COLD=1 to heat the nozzle." % (flow_id,))
         others = [step for step in steps if step not in COLD_STEPS]
         if others:
-            message = ("Box flow %s heats the nozzle: COLD=1 covers only Box "
+            message = ("Box flow %s heats the nozzle: COLD=1 covers only "
                        "unload and eject steps, not %s."
                        % (flow_id, ", ".join(others)))
             logging.info("vo_box_flow_recovery: %s", message)
@@ -1425,8 +1549,13 @@ class BoxFlowRecovery:
                 self._restore_fan()
 
     def _set_part_fan(self, speed):
-        self.gcode.run_script_from_command(
-            "SET_FAN_SPEED FAN=%s SPEED=%.3f" % (PART_FAN, speed))
+        # A cancel's nozzle cooldown, which any other part fan command ends
+        # (vo_part_fan), goes on through a wipe and the fan put back after.
+        part_fan = self.printer.lookup_object("vo_part_fan", None)
+        keep = getattr(part_fan, "keep_cooldown", contextlib.nullcontext)
+        with keep():
+            self.gcode.run_script_from_command(
+                "SET_FAN_SPEED FAN=%s SPEED=%.3f" % (PART_FAN, speed))
 
     def _part_fan_speed(self):
         fan = self.printer.lookup_object("fan_generic " + PART_FAN, None)
@@ -1605,6 +1734,11 @@ class BoxFlowRecovery:
 
     def _filament_command(self, action, gcmd):
         original = self.originals[action + "_FILAMENT_CONTROL"]
+        try:
+            self._record_external_spool(action, gcmd)
+        except Exception:
+            logging.exception("vo_box_flow_recovery: external spool check "
+                              "failed")
         cold = self._cold_request(action, gcmd)
         try:
             plan = self._plan(action, gcmd)
@@ -1632,8 +1766,39 @@ class BoxFlowRecovery:
         self._retract(action, slot, detail, gcmd, original)
         return None
 
+    def _record_external_spool(self, action, gcmd):
+        """Before an unload of the external spool whose filament is at the
+        toolhead with the Box hub clear, outside a print and a running flow,
+        saves last_load_slot as the external spool when it names a Box
+        slot, so QIDI unloads the external spool instead of refusing."""
+        if action != "UNLOAD" or gcmd.get_int("SLOT", None) != 16:
+            return
+        # Recorded for QIDI's USB Box adapter only.
+        adapter = getattr(self.controller, "box_adapter", None)
+        if type(adapter).__name__ != "BoxAdapterV1":
+            return
+        tracker = self._tracker()
+        if tracker is None or self._print_state() in ("printing", "paused"):
+            return
+        if self._task() is not None and not self._flow_paused():
+            return
+        if tracker.toolhead_filament() is not True \
+                or tracker.hub_occupied() is not False:
+            return
+        last = tracker.variables().get("last_load_slot", EXTERNAL_SLOT)
+        if not last or last == EXTERNAL_SLOT:
+            return
+        message = ("Box: filament is at the toolhead and the Box hub is "
+                   "clear, so it's the external spool's, not %s's. Unloading "
+                   "the external spool." % slot_label(last))
+        logging.info("vo_box_flow_recovery: %s", message)
+        self.gcode.run_script_from_command(
+            "SAVE_VARIABLE VARIABLE=last_load_slot VALUE='\"%s\"'"
+            % EXTERNAL_SLOT)
+        gcmd.respond_info(message)
+
     def _cold_request(self, action, gcmd):
-        """The cold request: "asked" for COLD=1, "default" for a Box slot's unload or eject
+        """The cold request: "asked" for COLD=1, "default" for a slot's unload or eject
         with no COLD outside a print, None to heat as QIDI does."""
         asked = gcmd.get_int("COLD", None, minval=0, maxval=1)
         if asked == 0:
@@ -1643,8 +1808,7 @@ class BoxFlowRecovery:
         cold_cut = self.printer.lookup_object("vo_cold_cut", None) is not None
         if asked is None:
             slot = gcmd.get_int("SLOT", None)
-            external = slot is None or "slot%d" % (slot,) == EXTERNAL_SLOT
-            return None if printing or not cold_cut or external \
+            return None if printing or not cold_cut or slot is None \
                 else "default"
         if printing:
             raise gcmd.error("Box %s not run: COLD=1 runs only while no "

@@ -232,10 +232,12 @@ def print_with_pause(slicer: str, printer_id: str, *, at=(150., 150.), layer: La
 
 
 def start_context(filaments: list[Filament], tool: int, *, bed=60, chamber=0, area=((140., 140.), (160., 160.)),
-                  bed_area=((0., 0.), (390., 390.)), layer_height=.2) -> dict:
-    """What the packs' start G-code reads, for a print whose first layer covers `area` and starts on `tool`."""
+                  bed_area=((0., 0.), (390., 390.)), layer_height=.2, toolchanges=0) -> dict:
+    """What the packs' start G-code reads, for a print whose first layer covers `area`, starts on `tool`, and changes
+    filament `toolchanges` times."""
     return {
         "initial_tool": tool, "initial_no_support_extruder": tool, "current_extruder": tool,
+        "total_toolchanges": toolchanges,
         "bed_temperature_initial_layer_single": bed, "chamber_temperature": [chamber] * len(filaments),
         "chamber_temperatures": [chamber] * len(filaments),
         "chamber_minimal_temperature": [chamber] * len(filaments),

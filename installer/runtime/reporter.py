@@ -12,6 +12,7 @@ from .models import DriftRecord, InstallPlan, PatchResult, PreflightReport, Unin
 from .patches import (
     INSTALL_APPLIED,
     INSTALL_NOOP_DESIRED,
+    OPTION_ABSENT,
     UNINSTALL_NOOP_EXPECTED,
     UNINSTALL_REVERTED,
     USER_MODIFIED,
@@ -764,7 +765,7 @@ def operation_success_groups(
 
 def user_modified_patch_groups(patch_results: tuple[PatchResult, ...]) -> tuple[DetailGroup, ...]:
     rows = tuple(
-        f"{item.id} | {item.file} | [{item.section}] | {item.option} | {item.current}"
+        f"{item.id} | {item.file} | [{item.section}] | {item.option} | {_patch_value(item.current)}"
         for item in patch_results
         if item.classification == USER_MODIFIED
     )
@@ -846,21 +847,26 @@ def uninstall_dry_run_groups(plan: UninstallPlan) -> tuple[DetailGroup, ...]:
 
 
 
+def _patch_value(value: str) -> str:
+    """A set_options value as shown; an option the section doesn't have reads as such, not as its placeholder."""
+    return "(not set)" if value == OPTION_ABSENT else value
+
+
 def install_patch_intent_rows(patch_results: tuple[PatchResult, ...]) -> tuple[str, ...]:
     rows = []
     for item in patch_results:
         if item.classification == INSTALL_APPLIED:
             rows.append(
-                f"would apply {item.id} | {item.file} | [{item.section}] | {item.option} | {item.current} -> {item.desired}"
+                f"would apply {item.id} | {item.file} | [{item.section}] | {item.option} | {_patch_value(item.current)} -> {item.desired}"
             )
             continue
         if item.classification == INSTALL_NOOP_DESIRED:
             rows.append(
-                f"already desired {item.id} | {item.file} | [{item.section}] | {item.option} | {item.current}"
+                f"already desired {item.id} | {item.file} | [{item.section}] | {item.option} | {_patch_value(item.current)}"
             )
             continue
         rows.append(
-            f"would preserve user-modified {item.id} | {item.file} | [{item.section}] | {item.option} | {item.current}"
+            f"would preserve user-modified {item.id} | {item.file} | [{item.section}] | {item.option} | {_patch_value(item.current)}"
         )
     return tuple(rows)
 
@@ -871,16 +877,16 @@ def uninstall_patch_intent_rows(patch_results: tuple[PatchResult, ...]) -> tuple
     for item in patch_results:
         if item.classification == UNINSTALL_REVERTED:
             rows.append(
-                f"would revert {item.id} | {item.file} | [{item.section}] | {item.option} | {item.desired} -> {item.expected}"
+                f"would revert {item.id} | {item.file} | [{item.section}] | {item.option} | {item.desired} -> {_patch_value(item.expected)}"
             )
             continue
         if item.classification == UNINSTALL_NOOP_EXPECTED:
             rows.append(
-                f"already expected {item.id} | {item.file} | [{item.section}] | {item.option} | {item.current}"
+                f"already expected {item.id} | {item.file} | [{item.section}] | {item.option} | {_patch_value(item.current)}"
             )
             continue
         rows.append(
-            f"would preserve user-modified {item.id} | {item.file} | [{item.section}] | {item.option} | {item.current}"
+            f"would preserve user-modified {item.id} | {item.file} | [{item.section}] | {item.option} | {_patch_value(item.current)}"
         )
     return tuple(rows)
 

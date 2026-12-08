@@ -1,0 +1,25 @@
+[package]
+name = "vo-screen"
+description = "The VO screen, Valve Oil's touchscreen app, run as vo-services screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ab_glyph_rasterizer.workspace = true
+bytemuck.workspace = true
+libc.workspace = true
+png.workspace = true
+resvg.workspace = true
+rustybuzz.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tiny-skia.workspace = true
+turbojpeg.workspace = true
+vo-common.workspace = true
+vo-moonraker.workspace = true
+
+[lints]
+workspace = true

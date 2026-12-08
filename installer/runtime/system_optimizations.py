@@ -44,6 +44,7 @@ from . import earlier_names
 from . import thr_firmware
 from . import qidiclient_firmware_popup
 from . import addons_service
+from . import ssh_console
 from . import status_service
 from . import auto_update
 from . import remote_screen
@@ -53,14 +54,20 @@ from . import service_priority
 from . import webcam_id
 from . import wifi_wait
 from . import zram_swap
+from . import printer_disruption
 from . import boot_screen
+from . import login_banner
+from . import touchscreen
+from . import vo_screen_service
 from . import box_config
+from . import qidi_agent
+from . import vo_services
 from .auto_update import current_auto_update_checksum
 from .errors import InstallerError
 from .firmware import detect_firmware, detect_supported_firmware_best_effort
 from .fs_atomic import atomic_delete, atomic_write_text, fsync_directory
 from .host_reboot import HostRebootError, clear_host_reboot_marker, read_host_reboot_marker, recommend_reboot, write_host_reboot_marker
-from .interaction import confirm_yes, prompt_yes
+from .interaction import confirm_yes
 from .models import (
     InstalledState,
     Manifest,
@@ -83,10 +90,6 @@ SYSTEM_JOURNAL = ".vo_system_journal.json"
 LEGACY_MIGRATION_JOURNAL = ".vo_system_ledger_migration.json"
 LEGACY_MIGRATION_PREFIX = ".ledger-migration-"
 LEGACY_MIGRATION_OWNER = ".migration-owner.json"
-AI_TOUCHSCREEN_WARNING = (
-    "Turn off Settings -> Printing Options -> Spaghetti Detection and Foreign Object "
-    "Detection on the touchscreen if you want the screen to match the disabled backend state."
-)
 QIDICLIENT_ARCHIVE_ROOTS = frozenset(
     {
         "account",
@@ -149,9 +152,13 @@ SERVICE_NAMES = {
     remote_screen.UNIT: "the Printer screen service",
     addons_service.UNIT: "the add-ons service",
     status_service.UNIT: "the Valve Oil status service",
+    ssh_console.SOCKET: "the SSH console",
     box_config.UNIT: "the Valve Oil Box monitor",
+    qidi_agent.UNIT: "Valve Oil's stand-in for the touchscreen app's duties",
+    qidi_agent.BLOCK_UNIT: "Valve Oil's block of QIDI's servers",
     auto_update.TIMER_NAME: "the update check",
-    QIDICLIENT_SERVICE: "the touchscreen",
+    QIDICLIENT_SERVICE: "QIDI's touchscreen app",
+    touchscreen.VO_SCREEN: "the VO screen",
     cpu_governor.SERVICE: "the CPU governor",
     "crowsnest.service": "the camera",
     cpu_tuning.TUNING_UNIT: "QIDI's CPU tuning",
@@ -173,11 +180,14 @@ STEP_LABELS = {
     ZRAM_SWAP_OPERATION: "Installing zram swap",
     KLIPPER_TREE_OPERATION: "Installing Valve Oil's Klipper",
 }
-SERVICE_STEP_NAMES = {"algo_app.service": "QIDI AI detection"}
+AI_DETECTION_SERVICE = "algo_app.service"
+SERVICE_STEP_NAMES = {AI_DETECTION_SERVICE: "QIDI AI detection"}
 # Swap comes up before the services that use memory. nginx goes next so it never serves a removed Fluidd build while
 # Moonraker comes back. The touchscreen app goes last so it reconnects to the restarted Moonraker; the Box monitor starts
-# after it is patched, and waits for the install to end anyway.
-RESTART_ORDER = (zram_swap.UNIT, "nginx.service", MOONRAKER_SERVICE, KLIPPER_SERVICE, remote_screen.UNIT, addons_service.UNIT, status_service.UNIT, auto_update.TIMER_NAME, QIDICLIENT_SERVICE, box_config.UNIT)
+# after it is patched, and waits for the install to end anyway. Valve Oil's agent follows the patched app, which no
+# longer connects as the agent it replaces. The LAN-only blocks come first, before anything that could reach QIDI. Both
+# touchscreen apps restart through touchscreen.restart, which acts on the one the operator chose.
+RESTART_ORDER = (zram_swap.UNIT, qidi_agent.BLOCK_UNIT, "nginx.service", MOONRAKER_SERVICE, KLIPPER_SERVICE, remote_screen.UNIT, addons_service.UNIT, status_service.UNIT, ssh_console.SOCKET, auto_update.TIMER_NAME, *touchscreen.UNITS, box_config.UNIT, qidi_agent.UNIT)
 MOONRAKER_READY_TIMEOUT_SECONDS = 120
 
 
@@ -207,13 +217,32 @@ class _GuardedFilePatch:
     # A file too large to hold in memory, patched in pieces instead of as text: a module with needs_patch(path),
     # write_patched(source, destination) and patched_sha256(source_sha256).
     binary: Any = None
+    # patch takes and returns bytes, for a package-built program; written durably, like a binary.
+    raw: bool = False
+    # The mode and root ownership a file the package creates always gets, whatever was there before.
+    mode: str | None = None
+    # The package's file is removed. patch returns empty content for the package's copy and refuses any other.
+    removes: bool = False
+    # Units besides restart_service that restart when the file changes, such as those running a program.
+    restarts_units: tuple[str, ...] = ()
+    # A directory the package created for the file, removed with the file when it is empty.
+    directory: str | None = None
 
-    def patched(self, text: str, *, spec: SystemOptimizationsSpec, root: Path) -> str:
+    def patched(self, text: str | bytes, *, spec: SystemOptimizationsSpec, root: Path) -> str | bytes:
         return self.patched_with(text, **(self.patch_options(spec, root) if self.patch_options is not None else {}))
 
-    def patched_with(self, text: str, **options: Any) -> str:
+    def patched_with(self, text: str | bytes, **options: Any) -> str | bytes:
+        if self.raw:
+            return self.patch(text, **options)
         # A release before 26.11.22.3 wrote the same changes under tltg names.
         return self.patch(earlier_names.current_text(text), **options)
+
+    def decoded(self, content: bytes) -> str | bytes:
+        """A file's content as patch takes it."""
+        return content if self.raw else content.decode("utf-8")
+
+    def encoded(self, content: str | bytes) -> bytes:
+        return content if isinstance(content, bytes) else content.encode("utf-8")
 
 
 # Patches admit only reviewed vendor sources; patch(text) returns text unchanged once applied.
@@ -323,6 +352,15 @@ GUARDED_FILE_PATCHES = {
         file=lambda spec: moonraker_speedups.KLIPPER_PATH_FILE,
         patch=moonraker_speedups.patch_klipper_path_file,
         restart_service=moonraker_speedups.KLIPPER_RESTART_SERVICE,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    moonraker_fixes.MQTT_OPERATION: _GuardedFilePatch(
+        label="Moonraker MQTT component",
+        file=lambda spec: moonraker_fixes.MQTT_FILE,
+        patch=moonraker_fixes.patch_mqtt,
+        restart_service=moonraker_fixes.RESTART_SERVICE,
         missing_message=None,
         skip_unrecognized=True,
         create_if_missing=True,
@@ -467,14 +505,16 @@ GUARDED_FILE_PATCHES = {
         create_if_missing=True,
         service_unit=remote_screen.UNIT,
     ),
+    # The Python file releases before vo-services ran the screen from, which install and update remove.
     remote_screen.SERVER_OPERATION: _GuardedFilePatch(
-        label="Printer screen service",
+        label=remote_screen.SERVER_LABEL,
         file=lambda spec: remote_screen.SERVER_FILE,
         patch=remote_screen.patch_server,
         restart_service=remote_screen.UNIT,
         missing_message=None,
         skip_unrecognized=True,
         create_if_missing=True,
+        removes=True,
     ),
     addons_service.UNIT_OPERATION: _GuardedFilePatch(
         label="Add-ons service unit",
@@ -486,14 +526,16 @@ GUARDED_FILE_PATCHES = {
         create_if_missing=True,
         service_unit=addons_service.UNIT,
     ),
+    # The Python file releases before vo-services ran the add-ons service from, which install and update remove.
     addons_service.SERVER_OPERATION: _GuardedFilePatch(
-        label="Add-ons service",
+        label=addons_service.SERVER_LABEL,
         file=lambda spec: addons_service.SERVER_FILE,
         patch=addons_service.patch_server,
         restart_service=addons_service.UNIT,
         missing_message=None,
         skip_unrecognized=True,
         create_if_missing=True,
+        removes=True,
     ),
     status_service.UNIT_OPERATION: _GuardedFilePatch(
         label="Valve Oil status service unit",
@@ -505,14 +547,37 @@ GUARDED_FILE_PATCHES = {
         create_if_missing=True,
         service_unit=status_service.UNIT,
     ),
+    # The Python file releases before vo-services ran the status service from, which install and update remove.
     status_service.SERVER_OPERATION: _GuardedFilePatch(
-        label="Valve Oil status service",
+        label=status_service.SERVER_LABEL,
         file=lambda spec: status_service.SERVER_FILE,
         patch=status_service.patch_server,
         restart_service=status_service.UNIT,
         missing_message=None,
         skip_unrecognized=True,
         create_if_missing=True,
+        removes=True,
+    ),
+    # The SSH console's service before its socket, so restoration stops the socket, and with it the service, first.
+    # Neither restart starts the console: restarting the socket restarts only a console already running.
+    ssh_console.SERVICE_OPERATION: _GuardedFilePatch(
+        label="Valve Oil SSH console unit",
+        file=lambda spec: ssh_console.SERVICE_FILE,
+        patch=ssh_console.patch_service,
+        restart_service=ssh_console.SOCKET,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    ssh_console.SOCKET_OPERATION: _GuardedFilePatch(
+        label="Valve Oil SSH console socket",
+        file=lambda spec: ssh_console.SOCKET_FILE,
+        patch=ssh_console.patch_socket,
+        restart_service=ssh_console.SOCKET,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        service_unit=ssh_console.SOCKET,
     ),
     # Played at boot only; installing it starts nothing.
     boot_screen.UNIT_OPERATION: _GuardedFilePatch(
@@ -529,6 +594,80 @@ GUARDED_FILE_PATCHES = {
         label="Valve Oil boot animation",
         file=lambda spec: boot_screen.PLAYER_FILE,
         patch=boot_screen.patch_player,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    # Shown from the next login. Valve Oil's header goes in before the setting that switches QIDI's off, so restoration
+    # brings QIDI's back before removing Valve Oil's.
+    login_banner.HEADER_OPERATION: _GuardedFilePatch(
+        label="Valve Oil login header",
+        file=lambda spec: login_banner.HEADER_FILE,
+        patch=login_banner.patch_header,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        mode=login_banner.HEADER_MODE,
+    ),
+    login_banner.SETTING_OPERATION: _GuardedFilePatch(
+        label="QIDI login header setting",
+        file=lambda spec: login_banner.SETTING_FILE,
+        patch=login_banner.patch_setting,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    # The VO screen's start check goes before the units that run it, and the drop-in that gives it to QIDI's app goes
+    # after the VO screen's unit, so restoration removes the drop-in first and QIDI's app can start once the VO screen
+    # is gone. The drop-in and the rule take effect without a restart: systemd reads the drop-in at the reload, and
+    # udev the rule by itself (the VO screen's unit does what it does before each start).
+    vo_screen_service.CHECK_OPERATION: _GuardedFilePatch(
+        label="touchscreen start check",
+        file=lambda spec: vo_screen_service.CHECK_FILE,
+        patch=vo_screen_service.patch_check,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    vo_screen_service.FALLBACK_UNIT_OPERATION: _GuardedFilePatch(
+        label="VO screen fallback unit",
+        file=lambda spec: vo_screen_service.FALLBACK_UNIT_FILE,
+        patch=vo_screen_service.patch_fallback_unit,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        reloads_units=True,
+    ),
+    vo_screen_service.UNIT_OPERATION: _GuardedFilePatch(
+        label="VO screen unit",
+        file=lambda spec: vo_screen_service.UNIT_FILE,
+        patch=vo_screen_service.patch_unit,
+        restart_service=touchscreen.VO_SCREEN,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        service_unit=touchscreen.VO_SCREEN,
+        restart_optional=True,
+    ),
+    vo_screen_service.QIDI_DROPIN_OPERATION: _GuardedFilePatch(
+        label="touchscreen start check drop-in for QIDI's app",
+        file=lambda spec: vo_screen_service.QIDI_DROPIN_FILE,
+        patch=vo_screen_service.patch_qidi_dropin,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        reloads_units=True,
+    ),
+    vo_screen_service.BACKLIGHT_RULE_OPERATION: _GuardedFilePatch(
+        label="touchscreen backlight udev rule",
+        file=lambda spec: vo_screen_service.BACKLIGHT_RULE_FILE,
+        patch=vo_screen_service.patch_backlight_rule,
         restart_service=None,
         missing_message=None,
         skip_unrecognized=True,
@@ -565,6 +704,36 @@ GUARDED_FILE_PATCHES = {
         skip_unrecognized=True,
         create_if_missing=True,
     ),
+    # The program the moved services run, before the units that run it, so restoration takes their units back first.
+    vo_services.OPERATION: _GuardedFilePatch(
+        label=vo_services.LABEL,
+        file=lambda spec: vo_services.PROGRAM_FILE,
+        patch=vo_services.patch,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        raw=True,
+        mode=vo_services.MODE,
+        restarts_units=vo_services.UNITS,
+        directory=vo_services.DIRECTORY,
+    ),
+    # Valve Oil's stand-in for the touchscreen app's other duties, and the LAN-only mode blocks. Each agent file acts
+    # only for the patched app; each unit restarts for its own files, and udev reads the rules by itself. Valve Oil's
+    # USB rule goes in before the file that switches QIDI's makerbase-automount rule off (qidi_agent.OPERATIONS).
+    **{operation: _GuardedFilePatch(
+        label=qidi_agent.LABELS[operation],
+        file=lambda spec, operation=operation: qidi_agent.file_for(operation),
+        patch=qidi_agent.patcher(operation),
+        restart_service=qidi_agent.restart_service(operation),
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        service_unit=qidi_agent.service_unit(operation),
+        # The mount unit is a template udev starts instances of, so it is loaded rather than enabled.
+        reloads_units=operation == qidi_agent.USB_UNIT_OPERATION,
+        removes=operation in qidi_agent.REMOVED,
+    ) for operation in qidi_agent.OPERATIONS},
     # The update check runs on every install; enrollment alone decides whether it installs anything (auto_update.py).
     # Restarting the oneshot service would run a check, so only the timer is restarted.
     auto_update.SERVICE_OPERATION: _GuardedFilePatch(
@@ -655,55 +824,54 @@ def maybe_apply_system_optimizations(
     block_qidi_updates: bool | None,
     run=subprocess.run,
     urlopen=urllib.request.urlopen,
+    applied: Callable[[], None] = lambda: None,
 ) -> InstalledState:
+    """Apply the host changes of an install or update and record them in its installed state. `applied` runs as soon as
+    the host transaction has committed, before anything else can fail."""
     spec = manifest.system_optimizations
     if spec is None:
         return state
-    policy = resolve_policy(
-        prior_ledger=state.system_ledger,
-        reporter=reporter,
-        input_stream=input_stream,
-        cli_options=cli_options,
-        ai_detection_running=lambda: _ai_detection_running(spec, paths=paths, environ=environ, run=run),
-    )
-    ledger = _ledger_with_policy(state.system_ledger, policy)
+    ledger = _ledger_with_policy(state.system_ledger, _policy())
     if not _system_root_allowed(paths=paths, environ=environ):
         reporter.debug(event="system_optimizations.skipped", reason="non-default-system-root")
         updated = _replace_system_ledger(state, ledger)
         write_installed_state(state_path, updated)
         keep_system_ledger_copy(paths, updated.system_ledger, environ=environ)
         return updated
-    try:
-        ledger = apply_system_optimizations(
-            paths=paths,
-            spec=spec,
-            ledger=ledger,
-            reporter=reporter,
-            input_stream=input_stream,
-            environ=environ,
-            source="auto_update_child" if auto_update_child else "yes_install" if input_stream is None else "interactive_install",
-            package_version=manifest.package.version,
-            manifest=manifest,
-            block_qidi_updates=block_qidi_updates,
-            run=run,
-            urlopen=urlopen,
-        )
-    except SystemOptimizationRecoveryError as exc:
-        recovery_ledger = exc.ledger or ledger
-        updated = _replace_system_ledger(state, recovery_ledger)
-        write_installed_state(state_path, updated)
-        keep_system_ledger_copy(paths, updated.system_ledger, environ=environ)
-        raise
-    except SystemOptimizationApplyError as exc:
-        ledger = exc.ledger
-        reporter.line(f"{messages.SYSTEM_OPTIMIZATIONS_FAILED} {exc.message}")
-    except InstallerError as exc:
-        reporter.line(f"{messages.SYSTEM_OPTIMIZATIONS_FAILED} {getattr(exc, 'message', str(exc))}")
+    # A failure raises, after this transaction put back what it changed on the host; the install then puts its
+    # configuration back too (runner._execute_install), so the printer stays on one release.
+    ledger = apply_system_optimizations(
+        paths=paths,
+        spec=spec,
+        ledger=ledger,
+        reporter=reporter,
+        input_stream=input_stream,
+        environ=environ,
+        source="auto_update_child" if auto_update_child else "yes_install" if input_stream is None else "interactive_install",
+        package_version=manifest.package.version,
+        manifest=manifest,
+        block_qidi_updates=block_qidi_updates,
+        run=run,
+        urlopen=urlopen,
+    )
+    applied()
     updated = _replace_system_ledger(state, ledger)
     write_installed_state(state_path, updated)
     keep_system_ledger_copy(paths, updated.system_ledger, environ=environ)
     _clear_committed_rockchip_journal(paths, ledger)
     return updated
+
+
+def record_unfinished_host_rollback(paths: RuntimePaths, *, state_path: Path, prior_state: InstalledState | None,
+                                    ledger: dict[str, Any] | None, environ: dict[str, str]) -> None:
+    """An install's host rollback that couldn't finish, after the install put its configuration back: record what the
+    rollback still owns in the installed state put back, if there is one, and in the copy kept beside it, so uninstall
+    can undo it if the next runs can't finish the rollback either."""
+    if not isinstance(ledger, dict):
+        return
+    if prior_state is not None:
+        write_installed_state(state_path, _replace_system_ledger(prior_state, ledger))
+    keep_system_ledger_copy(paths, ledger, environ=environ)
 
 
 def recover_pending_system_optimization(
@@ -781,10 +949,7 @@ def maybe_reconcile_system_optimizations(
         state = load_installed_state(state_path)
     except StateValidationError:
         return
-    ledger = _ledger_with_policy(
-        state.system_ledger,
-        _noninteractive_policy(state.system_ledger, SystemOptimizationCliOptions()),
-    )
+    ledger = _ledger_with_policy(state.system_ledger, _policy())
     if not _system_root_allowed(paths=paths, environ=environ):
         return
     try:
@@ -830,7 +995,7 @@ def maybe_emit_system_dry_run(
     if manifest.system_optimizations is None:
         return
     prior_ledger = prior_state.system_ledger if prior_state is not None else None
-    policy = _noninteractive_policy(prior_ledger, cli_options)
+    policy = _policy()
     reporter.line("System optimizations dry-run:")
     for operation_id in _selected_operation_ids(manifest.system_optimizations, policy):
         if operation_id in FLUIDD_BUNDLE_OPERATIONS and _system_root_allowed(paths=paths, environ=environ):
@@ -928,8 +1093,10 @@ def maybe_emit_system_dry_run(
                         remote_screen.UNIT: " and restart the printer screen service",
                         addons_service.UNIT: " and restart the add-ons service",
                         status_service.UNIT: " and restart the Valve Oil status service",
+                        ssh_console.SOCKET: " and restart the SSH console",
                         auto_update.TIMER_NAME: " and schedule the update check",
-                        QIDICLIENT_SERVICE: " and restart the touchscreen app",
+                        QIDICLIENT_SERVICE: " and restart QIDI's touchscreen app if it is the one running",
+                        touchscreen.VO_SCREEN: " and restart the VO screen if it is the one running",
                         zram_swap.UNIT: " and start zram swap",
                         cpu_governor.SERVICE: " and apply the CPU governor",
                         "crowsnest.service": " and restart the camera",
@@ -1243,6 +1410,15 @@ def _klipper_launcher_current(root: Path) -> bool:
         return False
 
 
+def _vo_services_current(root: Path) -> bool:
+    """Whether the package's build of vo-services is in place."""
+    program = _map_path(root, vo_services.PROGRAM_FILE)
+    try:
+        return not program.is_symlink() and program.is_file() and program.read_bytes() == vo_services.bundled()
+    except (OSError, InstallerError):
+        return False
+
+
 def _moonraker_speedup_wheels(spec: SystemOptimizationsSpec) -> list[tuple[Path, str]]:
     installer_root = Path(__file__).resolve().parents[1]
     return [(installer_root / wheel.archive, wheel.sha256) for wheel in spec.moonraker_speedups.wheels]
@@ -1258,11 +1434,15 @@ def _moonraker_env_present(root: Path) -> bool:
 
 
 def _moonraker_fixes_module_current(root: Path) -> bool:
-    module = _map_path(root, moonraker_fixes.MODULE_FILE)
-    try:
-        return not module.is_symlink() and module.read_text(encoding="utf-8") == moonraker_fixes.module_source()
-    except (OSError, UnicodeDecodeError):
-        return False
+    for file, source in ((moonraker_fixes.MODULE_FILE, moonraker_fixes.module_source),
+                         (moonraker_fixes.MQTT_FILE, moonraker_fixes.mqtt_source)):
+        module = _map_path(root, file)
+        try:
+            if module.is_symlink() or module.read_text(encoding="utf-8") != source():
+                return False
+        except (OSError, UnicodeDecodeError):
+            return False
+    return True
 
 
 def _klippy_env_present(root: Path) -> bool:
@@ -2003,48 +2183,14 @@ def restore_system_optimizations(
         reporter.line(messages.SYSTEM_RESTORE_COMPLETE)
 
 
-def resolve_policy(
-    *,
-    prior_ledger: dict[str, Any] | None,
-    reporter,
-    input_stream,
-    cli_options: SystemOptimizationCliOptions,
-    ai_detection_running: Callable[[], bool],
-) -> dict[str, str]:
-    """Every install and update applies the OS optimizations; only whether AI detection stays on is the operator's."""
-    policy = _noninteractive_policy(prior_ledger, cli_options)
-    if cli_options.disable_ai_detection or cli_options.keep_ai_detection or input_stream is None:
-        return policy
-    # The operator is asked only while AI detection is on; otherwise their earlier choice stands.
-    if not ai_detection_running():
-        return policy
-    if prompt_yes(
-        reporter=reporter,
-        input_stream=input_stream,
-        question=messages.AI_DETECTION_PROMPT,
-        instruction=messages.AI_DETECTION_PROMPT_INSTRUCTION,
-    ):
-        return {"system_optimizations": "enabled", "ai_detection": "disable"}
-    return {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}
-
-
 def ai_detection_running(manifest: Manifest, *, paths: RuntimePaths, environ: dict[str, str],
                          run=subprocess.run) -> bool:
-    """Whether QIDI's AI detection service runs now, so the operator is asked about it (install_flow.py)."""
-    if manifest.system_optimizations is None:
+    """Whether QIDI's AI detection service runs now, which the install turns off; its summary says so (install_flow.py)."""
+    spec = manifest.system_optimizations
+    if spec is None or AI_DETECTION_SERVICE not in spec.services.disable or not _system_root_allowed(paths=paths, environ=environ):
         return False
-    return _ai_detection_running(manifest.system_optimizations, paths=paths, environ=environ, run=run)
-
-
-def _ai_detection_running(spec: SystemOptimizationsSpec, *, paths: RuntimePaths, environ: dict[str, str], run) -> bool:
-    if not _system_root_allowed(paths=paths, environ=environ):
-        return True
-    root = _system_root(environ)
-    for item in spec.services.optional_disable:
-        state = _service_state(item.service, root=root, run=run)
-        if state["exists"] and not _service_state_is_disabled(state):
-            return True
-    return False
+    state = _service_state(AI_DETECTION_SERVICE, root=_system_root(environ), run=run)
+    return bool(state["exists"]) and not _service_state_is_disabled(state)
 
 
 def apply_system_optimizations(
@@ -2179,10 +2325,16 @@ def apply_system_optimizations(
             env_ready = {
                 moonraker_speedups.PATH_OPERATION: lambda: _moonraker_env_present(root) and _moonraker_speedups_current(spec, root),
                 moonraker_speedups.KLIPPER_PATH_OPERATION: lambda: _klippy_env_present(root) and _moonraker_speedups_current(spec, root),
+                moonraker_fixes.MQTT_OPERATION: lambda: _moonraker_env_present(root),
                 moonraker_fixes.MODULE_OPERATION: lambda: _moonraker_env_present(root),
                 moonraker_fixes.PATH_OPERATION: lambda: _moonraker_env_present(root) and _moonraker_fixes_module_current(root),
                 # Klipper never starts through a launcher that isn't in place.
                 klipper_tree.DROPIN_OPERATION: lambda: _klipper_launcher_current(root),
+                # A moved service's unit never runs, and its Python file never goes, without the program in place.
+                **{operation: lambda: _vo_services_current(root)
+                   for operation in (*qidi_agent.NEEDS_PROGRAM, *remote_screen.NEEDS_PROGRAM,
+                                     *addons_service.NEEDS_PROGRAM, *status_service.NEEDS_PROGRAM, *ssh_console.NEEDS_PROGRAM,
+                                     *vo_screen_service.NEEDS_PROGRAM)},
             }.get(operation_id)
             if env_ready is not None and not env_ready():
                 # Never point Moonraker or Klipper at packages or a module that aren't in place.
@@ -2818,9 +2970,11 @@ def apply_system_optimizations(
             if guarded is not None:
                 if guarded.binary is not None:
                     expected = guarded.binary.patched_sha256(preimage["sha256"], block=block_qidi_updates)
+                elif guarded.removes:
+                    expected = None
                 else:
-                    original = Path(preimage["backup_path"]).read_bytes().decode("utf-8") if preimage.get("exists") else ""
-                    expected = hashlib.sha256(guarded.patched(original, spec=spec, root=root).encode("utf-8")).hexdigest()
+                    original = guarded.decoded(Path(preimage["backup_path"]).read_bytes() if preimage.get("exists") else b"")
+                    expected = hashlib.sha256(guarded.encoded(guarded.patched(original, spec=spec, root=root))).hexdigest()
                 if postflight.get("sha256") != expected:
                     raise SystemOptimizationError(f"{guarded.label} changed before postflight completed.")
             action = _action_record(
@@ -2837,27 +2991,6 @@ def apply_system_optimizations(
             restore_preimages.setdefault(operation_id, preimage)
             _settle_host_journal(paths, rockchip_journal)
             applied_any = True
-        for operation_id in _policy_skipped_optional_service_operation_ids(spec, policy, selected_ids):
-            started_at = _now()
-            preimage = _capture_operation_preimage(
-                operation_id,
-                paths=paths,
-                spec=spec,
-                root=root,
-                run=run,
-            )
-            actions.append(
-                _action_record(
-                    operation_id=operation_id,
-                    status="missing" if not preimage.get("exists", True) else "skipped_by_policy",
-                    started_at=started_at,
-                    preimage=preimage,
-                    desired={"enabled": "unchanged", "active": "unchanged"},
-                    postflight={"service": preimage.get("service"), "exists": preimage.get("exists", True)},
-                    source=source,
-                    reconciled=False,
-                )
-            )
         restarts.flush()
         applied_any = _retire_services(
             restore_preimages, actions, spec=spec, root=root, sudo_password=sudo_password, run=run, reporter=reporter,
@@ -2940,13 +3073,6 @@ def apply_system_optimizations(
     ):
         with suppress(HostRebootError, OSError):
             recommend_reboot(paths)
-    optional_services = {f"service_{item.service}" for item in spec.services.optional_disable}
-    if source not in {"auto_update_child", "auto_update_reconcile"} and any(
-        action.get("id") in optional_services and action.get("status") == "applied"
-        for action in actions[prior_action_count:]
-    ):
-        # Last, so the touchscreen app has already restarted when the operator turns its settings off.
-        reporter.line(AI_TOUCHSCREEN_WARNING)
     if source in {"auto_update_child", "auto_update_reconcile"}:
         reporter.line(
             "System optimizations reconciled."
@@ -3134,10 +3260,10 @@ def _apply_apt(*, spec: SystemOptimizationsSpec, root: Path, sudo_password: str 
 
 
 def _apply_service(service: str, *, root: Path, sudo_password: str | None, run, preimage: dict[str, Any]) -> None:
-    result = run_sudo(["systemctl", "disable", "--now", service], run=run, password=sudo_password or "")
+    result = run_sudo(printer_disruption.systemctl(None, "disable", "--now", service), run=run, password=sudo_password or "")
     if result.returncode != 0 and preimage.get("exists", True):
         raise SystemOptimizationError(messages.SYSTEM_OPTIMIZATIONS_FAILED)
-    run_sudo_ignore_failure(["systemctl", "stop", service], run=run, password=sudo_password or "")
+    run_sudo_ignore_failure(printer_disruption.systemctl(None, "stop", service), run=run, password=sudo_password or "")
     if "." not in service:
         run_sudo_ignore_failure([f"/etc/init.d/{service}", "stop"], run=run, password=sudo_password or "")
 
@@ -3160,6 +3286,16 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
             or (original is not None and original_sha256 != preimage.get("sha256"))
             or (original is None and not guarded.create_if_missing)):
         raise SystemOptimizationError(f"{guarded.label} changed after backup; refusing replacement.")
+    if guarded.removes:
+        # Recognized again, as it was when the transaction chose to remove it.
+        guarded.patched(guarded.decoded(original or b""), spec=spec, root=root)
+        if _is_fake_root(root):
+            target.unlink(missing_ok=True)
+        else:
+            run_sudo_or_raise(["rm", "-f", path], messages.SYSTEM_OPTIMIZATIONS_FAILED, run=run, password=sudo_password or "")
+        if guarded.restart_service:
+            restarts.request(guarded.restart_service, required=not guarded.restart_optional)
+        return
     staged_path = f"{path}.vo-{uuid.uuid4().hex}.tmp"
     staged = _map_path(root, staged_path)
     try:
@@ -3172,8 +3308,12 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
             # A power cut after the rename must not leave a truncated executable.
             _sync_host_path(staged_path, root=root, sudo_password=sudo_password, run=run)
         else:
-            patched = guarded.patched((original or b"").decode("utf-8"), spec=spec, root=root)
-            _write_file_preserving_preimage(staged_path, patched, preimage=preimage, root=root, sudo_password=sudo_password, run=run)
+            patched = guarded.patched(guarded.decoded(original or b""), spec=spec, root=root)
+            written = {**preimage, "mode": guarded.mode, "uid": 0, "gid": 0} if guarded.mode else preimage
+            _write_file_preserving_preimage(staged_path, patched, preimage=written, root=root, sudo_password=sudo_password, run=run)
+            if guarded.raw:
+                # A power cut after the rename must not leave a truncated program.
+                _sync_host_path(staged_path, root=root, sudo_password=sudo_password, run=run)
         _reject_symlink_path(target, root=root)
         if current() != original:
             raise SystemOptimizationError(f"{guarded.label} changed before replacement.")
@@ -3186,7 +3326,7 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
             os.replace(staged, target)
         else:
             run_sudo_or_raise(["mv", "-f", staged_path, path], messages.SYSTEM_OPTIMIZATIONS_FAILED, run=run, password=sudo_password or "")
-        if guarded.binary is not None:
+        if guarded.binary is not None or guarded.raw:
             _sync_host_path(str(PurePosixPath(path).parent), root=root, sudo_password=sudo_password, run=run)
     finally:
         if _is_fake_root(root):
@@ -3203,6 +3343,9 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
         restarts.reload_units()
     if guarded.restart_service:
         restarts.request(guarded.restart_service, required=not guarded.restart_optional)
+    for unit in guarded.restarts_units:
+        # The touchscreen apps come back on the app chosen, and one that won't never fails the run.
+        restarts.request(unit, required=not guarded.restart_optional and unit not in touchscreen.UNITS)
 
 
 def _apply_moonraker_metadata_patch(
@@ -3413,31 +3556,59 @@ def _restore_guarded_file_preimage(operation_id: str, preimage: dict[str, Any], 
     original = Path(preimage["backup_path"]).read_bytes() if preimage.get("exists") else None
     if original is None and not target.exists():
         return
+    if guarded.removes and not target.exists() and not target.is_symlink():
+        # Removed by the transaction, as the package removes it.
+        _restore_guarded_file(guarded, preimage, paths=paths, root=root, sudo_password=sudo_password, run=run, restarts=restarts)
+        return
     expected = []
     for options in guarded.patch_variants:
         # A variant the package never makes from this original, such as a drop-in on an unrecognized unit.
         with suppress(InstallerError):
-            expected.append(guarded.patched_with((original or b"").decode("utf-8"), **options).encode("utf-8"))
+            expected.append(guarded.encoded(guarded.patched_with(guarded.decoded(original or b""), **options)))
     if not target.is_file() or target.read_bytes() not in (original, *expected):
         raise SystemOptimizationRecoveryError(f"{guarded.label} changed during the transaction; preserving it for recovery.")
     _restore_guarded_file(guarded, preimage, paths=paths, root=root, sudo_password=sudo_password, run=run, restarts=restarts)
 
 
 def _restore_guarded_file(guarded: _GuardedFilePatch, preimage: dict[str, Any], *, paths: RuntimePaths, root: Path, sudo_password: str | None, run, restarts: _ServiceRestarts) -> None:
-    if guarded.service_unit:
-        run_sudo_ignore_failure(["systemctl", "disable", "--now", "--no-reload", guarded.service_unit], run=run, password=sudo_password or "")
+    if guarded.service_unit and not preimage.get("exists"):
+        run_sudo_ignore_failure(printer_disruption.systemctl(paths, "disable", "--now", "--no-reload", guarded.service_unit),
+                                run=run, password=sudo_password or "")
         restarts.unit_removed(guarded.service_unit)
-    _restore_file_preimage(preimage, paths=paths, root=root, sudo_password=sudo_password, run=run, durable=guarded.binary is not None)
+    _restore_file_preimage(preimage, paths=paths, root=root, sudo_password=sudo_password, run=run,
+                           durable=guarded.binary is not None or guarded.raw)
     unit = PurePosixPath(str(preimage.get("path", "")))
-    if not preimage.get("exists") and unit.parent == PurePosixPath("/etc/systemd/system") and unit.suffix in {".service", ".timer"}:
+    if not preimage.get("exists") and unit.parent == PurePosixPath("/etc/systemd/system") and unit.suffix in {".service", ".timer", ".socket"}:
         # A removed unit whose last run failed stays listed as failed until the next boot otherwise.
         run_sudo_ignore_failure(["systemctl", "reset-failed", unit.name], run=run, password=sudo_password or "")
+    if not preimage.get("exists") and guarded.directory:
+        _remove_empty_directory(guarded.directory, root=root, sudo_password=sudo_password, run=run)
     if guarded.service_unit:
         restarts.reload_units()
+        if preimage.get("exists"):
+            # An earlier release's unit put back by a rollback runs again, as that release left it.
+            run_sudo_ignore_failure(["systemctl", "enable", "--no-reload", guarded.service_unit], run=run,
+                                    password=sudo_password or "")
+            restarts.unit_installed(guarded.service_unit)
+            restarts.request(guarded.service_unit)
     elif guarded.restart_service:
         restarts.request(guarded.restart_service, required=not guarded.restart_optional)
+    for unit_name in guarded.restarts_units:
+        restarts.request(unit_name, required=not guarded.restart_optional and unit_name not in touchscreen.UNITS)
     if guarded.reloads_units:
         restarts.reload_units()
+
+
+def _remove_empty_directory(directory: str, *, root: Path, sudo_password: str | None, run) -> None:
+    """Remove a directory the package created once nothing is left in it."""
+    mapped = _map_path(root, directory)
+    if mapped.is_symlink() or not mapped.is_dir():
+        return
+    if _is_fake_root(root):
+        with suppress(OSError):
+            mapped.rmdir()
+    else:
+        run_sudo_ignore_failure(["rmdir", "--ignore-fail-on-non-empty", directory], run=run, password=sudo_password or "")
 
 
 def _file_matches_preimage(preimage: dict[str, Any], *, root: Path) -> bool:
@@ -3587,7 +3758,8 @@ def _restore_service(preimage: dict[str, Any], *, root: Path, sudo_password: str
     if active == "active":
         run_sudo_or_raise(["systemctl", "start", service], messages.SYSTEM_RESTORE_FAILED, run=run, password=sudo_password or "")
     else:
-        run_sudo_or_raise(["systemctl", "stop", service], messages.SYSTEM_RESTORE_FAILED, run=run, password=sudo_password or "")
+        run_sudo_or_raise(printer_disruption.systemctl(None, "stop", service), messages.SYSTEM_RESTORE_FAILED, run=run,
+                          password=sudo_password or "")
 
 
 def _restore_gifs(preimage: dict[str, Any], *, root: Path, sudo_password: str | None, run, restarts: _ServiceRestarts) -> None:
@@ -3676,15 +3848,15 @@ def _capture_file(path: str, *, paths: RuntimePaths, root: Path) -> dict[str, An
 
 def _write_file_preserving_preimage(
     path: str,
-    content: str,
+    content: str | bytes,
     *,
     preimage: dict[str, Any],
     root: Path,
     sudo_password: str | None,
     run,
 ) -> None:
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as handle:
-        handle.write(content)
+    with tempfile.NamedTemporaryFile("wb", delete=False) as handle:
+        handle.write(content if isinstance(content, bytes) else content.encode("utf-8"))
         tmp = handle.name
     try:
         _install_file_preserving_preimage(path, Path(tmp), preimage=preimage, root=root, sudo_password=sudo_password, run=run)
@@ -3806,8 +3978,10 @@ def _guarded_file_needs_patch(
 ) -> bool:
     if guarded.binary is not None:
         return guarded.binary.needs_patch(path, block=block_qidi_updates)
-    text = path.read_bytes().decode("utf-8")
-    return guarded.patched(text, spec=spec, root=root) != text
+    text = guarded.decoded(path.read_bytes())
+    patched = guarded.patched(text, spec=spec, root=root)
+    # A file the package removes needs it while it is there; patch has refused one that isn't the package's.
+    return guarded.removes or patched != text
 
 
 def _write_file(path: str, content: str, *, root: Path, sudo_password: str | None, run) -> None:
@@ -3860,8 +4034,9 @@ def _service_state_is_disabled(state: dict[str, Any]) -> bool:
     )
 
 
-def _restart_service(service: str, *, root: Path, sudo_password: str | None, run, required: bool = False) -> None:
-    command = ["systemctl", "try-restart" if service in TRY_RESTART_SERVICES else "restart", service]
+def _restart_service(service: str, *, paths: RuntimePaths, sudo_password: str | None, run, required: bool = False) -> None:
+    # Klipper, Moonraker, and the touchscreen app are never restarted during a print (printer_disruption.py).
+    command = printer_disruption.systemctl(paths, "try-restart" if service in TRY_RESTART_SERVICES else "restart", service)
     if required:
         run_sudo_or_raise(command, messages.SYSTEM_OPTIMIZATIONS_FAILED, run=run, password=sudo_password or "")
     else:
@@ -3906,9 +4081,17 @@ class _ServiceRestarts:
             run_sudo_or_raise(["systemctl", "daemon-reload"], messages.SYSTEM_OPTIMIZATIONS_FAILED, run=self._run, password=self._sudo_password or "")
         if MOONRAKER_SERVICE in pending:
             # QIDI's touchscreen app reports "Printer service failed to start" after about 50 s
-            # without Moonraker and keeps showing it until the app restarts.
-            pending.setdefault(QIDICLIENT_SERVICE, False)
+            # without Moonraker and keeps showing it until the app restarts; the VO screen reconnects the same way.
+            for unit in touchscreen.UNITS:
+                pending.setdefault(unit, False)
+        touchscreen_done = False
         for service in sorted(pending, key=_restart_rank):
+            if service in touchscreen.UNITS:
+                # Both apps restart as one step, on the app the operator chose.
+                if not touchscreen_done:
+                    touchscreen_done = True
+                    self._restart_touchscreen({unit: pending[unit] for unit in touchscreen.UNITS if unit in pending})
+                continue
             # A unit Valve Oil installs that isn't there, such as one a run stopped before writing whose script a
             # rollback restores, has nothing to restart.
             if not self._owned_unit_present(service):
@@ -3916,14 +4099,31 @@ class _ServiceRestarts:
             # A pending Klipper source activation restarts Klipper after this transaction.
             if service == KLIPPER_SERVICE and self._paths.restart_marker_path.exists():
                 continue
-            # The install holds the touchscreen app stopped and starts it when it ends (install_screen.py).
-            if service == QIDICLIENT_SERVICE and touchscreen_held():
-                continue
             if self._reporter is not None:
                 self._reporter.line(f"  Restarting {SERVICE_NAMES.get(service, service)}...")
-            _restart_service(service, root=self._root, sudo_password=self._sudo_password, run=self._run, required=pending[service])
+            _restart_service(service, paths=self._paths, sudo_password=self._sudo_password, run=self._run,
+                             required=pending[service])
             if service == MOONRAKER_SERVICE and not self._moonraker_answers() and pending[service]:
                 raise SystemOptimizationError("Moonraker did not answer after its restart.")
+
+    def _restart_touchscreen(self, requested: dict[str, bool]) -> None:
+        # The install holds the touchscreen app stopped and starts the chosen one when it ends (install_screen.py).
+        if touchscreen_held():
+            return
+
+        def sudo(command):
+            return run_sudo(command, run=self._run, password=self._sudo_password or "", timeout=120)
+
+        try:
+            unit = touchscreen.restart(self._paths, run=self._run, sudo=sudo, root=self._root, units=tuple(requested))
+        except touchscreen.TouchscreenError as exc:
+            if any(requested.values()):
+                raise SystemOptimizationError(str(exc)) from exc
+            if self._reporter is not None:
+                self._reporter.line(f"  ({exc})")
+            return
+        if unit is not None and self._reporter is not None:
+            self._reporter.line(f"  Restarted {SERVICE_NAMES.get(unit, unit)}.")
 
     def _owned_unit_present(self, service: str) -> bool:
         for guarded in GUARDED_FILE_PATCHES.values():
@@ -3954,7 +4154,8 @@ def _report_step(reporter, operation_id: str, spec: SystemOptimizationsSpec) -> 
         service = _service_for_operation(operation_id, spec)
         label = f"Turning off {SERVICE_STEP_NAMES.get(service, service)}"
     elif operation_id in GUARDED_FILE_PATCHES:
-        label = f"Updating the {GUARDED_FILE_PATCHES[operation_id].label}"
+        guarded = GUARDED_FILE_PATCHES[operation_id]
+        label = f"{'Removing' if guarded.removes else 'Updating'} the {guarded.label}"
     else:
         label = f"Applying {operation_id}"
     reporter.line(f"  {label}...")
@@ -4038,9 +4239,11 @@ def _operation_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, 
         guarded = GUARDED_FILE_PATCHES[operation_id]
         path = _map_path(root, guarded.file(spec))
         if not path.exists():
+            if guarded.removes:
+                return False
             if guarded.create_if_missing and guarded.binary is None:
                 # Raises for a file the package doesn't create on this host.
-                guarded.patched("", spec=spec, root=root)
+                guarded.patched(guarded.decoded(b""), spec=spec, root=root)
             return guarded.create_if_missing
         return _guarded_file_needs_patch(guarded, path, spec=spec, root=root, block_qidi_updates=block_qidi_updates)
     if operation_id == MOONRAKER_METADATA_OPERATION:
@@ -4444,23 +4647,37 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         MOONRAKER_SPEEDUPS_OPERATION,
         moonraker_speedups.PATH_OPERATION,
         moonraker_speedups.KLIPPER_PATH_OPERATION,
-        # The path file imports the module, so it goes after it and restoration removes it first.
+        # The path file imports the module, which loads the MQTT component, so each goes after what it loads and
+        # restoration removes it first.
+        moonraker_fixes.MQTT_OPERATION,
         moonraker_fixes.MODULE_OPERATION,
         moonraker_fixes.PATH_OPERATION,
         FILAMENT_CONFIG_OPERATION,
         FLUIDD_BUILD_OPERATION,
         VALVE_OIL_UI_OPERATION,
+        # The services' program goes before the units that run it, so restoration takes those units back first.
+        vo_services.OPERATION,
         remote_screen.UNIT_OPERATION,
         remote_screen.SERVER_OPERATION,
         addons_service.UNIT_OPERATION,
         addons_service.SERVER_OPERATION,
         status_service.UNIT_OPERATION,
         status_service.SERVER_OPERATION,
+        ssh_console.SERVICE_OPERATION,
+        ssh_console.SOCKET_OPERATION,
         boot_screen.PLAYER_OPERATION,
         boot_screen.UNIT_OPERATION,
+        login_banner.HEADER_OPERATION,
+        login_banner.SETTING_OPERATION,
+        vo_screen_service.CHECK_OPERATION,
+        vo_screen_service.FALLBACK_UNIT_OPERATION,
+        vo_screen_service.UNIT_OPERATION,
+        vo_screen_service.QIDI_DROPIN_OPERATION,
+        vo_screen_service.BACKLIGHT_RULE_OPERATION,
         box_config.MONITOR_OPERATION,
         box_config.UNIT_OPERATION,
         box_config.RULE_OPERATION,
+        *qidi_agent.OPERATIONS,
         auto_update.SERVICE_OPERATION,
         auto_update.TIMER_OPERATION,
         remote_screen.NGINX_OPERATION,
@@ -4468,8 +4685,6 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
     if enabled:
         ids.extend(["dns", "apt_sources", "qidiclient_static_gifs", adb_usb_only.OPERATION])
         ids.extend(f"service_{service}" for service in spec.services.disable)
-        if policy.get("ai_detection") == "disable":
-            ids.extend(f"service_{item.service}" for item in spec.services.optional_disable)
         # The unit goes after the modules it loads, so restoration stops it first.
         ids.extend([ZRAM_SWAP_OPERATION, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION])
     # QIDI's bundle goes last: restoring it after nginx serves the build is outside transaction rollback.
@@ -4477,25 +4692,9 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
     return tuple(ids)
 
 
-def _policy_skipped_optional_service_operation_ids(
-    spec: SystemOptimizationsSpec,
-    policy: dict[str, Any],
-    selected_ids: tuple[str, ...],
-) -> tuple[str, ...]:
-    if policy.get("ai_detection") == "disable":
-        return ()
-    selected = set(selected_ids)
-    return tuple(
-        operation_id
-        for operation_id in (f"service_{item.service}" for item in spec.services.optional_disable)
-        if operation_id not in selected
-    )
-
-
 def _service_for_operation(operation_id: str, spec: SystemOptimizationsSpec) -> str:
     service = operation_id.removeprefix("service_")
     services = set(spec.services.disable)
-    services.update(item.service for item in spec.services.optional_disable)
     # Kept valid so ledgers from earlier package versions can still be restored and retired.
     services.update(operation.removeprefix("service_") for operation in adb_usb_only.RETIRED_SERVICE_OPERATIONS)
     if service not in services:
@@ -4539,14 +4738,20 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         moonraker_klippy_apis.OPERATION, moonraker_spoolman.OPERATION, moonraker_allowed_services.OPERATION,
         moonraker_used_extruders.OPERATION, qidiclient_firmware_popup.OPERATION, klipper_chelper.OPERATION,
         moonraker_speedups.PATH_OPERATION,
-        moonraker_speedups.KLIPPER_PATH_OPERATION, moonraker_fixes.MODULE_OPERATION, moonraker_fixes.PATH_OPERATION,
+        moonraker_speedups.KLIPPER_PATH_OPERATION, moonraker_fixes.MQTT_OPERATION, moonraker_fixes.MODULE_OPERATION,
+        moonraker_fixes.PATH_OPERATION,
         restart_on_exit.MOONRAKER_OPERATION, restart_on_exit.KLIPPER_OPERATION,
         webcam_id.OPERATION, wifi_wait.OPERATION, wifi_wait.RULE_OPERATION, *service_priority.SERVICES, *cpu_tuning.FILES, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION,
         adb_usb_only.OPERATION, remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION, remote_screen.NGINX_OPERATION,
         addons_service.UNIT_OPERATION, addons_service.SERVER_OPERATION,
         status_service.UNIT_OPERATION, status_service.SERVER_OPERATION,
+        ssh_console.SERVICE_OPERATION, ssh_console.SOCKET_OPERATION,
         boot_screen.PLAYER_OPERATION, boot_screen.UNIT_OPERATION,
+        login_banner.HEADER_OPERATION, login_banner.SETTING_OPERATION,
+        vo_screen_service.CHECK_OPERATION, vo_screen_service.FALLBACK_UNIT_OPERATION, vo_screen_service.UNIT_OPERATION,
+        vo_screen_service.QIDI_DROPIN_OPERATION, vo_screen_service.BACKLIGHT_RULE_OPERATION,
         box_config.MONITOR_OPERATION, box_config.UNIT_OPERATION, box_config.RULE_OPERATION,
+        vo_services.OPERATION, *qidi_agent.OPERATIONS,
         auto_update.SERVICE_OPERATION, auto_update.TIMER_OPERATION,
         klipper_tree.LAUNCHER_OPERATION, klipper_tree.DROPIN_OPERATION,
     ):
@@ -4638,18 +4843,10 @@ def _validate_archive_members(members: list[tarfile.TarInfo]) -> None:
             raise SystemOptimizationError("qidiclient static GIF archive contains an unsafe entry type.")
 
 
-def _noninteractive_policy(
-    prior_ledger: dict[str, Any] | None,
-    cli_options: SystemOptimizationCliOptions,
-) -> dict[str, str]:
-    """Enable the OS optimizations whatever an earlier install chose, keeping its AI detection choice unless a flag overrides it."""
-    if cli_options.disable_ai_detection:
-        return {"system_optimizations": "enabled", "ai_detection": "disable"}
-    if cli_options.keep_ai_detection:
-        return {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}
-    prior_policy = prior_ledger.get("policy") if isinstance(prior_ledger, dict) else None
-    disable = isinstance(prior_policy, dict) and prior_policy.get("ai_detection") == "disable"
-    return {"system_optimizations": "enabled", "ai_detection": "disable" if disable else "keep_enabled"}
+def _policy() -> dict[str, str]:
+    """Every install and update applies the OS optimizations, turning QIDI's AI detection off among them. The ledger
+    keeps the policy's ai_detection field, always "disable" now, for the earlier package versions that read it."""
+    return {"system_optimizations": "enabled", "ai_detection": "disable"}
 
 
 def system_ledger_needs_migration(ledger: dict[str, Any] | None) -> bool:
@@ -5015,6 +5212,7 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             MOONRAKER_SPEEDUPS_OPERATION,
             moonraker_speedups.PATH_OPERATION,
             moonraker_speedups.KLIPPER_PATH_OPERATION,
+            moonraker_fixes.MQTT_OPERATION,
             moonraker_fixes.MODULE_OPERATION,
             moonraker_fixes.PATH_OPERATION,
             *service_priority.SERVICES,
@@ -5034,17 +5232,27 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             addons_service.SERVER_OPERATION,
             status_service.UNIT_OPERATION,
             status_service.SERVER_OPERATION,
+            ssh_console.SERVICE_OPERATION,
+            ssh_console.SOCKET_OPERATION,
             boot_screen.PLAYER_OPERATION,
             boot_screen.UNIT_OPERATION,
+            login_banner.HEADER_OPERATION,
+            login_banner.SETTING_OPERATION,
+            vo_screen_service.CHECK_OPERATION,
+            vo_screen_service.FALLBACK_UNIT_OPERATION,
+            vo_screen_service.UNIT_OPERATION,
+            vo_screen_service.QIDI_DROPIN_OPERATION,
+            vo_screen_service.BACKLIGHT_RULE_OPERATION,
             box_config.MONITOR_OPERATION,
             box_config.UNIT_OPERATION,
             box_config.RULE_OPERATION,
+            vo_services.OPERATION,
+            *qidi_agent.OPERATIONS,
             auto_update.SERVICE_OPERATION,
             auto_update.TIMER_OPERATION,
             remote_screen.NGINX_OPERATION,
             ROCKCHIP_ROOT_SYNC_OPERATION,
             *(f"service_{service}" for service in spec.services.disable),
-            *(f"service_{item.service}" for item in spec.services.optional_disable),
             *adb_usb_only.RETIRED_SERVICE_OPERATIONS,
         }
     )
@@ -5307,6 +5515,10 @@ def _is_fake_root(root: Path) -> bool:
 
 def _system_root_allowed(*, paths: RuntimePaths, environ: dict[str, str]) -> bool:
     return SYSTEM_ROOT_ENV in environ or paths.printer_data_root == DEFAULT_PRINTER_DATA_ROOT
+
+
+# Whether this run may change the host: on the printer, or under a test's stand-in for /.
+system_root_allowed = _system_root_allowed
 
 
 def _map_path(root: Path, absolute: str) -> Path:

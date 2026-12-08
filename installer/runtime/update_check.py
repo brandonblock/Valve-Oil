@@ -94,7 +94,8 @@ def installed(paths, *, enrolled: bool) -> bool:
 
 
 def discover(paths, *, enrolled: bool, latest_version: str | None, reconciliation_required: bool,
-             release_changed: bool, urlopen=urllib.request.urlopen, recovery_required: bool = False,
+             release_changed: bool, source_change: bool = False, urlopen=urllib.request.urlopen,
+             recovery_required: bool = False,
              resolve_usb=usb_path_for_serial, disk_usage=shutil.disk_usage, outside_window: str | None = None,
              **_seams) -> Findings:
     manifest = load_manifest(paths.installer_root / "package.yaml")
@@ -105,19 +106,23 @@ def discover(paths, *, enrolled: bool, latest_version: str | None, reconciliatio
     installed_version = installed_release(paths, manifest)
     bundle = manifest.package.version
     newer = newer_release(latest_version, installed_version or bundle)
-    # A latest release older than the installed one is never installed, as a new release or to reconcile: its installer
-    # refuses the newer state, after the bundle folder had already been replaced with it.
+    # A latest release older than the installed one is never installed, as a new release, to reconcile, or after
+    # leaving dev builds: turning experimental updates off waits for a stable release at least as new.
     older = older_release(latest_version, installed_version or bundle)
     release_changed = release_changed and not older
     reconciliation_required = reconciliation_required and not older
     if newer:
-        item = PendingItem(kind=valve_oil_status.RELEASE, version=latest_version, current=installed_version)
+        item = PendingItem(kind=valve_oil_status.RELEASE, version=latest_version, current=installed_version,
+                           source_change=source_change)
     elif reconciliation_required:
         # Valve Oil is no longer installed as this release installs it, such as after QIDI's package cleaned the config:
         # this release is installed again. Marked, so readers don't take it for a release the printer already runs.
         item = PendingItem(kind=valve_oil_status.RELEASE, version=bundle, current=installed_version, reinstall=True)
-    elif enrolled and release_changed:
-        item = PendingItem(kind=valve_oil_status.RELEASE, version=latest_version, current=installed_version)
+    elif release_changed:
+        # Marked when it comes from the other feed, as a stable release of the installed dev build's version does, so
+        # readers don't take it for the release the printer already runs.
+        item = PendingItem(kind=valve_oil_status.RELEASE, version=latest_version, current=installed_version,
+                           source_change=source_change)
     else:
         item = None
     plan = None
@@ -300,7 +305,8 @@ def _printer_info(found: Findings) -> valve_oil_status.PrinterInfo:
     printer = found.printer
     return valve_oil_status.PrinterInfo(
         id=getattr(printer, "id", None), name=getattr(printer, "display_name", None), firmware=found.firmware,
-        target_firmware=printer.target_firmware.version if printer is not None else None)
+        target_firmware=printer.target_firmware.version if printer is not None else None,
+        ethernet_port=printer.ethernet_port if printer is not None else None)
 
 
 def publish(paths, found: Findings, *, urlopen=urllib.request.urlopen) -> None:
@@ -327,7 +333,8 @@ def publish_failed(paths, *, enrolled: bool, message: str) -> None:
         manifest = load_manifest(paths.installer_root / "package.yaml")
         printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
         info = valve_oil_status.PrinterInfo(id=printer.id, name=printer.display_name, firmware=firmware,
-                                            target_firmware=printer.target_firmware.version)
+                                            target_firmware=printer.target_firmware.version,
+                                            ethernet_port=printer.ethernet_port)
     except (InstallerError, ValueError):
         manifest, info = None, valve_oil_status.PrinterInfo(
             firmware=detect_firmware_version_best_effort(paths.firmware_manifest_path))

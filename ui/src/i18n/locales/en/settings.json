@@ -2,7 +2,33 @@
   "general": {
     "title": "General",
     "printer_name": "Printer name",
-    "printer_name_sub": "The name Fluidd shows for this printer.",
+    "printer_name_sub": "Shown in the top bar and on this printer's browser tabs, to tell printers apart.",
+    "time_zone": "Time zone",
+    "time_zone_sub": "The printer's clock, the touchscreen, and the update window use this.",
+    "time_zone_sub_clock": "The printer's clock, the touchscreen, and the update window use this. It's {{time}} on the printer.",
+    "time_zone_use": "Use {{zone}}",
+    "time_zone_error": "The time zone couldn't be set: {{error}}",
+    "color": "Color",
+    "color_sub": "The accent color of this printer's pages and tab icon. Kept on the printer.",
+    "color_default": "Default",
+    "palette": "Suggested colors",
+    "palette_colors": {
+      "orange": "Orange",
+      "red": "Red",
+      "teal": "Teal",
+      "blue": "Blue",
+      "purple": "Purple",
+      "green": "Green",
+      "pink": "Pink",
+      "slate": "Slate"
+    },
+    "icon": "Icon",
+    "icon_sub": "An SVG file of up to {{size}} shown in place of Valve Oil's logo in the top left and on this printer's browser tabs. Kept on the printer.",
+    "icon_upload": "Upload SVG",
+    "icon_preview": "Tab icon",
+    "icon_not_svg": "{{name}} isn't an SVG file.",
+    "icon_too_large": "{{name}} is larger than {{size}}.",
+    "icon_unreadable": "{{name}} can't be shown as an SVG image.",
     "language": "Language",
     "language_sub": "Kept in this browser. Messages from the printer stay in English.",
     "language_auto": "Browser language ({{name}})",
@@ -18,14 +44,14 @@
     "warn_drivers": "Warn if stepper driver is over-heating",
     "warn_drivers_sub": "Trinamic drivers only.",
     "reset": "Reset Valve Oil UI preferences",
-    "reset_sub": "Puts this app's own preferences back to their defaults: the theme and other choices kept in this browser, and those kept on the printer. Fluidd's settings, cameras, and presets stay as they are.",
+    "reset_sub": "Puts this app's own preferences back to their defaults: the theme and other choices kept in this browser, and those kept on the printer. The printer's name, color, and tab icon, and Fluidd's settings, cameras, and presets stay as they are.",
     "reset_button": "Reset",
     "reset_confirm": "Put Valve Oil UI's preferences back to their defaults, in this browser and on the printer? Fluidd's settings aren't changed."
   },
   "sections": {
     "general": {
       "label": "General",
-      "sub": "Printer name, theme, warnings"
+      "sub": "Name, time zone, theme, warnings"
     },
     "printer": {
       "label": "Printer",
@@ -59,6 +85,18 @@
       "label": "Add-ons",
       "sub": "Remote access and networking"
     },
+    "network": {
+      "label": "Network",
+      "sub": "Wi-Fi and Ethernet"
+    },
+    "touchscreen": {
+      "label": "Touchscreen",
+      "sub": "App, brightness, and sleep"
+    },
+    "password": {
+      "label": "Password",
+      "sub": "The printer's qidi password"
+    },
     "klipper": {
       "label": "Klipper",
       "sub": "QIDI's or Valve Oil's Klipper"
@@ -73,7 +111,7 @@
     "back": "Back to Settings",
     "sections": "Settings sections",
     "waiting": "Waiting for Moonraker…",
-    "valve_oil_sub": "Updates, automatic updates, LAN only mode",
+    "valve_oil_sub": "Updates and automatic updates",
     "summary_release": "Valve Oil {{release}}",
     "summary_release_auto_on": "Valve Oil {{release}}, automatic updates on",
     "summary_release_auto_off": "Valve Oil {{release}}, automatic updates off",
@@ -192,6 +230,7 @@
     "title": "Temperature presets",
     "nozzle": "Nozzle",
     "bed": "Bed",
+    "aux_fan": "Auxiliary fan",
     "box_heater": "Box {{n}} heater",
     "add": "Add preset",
     "edit": "Edit preset",
@@ -208,6 +247,7 @@
     "targets": "Tick each target this preset sets",
     "not_on_printer": "Not on this printer",
     "target_named": "{{name}} target",
+    "speed_named": "{{name}} speed",
     "gcode": "G-code, sent after the targets (optional)"
   },
   "timelapse": {
@@ -264,12 +304,6 @@
       "y_only": "Move Y only",
       "custom": "Custom"
     }
-  },
-  "lan_only": {
-    "title": "LAN only mode",
-    "sub": "Turn off QIDI's cloud connection and remote access, as the touchscreen's LAN Only switch does. The Qidi Joy app and QIDI account sign-in don't work while it's on. Fluidd and the slicers keep working on your network.",
-    "change_failed": "LAN only mode couldn't be changed: {{error}}",
-    "unknown_answer": "Unknown answer"
   },
   "about": {
     "title": "Version information",
@@ -389,7 +423,7 @@
         "tailnet": "Tailnet",
         "name": "Name",
         "key_expiry": "Sign-in expires",
-        "reach": "Devices on your tailnet can open Fluidd at the name or address above, and reach the printer's other services, such as SSH.",
+        "reach": "Devices on your tailnet can open Valve Oil UI at the name or address above, and reach the printer's other services, such as SSH.",
         "needs_approval": "This printer is waiting to be approved in your tailnet's admin console at login.tailscale.com.",
         "login_url_hint": "Open this address on any device and sign in to Tailscale to add this printer to your tailnet.",
         "login_hint": "Log in to add this printer to your tailnet.",
@@ -408,7 +442,7 @@
           "client_too_old": "ZeroTier is too old for this network",
           "authentication_required": "Needs a browser sign-in"
         },
-        "message_ok": "Devices on this network can open Fluidd at the address above, and reach the printer's other services, such as SSH.",
+        "message_ok": "Devices on this network can open Valve Oil UI at the address above, and reach the printer's other services, such as SSH.",
         "message_access_denied": "Waiting for approval. In the network's members at my.zerotier.com, authorize node {{node}}.",
         "message_not_found": "ZeroTier has no network with this ID. Check the ID, then leave this network and join the right one.",
         "message_authentication_required": "This network needs a sign-in in a browser, which the printer can't do. Turn off SSO for this network to use the printer on it.",
@@ -427,6 +461,84 @@
         "id_hint": "Enter the 16-character ID of the network to join, from my.zerotier.com."
       }
     }
+  },
+  "touchscreen": {
+    "title": "Touchscreen",
+    "loading": "Asking the printer which app is on the touchscreen…",
+    "unavailable": "Valve Oil's status service isn't answering, so which app is on the touchscreen isn't known.",
+    "not_reported": "This printer's Valve Oil doesn't have the VO screen. Update Valve Oil to choose the touchscreen app here.",
+    "name": {
+      "valve_oil": "VO screen",
+      "qidi": "QIDI's app"
+    },
+    "sub": {
+      "valve_oil": "Valve Oil's own touchscreen app. The default.",
+      "qidi": "The touchscreen app QIDI ships with the printer."
+    },
+    "state": {
+      "valve_oil": "The touchscreen shows the VO screen.",
+      "qidi": "The touchscreen shows QIDI's app.",
+      "none": "No app is running on the touchscreen.",
+      "switching": "Switching the touchscreen…",
+      "fallback": "The VO screen is chosen, but QIDI's app is on the touchscreen."
+    },
+    "fallback": {
+      "failed": "The VO screen kept stopping, so QIDI's app took over until the printer restarts. Its last message:",
+      "unsupported_panel": "The VO screen doesn't support this printer's touchscreen, so QIDI's app took over until the printer restarts. Its last message:"
+    },
+    "try_again": "Try the VO screen again",
+    "chosen": "Chosen",
+    "running": "Running",
+    "not_installed": "Not on this printer. This Valve Oil may not include it; updating Valve Oil installs it when it does.",
+    "blocked": {
+      "none": "Can't switch right now.",
+      "other": "Can't switch now: {{message}}.",
+      "code": {
+        "printing": "A print is running, paused, or starting. Switch once it finishes.",
+        "printer_state_unknown": "The printer didn't say whether a print is running. Try again in a moment.",
+        "run_in_progress": "A Valve Oil update or uninstall is running. Switch once it finishes.",
+        "installer_busy": "Valve Oil's installer is running. Switch once it finishes.",
+        "check_running": "Valve Oil is checking for updates. Switch once it finishes.",
+        "firmware_update_pending": "A QIDI firmware update hasn't finished. Finish it from Valve Oil's updates first.",
+        "vo_screen_unavailable": "The VO screen isn't on this printer.",
+        "installer_missing": "Valve Oil's installer is missing from the printer."
+      }
+    },
+    "switch_failed": "The touchscreen wasn't switched: {{error}}",
+    "confirm": {
+      "button": "Switch",
+      "valve_oil": {
+        "title": "Use the VO screen?",
+        "body": "The touchscreen goes blank for a few seconds while QIDI's app stops and the VO screen starts. You can switch back here or on the VO screen."
+      },
+      "qidi": {
+        "title": "Use QIDI's app?",
+        "body": "The touchscreen goes blank for a few seconds while the VO screen stops and QIDI's app starts. You can switch back here."
+      },
+      "retry": {
+        "title": "Try the VO screen again?",
+        "body": "QIDI's app stops and the VO screen starts again. If it stops again, QIDI's app comes back."
+      }
+    },
+    "brightness": "Brightness",
+    "brightness_sub": "The VO screen's brightness.",
+    "sleep": "Sleep when idle",
+    "sleep_sub": "Shows the screensaver after this long without a touch, between prints only.",
+    "sleep_never": "Never",
+    "sleep_minutes": "{{minutes}} min",
+    "screensaver": "Screensaver",
+    "screensaver_sub": "What the VO screen shows once it sleeps. Off turns its backlight off. The others move so nothing stays lit in one place.",
+    "screensaver_name": {
+      "off": "Off",
+      "clock": "Clock",
+      "logo": "Logo",
+      "gallery": "Gallery",
+      "spools": "Spools",
+      "stats": "Stats",
+      "rain": "Rain"
+    },
+    "display_failed": "The VO screen's setting wasn't saved: {{error}}",
+    "footer": "Switching isn't possible during a print. The choice stays through restarts and updates. To install Valve Oil from a USB drive, switch to QIDI's app first. Brightness, sleep, and the screensaver are the VO screen's and don't change QIDI's app."
   },
   "klipper": {
     "title": "Klipper",
@@ -486,6 +598,87 @@
     },
     "footer": "Switching restarts Klipper and isn't possible during a print. In the console, {{status}} says which Klipper runs, and {{valve_oil}} or {{qidi}} switches."
   },
+  "network": {
+    "title": "Network",
+    "needs_newer": "This printer's Valve Oil doesn't list networks. Update Valve Oil to see them here.",
+    "connection": "Connection",
+    "wifi": "Wi-Fi",
+    "ethernet": "Ethernet",
+    "no_adapter": "This printer has no Wi-Fi adapter.",
+    "not_present": "Not on this printer",
+    "not_connected": "Not connected",
+    "connected": "Connected",
+    "connected_at": "Connected, at {{address}}",
+    "connected_to": "Connected to {{ssid}}",
+    "connected_to_at": "Connected to {{ssid}}, at {{address}}",
+    "networks": "Wi-Fi networks",
+    "scan": "Scan",
+    "scanning": "Looking for networks…",
+    "not_scanned": "Scan to see the networks the printer can reach.",
+    "none_found": "The printer didn't find any Wi-Fi networks.",
+    "scan_failed": "The scan didn't finish: {{error}}",
+    "current": "Connected",
+    "band": "{{band}} GHz",
+    "security": {
+      "open": "Open",
+      "wep": "WEP",
+      "wpa": "Password",
+      "enterprise": "Enterprise sign-in"
+    },
+    "join": {
+      "action": "Join",
+      "join_named": "Join {{ssid}}",
+      "password_for": "Password for {{ssid}}",
+      "open": "{{ssid}} is an open network, with no password.",
+      "stays": "The printer stays on its network until {{ssid}} connects, and goes back to it if {{ssid}} doesn't work.",
+      "problem": {
+        "length": "A Wi-Fi password has 8 to 63 characters.",
+        "characters": "A Wi-Fi password has only letters without accents, digits, spaces, and symbols."
+      },
+      "joining": "Joining {{ssid}}…",
+      "joining_sub": "This takes up to a minute. The printer stays on its network until {{ssid}} connects.",
+      "lost": "This page can't reach the printer while it changes networks. If {{ssid}} works, the printer stays there, at a new address this page can't follow. If not, it goes back to its network within two minutes, and this page shows what happened.",
+      "joined": "Joined {{ssid}}.",
+      "joined_at": "Joined {{ssid}}. The printer's address there is {{address}}.",
+      "outcome": {
+        "wrong_password": "{{ssid}} didn't accept the password. The printer stayed on its network.",
+        "not_found": "The printer couldn't find {{ssid}}. It stayed on its network.",
+        "timed_out": "The printer didn't connect to {{ssid}} in time. It stayed on its network.",
+        "no_address": "{{ssid}} didn't give the printer an address. It stayed on its network.",
+        "failed": "{{ssid}} wasn't joined. {{error}}"
+      },
+      "footer": "Joining keeps the printer on its network until the new one works. Valve Oil UI doesn't join hidden, enterprise, or WEP networks."
+    },
+    "blocked": {
+      "scan_running": "A scan is running.",
+      "join_running": "A network is being joined.",
+      "no_wifi_adapter": "This printer has no Wi-Fi adapter.",
+      "printing": "A print is running or paused. Wi-Fi isn't scanned or joined until it finishes.",
+      "printer_state_unknown": "Klipper hasn't said whether a print is running. Scanning and joining are available once it does.",
+      "other": "Scanning and joining aren't available now: {{message}}."
+    }
+  },
+  "password": {
+    "title": "Printer password",
+    "footer": "This is the password of the printer's qidi user, for SSH and sudo. Valve Oil's updates, uninstall, add-ons, and Wi-Fi scan don't use it, so they keep working after you change it. Installing or updating Valve Oil over SSH asks for it.",
+    "current": "Current password",
+    "new": "New password",
+    "confirm": "New password again",
+    "rules": "At least {{min}} characters, not QIDI's default, and no colon.",
+    "change": "Change password",
+    "enter_current": "Enter the current password.",
+    "wrong_current": "The current password is wrong, so the password wasn't changed.",
+    "needs_newer": "This printer's Valve Oil can't change the password. Update Valve Oil to change it here.",
+    "failed": "The password wasn't changed. {{error}}",
+    "changed": "The password was changed. Use the new one for SSH and sudo.",
+    "problem": {
+      "too_short": "The new password needs at least {{min}} characters.",
+      "too_long": "The new password can have at most {{max}} characters.",
+      "default": "The new password can't be QIDI's default, qiditech.",
+      "characters": "The new password can't have a colon, a tab, a line break, or other invisible characters.",
+      "mismatch": "The new passwords don't match."
+    }
+  },
   "printer": {
     "intro": "Valve Oil's settings, saved on the printer. They apply to every browser and to the touchscreen, and take effect at once unless they say otherwise.",
     "groups": {
@@ -505,12 +698,16 @@
     "mesh_missing": "Load {{name}} (not saved)",
     "vo_start_bed_mesh_profile": "Bed mesh at print start",
     "vo_start_bed_mesh_profile_sub": "Measure a mesh of the print's area at each print start, or load a saved mesh instead.",
+    "vo_polar_cooler_attached": "Polar cooler attached",
+    "vo_polar_cooler_attached_sub": "Offers the polar cooler in the print dialog. The printer can't tell whether one is plugged in.",
     "vo_staggered_start_heating": "Staggered heating",
     "vo_staggered_start_heating_sub": "Heat the bed, then the chamber, then the nozzle, one after another, instead of all at once. Needs current start G-code.",
     "vo_staggered_start_heating_dwell_seconds": "Pause between heating stages",
     "vo_staggered_start_heating_dwell_seconds_sub": "How long staggered heating waits before it starts the next heater.",
     "vo_pause_timeout_hours": "Longest pause",
     "vo_pause_timeout_hours_sub": "A print paused this long is cancelled.",
+    "vo_bed_mesh_fade_end": "Bed mesh fade height",
+    "vo_bed_mesh_fade_end_sub": "The bed mesh is applied in full up to 1 mm and fades out by this height. 0 applies it at every height.",
     "vo_keep_loaded_between_prints": "Keep Box filament loaded after a print",
     "vo_keep_loaded_between_prints_sub": "Off cuts and unloads the filament when a print ends.",
     "vo_homing_guard": "X/Y homing guard",

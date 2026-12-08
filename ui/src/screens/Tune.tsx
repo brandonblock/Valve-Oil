@@ -1,43 +1,48 @@
 import { useEffect } from 'react'
-import { PageHeader, Segmented } from '../components/ui'
+import { Segmented } from '../components/ui'
 import { href, useSubPath } from '../lib/router'
-import { registerObjects, usePrinter } from '../state/printer'
-import { BedMeshTab } from '../components/tune/BedMeshTab'
-import { BedSoakTab } from '../components/tune/BedSoakTab'
-import { CalibrateTab } from '../components/tune/CalibrateTab'
+import { registerObjects, useHasCommand, usePrinter } from '../state/printer'
+import { BedTab, useHasBed } from '../components/tune/BedTab'
+import { ProbeTab } from '../components/tune/ProbeTab'
+import { MotionPanel } from '../components/tune/motion/MotionPanel'
+import { PhaseCorrectionCard } from '../components/tune/PhaseCorrectionCard'
+import { HomingStatus } from '../components/tune/HomingStatus'
+import { SaveConfigNotice } from '../components/tune/SaveConfigNotice'
 import { meshPreview } from '../components/tune/mesh'
+import { tuneTab, tuneTabs, type TuneTab } from '../components/tune/tabs'
 import { t } from '../i18n'
 
 // Klipper's BED_SCREWS_ADJUST helper isn't in the app's default subscription.
 registerObjects((name) => name === 'bed_screws')
 
-type Tab = 'mesh' | 'soak' | 'calibrate'
-
 export function TuneScreen() {
   const sub = useSubPath()[0]
-  const hasMesh = usePrinter((s) => 'bed_mesh' in s.status)
-  const hasSoak = usePrinter((s) => 'vo_bed_soak' in s.status)
-  const tab: Tab = sub === 'soak' && hasSoak ? 'soak' : sub === 'calibrate' || !hasMesh ? 'calibrate' : 'mesh'
+  const has = { bed: useHasBed(), motion: usePrinter((s) => !!s.settings.resonance_tester) }
+  const tab = tuneTab(sub, has)
+  const phase = useHasCommand('VO_PHASE_CORRECTION_CALIBRATE')
+  const labels: Record<TuneTab, string> = { bed: t('tune.screen.tab_bed'), probe: t('tune.screen.tab_probe'), motion: t('tune.screen.tab_motion') }
 
-  // A bed soak mesh shown on the Bed mesh tab belongs to this screen.
+  // A bed soak mesh shown in the Bed mesh card belongs to this screen.
   useEffect(() => () => meshPreview.set(null), [])
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3.5">
-      <PageHeader title={t('tune.screen.title')}>
-        <Segmented
-          label={t('tune.screen.title')}
-          value={tab}
-          options={[
-            ...(hasMesh ? [{ value: 'mesh' as const, label: t('tune.screen.tab_mesh'), href: href('tune') }] : []),
-            ...(hasSoak ? [{ value: 'soak' as const, label: t('tune.screen.tab_soak'), href: href('tune', 'soak') }] : []),
-            { value: 'calibrate' as const, label: t('tune.screen.tab_calibrate'), href: href('tune', 'calibrate') },
-          ]}
-        />
-      </PageHeader>
-      {tab === 'mesh' && <BedMeshTab />}
-      {tab === 'soak' && <BedSoakTab />}
-      {tab === 'calibrate' && <CalibrateTab />}
+      {/* Wide, the homing status sits between the title and the tabs. Narrower, the tabs join the title and the
+          homing status takes the next row. */}
+      <div className="page-head">
+        <h1>{t('tune.screen.title')}</h1>
+        <div className="max-2xl:order-last max-2xl:basis-full">
+          <HomingStatus />
+        </div>
+        <div className="ml-auto">
+          <Segmented label={t('tune.screen.title')} value={tab} options={tuneTabs(has).map((v) => ({ value: v, label: labels[v], href: href('tune', v) }))} />
+        </div>
+      </div>
+      <SaveConfigNotice />
+      {tab === 'bed' && <BedTab />}
+      {tab === 'probe' && <ProbeTab />}
+      {tab === 'motion' && <MotionPanel />}
+      {tab === 'motion' && phase && <PhaseCorrectionCard />}
     </div>
   )
 }

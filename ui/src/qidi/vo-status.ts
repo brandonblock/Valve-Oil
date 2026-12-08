@@ -10,8 +10,9 @@
 //
 // Kept free of Vue and the store: Valve Oil UI ports this file and its spec.
 //
-// Valve Oil UI: the status's klipper block (which Klipper runs, and switching between QIDI's and Valve Oil's) was
-// added here first; the Fluidd fork doesn't have it yet.
+// Valve Oil UI: the status's klipper block (which Klipper runs, and switching between QIDI's and Valve Oil's), and
+// check.running and check_now (Check now), and the screen block (which app owns the touchscreen, QIDI's or the VO screen,
+// and switching between them), were added here first; the Fluidd fork doesn't have them.
 //
 // Valve Oil UI: the few texts this file writes itself, rather than passing on the printer's, are looked up with t()
 // when they're used. The service's own text (messages, step labels) is English and is shown as it arrives.
@@ -34,11 +35,12 @@ export type VoJobState = 'running' | 'succeeded' | 'failed'
 /** Which run an update result came from: Update now, the automatic update, or the installer run by hand. */
 export type VoRunKind = 'update_now' | 'automatic' | 'install' | 'other'
 /** What the status service ran for a browser: Update now, or Uninstall. */
-export type VoJobKind = 'update_now' | 'uninstall'
+export type VoJobKind = 'update_now' | 'uninstall' | 'screen'
 
 /**
- * Where the update window's timezone came from: looked up from the printer's public address by the installer, this or
- * another browser's when a window was set, or set over SSH.
+ * Where the printer's time zone came from, while it's still the zone Valve Oil set: looked up from the printer's public
+ * address by the installer, a browser's saved with an update window, or picked in Valve Oil UI, on the VO screen, or
+ * with `auto-update.sh --timezone`.
  */
 export type VoTimezoneSource = 'lookup' | 'browser' | 'operator'
 
@@ -51,7 +53,7 @@ export interface VoUpdateWindowHours {
 export interface VoStatusUpdateWindow {
   /** null: any time. */
   hours: VoUpdateWindowHours | null;
-  /** The IANA timezone the hours are read in; null reads them in UTC. */
+  /** The printer's IANA time zone, which the hours are read in: Etc/UTC when it has none. */
   timezone: string | null;
   timezone_source: VoTimezoneSource | null;
   /** Whether it's within the hours now; true when any time. */
@@ -74,6 +76,8 @@ export interface VoStatusPending {
   board: string | null;
   /** A release that installs the installed one again, as its installed files are missing or changed; version is the installed release. */
   reinstall: boolean;
+  /** A release from the other update feed than the installed build's, as after experimental updates were turned on or off; version can be the installed release's. */
+  source_change: boolean;
   /** Empty when automatic updates are off, or when it can run at the next check. */
   blocked_by: VoStatusBlocker[];
 }
@@ -182,6 +186,22 @@ export interface VoStatusUpdateNow {
   blocked_by: VoStatusBlocker[];
 }
 
+export type VoCheckNowState = 'running' | 'done' | 'failed'
+
+/** The update check Check now started last. */
+export interface VoCheckNowLast {
+  /** done: it published what it found, which check holds; failed: it ended without, for error's reason. */
+  state: VoCheckNowState;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+}
+
+/** Whether Check now would start an update check now, in Update now's shape, and the check it started last. */
+export interface VoStatusCheckNow extends VoStatusUpdateNow {
+  last: VoCheckNowLast | null;
+}
+
 /** A Klipper tree: Valve Oil's (upstream Klipper with QIDI's changes, chosen by default where installed) or QIDI's. */
 export type VoKlipperTree = 'valve_oil' | 'qidi'
 
@@ -231,6 +251,14 @@ export interface VoStatus {
   auto_update: {
     /** null when the printer didn't say. */
     enabled: boolean | null;
+    /** Whether this printer follows the mutable development prerelease feed. */
+    experimental: boolean | null;
+    /** Verified archive checksum, or the successful manual install's build ID. */
+    installed_build: string | null;
+    /** Verified checksum from the feed's last successful check. */
+    available_build: string | null;
+    /** Whether the last check read the selected feed: false just after experimental updates were turned on or off, null before any check or from an older service. */
+    source_checked: boolean | null;
     scheduled: boolean | null;
     /** null from a service without update windows. */
     window: VoStatusUpdateWindow | null;
@@ -241,7 +269,11 @@ export interface VoStatus {
     message: string;
     /** When the next automatic check is due. */
     next_at: string | null;
+    /** An update check runs now, the timer's or Check now's; false from a service that doesn't say. */
+    running: boolean;
   };
+  /** Check now; null from a service without it. */
+  check_now: VoStatusCheckNow | null;
   pending: VoStatusPending[];
   boards: VoStatusBoard[];
   run: VoStatusRun | null;
@@ -258,6 +290,38 @@ export interface VoStatus {
   support_issue_url: string | null;
   /** Which Klipper runs; null from a service without Valve Oil's Klipper. */
   klipper: VoKlipper | null;
+  /** Which app owns the touchscreen; null from a service without the VO screen. */
+  screen: VoScreen | null;
+}
+
+/** A touchscreen app: the VO screen, Valve Oil's own, or QIDI's. */
+export type VoScreenApp = 'valve_oil' | 'qidi'
+
+/** The VO screen kept failing this boot, or can't draw on this panel, so QIDI's app has the screen until the next boot. */
+export interface VoScreenFallback {
+  reason: 'failed' | 'unsupported_panel';
+  /** The VO screen's last line in its log. */
+  error: string | null;
+  at: string | null;
+}
+
+/** Which app owns the touchscreen, and switching between them (POST api/screen). */
+export interface VoScreen {
+  /** The operator's choice; the VO screen when none was made. */
+  selected: VoScreenApp;
+  /** The VO screen is installed on this printer. */
+  installed: boolean;
+  /** The app running now; null when neither runs. */
+  running: VoScreenApp | null;
+  /** Only while the VO screen is chosen. */
+  fallback: VoScreenFallback | null;
+  switch: {
+    /** The app a switch puts on the screen: the one not on it, or the VO screen again after it fell back. */
+    to: VoScreenApp;
+    allowed: boolean;
+    /** Every reason it wouldn't switch now (see VO_SCREEN_SWITCH_BLOCKERS). */
+    blocked_by: VoStatusBlocker[];
+  };
 }
 
 /** Why the waiting work hasn't been installed. */
@@ -343,6 +407,10 @@ export interface VoUpdateView {
 }
 
 export interface VoStatusView {
+  /** Experimental updates were just turned on and no check has read the dev feed yet; Update now installs its latest build. */
+  sourceChanged: boolean;
+  /** A dev build with experimental updates off: it stays until a stable release at least as new is out. */
+  leavingDev: boolean;
   release: string | null;
   /** A dev build's short commit, or '' for a dev build that doesn't say; null for a release. */
   devBuild: string | null;
@@ -375,6 +443,19 @@ export interface VoStatusView {
   updateNow: VoUpdateNowView;
   /** The prefilled support issue, offered with the support bundle; null when the printer can't make the bundle. */
   supportIssueUrl: string | null;
+  /** Check now: null when the printer doesn't offer it. */
+  checkNow: VoCheckNowView | null;
+}
+
+export interface VoCheckNowView {
+  /** An update check runs now. */
+  checking: boolean;
+  /** Whether Check now can start one now. */
+  allowed: boolean;
+  /** Why it can't, other than a check running already. */
+  blockedBy: VoStatusBlocker[];
+  /** Why the last check Check now started ended without finding out what's waiting; null when it didn't. */
+  failed: string | null;
 }
 
 /** What to do after a status request fails. */
@@ -410,6 +491,7 @@ const MAX_ISSUE_URL = 8000
 export const VO_UPDATE_NOW_BLOCKERS: readonly string[] = [
   'run_in_progress',
   'installer_busy',
+  'check_running',
   'printing',
   'heaters_on',
   'printer_state_unknown',
@@ -459,6 +541,21 @@ export const voKlipperState = (klipper: VoKlipper): VoKlipperState => {
 
   return klipper.running === 'qidi' ? 'off' : 'leaving'
 }
+
+/**
+ * The reasons the printer gives for refusing a touchscreen switch that are shown in plain words; any other is shown as
+ * the printer says it, as recovery_required is, whose message says what to run.
+ */
+export const VO_SCREEN_SWITCH_BLOCKERS: readonly string[] = [
+  'printing',
+  'printer_state_unknown',
+  'run_in_progress',
+  'installer_busy',
+  'check_running',
+  'firmware_update_pending',
+  'vo_screen_unavailable',
+  'installer_missing'
+]
 
 /** The blocker a waiting item carries while automatic updates wait for the update window. */
 export const VO_OUTSIDE_WINDOW = 'outside_window'
@@ -627,6 +724,7 @@ const parsePending = (value: Record<string, unknown>): VoStatusPending | null =>
     current: optionalText(value.current),
     board: optionalText(value.board),
     reinstall: value.kind === 'release' && value.reinstall === true,
+    source_change: value.kind === 'release' && value.source_change === true,
     blocked_by: parseBlockers(value.blocked_by)
   }
 }
@@ -662,6 +760,40 @@ const parseKlipper = (value: unknown): VoKlipper | null => {
   }
 }
 
+const SCREEN_APPS: readonly string[] = ['valve_oil', 'qidi']
+
+const screenApp = (value: unknown): VoScreenApp | null => SCREEN_APPS.includes(value as string) ? value as VoScreenApp : null
+
+const parseScreen = (value: unknown): VoScreen | null => {
+  const selected = isRecord(value) ? screenApp(value.selected) : null
+
+  if (!isRecord(value) || selected == null) {
+    return null
+  }
+
+  const change = record(value.switch)
+  const blockedBy = parseBlockers(change.blocked_by)
+  const fallback = isRecord(value.fallback) ? value.fallback : null
+
+  return {
+    selected,
+    installed: value.installed === true,
+    running: screenApp(value.running),
+    fallback: fallback
+      ? {
+          reason: fallback.reason === 'unsupported_panel' ? 'unsupported_panel' : 'failed',
+          error: optionalText(fallback.error),
+          at: optionalText(fallback.at)
+        }
+      : null,
+    switch: {
+      to: screenApp(change.to) ?? (selected === 'valve_oil' ? 'qidi' : 'valve_oil'),
+      allowed: change.allowed === true && blockedBy.length === 0,
+      blocked_by: blockedBy
+    }
+  }
+}
+
 /** Reads the Klipper block a POST api/klipper answers with. */
 export const parseVoKlipperAnswer = (value: unknown): VoKlipper | null => (
   isRecord(value)
@@ -673,6 +805,30 @@ const parseUpdateNow = (value: unknown): VoStatusUpdateNow | null => (
   isRecord(value) && typeof value.allowed === 'boolean'
     ? { allowed: value.allowed, blocked_by: parseBlockers(value.blocked_by) }
     : null
+)
+
+const CHECK_NOW_STATES: VoCheckNowState[] = ['running', 'done', 'failed']
+
+const parseCheckNowLast = (value: unknown): VoCheckNowLast | null => (
+  isRecord(value) && CHECK_NOW_STATES.includes(value.state as VoCheckNowState)
+    ? {
+        state: value.state as VoCheckNowState,
+        started_at: optionalText(value.started_at),
+        finished_at: optionalText(value.finished_at),
+        error: optionalText(value.error)
+      }
+    : null
+)
+
+const parseCheckNow = (value: unknown): VoStatusCheckNow | null => {
+  const allowed = parseUpdateNow(value)
+
+  return allowed && isRecord(value) ? { ...allowed, last: parseCheckNowLast(value.last) } : null
+}
+
+/** Reads the check a Check now request started. */
+export const parseVoCheckNowAnswer = (value: unknown): VoStatusCheckNow | null => (
+  isRecord(value) ? parseCheckNow(value.check_now) : null
 )
 
 const parseBoard = (value: Record<string, unknown>): VoStatusBoard | null => {
@@ -737,7 +893,7 @@ const parseJob = (value: unknown): VoStatusJob | null => {
 
   return {
     id: text(value.id),
-    kind: value.kind === 'uninstall' ? 'uninstall' : 'update_now',
+    kind: value.kind === 'uninstall' || value.kind === 'screen' ? value.kind : 'update_now',
     state: value.state as VoJobState,
     started_at: optionalText(value.started_at),
     finished_at: optionalText(value.finished_at),
@@ -783,6 +939,10 @@ export const parseVoStatus = (value: unknown): VoStatus | null => {
     },
     auto_update: {
       enabled: optionalBoolean(autoUpdate.enabled),
+      experimental: optionalBoolean(autoUpdate.experimental),
+      installed_build: optionalText(autoUpdate.installed_build),
+      available_build: optionalText(autoUpdate.available_build),
+      source_checked: optionalBoolean(autoUpdate.source_checked),
       scheduled: optionalBoolean(autoUpdate.scheduled),
       window: parseUpdateWindow(autoUpdate)
     },
@@ -790,8 +950,10 @@ export const parseVoStatus = (value: unknown): VoStatus | null => {
       at: optionalText(check.at),
       result: check.result === 'ok' || check.result === 'failed' ? check.result : null,
       message: text(check.message),
-      next_at: optionalText(check.next_at)
+      next_at: optionalText(check.next_at),
+      running: check.running === true || parseCheckNowLast(record(value.check_now).last)?.state === 'running'
     },
+    check_now: parseCheckNow(value.check_now),
     pending: records(value.pending)
       .map(parsePending)
       .filter((item): item is VoStatusPending => item != null),
@@ -809,12 +971,15 @@ export const parseVoStatus = (value: unknown): VoStatus | null => {
     run,
     progress,
     job,
-    busy: value.busy === true || run?.state === 'running' || job?.state === 'running' || progress?.state === 'running',
+    // A touchscreen switch holds the installer's lock for a moment; it isn't an update.
+    busy: (value.busy === true && !(job?.kind === 'screen' && job.state === 'running')) || run?.state === 'running' ||
+      (job?.state === 'running' && job.kind !== 'screen') || progress?.state === 'running',
     printer_busy: value.printer_busy === true,
     update_now: parseUpdateNow(value.update_now),
     uninstall: parseUpdateNow(value.uninstall),
     support_issue_url: voIssueUrlValid(support.issue_url) ? support.issue_url : null,
-    klipper: parseKlipper(value.klipper)
+    klipper: parseKlipper(value.klipper),
+    screen: parseScreen(value.screen)
   }
 }
 
@@ -849,8 +1014,8 @@ const canContinueRun = (run: VoStatusRun): boolean => run.state === 'failed' && 
  */
 const updateView = (status: VoStatus): VoUpdateView | null => {
   const { run } = status
-  // An uninstall isn't an update; it has a screen of its own.
-  const job = status.job?.kind === 'uninstall' ? null : status.job
+  // An uninstall isn't an update; it has a screen of its own. A touchscreen switch is shown where it was asked for.
+  const job = status.job?.kind === 'uninstall' || status.job?.kind === 'screen' ? null : status.job
   const jobStarted = time(job?.started_at ?? null)
   const jobFinished = time(job?.finished_at ?? null)
   const runStarted = time(run?.started_at ?? null)
@@ -907,9 +1072,14 @@ const updateView = (status: VoStatus): VoUpdateView | null => {
   return null
 }
 
+// Only turning experimental updates on offers anything before the next check: turning them off installs nothing older,
+// and what the check then finds on either feed comes in pending.
+const updateSourceChanged = (status: VoStatus): boolean =>
+  status.auto_update.experimental === true && status.release.channel !== 'dev' && status.auto_update.source_checked === false
+
 /** What Update now would do, and whether it can start; the printer's own answer, or for an older service, busy and printing. */
 const updateNowView = (status: VoStatus, update: VoUpdateView | null): VoUpdateNowView => {
-  const waiting = status.pending.length > 0
+  const waiting = status.pending.length > 0 || updateSourceChanged(status)
   const unfinished = update?.state === 'failed' || update?.state === 'interrupted'
   const live = status.update_now
   const blockedBy = live
@@ -1040,6 +1210,8 @@ export const voStatusView = (status: VoStatus, now: number = Date.now()): VoStat
   const dev = status.release.channel === 'dev'
 
   return {
+    sourceChanged: updateSourceChanged(status),
+    leavingDev: status.auto_update.experimental === false && dev && !waiting.some(item => item.kind === 'release'),
     release: status.release.installed,
     devBuild: dev ? status.release.commit ?? '' : null,
     printerName: status.printer.name,
@@ -1054,12 +1226,32 @@ export const voStatusView = (status: VoStatus, now: number = Date.now()): VoStat
     firmwareWaiting: waiting.some(item => item.kind !== 'release'),
     checkedAt: time(status.check.at),
     nextCheckAt: nextCheckAt != null && nextCheckAt > now ? nextCheckAt : null,
-    checkFailed: status.check.result === 'failed' && !dev ? status.check.message : null,
+    checkFailed: status.check.result === 'failed' && (!dev || status.auto_update.experimental != null) ? status.check.message : null,
     boards: status.boards.map(board => boardView(board, status)),
     updating,
     update,
     updateNow: updateNowView(status, update),
-    supportIssueUrl: status.support_issue_url
+    supportIssueUrl: status.support_issue_url,
+    checkNow: checkNowView(status)
+  }
+}
+
+const checkNowView = (status: VoStatus): VoCheckNowView | null => {
+  const checkNow = status.check_now
+
+  if (checkNow == null) {
+    return null
+  }
+
+  const last = checkNow.last
+  // A check published since, such as the timer's, says what's waiting again; timestamps are ISO 8601 UTC to the second.
+  const since = last?.started_at != null && status.check.at != null && status.check.at >= last.started_at
+
+  return {
+    checking: status.check.running,
+    allowed: checkNow.allowed && !status.check.running,
+    blockedBy: checkNow.blocked_by.filter(blocker => blocker.code !== 'check_running'),
+    failed: last?.state === 'failed' && !since ? last.error ?? '' : null
   }
 }
 
@@ -1101,7 +1293,7 @@ export const voStatusPollInterval = (status: VoStatus | null, reconnecting = fal
     return VO_STATUS_POLL_RECONNECT_MS
   }
 
-  return status?.busy
+  return status?.busy || status?.check.running
     ? VO_STATUS_POLL_BUSY_MS
     : VO_STATUS_POLL_IDLE_MS
 }

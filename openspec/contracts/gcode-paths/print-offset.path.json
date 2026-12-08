@@ -49,14 +49,15 @@
     {
       "name": "save_only_an_applied_offset",
       "source_macro": "_KM_APPLY_PRINT_OFFSET",
-      "condition": "print end; a print that ended before the offset was applied saves nothing",
+      "condition": "print end; a print that ended before the offset was applied saves nothing, and the print file's own adjustments are left out",
       "slice": {
         "start": "{% elif params.SAVE|default(0)|int %}"
       },
       "must_include_order": [
+        "{% set z = printer.gcode_move.homing_origin.z - printer.vo_print_offset.file_z_adjust %}",
         "{% if not print_offset_applied|int %}",
-        "{% elif printer.gcode_move.homing_origin.z < 0.5 %}",
-        "SAVE_VARIABLE VARIABLE=z_offset VALUE={printer.gcode_move.homing_origin.z}"
+        "{% elif z < 0.5 %}",
+        "SAVE_VARIABLE VARIABLE=z_offset VALUE={z}"
       ],
       "must_not_include": [
         "SET_GCODE_OFFSET",

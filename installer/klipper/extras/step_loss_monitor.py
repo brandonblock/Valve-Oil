@@ -24,6 +24,15 @@
 # report, so the print carries on where it was. A second slip, or a failed
 # correction, pauses.
 #
+# A cutter strike (vo_cold_cut) pushes the toolhead against the cutter's
+# lever, which can leave a motor's position error a whole number of cycles
+# off while the toolhead stays where Klipper has it. On the Max 4 in issue
+# #450, stepper_x took -2048 counts at every cut, and the X/Y homes after two
+# of those cuts found the toolhead within 0.1 mm of where it was before. The
+# monitor stops reading from the strike's start until its last move has
+# ended, then takes a new baseline at rest, as after a home. A slip during
+# the strike itself isn't reported.
+#
 # The monitor is on unless the saved variable `vo_step_loss_monitor` is set
 # false. On printers without QIDI's closed-loop drivers it does nothing.
 
@@ -41,12 +50,29 @@ COUNTS_PER_TURN = 51200
 SLIP_THRESHOLD = 768
 CONFIRM_READS = 2
 POLL_INTERVAL = 0.25
+# After a read over the threshold, that motor is read again this long after
+# the reply instead of on its next turn. On the Max 4, motion alone moved the
+# position error by up to 455 counts, at 565 mm/s and up to 30,000 mm/s^2
+# (lag trace, 2026-12-07), which is over half the threshold, so the second
+# read waits for the move to change rather than following at once.
+CONFIRM_GAP = 0.1
 REPLY_TIMEOUT = 0.5
 IDLE_INTERVAL = 1.0
 # How long VO_STEP_LOSS_CORRECT waits, once the toolhead stops, for
 # CONFIRM_READS fresh reads of each motor.
 SETTLE_TIMEOUT = 5.0
 SETTLE_POLL = 0.05
+# After a step underrun during X/Y motion (vo_klipper_health), both motors
+# are read, the first this long after it so the late steps have run.
+UNDERRUN_EVENT = "vo_klipper_health:underrun"
+UNDERRUN_READ_DELAY = 0.1
+# A slip report names the main-loop blocks and step underruns this long
+# before the first read over the threshold.
+CONTEXT_WINDOW = 5.
+STRIKE_BEGIN_EVENT = "vo_cold_cut:strike_begin"
+STRIKE_END_EVENT = "vo_cold_cut:strike_end"
+# How long after a strike's last move ends before the motors are read again.
+STRIKE_SETTLE = 0.25
 TRUE_WORDS = ("1", "true", "yes", "on", "enable", "enabled")
 
 
@@ -83,15 +109,28 @@ class StepLossMonitor:
         self.cl = self.toolhead = self.motion_report = self.mcu = None
         self.print_stats = self.stepper_enable = self.variables = None
         self.homing_override = self.status_manager = self.sdcard = None
+        self.health = self.resonance = None
         self.corexy = False
         self.addrs = {}
         self.rotation_distance = {}
         self.homing = False
+        # A cutter strike in progress, and the print time its moves end.
+        self.striking = False
+        self.strike_end = None
         self.next_stepper = 0
         # (stepper, send time) of the request in flight.
         self.waiting = None
         self.baseline = {}
         self.over = {}
+        # Send times of each motor's last read within the threshold and of
+        # its first read over it.
+        self.last_within = {}
+        self.first_over = {}
+        # Motors to read after a step underrun, from underrun_due.
+        self.underrun_reads = []
+        self.underrun_due = None
+        # The motor whose last read was over the threshold, read next.
+        self.confirm = None
         # Cycles each motor slipped since X and Y were last homed, and the
         # axes homed since the last slip.
         self.slipped = {}
@@ -111,6 +150,11 @@ class StepLossMonitor:
             "homing:home_rails_begin", self._homing_begin)
         self.printer.register_event_handler(
             "homing:home_rails_end", self._homing_end)
+        self.printer.register_event_handler(
+            STRIKE_BEGIN_EVENT, self._strike_begin)
+        self.printer.register_event_handler(
+            STRIKE_END_EVENT, self._strike_end)
+        self.printer.register_event_handler(UNDERRUN_EVENT, self._underrun)
         self.printer.register_event_handler("klippy:ready", self._ready)
 
     # ----------------------------------------------------------------- setup
@@ -135,6 +179,9 @@ class StepLossMonitor:
         self.homing_override = lookup("homing_override", None)
         self.status_manager = lookup("print_stats_manager", None)
         self.sdcard = lookup("virtual_sdcard", None)
+        self.health = lookup("vo_klipper_health", None)
+        self.resonance = getattr(lookup("vo_resonance_sweep", None),
+                                 "progress", None)
         # The correction assumes CoreXY: stepper_x drives X+Y, stepper_y X-Y.
         self.corexy = type(self.toolhead.get_kinematics()).__name__ \
             == "CoreXYKinematics"
@@ -204,6 +251,17 @@ class StepLossMonitor:
         upgrading = getattr(self.cl, "is_any_upgrading", None)
         return callable(upgrading) and bool(upgrading())
 
+    def _in_strike(self, eventtime):
+        if self.striking:
+            return True
+        if self.strike_end is None:
+            return False
+        if self.mcu.estimated_print_time(eventtime) \
+                < self.strike_end + STRIKE_SETTLE:
+            return True
+        self.strike_end = None
+        return False
+
     def _at_rest(self, start, end):
         if self.motion_report is None:
             return False
@@ -239,8 +297,11 @@ class StepLossMonitor:
         # A reply to a read sent before a home or reset would carry the old
         # offset.
         self.waiting = None
+        self.confirm = None
         self.baseline = {}
         self.over = {}
+        self.last_within = {}
+        self.first_over = {}
 
     def _clear_slips(self):
         self.slipped = {}
@@ -258,6 +319,25 @@ class StepLossMonitor:
                             if axis < 3)
         if self.slipped and {"x", "y"} <= self.rehomed:
             self._clear_slips()
+
+    def _strike_begin(self):
+        self.striking = True
+        self._clear_baseline()
+
+    def _strike_end(self, end_print_time=None):
+        self.striking = False
+        self.strike_end = end_print_time
+        self._clear_baseline()
+
+    def _underrun(self, eventtime, late, axes):
+        """The boards ran out of steps and ran the late ones at once, which
+        can slip the motors: read both soon instead of on their turns."""
+        if self.timer is None or not {"X", "Y"} & set(axes):
+            return
+        self.underrun_reads = list(STEPPERS)
+        self.underrun_due = eventtime + UNDERRUN_READ_DELAY
+        if self.waiting is None:
+            self.reactor.update_timer(self.timer, self.underrun_due)
 
     def _reset_position_error(self, original, gcmd):
         try:
@@ -281,16 +361,26 @@ class StepLossMonitor:
             self.recoveries = 0
         if not self._enabled() or not self._xy_ready(eventtime):
             self.waiting = None
+            self.underrun_reads = []
             self._clear_baseline()
             return eventtime + IDLE_INTERVAL
-        if self._busy():
+        if self._busy() or self._in_strike(eventtime):
             self.waiting = None
+            self.underrun_reads = []
+            self.confirm = None
             return eventtime + POLL_INTERVAL
         if self.waiting is not None \
                 and eventtime < self.waiting[1] + REPLY_TIMEOUT:
             return self.waiting[1] + REPLY_TIMEOUT
-        name = STEPPERS[self.next_stepper % len(STEPPERS)]
-        self.next_stepper += 1
+        if self.underrun_reads:
+            if eventtime < self.underrun_due:
+                return self.underrun_due
+            name = self.underrun_reads.pop(0)
+        elif self.confirm is not None:
+            name, self.confirm = self.confirm, None
+        else:
+            name = STEPPERS[self.next_stepper % len(STEPPERS)]
+            self.next_stepper += 1
         self.waiting = (name, eventtime)
         self.cl.send_command(self.addrs[name], query_frame(self.addrs[name]))
         return eventtime + REPLY_TIMEOUT
@@ -313,8 +403,15 @@ class StepLossMonitor:
         self.waiting = None
         now = self.reactor.monotonic()
         if self.timer is not None:
-            self.reactor.update_timer(self.timer, waiting[1] + POLL_INTERVAL)
+            waketime = waiting[1] + POLL_INTERVAL
+            if self.underrun_reads:
+                waketime = min(waketime, max(now, self.underrun_due))
+            self.reactor.update_timer(self.timer, waketime)
         self._check(name, value, waiting[1], now)
+        if self.over.get(name) and self.timer is not None:
+            self.confirm = name
+            waketime = min(waketime, now + CONFIRM_GAP)
+            self.reactor.update_timer(self.timer, waketime)
         if self.fresh_since is not None and waiting[1] >= self.fresh_since:
             self.fresh[name] = self.fresh.get(name, 0) + 1
 
@@ -323,12 +420,16 @@ class StepLossMonitor:
         if baseline is None:
             if self._at_rest(sent, received):
                 self.baseline[name] = value
+                self.last_within[name] = sent
             return
         deviation = value - baseline
         if abs(deviation) < SLIP_THRESHOLD:
             self.over[name] = 0
+            self.last_within[name] = sent
             return
         self.over[name] = self.over.get(name, 0) + 1
+        if self.over[name] == 1:
+            self.first_over[name] = sent
         if self.over[name] < CONFIRM_READS:
             return
         self.over[name] = 0
@@ -336,7 +437,9 @@ class StepLossMonitor:
         self.baseline[name] = baseline + cycles * CYCLE
         self.slipped[name] = self.slipped.get(name, 0) + cycles
         self.rehomed = set()
-        self._report(name, cycles, received)
+        self._report(name, cycles, received,
+                     self.first_over.get(name, sent),
+                     self.last_within.get(name))
 
     def _size(self, name, cycles):
         size = "%d step cycle%s" % (abs(cycles), "" if abs(cycles) == 1
@@ -357,14 +460,84 @@ class StepLossMonitor:
                 " longer where Klipper thinks it is. Home X and Y before moving"
                 " it again." % (" and ".join(slips),))
 
-    def _report(self, name, cycles, eventtime):
+    def _context(self, first_over, until):
+        """What held Klipper in the CONTEXT_WINDOW before the slip was first
+        read, on Valve Oil's Klipper; empty where that isn't known. Events
+        recorded up to the report count too: an underrun is recorded when
+        Klipper gets to check it, which can be after the slip's first read
+        (both motors of a 2.5 s block on the Max 4, 2026-12-07)."""
+        recent = getattr(self.health, "recent_events", None)
+        if not callable(recent):
+            return ""
+        try:
+            blocks, underruns = recent(first_over - CONTEXT_WINDOW,
+                                       max(first_over, until))
+        except Exception:
+            logging.exception("vo_step_loss_monitor: slip context")
+            return ""
+        if blocks is None:
+            return ""
+        longest = max([duration for _end, duration in blocks] or [0.])
+        before = "In the %d s before it" % (CONTEXT_WINDOW,)
+        if underruns:
+            late = max(late for _time, late, _axes in underruns)
+            held = (" Klipper's main loop was held for %.2f s and"
+                    % (longest,)) if longest else ""
+            return ("%s,%s the boards ran out of steps, the next ones %d ms"
+                    " late, which can slip the motors."
+                    % (before, held, round(late * 1000.)))
+        if longest:
+            return ("%s, Klipper's main loop was held for at most %.2f s and"
+                    " the boards didn't run out of steps." % (before, longest))
+        return ("%s, Klipper's main loop wasn't held for 0.1 s or more and the"
+                " boards didn't run out of steps." % (before,))
+
+    def _resonance_note(self, last_within, first_over):
+        """Which resonance test, and which of its frequencies, the slip came
+        in; empty outside a test."""
+        during = getattr(self.resonance, "during", None)
+        if not callable(during):
+            return ""
+        try:
+            start = self.mcu.estimated_print_time(
+                first_over if last_within is None else last_within)
+            end = self.mcu.estimated_print_time(first_over)
+            test = during(start, end)
+        except Exception:
+            logging.exception("vo_step_loss_monitor: resonance test check")
+            return ""
+        if test is None:
+            return ""
+        axis, low, high = test
+        axis = (axis or "").upper() if axis in ("x", "y", "z") else axis
+        where = "the resonance test on %s" % (axis,) if axis \
+            else "a resonance test"
+        if low is None:
+            return ("It happened during %s, so the test's results may be"
+                    " wrong." % (where,))
+        if int(low) == int(high):
+            span = "at %d Hz" % (low,)
+        else:
+            span = "between %d and %d Hz" % (low, high)
+        return ("It happened during %s, %s, so the test's results above"
+                " %d Hz may be wrong." % (where, span, low))
+
+    def _report(self, name, cycles, eventtime, first_over=None,
+                last_within=None):
         printing = self._printing(eventtime)
         self.message = self._summary()
         event = ("The stepper_%s motor slipped %s: the toolhead is no longer"
                  " where Klipper thinks it is. Home X and Y before moving it"
                  " again." % (name, self._size(name, cycles)))
+        if first_over is None:
+            first_over = eventtime
+        context = self._context(first_over, eventtime)
+        resonance = self._resonance_note(last_within, first_over)
+        if resonance:
+            context = (context + " " + resonance).strip()
         logging.warning("vo_step_loss_monitor: %s Position error %+d counts"
-                        " from its baseline.", event, cycles * CYCLE)
+                        " from its baseline.%s", event, cycles * CYCLE,
+                        " " + context if context else "")
         action = self.action
         if printing and action is None:
             if self._print_starting(eventtime):
@@ -385,6 +558,8 @@ class StepLossMonitor:
                      % (name, self._size(name, cycles)))
         elif action == "pause":
             event += " The print is paused."
+        if context:
+            event += " " + context
         self.gcode.respond_raw("!! " + event)
 
     def _run_action(self, action):

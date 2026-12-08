@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from .board_guard import critical_window, detached
+from .board_guard import critical_window, detached, service_states
 from .board_images import board_manifest_path, deliverable_on, load_board_manifest, managed_boards, pinned_board_image
 from .box_firmware import (
     BACKUP_DIRECTORY as BOX_BACKUP_DIRECTORY,
@@ -37,6 +37,7 @@ from .box_firmware import (
     usb_path_for_serial,
 )
 from . import progress
+from . import printer_disruption
 from .errors import InstallerError
 from .fs_atomic import atomic_delete, atomic_write_text
 from .mainboard_firmware import BACKUP_DIRECTORY as MAINBOARD_BACKUP_DIRECTORY, mainboard_serial, run_mainboard_firmware
@@ -427,16 +428,7 @@ def read_session(paths, reporter, boards, *, environ, input_stream, run, urlopen
         if (paths.printer_data_root / marker).exists():
             raise ThrFirmwareError("A board firmware operation did not finish: " + str(paths.printer_data_root / marker))
     wait_for_thr_printer_ready(paths, urlopen=urlopen, sleep=sleep, clock=clock, reporter=reporter, subject=SUBJECT)
-    states = {}
-    for service in SERVICES:
-        result = run(["systemctl", "show", service, "--property=LoadState,ActiveState"], capture_output=True, text=True,
-                     timeout=5)
-        values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        if service.endswith(".timer") and values.get("LoadState") == "not-found":
-            continue
-        if result.returncode or values.get("LoadState") != "loaded" or values.get("ActiveState") not in {"active", "inactive"}:
-            raise ThrFirmwareError("Cannot establish serial service ownership: " + service)
-        states[service] = values["ActiveState"]
+    states = service_states(run, ThrFirmwareError)
     try:
         password = authenticate_sudo(run=run, environ=environ, reporter=reporter, input_stream=input_stream)
     except InstallerError as exc:
@@ -447,7 +439,8 @@ def read_session(paths, reporter, boards, *, environ, input_stream, run, urlopen
     session_run = detached(run)
 
     def service_action(action, service):
-        return not run_sudo(["systemctl", action, service], run=session_run, password=password, timeout=60).returncode
+        return not run_sudo(printer_disruption.systemctl(paths, action, service), run=session_run, password=password,
+                            timeout=60).returncode
 
     reporter.line("Reading the THR, mainboard, and USB Box firmware without changing it. Klipper and the touchscreen "
                   "stop for under a minute.")

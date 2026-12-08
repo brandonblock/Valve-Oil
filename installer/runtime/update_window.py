@@ -1,12 +1,12 @@
-"""When automatic updates may run, the timezone that is read in, and keeping the chamber light off through them.
+"""When automatic updates may run, the time zone they're read in, and keeping the chamber light off through them.
 
 The settings file in printer_data (outside config/, which QIDI's firmware package empties) holds the update window, whole
-hours from `start` up to `end` that wrap past midnight when `end` is earlier, and the IANA timezone they are read in.
-Without a window an enrolled check acts at any hour, as before windows existed. The printers keep their clocks in UTC,
-so an install that finds no timezone saved looks one up from the printer's public address (TIMEZONE_LOOKUPS); Valve Oil
-UI and Fluidd save the browser's instead when the operator sets a window, and auto-update.sh --timezone saves the one
-given. Without a timezone the window is read in UTC. The status service (installer/system/vo_status.py) reads and
-writes the same file.
+hours from `start` up to `end` that wrap past midnight when `end` is earlier. Without a window an enrolled check acts at
+any hour, as before windows existed. The window is read in the printer's own time zone (printer_time_zone.py), which an
+install sets once while the printer is still on UTC, and operators set from Valve Oil UI, the touchscreen, or
+auto-update.sh --timezone. Before that, the file kept a zone of its own (`timezone`, `timezone_source`); the install
+that moves it to the printer removes it. The status service (rust/vo-services/src/status/settings.rs) reads and writes
+the same file.
 
 The light hold: an automatic run that is about to restart Klipper, install, or start a firmware update while the
 chamber light is off writes LIGHTS_HOLD_FILE, and until it expires vo_update_lights (installer/klipper/extras/
@@ -18,14 +18,14 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import time
-import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone as dt_timezone
 from pathlib import Path
 
-from . import safety
+from . import printer_time_zone, safety
 from .errors import PrinterStateError
 from .fs_atomic import atomic_delete, atomic_write_text
 
@@ -33,11 +33,8 @@ SETTINGS_FILE = ".vo_auto_update_settings.json"
 LIGHTS_HOLD_FILE = ".vo_update_lights_hold.json"
 # A QIDI firmware update with its board flashes and the reboot after it take well under this.
 LIGHTS_HOLD_SECONDS = 3 * 3600
-SOURCES = ("lookup", "browser", "operator")
-# Each answers the printer's public address with its IANA timezone: ipapi.co as a bare name, worldtimeapi.org as JSON.
-TIMEZONE_LOOKUPS = ("https://ipapi.co/timezone/", "https://worldtimeapi.org/api/ip")
-LOOKUP_TIMEOUT_SECONDS = 5
-_ZONE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_+\-]*(/[A-Za-z0-9_+\-]+){0,2}$")
+# The printer's zone and where it came from (printer_time_zone.SOURCES).
+zone = printer_time_zone.zone
 _WINDOW_ARGUMENT = re.compile(r"^(\d{1,2})(?::00)?-(\d{1,2})(?::00)?$")
 
 
@@ -62,6 +59,7 @@ class Window:
 @dataclass(frozen=True)
 class Settings:
     window: Window | None = None
+    # The printer's zone, None for UTC, and where Valve Oil got it while it's still the zone Valve Oil set.
     timezone: str | None = None
     timezone_source: str | None = None
 
@@ -76,18 +74,6 @@ class Settings:
 
     def window_label(self) -> str:
         return "any time" if self.window is None else f"{self.window.label()} {self.zone_label()}"
-
-
-def zone(name: str | None):
-    """The tzinfo for an IANA name the printer's zone database knows, or None."""
-    if not isinstance(name, str) or not _ZONE_NAME.match(name):
-        return None
-    try:
-        from zoneinfo import ZoneInfo
-
-        return ZoneInfo(name)
-    except Exception:  # ZoneInfoNotFoundError, ValueError, or no tzdata at all
-        return None
 
 
 def window_from(value) -> Window | None:
@@ -118,49 +104,41 @@ def settings_path(paths) -> Path:
     return paths.printer_data_root / SETTINGS_FILE
 
 
-def load_settings(paths) -> Settings:
+def _saved(paths) -> dict:
     path = settings_path(paths)
     try:
         if path.is_symlink():
-            return Settings()
+            return {}
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return Settings()
-    if not isinstance(payload, dict):
-        return Settings()
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def load_settings(paths, root: Path | None = None) -> Settings:
     try:
-        window = window_from(payload.get("window"))
+        window = window_from(_saved(paths).get("window"))
     except UpdateWindowError:
         window = None
-    name = payload.get("timezone")
-    name = name if zone(name) is not None else None
-    source = payload.get("timezone_source")
-    return Settings(window=window, timezone=name, timezone_source=source if name and source in SOURCES else None)
-
-
-def save_settings(paths, settings: Settings) -> None:
-    payload = {
-        "window": None if settings.window is None else {"start": settings.window.start, "end": settings.window.end},
-        "timezone": settings.timezone,
-        "timezone_source": settings.timezone_source,
-    }
-    atomic_write_text(settings_path(paths), json.dumps(payload, sort_keys=True, indent=2) + "\n", mode=0o644)
+    name = printer_time_zone.current_zone(root)
+    return Settings(window=window, timezone=name, timezone_source=printer_time_zone.source(paths, name))
 
 
 def set_window(paths, window: Window | None) -> Settings:
-    current = load_settings(paths)
-    settings = Settings(window=window, timezone=current.timezone, timezone_source=current.timezone_source)
-    save_settings(paths, settings)
-    return settings
+    # A zone the file still holds stays for the install that moves it to the printer.
+    payload = {key: value for key, value in _saved(paths).items() if key in ("timezone", "timezone_source")}
+    payload["window"] = None if window is None else {"start": window.start, "end": window.end}
+    atomic_write_text(settings_path(paths), json.dumps(payload, sort_keys=True, indent=2) + "\n", mode=0o644)
+    return load_settings(paths)
 
 
-def set_timezone(paths, name: str, *, source: str) -> Settings:
-    if zone(name) is None:
-        raise UpdateWindowError(f"{name} isn't a timezone this printer knows; use an IANA name such as America/Chicago.")
-    current = load_settings(paths)
-    settings = Settings(window=current.window, timezone=name, timezone_source=source)
-    save_settings(paths, settings)
-    return settings
+def set_timezone(paths, name: str, *, source: str, run=subprocess.run) -> Settings:
+    """The printer's zone, which the window is read in (auto-update.sh --timezone)."""
+    try:
+        printer_time_zone.set_zone(paths, name, source=source, run=run)
+    except printer_time_zone.TimeZoneError as exc:
+        raise UpdateWindowError(str(exc)) from None
+    return load_settings(paths)
 
 
 def remove_settings(paths) -> None:
@@ -169,46 +147,6 @@ def remove_settings(paths) -> None:
             atomic_delete(path)
         except OSError:
             pass
-
-
-# ---- the timezone, looked up at install ---------------------------------------------------------------------------
-
-
-def lookup_timezone(*, urlopen=urllib.request.urlopen) -> str | None:
-    """The printer's timezone as a geolocation service places its public address, or None when none answers with one
-    the printer knows."""
-    for url in TIMEZONE_LOOKUPS:
-        try:
-            request = urllib.request.Request(url, headers={"User-Agent": "valve-oil-installer"})
-            with urlopen(request, timeout=LOOKUP_TIMEOUT_SECONDS) as response:
-                body = response.read()[:4096].decode("utf-8", errors="replace").strip()
-        except Exception:  # a lookup that fails in any way leaves the timezone unset; it never fails the install
-            continue
-        name = body
-        if body.startswith("{"):
-            try:
-                payload = json.loads(body)
-            except ValueError:
-                continue
-            name = payload.get("timezone") if isinstance(payload, dict) else None
-        if zone(name) is not None:
-            return name
-    return None
-
-
-def ensure_timezone(paths, *, reporter, urlopen=urllib.request.urlopen) -> None:
-    """At install: look the timezone up when none is saved. One saved by any means is kept."""
-    if load_settings(paths).timezone is not None:
-        return
-    name = lookup_timezone(urlopen=urlopen)
-    if name is None:
-        reporter.line("Couldn't look up this printer's timezone; an update window is read in UTC until one is set.")
-        return
-    try:
-        set_timezone(paths, name, source="lookup")
-    except (OSError, UpdateWindowError):
-        return
-    reporter.line(f"Timezone for the update window: {name}, from the printer's internet address.")
 
 
 # ---- the chamber light ----------------------------------------------------------------------------------------------

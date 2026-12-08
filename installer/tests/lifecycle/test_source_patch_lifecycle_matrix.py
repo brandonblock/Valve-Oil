@@ -30,9 +30,10 @@ from installer.runtime.box_enablement import (
     maybe_write_required_tool_slot_variables,
     saved_variable_verify_marker_path,
 )
-from installer.runtime import auto_update, firmware_update, update_window, valve_oil_status
+from installer.runtime import auto_update, firmware_update, printer_time_zone, update_window, valve_oil_status
 from installer.runtime.board_images import load_board_manifest, pinned_board_image
 from installer.runtime.errors import InstallerError
+from installer.runtime.safety import THR_RECOVERY_MARKER
 from installer.runtime.auto_update import (
     AutoUpdateError,
     LOCK_HELD_ENV,
@@ -44,7 +45,7 @@ from installer.runtime.auto_update import (
     staging_root,
     state_path,
 )
-from installer.runtime.cli import main
+from installer.runtime.cli import main, parse_args
 from installer.runtime.locking import acquire
 from installer.runtime.backup import load_backup_snapshot, snapshot_runtime_tree
 from installer.runtime.bootstrap import copy_bundle
@@ -418,8 +419,11 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         )
         self.assertFalse(klipper_cfg.has_section(printer_cfg, "filament_switch_sensor filament_switch_sensor"))
         self.assertIn(b"\r\n", (printer_root / "config/printer.cfg").read_bytes())
-        self.assertFalse(klipper_cfg.has_section(
-            (printer_root / "config/klipper-macros-qd/kinematics.cfg").read_text(encoding="utf-8"), "homing_override"))
+        kinematics = (printer_root / "config/klipper-macros-qd/kinematics.cfg").read_text(encoding="utf-8")
+        self.assertFalse(klipper_cfg.has_section(kinematics, "homing_override"))
+        # QIDI's M84, the file's last section with no line break after it, is Valve Oil's; uninstall puts it back
+        # before homing_override, which leaves a line break after it that QIDI's didn't have.
+        self.assertFalse(klipper_cfg.has_section(kinematics, "gcode_macro M84"))
 
         installed = printer_root / "config/vo-macros"
         homing = (installed / "homing.cfg").read_text(encoding="utf-8")
@@ -504,6 +508,56 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
     def _on_error_gcode(self, printer_root):
         text = (printer_root / "config/printer.cfg").read_text(encoding="utf-8")
         return klipper_cfg.resolve_unique_option(text, "virtual_sdcard", "on_error_gcode").value
+
+    def test_camera_slows_down_unwatched_and_uninstall_takes_only_valve_oils_flag_out(self):
+        # The camera's idle capture costs the USB driver 10 to 17% of a core; --slowdown is the one setting added to a
+        # QIDI config that doesn't have it, so uninstall removes the option rather than restoring a value.
+        firmwares = sorted({firmware for printer in self.manifest.printers for firmware in printer.firmware})
+        for firmware in firmwares:
+            with self.subTest(firmware=firmware):
+                plus5 = self.manifest.printer_for_firmware(firmware).id == "plus5"
+                printer_root, paths, _ = self._fixture(firmware, source_variant="sync-reset" if plus5 else "standard")
+                conf = printer_root / "config/crowsnest.conf"
+                stock = conf.read_bytes()
+                self._run_install(paths)
+                text = conf.read_text(encoding="utf-8")
+                self.assertEqual(klipper_cfg.resolve_unique_option(text, "cam 1", "custom_flags").value, "--slowdown")
+                self._run_install(paths)
+                self.assertEqual(conf.read_text(encoding="utf-8"), text)
+                run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                              input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
+                self.assertEqual(conf.read_bytes(), stock)
+
+        # The operator's own flags stay, through install and uninstall, and so does a flag changed after install.
+        printer_root, paths, _ = self._fixture(firmwares[-1])
+        conf = printer_root / "config/crowsnest.conf"
+        conf.write_text(klipper_cfg.set_option_value(conf.read_text(encoding="utf-8"), "cam 1", "custom_flags",
+                                                     "--drop-same-frames=30", add_missing=True), encoding="utf-8")
+        self._run_install(paths)
+        self.assertEqual(klipper_cfg.resolve_unique_option(conf.read_text(encoding="utf-8"), "cam 1",
+                                                           "custom_flags").value, "--drop-same-frames=30")
+        printer_root, paths, _ = self._fixture(firmwares[-1])
+        conf = printer_root / "config/crowsnest.conf"
+        self._run_install(paths)
+        conf.write_text(klipper_cfg.set_option_value(conf.read_text(encoding="utf-8"), "cam 1", "custom_flags",
+                                                     "--slowdown --drop-same-frames=30"), encoding="utf-8")
+        run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                      input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
+        self.assertEqual(klipper_cfg.resolve_unique_option(conf.read_text(encoding="utf-8"), "cam 1",
+                                                           "custom_flags").value, "--slowdown --drop-same-frames=30")
+
+        # package.yaml's placeholder for an absent option is never taken for an option that is there holding that
+        # text: install stops before writing rather than reading it as absent and adding a second custom_flags.
+        printer_root, paths, _ = self._fixture(firmwares[-1])
+        conf = printer_root / "config/crowsnest.conf"
+        conf.write_text(klipper_cfg.set_option_value(conf.read_text(encoding="utf-8"), "cam 1", "custom_flags",
+                                                     "--placeholder", add_missing=True)
+                        .replace("custom_flags: --placeholder", "custom_flags: __VO_OPTION_ABSENT__"), encoding="utf-8")
+        before = conf.read_bytes()
+        with self.assertRaises(errors.PreflightTargetsError) as raised:
+            self._run_install(paths)
+        self.assertEqual([issue.reason for issue in raised.exception.report.patch_target_issues], ["reserved"])
+        self.assertEqual(conf.read_bytes(), before)
 
     def test_install_leaves_extra_modules_readable_by_klipper(self):
         # Klipper may run as another user than the installer.
@@ -1156,9 +1210,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         )
         archive = _release_archive()
         checksum = hashlib.sha256(archive).hexdigest()
-        state_path(paths).write_text(
-            json.dumps({"latest_checksum": "0" * 64}), encoding="utf-8"
-        )
+        auto_update.record_installed_build(paths, "0" * 64, "release")
         enrollment_path(paths).write_text("1\n", encoding="utf-8")
         process = {"id": 100}
         child_calls = []
@@ -1341,7 +1393,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         )
         checksum = "a" * 64
         enrollment_path(paths).write_text("1\n", encoding="utf-8")
-        state_path(paths).write_text(json.dumps({"latest_checksum": checksum}), encoding="utf-8")
+        auto_update.record_installed_build(paths, checksum, "release")
         base_urlopen = self._fixture_urlopen(printer_root)
 
         def urlopen(request, timeout=0):
@@ -1371,7 +1423,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         before = (printer_root / "config/saved_variables.cfg").read_bytes()
         checksum = "a" * 64
         enrollment_path(paths).write_text("1\n", encoding="utf-8")
-        state_path(paths).write_text(json.dumps({"latest_checksum": checksum}), encoding="utf-8")
+        auto_update.record_installed_build(paths, checksum, "release")
 
         active_base_urlopen = self._fixture_urlopen(printer_root, state="printing")
 
@@ -1409,6 +1461,73 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             )
             self.assertEqual(result.action, expected_action)
         self.assertEqual((printer_root / "config/saved_variables.cfg").read_bytes(), before)
+
+    def test_an_update_that_did_not_finish_is_installed_once_more_over_a_halted_klipper(self):
+        # 2026-12-06, Smart 5: an update failed, Klipper was left halted on a config error, and every later check skipped
+        # the update because Klipper wasn't ready. Only an update of ours that didn't finish earns one more install.
+        printer_root, paths, _ = self._fixture("01.01.06.03")
+        self._run_install(paths)
+        enrollment_path(paths).write_text("1\n", encoding="utf-8")
+        environ = {"VO_AUTO_UPDATE_CHECKSUM_URL": "https://example.invalid/latest.sha256",
+                   "VO_AUTO_UPDATE_ARCHIVE_URL": "https://example.invalid/latest.tar.gz"}
+
+        def printer(klipper_state):
+            base = moonraker_urlopen("standby")
+
+            def urlopen(request, timeout=0):
+                url = getattr(request, "full_url", str(request))
+                if url.endswith(".sha256"):
+                    return _BytesResponse(f"{'2' * 64} bundle\n".encode())
+                if url.endswith("/printer/info"):
+                    return _JsonResponse({"result": {"state": klipper_state, "state_message": "Config error",
+                                                     "process_id": 1}})
+                return base(request, timeout=timeout)
+            return urlopen
+
+        def check(klipper_state, *, last_run, installs, fails=False):
+            state_path(paths).write_text(json.dumps({"latest_checksum": "1" * 64}), encoding="utf-8")
+            if last_run is not None:
+                kind, step, state = last_run
+                record = valve_oil_status.begin_run(paths, kind=kind, step=step)
+                if state != valve_oil_status.RUNNING:
+                    valve_oil_status.finish_run(paths, record.id, state=state)
+                else:  # a run a power cut stopped: its process is gone
+                    valve_oil_status.update_status(paths, lambda status: dataclasses.replace(
+                        status, run=dataclasses.replace(status.run, boot_id="an earlier boot")))
+
+            def installer(**_kwargs):
+                installs.append(True)
+                if fails:
+                    raise auto_update.AutoUpdateError("still halted")
+
+            with mock.patch("installer.runtime.auto_update.run_latest_installer", side_effect=installer):
+                try:
+                    return run_auto_update_check(paths=paths, reporter=PlainReporter(io.StringIO()), environ=environ,
+                                                 urlopen=printer(klipper_state)).action
+                except auto_update.AutoUpdateError:
+                    return "failed"
+
+        failed = ("automatic", "install", valve_oil_status.FAILED)
+        stopped = ("update_now", "install", valve_oil_status.RUNNING)
+        for label, klipper_state, last_run, expected in (
+            ("after a failed automatic update", "error", failed, "updated"),
+            ("after an Update now a power cut stopped", "error", stopped, "updated"),
+            ("after an update that finished", "error", ("automatic", "install", valve_oil_status.SUCCEEDED),
+             "skipped-klipper-not-ready"),
+            ("after a board flash failed", "error", ("automatic", "boards", valve_oil_status.FAILED),
+             "skipped-klipper-not-ready"),
+            ("with Klipper shut down", "shutdown", failed, "skipped-klipper-not-ready"),
+        ):
+            with self.subTest(label):
+                installs = []
+                self.assertEqual(check(klipper_state, last_run=last_run, installs=installs), expected)
+                self.assertEqual(len(installs), expected == "updated")
+        # The install once more fails too: no further tries.
+        installs = []
+        self.assertEqual(check("error", last_run=failed, installs=installs, fails=True), "failed")
+        self.assertEqual(valve_oil_status.load_status(paths).run.step, auto_update.REPAIR_STEP)
+        self.assertEqual(check("error", last_run=None, installs=installs), "skipped-klipper-not-ready")
+        self.assertEqual(len(installs), 1)
 
     def test_new_release_waits_while_a_heater_is_on_outside_a_print(self):
         # Restarting Klipper with a heater on shuts its MCU down until a firmware restart.
@@ -1521,6 +1640,181 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual((result.action, result.checksum), ("checked", "2" * 64))
         self.assertEqual(sum(url.endswith(".sha256") for url in state["opened"]), 1)
 
+    def test_manual_dev_install_records_provenance_and_waits_for_stable_at_least_as_new(self):
+        # Turning experimental updates off never installs an older stable release: the dev build stays until a stable
+        # release at least as new is out. A manual install leaves no checksum, so the next check mustn't take the same
+        # release for a new one either.
+        printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")
+        bundle = temp_path("manual-dev-bundle-")
+        shutil.copytree(REPO_ROOT / "installer", bundle / "installer")
+        shutil.copytree(REPO_ROOT / "firmware", bundle / "firmware")
+        paths = dataclasses.replace(paths, bundle_root=bundle, installer_root=bundle / "installer")
+        version = self.manifest.package.version
+        metadata = bundle / "RELEASE_METADATA.yaml"
+        metadata.write_text(f'package_version: "{version}"\nchannel: dev\ngit_short_sha: abc1234\nbuild_id: manual-a\n')
+        self._run_install(paths)
+        recorded = json.loads(state_path(paths).read_text())
+        self.assertEqual(recorded["installed_channel"], "dev")
+        self.assertEqual(recorded["installed_commit"], "abc1234")
+        self.assertEqual(recorded["installed_build_id"], "manual-a")
+        self.assertIsNone(recorded["installed_checksum"])
+        self.assertFalse(auto_update.experimental_updates(paths))
+
+        def release_waiting(latest):
+            result = run_auto_update_check(paths=paths, reporter=PlainReporter(io.StringIO()), enrolled=False,
+                                          latest=latest, urlopen=self._fixture_urlopen(printer_root))
+            self.assertEqual(result.action, "checked")
+            return [item for item in valve_oil_status.load_status(paths).pending if item.kind == valve_oil_status.RELEASE]
+
+        self.assertEqual(release_waiting(("f" * 64, "1.0.0")), [])
+        waiting = release_waiting(("e" * 64, version))
+        self.assertEqual([(item.version, item.source_change) for item in waiting], [(version, True)])
+        # A failed same-version candidate cannot replace the last successful build's provenance.
+        metadata.write_text(metadata.read_text().replace("manual-a", "manual-b").replace("abc1234", "def5678"))
+        before = state_path(paths).read_bytes()
+        with mock.patch("installer.runtime.runner.settle_installed_bundle", side_effect=InstallerError("install failed")):
+            with self.assertRaises(InstallerError):
+                self._run_install(paths)
+        self.assertEqual(state_path(paths).read_bytes(), before)
+        # A manual install of the stable release: the same version found again isn't waiting.
+        metadata.write_text(f'package_version: "{version}"\nchannel: release\n')
+        self._run_install(paths)
+        self.assertEqual(release_waiting(("e" * 64, version)), [])
+        # Reinstalling from an unpackaged source must not retain the previous archive's identity.
+        metadata.unlink()
+        self._run_install(paths)
+        self.assertIsNone(json.loads(state_path(paths).read_text())["installed_channel"])
+
+    def test_an_older_bundle_is_refused_before_it_replaces_the_installed_one(self):
+        # Its installer would refuse the newer installed state after the bundle folder had been replaced, and the check
+        # would download and try it again every hour. Refused before the swap, the same archive isn't fetched again.
+        printer_root, paths, _ = self._fixture("01.01.07.01", source_variant="sync-reset")
+        self._run_install(paths)
+        bundle_root = self._installed_bundle(printer_root, "older-bundle-")
+        installed_metadata = f'package_version: "{self.manifest.package.version}"\nchannel: release\n'
+        (bundle_root / "RELEASE_METADATA.yaml").write_text(installed_metadata, encoding="utf-8")
+        paths = dataclasses.replace(paths, bundle_root=bundle_root)
+        enrollment_path(paths).write_text("1\n", encoding="utf-8")
+        auto_update.set_experimental_updates(paths, True)
+        archive = _release_archive(metadata=b'package_version: "1.0.0"\nchannel: dev\n')
+        checksum = hashlib.sha256(archive).hexdigest()
+        fallback_urlopen = self._fixture_urlopen(printer_root)
+        opened = []
+
+        def urlopen(request, timeout=0):
+            url = getattr(request, "full_url", str(request))
+            opened.append(url)
+            if url.endswith(".sha256"):
+                return _BytesResponse(f"{checksum}  valve-oil-dev.tar.gz\n".encode())
+            if url.endswith(".tar.gz"):
+                return _BytesResponse(archive)
+            if url.endswith("/printer/info"):
+                return _JsonResponse({"result": {"state": "ready", "process_id": 100}})
+            return fallback_urlopen(request, timeout=timeout)
+
+        def check():
+            return run_auto_update_check(paths=paths, reporter=PlainReporter(io.StringIO()), environ={}, urlopen=urlopen,
+                                         run=mock.Mock(side_effect=AssertionError("the older installer ran")),
+                                         start_firmware=mock.Mock(return_value=None), deliver=mock.Mock(),
+                                         read_session=mock.Mock(),
+                                         disk_usage=lambda path: types.SimpleNamespace(free=2 ** 40))
+
+        with mock.patch("installer.runtime.auto_update._installation_requires_reconciliation", return_value=False), \
+                mock.patch("installer.runtime.update_check.apply", return_value=None):
+            self.assertEqual(check().action, "skipped-older-release")
+            self.assertEqual((bundle_root / "install.sh").read_text(encoding="utf-8"), "#!/bin/sh\n")
+            self.assertEqual((bundle_root / "RELEASE_METADATA.yaml").read_text(encoding="utf-8"), installed_metadata)
+            self.assertTrue((bundle_root / "installer").is_symlink())
+            self.assertEqual(list(staging_root(paths).iterdir()), [])
+            status = valve_oil_status.load_status(paths)
+            self.assertIn("1.0.0", status.run.message)
+            self.assertFalse(any(item.kind == valve_oil_status.RELEASE for item in status.pending))
+            opened.clear()
+            self.assertEqual(check().action, "already-current")
+        self.assertFalse(any(url.endswith(".tar.gz") for url in opened))
+        self.assertTrue(any(url == auto_update.DEFAULT_DEV_CHECKSUM_URL for url in opened))
+
+    def test_experimental_feed_uses_checksums_and_leaving_it_waits_for_stable_at_least_as_new(self):
+        """The mutable prerelease's checksum, not package.version, drives the dev feed; turning it off installs no
+        older stable release."""
+        from installer.runtime import update_check
+
+        printer_root, paths, urlopen, forbidden, _ = self._waiting_printer()
+        paths.restart_marker_path.unlink()
+        state = state_path(paths)
+        installed = "99.1.1"
+        auto_update.set_experimental_updates(paths, True)
+        state.write_text(json.dumps({"latest_checksum": "1" * 64, "installed_version": installed,
+                                     "installed_checksum": "1" * 64, "installed_channel": "dev",
+                                     "latest_channel": "dev", "keep": "me"}), encoding="utf-8")
+        installs = []
+
+        def install(**kwargs):
+            installs.append((kwargs["archive_url"], kwargs["expected_checksum"]))
+
+        common = {
+            "paths": paths,
+            "reporter": PlainReporter(io.StringIO()),
+            "environ": {},
+            "urlopen": urlopen,
+            "run": forbidden,
+            "enrolled": True,
+            "start_firmware": forbidden,
+            "deliver": forbidden,
+            "read_session": forbidden,
+            "disk_usage": lambda path: types.SimpleNamespace(free=2 ** 40),
+        }
+
+        def patched(installer):
+            stack = contextlib.ExitStack()
+            stack.enter_context(mock.patch("installer.runtime.auto_update._installation_requires_reconciliation",
+                                           return_value=False))
+            stack.enter_context(mock.patch.object(update_check, "installed_release", return_value=installed))
+            stack.enter_context(mock.patch("installer.runtime.auto_update.installed_release", return_value=installed))
+            stack.enter_context(mock.patch("installer.runtime.auto_update.run_latest_installer", side_effect=installer))
+            return stack
+
+        with patched(install):
+            # Same package.version, a new prerelease checksum: it still installs the new dev build.
+            result = run_auto_update_check(**common, latest=("2" * 64, self.manifest.package.version))
+            self.assertEqual(result.action, "updated")
+            self.assertEqual(installs[-1], (auto_update.DEFAULT_DEV_ARCHIVE_URL, "2" * 64))
+            self.assertEqual(json.loads(state.read_text())["latest_channel"], "dev")
+            # A restart reads the same preference and sees a second dev build with the same package.version.
+            self.assertTrue(auto_update.experimental_updates(paths))
+            result = run_auto_update_check(**common, latest=("3" * 64, self.manifest.package.version))
+            self.assertEqual(result.action, "updated")
+            self.assertEqual(installs[-1], (auto_update.DEFAULT_DEV_ARCHIVE_URL, "3" * 64))
+
+        auto_update.set_experimental_updates(paths, False)
+        with patched(install):
+            # An older stable release isn't waiting and isn't installed.
+            run_auto_update_check(**{**common, "enrolled": False}, latest=("4" * 64, "1.0.0"))
+        self.assertFalse(any(item.kind == valve_oil_status.RELEASE for item in valve_oil_status.load_status(paths).pending))
+        self.assertEqual(len(installs), 2)
+
+        before_failure = state.read_bytes()
+        with patched(AutoUpdateError("download failed")):
+            with self.assertRaises(AutoUpdateError):
+                run_auto_update_check(**common, latest=("5" * 64, installed))
+        # A failed stable install never rewrites either the choice or the installed build's state.
+        failed = json.loads(state.read_text())
+        self.assertEqual(failed["installed_checksum"], json.loads(before_failure)["installed_checksum"])
+        self.assertEqual(failed["installed_channel"], "dev")
+        self.assertFalse(auto_update.experimental_updates(paths))
+
+        # The stable release of the installed dev build's version is the next one at least as new.
+        with patched(install):
+            result = run_auto_update_check(**common, latest=("5" * 64, installed))
+        self.assertEqual(result.action, "updated")
+        self.assertEqual(installs[-1], (auto_update.DEFAULT_ARCHIVE_URL, "5" * 64))
+        self.assertEqual(json.loads(state.read_text()), {"keep": "me",
+                                                          "installed_channel": "release", "installed_checksum": "5" * 64,
+                                                          "installed_version": installed,
+                                                          "installed_commit": None, "installed_build_id": None,
+                                                          "available_channel": "release", "available_checksum": "5" * 64,
+                                                          "latest_channel": "release", "latest_checksum": "5" * 64})
+
     def test_unenrolled_check_only_publishes_what_is_waiting(self):
         # The safety boundary: without enrollment the check never installs, starts a firmware update, reconciles,
         # reads or flashes a board, stops or restarts a service, or reboots. It records the latest checksum.
@@ -1530,7 +1824,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         before = snapshot_tree(printer_root)
         lock_free_while_fetching = []
 
-        def prefetch(environ):
+        def prefetch(environ, **kwargs):
             # The release is fetched before the check takes the lock, so a slow network never holds up a print start.
             try:
                 with acquire(paths.lock_path):
@@ -1590,12 +1884,65 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual(result.action, "skipped-active-print")
         self.assertTrue(all(item.blocked_by[0].code == "printing" for item in valve_oil_status.load_status(paths).pending))
 
+    def test_a_check_asked_for_on_an_enrolled_printer_only_looks(self):
+        # Valve Oil UI's Check now runs `auto-update --run --check-only` whether or not automatic updates are on. On an
+        # enrolled printer it publishes what is waiting and why it hasn't run, as the automatic run would, but installs,
+        # reconciles, flashes, restarts, and uses sudo for nothing, and leaves the checksum state the next automatic
+        # run decides from as it was, so that run still installs what this check found.
+        printer_root, paths, urlopen, forbidden, state = self._waiting_printer()
+        env = build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats")
+        env["VO_AUTO_UPDATE_CHECKSUM_URL"] = "https://example.invalid/latest.sha256"
+        enrollment_path(paths).write_text("1\n", encoding="utf-8")
+        recorded = {"available_checksum": "1" * 64, "available_channel": "release", "latest_checksum": "1" * 64,
+                    "latest_channel": "release"}
+        state_path(paths).write_text(json.dumps(recorded), encoding="utf-8")
+        before = snapshot_tree(printer_root)
+        held_shared = []
+
+        def check(**kwargs):
+            from installer.runtime.locking import acquire_shared
+
+            # Print admission can proceed throughout, as for an unenrolled check.
+            with acquire_shared(paths.lock_path):
+                held_shared.append(True)
+            return run_auto_update_check(**kwargs, urlopen=urlopen, run=forbidden, start_firmware=forbidden,
+                                         deliver=forbidden, read_session=forbidden)
+
+        with mock.patch("installer.runtime.cli.prefetch_latest_release",
+                        side_effect=lambda environ, **kwargs: auto_update.prefetch_latest_release(environ, urlopen=urlopen)), \
+                mock.patch("installer.runtime.cli.run_auto_update_check", side_effect=check), \
+                mock.patch("installer.runtime.cli.repair_installer_ownership", side_effect=forbidden), \
+                mock.patch("installer.runtime.cli.recover_pending_system_optimization", side_effect=forbidden), \
+                mock.patch("installer.runtime.cli.maybe_reconcile_system_optimizations", side_effect=forbidden), \
+                mock.patch("installer.runtime.cli.maybe_schedule_host_reboot", side_effect=forbidden), \
+                mock.patch("installer.runtime.cli.maybe_schedule_recommended_reboot", side_effect=forbidden), \
+                mock.patch("installer.runtime.auto_update._complete_pending_activation", side_effect=forbidden):
+            output = io.StringIO()
+            self.assertEqual(main(["auto-update", "--run", "--check-only", "--plain"], bundle_root=REPO_ROOT,
+                                  environ=env, stream=output), 0)
+        self.assertEqual(held_shared, [True])
+        self.assertIn(messages.AUTO_UPDATE_CHECKED_ONLY, output.getvalue())
+        self.assertFalse(any(url.endswith(".tar.gz") for url in state["opened"]))
+        self.assertEqual(json.loads(state_path(paths).read_text(encoding="utf-8")), recorded)
+        self.assertTrue(paths.restart_marker_path.exists())
+        written = {valve_oil_status.STATUS_FILE, valve_oil_status.LOCK_FILE, ".vo_installer.lock"}
+        after = snapshot_tree(printer_root)
+        self.assertEqual({key: value for key, value in after.items() if key not in written},
+                         {key: value for key, value in before.items() if key not in written})
+        status = valve_oil_status.load_status(paths)
+        self.assertEqual((status.check.enrolled, status.check.result), (True, "ok"))
+        self.assertEqual([item.kind for item in status.pending], ["release", "firmware", "board"])
+        # --check-only belongs to a run of the check.
+        for argv in (["auto-update", "--status", "--check-only"], ["install", "--check-only"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                parse_args(argv)
+
     def test_enrolled_check_starts_the_firmware_update_still_waiting_after_the_release(self):
         # The mirror was unreachable when the release was installed; the release is current now.
         printer_root, paths, urlopen, forbidden, _ = self._waiting_printer(latest=None)
         paths.restart_marker_path.unlink()
         enrollment_path(paths).write_text("1\n", encoding="utf-8")
-        state_path(paths).write_text(json.dumps({"latest_checksum": "2" * 64}), encoding="utf-8")
+        auto_update.record_installed_build(paths, "2" * 64, "release")
         boards = [{"board": board, "state": "current"} for board in ("thr", "mcu")]
         (printer_root / ".vo_board_admission.json").write_text(json.dumps({
             "schema_version": 1, "package_version": self.manifest.package.version, "printer": "max4",
@@ -1618,30 +1965,23 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                          [("automatic", False, None)])
 
     def test_enrolled_check_waits_for_the_update_window_and_keeps_the_light_off(self):
-        # The printer's clock runs in UTC; the install looked the operator's timezone up, and the window is read in it.
+        # The window is read in the printer's time zone, which the install set from a lookup.
         printer_root, paths, urlopen, forbidden, _ = self._waiting_printer(latest=None)
         paths.restart_marker_path.unlink()
         enrollment_path(paths).write_text("1\n", encoding="utf-8")
-        state_path(paths).write_text(json.dumps({"latest_checksum": "2" * 64}), encoding="utf-8")
+        auto_update.record_installed_build(paths, "2" * 64, "release")
         (printer_root / ".vo_board_admission.json").write_text(json.dumps({
             "schema_version": 1, "package_version": self.manifest.package.version, "printer": "max4",
             "firmware": "01.01.06.05", "target_firmware": "01.01.07.01", "new_install": False,
             "boards": [{"board": board, "state": "current"} for board in ("thr", "mcu")]}))
 
-        def lookups(answers):
-            def lookup(request, timeout=0):
-                answer = answers[request.full_url]
-                if isinstance(answer, Exception):
-                    raise answer
-                return _BytesResponse(answer.encode())
-            return lookup
-
-        update_window.ensure_timezone(paths, reporter=PlainReporter(io.StringIO()), urlopen=lookups({
-            "https://ipapi.co/timezone/": OSError("unreachable"),
-            "https://worldtimeapi.org/api/ip": '{"timezone": "America/Chicago", "utc_offset": "-06:00"}'}))
-        # A saved timezone is kept at the next install.
-        update_window.ensure_timezone(paths, reporter=PlainReporter(io.StringIO()),
-                                      urlopen=lookups({"https://ipapi.co/timezone/": "Europe/Berlin"}))
+        # The printer's own zone, which the install set from a lookup.
+        system = printer_root / "system"
+        (system / "etc").mkdir(parents=True)
+        zone_environ = mock.patch.dict(os.environ, {"VO_SYSTEM_ROOT": str(system)})
+        zone_environ.start()
+        self.addCleanup(zone_environ.stop)
+        printer_time_zone.set_zone(paths, "America/Chicago", source="lookup", run=forbidden)
         settings = update_window.load_settings(paths)
         self.assertEqual((settings.timezone, settings.timezone_source), ("America/Chicago", "lookup"))
 
@@ -1987,17 +2327,22 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertFalse((printer_root / "config/vo_state.yaml").exists())
 
     def test_interrupt_after_configuration_commit_preserves_committed_state(self):
-        printer_root, paths, _ = self._fixture("01.01.06.03")
-        with mock.patch(
-            "installer.runtime.runner.maybe_apply_system_optimizations",
-            side_effect=KeyboardInterrupt,
-        ):
-            with self.assertRaises(KeyboardInterrupt):
-                self._run_install(paths)
+        # The configuration commits with the system changes, which hold Valve Oil's Klipper: stopped before them, the
+        # files are put back; stopped after, they stay.
+        for step, committed in (("maybe_apply_system_optimizations", False), ("boot_logo.install", True)):
+            with self.subTest(step=step):
+                printer_root, paths, _ = self._fixture("01.01.06.03")
+                printer_before = (printer_root / "config/printer.cfg").read_bytes()
+                with mock.patch(f"installer.runtime.runner.{step}", side_effect=KeyboardInterrupt):
+                    with self.assertRaises(KeyboardInterrupt):
+                        self._run_install(paths)
 
-        self.assertTrue((printer_root / "config/vo_state.yaml").exists())
-        self._assert_homing_speed(printer_root, "65")
-        self.assertTrue(paths.restart_marker_path.exists())
+                self.assertEqual((printer_root / "config/vo_state.yaml").exists(), committed)
+                self.assertEqual(paths.restart_marker_path.exists(), committed)
+                if committed:
+                    self._assert_homing_speed(printer_root, "65")
+                else:
+                    self.assertEqual((printer_root / "config/printer.cfg").read_bytes(), printer_before)
 
     def test_source_inclusive_restore_restores_stock_source(self):
         for firmware, source_variant, _ in RESTORE_CASES:
@@ -2039,6 +2384,29 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                     stock_source,
                 )
                 self.assertFalse(paths.restart_marker_path.exists())
+
+    def test_uninstall_stops_before_any_change_when_a_board_write_is_unverified(self):
+        # Uninstall puts QIDI's board firmware back before it changes anything else. A write it couldn't verify leaves
+        # the board's record, and the uninstall stops with the printer still installed, so the board's rescue runs
+        # with Valve Oil's tools and Klipper as the install left them.
+        printer_root, paths, _ = self._fixture("01.01.06.03")
+        self._run_install(paths)
+        cfg = printer_root / "config/printer.cfg"
+        installed = cfg.read_bytes()
+        state = paths.printer_data_root / self.manifest.state_file
+        record = paths.printer_data_root / THR_RECOVERY_MARKER
+
+        def unverified(**kwargs):
+            record.write_text("{}")
+            raise InstallerError("THR firmware is unverified.")
+
+        with mock.patch("installer.runtime.uninstall.restore_board_firmware", side_effect=unverified) as restore, \
+                self.assertRaises(InstallerError):
+            run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                          input_stream=io.StringIO("Y\nN\n"), urlopen=moonraker_urlopen())
+        self.assertTrue(restore.called)
+        self.assertEqual((cfg.read_bytes(), state.exists()), (installed, True))
+        self.assertFalse(paths.recovery_sentinel_path.exists())
 
     def test_uninstall_restores_stock_config_and_source(self):
         for firmware, source_variant, _ in RESTORE_CASES:
@@ -2083,6 +2451,11 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 self.assertFalse(klipper_cfg.has_section(
                     installed, "filament_switch_sensor filament_switch_sensor"))
 
+                # Valve Oil's copy of QIDI's update folder (update_folder.py) is Valve Oil's state and goes too.
+                copy = printer_root / ".vo_qidi_update_folder"
+                copy.mkdir()
+                (copy / "set").write_text(firmware + "\n", encoding="utf-8")
+
                 responses = io.StringIO("Y\nunused\n")
                 base_urlopen = moonraker_urlopen()
                 idle_checks = 0
@@ -2102,6 +2475,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                     input_stream=responses,
                     urlopen=uninstall_urlopen,
                 )
+                self.assertFalse(copy.exists())
 
                 self.assertEqual(idle_checks, 2)
                 self.assertEqual(responses.readline(), "unused\n")
@@ -2153,12 +2527,15 @@ class _BytesResponse:
         return self.url
 
 
-def _release_archive() -> bytes:
+def _release_archive(*, metadata: bytes | None = None) -> bytes:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-        payload = b"#!/bin/sh\nexit 0\n"
-        member = tarfile.TarInfo(f"{BUNDLE_ROOT_NAME}/install.sh")
-        member.mode = 0o755
-        member.size = len(payload)
-        archive.addfile(member, io.BytesIO(payload))
+        files = [("install.sh", b"#!/bin/sh\nexit 0\n")]
+        if metadata is not None:
+            files.append(("RELEASE_METADATA.yaml", metadata))
+        for name, payload in files:
+            member = tarfile.TarInfo(f"{BUNDLE_ROOT_NAME}/{name}")
+            member.mode = 0o755
+            member.size = len(payload)
+            archive.addfile(member, io.BytesIO(payload))
     return buffer.getvalue()

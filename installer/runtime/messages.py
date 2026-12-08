@@ -7,11 +7,25 @@ CHECKING_INSTALLED_PACKAGE = "checking installed package"
 PERFORMING_UNINSTALL_PREFLIGHT_CHECKS = "performing uninstall preflight checks"
 UNINSTALLING = "uninstalling"
 
-AI_DETECTION_PROMPT = "Would you like us to disable QIDI AI detection features?"
-AI_DETECTION_PROMPT_INSTRUCTION = "Type Y/YES to disable the backend service, or N/NO to keep AI detection enabled."
+VO_SCREEN_PROMPT_INSTRUCTION = "Type Y/YES to use the VO screen, Valve Oil's touchscreen app, or N/NO to keep QIDI's app."
+QIDI_APP_NOT_STARTED = ("QIDI's touchscreen app could not be started: {reason} Start it with: "
+                        "sudo systemctl start qidi-client.service")
+VO_SCREEN_SWITCHED = {"valve_oil": "The touchscreen shows the VO screen.", "qidi": "The touchscreen shows QIDI's app."}
+VO_SCREEN_SWITCH_REFUSED = "The touchscreen app wasn't switched: {reasons}."
+VO_SCREEN_SWITCH_FAILED = "The touchscreen app couldn't be switched: {reason}"
+VO_SCREEN_SWITCH_BLOCKERS = {
+    "printing": "a print is running, paused, or starting",
+    "printer_state_unknown": "the printer's state can't be read",
+    "installer_busy": "another installer run is in progress",
+    "firmware_update_pending": "a QIDI firmware update is pending",
+    "recovery_required": "an unfinished installer or board operation needs recovery first",
+    "vo_screen_unavailable": "the VO screen isn't installed on this printer yet",
+}
 SYSTEM_CHANGES_APPLYING = "Applying system changes. This can take a few minutes."
 SYSTEM_CHANGES_RESTORING = "Restoring system changes. This can take a few minutes."
-SYSTEM_OPTIMIZATIONS_FAILED = "System optimizations were not fully applied. Klipper config installation remains installed."
+SYSTEM_OPTIMIZATIONS_FAILED = "System optimizations were not fully applied."
+# An install or update whose system changes failed puts its Klipper files and configuration back with them.
+SYSTEM_CHANGES_FAILED_PUT_BACK = "The system changes failed, so everything this run changed was put back as it was before it."
 SYSTEM_RESTORE_PROMPT = "Would you like to restore system settings changed by Valve Oil?"
 SYSTEM_RESTORE_PROMPT_INSTRUCTION = "Type Y/YES to restore DNS, APT, service, and qidiclient system changes, or N/NO to skip."
 SYSTEM_RESTORE_SKIPPED = "System setting restore skipped."
@@ -48,6 +62,17 @@ AUTO_UPDATE_OFF = "Automatic updates are off: the hourly update check only shows
 AUTO_UPDATE_NOT_SCHEDULED = "The update check isn't scheduled on this printer yet; the next install (./install.sh) schedules it."
 AUTO_UPDATE_NOT_INSTALLED = "Update check: Valve Oil is not installed, so there is nothing to check."
 AUTO_UPDATE_CHECKED_NOT_ENROLLED = "Update check: automatic updates are off, so nothing was installed; what is waiting is shown in Fluidd, Valve Oil UI, and the printer warnings."
+AUTO_UPDATE_CHECKED_ONLY = "Update check: checked only, so nothing was installed; automatic updates install what is waiting at their next run."
+# QIDI's update folder lost its firmware manifest, as QIDI's Offline Update leaves it, and Valve Oil couldn't put it back.
+UPDATE_FOLDER_MISSING = ("QIDI's update folder, {folder}, is empty, and Valve Oil couldn't put QIDI's files for the "
+                         "{printer}'s firmware {version} back. Connect the printer to the internet and try again, or "
+                         "download QIDI firmware {version} from {url} and unzip it into {folder}.")
+UPDATE_FOLDER_MISSING_UNSUPPORTED = ("QIDI's update folder, {folder}, is empty, and this Valve Oil has no copy of QIDI's "
+                                     "files for the {printer}'s firmware {version}. Download QIDI firmware {version} "
+                                     "from {url} and unzip it into {folder}. A newer Valve Oil may support it.")
+UPDATE_FOLDER_MISSING_UNKNOWN = ("QIDI's update folder, {folder}, is empty, and QIDI's system package doesn't say which "
+                                 "firmware the printer runs. Download the printer's QIDI firmware from {url} and unzip it "
+                                 "into {folder}.")
 AUTO_UPDATE_STATE_UNREADABLE = "Valve Oil's installed state or the printer's firmware could not be read."
 AUTO_UPDATE_DISABLE_FAILED = "The update check's units could not be removed."
 AUTO_UPDATE_ALREADY_CURRENT = "Auto-update check: already current."
@@ -58,6 +83,7 @@ AUTO_UPDATE_SKIPPED_ANOTHER_RUN = "Update check skipped because another installe
 AUTO_UPDATE_SKIPPED_ACTIVE_PRINT = "Auto-update skipped because a print is active or paused, or a heater is on."
 AUTO_UPDATE_SKIPPED_OUTSIDE_WINDOW = "Auto-update waits for the update window, {window}."
 AUTO_UPDATE_SKIPPED_UNKNOWN_STATE = "Auto-update skipped because printer state could not be determined."
+AUTO_UPDATE_REPAIRING = "Auto-update check: the last update didn't finish and Klipper is halted on an error; installing it once more."
 AUTO_UPDATE_SKIPPED_KLIPPER_NOT_READY = "Auto-update skipped because Klipper isn't ready. Fix the error Fluidd shows, or run the Valve Oil installer."
 AUTO_UPDATE_SKIPPED_CHECKSUM_UNAVAILABLE = "Auto-update skipped because the latest release checksum could not be fetched."
 AUTO_UPDATE_SUDO_MISSING = "sudo is not available."
@@ -66,6 +92,9 @@ AUTO_UPDATE_CHECKSUM_FETCH_FAILED = "Could not fetch latest release checksum."
 AUTO_UPDATE_CHECKSUM_INVALID = "Latest release checksum was invalid."
 AUTO_UPDATE_INSTALLER_FETCH_FAILED = "Could not fetch latest installer."
 AUTO_UPDATE_INSTALLER_FAILED = "Latest installer failed."
+AUTO_UPDATE_OLDER_RELEASE = "The downloaded Valve Oil {version} is older than the installed {installed}, so it wasn't installed."
+# The result an install that finishes records in place of an update that failed or stopped before it.
+INSTALL_SUPERSEDED_UPDATE = "Valve Oil {version} is installed."
 
 COULD_NOT_DETECT_FIRMWARE_VERSION = "Could not detect firmware version."
 YOUR_FIRMWARE_VERSION_IS_NOT_SUPPORTED = "Your firmware version is not supported."
@@ -73,6 +102,7 @@ COULD_NOT_VALIDATE_PREVIOUS_PACKAGE_VERSION = "Could not validate previous packa
 CANNOT_CONTINUE_MISSING_THINGS = "Cannot continue because you're missing these things."
 COULD_NOT_DETERMINE_PRINTER_STATE = "Could not determine printer state."
 CANNOT_CONTINUE_ACTIVE_PRINT = "Cannot continue while a print is active or paused."
+REFUSED_DURING_PRINT = "A print is running or paused, so this was not done: {action}."
 CANNOT_CONTINUE_HEATER_ON = "Cannot continue while a heater is on. Turn the heaters off, then try again."
 KLIPPER_BUSY = "Klipper has not been idle long enough."
 NOT_ENOUGH_FREE_SPACE = "There is not enough free space to continue."

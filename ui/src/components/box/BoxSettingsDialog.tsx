@@ -1,6 +1,7 @@
-// Whether prints use the Box, and QIDI's Box settings, saved variables its Box modules read, set to 1 or 0 as QIDI's Fluidd did; Valve Oil's turn
-// spools while heating when its module is installed; and the printer's own load and unload motion. Detection on insertion
-// goes through QIDI's own command where the printer has it, so RS-485 Boxes get it too (boxCommands.setting).
+// QIDI's Box settings, saved variables its Box modules read, set to 1 or 0 as QIDI's Fluidd did; Valve Oil's turn spools
+// while heating when its module is installed; and the printer's own load and unload motion. Detection on insertion goes
+// through QIDI's own command where the printer has it, so RS-485 Boxes get it too (boxCommands.setting). Use QIDI Box,
+// whether prints use the Box, is switched on the Box card itself (BoxDeck).
 import { Dialog, Toggle } from '../ui'
 import { attempt } from '../toast'
 import { boxCommands, type BoxSetting, type BoxState } from '../../state/box'
@@ -9,14 +10,7 @@ import { BoxMotion } from './BoxMotion'
 import { t, type MessageKey } from '../../i18n'
 
 // Each setting's title and help are box.settings.<key> and box.settings.<key>_help.
-const SETTINGS: BoxSetting[] = [
-  // The printer-wide choice the print dialog's switch also sets. A new install turns it on when it finds a Box; later
-  // installs and updates leave it as set here.
-  'enable_box',
-  'auto_read_rfid',
-  'auto_init_detect',
-  'auto_reload_detect',
-]
+const SETTINGS: BoxSetting[] = ['auto_read_rfid', 'auto_init_detect', 'auto_reload_detect']
 const SPOOL_ROLL: BoxSetting = 'vo_box_spool_roll'
 const row = (key: BoxSetting, value: boolean) => ({ key, title: t(`box.settings.${key}` as MessageKey), help: t(`box.settings.${key}_help` as MessageKey), value })
 

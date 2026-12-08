@@ -12,8 +12,9 @@ import consoleMessages from './locales/en/console.json'
 import box from './locales/en/box.json'
 import spoolman from './locales/en/spoolman.json'
 import tune from './locales/en/tune.json'
+import motion from './locales/en/motion.json'
 import settings from './locales/en/settings.json'
 import system from './locales/en/system.json'
 import updates from './locales/en/updates.json'
 
-export const en = { common, app, home, control, files, preview, editor, history, console: consoleMessages, box, spoolman, tune, settings, system, updates }
+export const en = { common, app, home, control, files, preview, editor, history, console: consoleMessages, box, spoolman, tune, motion, settings, system, updates }

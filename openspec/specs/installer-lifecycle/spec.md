@@ -90,6 +90,13 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 - **AND** commands inside a print that has started, including resumes, are not held up
 - **AND** an update check fetches the latest release before it takes the lock, so the network wait does not stop a start, and on a printer not enrolled in automatic updates it holds the lock only shared
 
+#### Scenario: Nothing Valve Oil runs ends a print
+- **WHEN** the installer, an update check, a board firmware operation, or a Valve Oil service is about to stop or restart Klipper, Moonraker, or QIDI's touchscreen app, send a firmware restart, or reboot the host
+- **THEN** it asks Klipper right then, whatever it checked earlier in the run, and leaves the action undone while a print is running, paused, or starting, or while a Klipper that took the request doesn't answer
+- **AND** a Klipper that isn't running or isn't ready counts as no print
+- **AND** a run reports what it left undone; a Klipper restart it leaves undone stays pending for a later run, and a reboot waits for a later check
+- **AND** `scripts/check_print_disruption.py` fails on any such command in the installer or Valve Oil's services built without that check before it
+
 #### Scenario: A competing update cannot replace active progress
 - **WHEN** Update now races another installer or automatic update for the installer lock
 - **THEN** only the lock owner creates or finishes its update run and clears its pending release
@@ -112,8 +119,22 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 - **WHEN** installation changes validated targets
 - **THEN** a configuration backup and recoverable preimages are created automatically before the first write without requesting installation confirmation
 - **AND** the managed tree and guarded patches converge to the selected release
-- **AND** installed state is committed only after postflight verifies the resulting files and ownership ledger
+- **AND** installed state is committed only after postflight verifies the resulting files and ownership ledger, and the system changes have succeeded
 - **AND** failure restores preimages or records a recovery blocker when compensation cannot complete
+
+#### Scenario: Links in the config folder are part of the operator's config
+- **WHEN** an install, update, uninstall, legacy reset, or firmware update backs up `config/` holding links an operator or an add-on's installer made, to a file or a folder, inside or outside `config/`, or to nothing
+- **THEN** the backup holds each link as a link with the text it points to, never following it or archiving what it points to, and the operation goes on
+- **AND** a restore makes the same links again, and a rollback puts back each link it changed as the same link, never as a copy of what it pointed to
+- **AND** a backup that would write a file or a link through one of its own links is refused before anything is restored
+- **AND** QIDI's vendor links and `config/qidi_filament_config` stay out of backups, as before
+
+#### Scenario: A failed install or update leaves one release
+- **WHEN** an install or update fails after it changed Klipper's configuration, the Klipper modules, or the host, including when its system changes fail or a service doesn't start after them
+- **THEN** it puts back every file and host change it made, so the configuration, the Valve Oil modules in QIDI's Klipper and in Valve Oil's Klipper, the services, and an automatic update's bundle are all the earlier release's, or QIDI's on a new install
+- **AND** a Klipper started during the run, or one that isn't ready, is restarted on the files put back, so Klipper starts as it did before the run
+- **AND** the output says everything the run changed was put back
+- **AND** a failure after the system changes succeeded, such as writing the boot logo, leaves the new release installed
 
 #### Scenario: Guarded values above a declared maximum are lowered
 - **WHEN** a guarded option patch declares a maximum and its live value is a number above it, including a value the operator set
@@ -223,7 +244,7 @@ An install or update over an existing Valve Oil installation SHALL be able to re
 - **THEN** the printer counts as idle for the install, because a halted Klipper cannot be printing
 - **AND** no saved variable is read or written before the files, extra modules, and patches are written
 - **AND** the install then restarts the Klipper service without asking and, once Klipper is ready under a new process, verifies pending saved-variable expectations and initializes, enables, and maps saved variables as a normal install would
-- **AND** only then does it commit its state and go on to the system changes, the boot logo, the automatic-update settings, and the board firmware
+- **AND** only then does it go on to the system changes, commit its state with them, and go on to the boot logo, the automatic-update settings, and the board firmware
 
 #### Scenario: Klipper still does not start
 - **WHEN** Klipper is not ready under a new process after that restart
@@ -272,13 +293,11 @@ The installer SHALL initialize absent Valve Oil saved-variable preferences to re
 - **THEN** it treats the setting as present and writes no `vo_` default over it
 
 ### Requirement: Recoverable host optimization
-Every install and update SHALL apply the host OS optimizations, leaving only whether QIDI AI detection is turned off to the operator, persist that policy, preserve recoverable preimages, and keep host-operation failures separate from a verified printer-configuration result. System optimizations SHALL remain available through the same packaged install, update, and uninstall flow without requiring a separate package or operator command.
+Every install and update SHALL apply the host OS optimizations without asking the operator about them, persist that policy, preserve recoverable preimages, and commit an install's or update's configuration only together with its host changes. System optimizations SHALL remain available through the same packaged install, update, and uninstall flow without requiring a separate package or operator command.
 
 #### Scenario: Every install and update applies the OS optimizations
 - **WHEN** an install, `--yes` install, automatic update, or already-current automatic-update check runs while the printer is idle
 - **THEN** it applies the OS optimizations even when an earlier install recorded declining them, and records them as enabled
-- **AND** an interactive install asks only whether to turn off QIDI AI detection, and only while its service is running; otherwise, and in every noninteractive run, the recorded AI detection choice stands, keeping AI detection on when none was recorded
-- **AND** `--disable-ai-detection` or `--keep-ai-detection` replaces the recorded AI detection choice without asking
 
 #### Scenario: The unauthenticated ADB root shell is off the network
 - **WHEN** install, update, or automatic-update reconciliation applies the OS optimizations
@@ -291,7 +310,7 @@ Every install and update SHALL apply the host OS optimizations, leaving only whe
 - **THEN** each declared operation validates its live preconditions before mutation
 - **AND** installer-owned drift is reconciled without replacing first restore preimages
 - **AND** unowned, unknown, or user-modified state is preserved and reported
-- **AND** operation failure rolls back journaled host work without deleting a verified configuration install
+- **AND** operation failure rolls back journaled host work; in an install or update the configuration is put back with it, and a reconciliation leaves the installed configuration as it is
 - **AND** incomplete host compensation retains a recovery blocker and does not report the overall operation as complete
 - **AND** host backups are flushed to storage before a journal or installed state names them
 - **AND** a host backup that is missing or no longer matches its recorded hash is never restored and never blocks recovery, install, or uninstall; the file it backed up keeps what it has
@@ -331,14 +350,13 @@ Every install and update SHALL apply the host OS optimizations, leaving only whe
 - **THEN** every change in the operation is in place before any service restarts, and each changed service restarts once
 - **AND** adding or removing package services reloads systemd once, before those restarts, rather than once per service
 - **AND** a failed restart that a change requires fails the operation like any other host-operation failure
-- **AND** after restarting Moonraker, the installer waits a bounded time for Moonraker to answer and then restarts QIDI's touchscreen app, so the app does not keep showing a Moonraker outage
+- **AND** after restarting Moonraker, the installer waits a bounded time for Moonraker to answer and then restarts the touchscreen app the operator chose, so the app does not keep showing a Moonraker outage
 - **AND** a Klipper restart already pending for source activation stands in for the host change's own Klipper restart
 - **AND** a step that rollback cannot undo, such as retiring QIDI bundle patches once the package Fluidd is served, runs only after the restarts before it succeed
 
 #### Scenario: Host changes report their progress
 - **WHEN** an install, update, or uninstall applies or restores host changes
 - **THEN** they say the step can take a few minutes, install and update name each change as they apply it, and every operation names each service as it restarts it
-- **AND** when an install or update turns off QIDI AI detection, the note to turn off the matching touchscreen settings comes after the host changes and their restarts finish
 
 #### Scenario: Synchronous root writes are repaired first
 - **WHEN** enabled OS optimizations repair QIDI's Rockchip service that remounts the root filesystem with `sync`
@@ -597,6 +615,11 @@ The update check SHALL be scheduled on every installation. Installing a release,
 - **THEN** it installs no release, starts no firmware update, reconciles nothing, flashes no board, and completes no pending Klipper activation
 - **AND** what is waiting is published with the `klipper_not_ready` reason, which the printer warnings, Fluidd, and Valve Oil UI show
 
+#### Scenario: An update that didn't finish is installed once more over a halted Klipper
+- **WHEN** an enrolled update check inside its window finds Klipper halted on an error, nothing else stops the update, and the last recorded run was an automatic update's or Update now's install that failed or stopped without finishing, as a power cut stops it
+- **THEN** it installs the waiting release once more, as an install over an existing installation does with a halted Klipper, so the release ends installed with Klipper ready or every file is put back
+- **AND** it doesn't try again after that run fails, and a Klipper shut down, one whose last update finished, or one that doesn't answer is left as the scenario above says
+
 #### Scenario: A check without enrollment changes nothing
 - **WHEN** the update check runs on a printer that is not enrolled
 - **THEN** it publishes what is waiting and records the fetched checksum
@@ -607,29 +630,58 @@ The update check SHALL be scheduled on every installation. Installing a release,
 - **THEN** the printer warnings, Fluidd, and Valve Oil UI stop listing every waiting release no newer than the installed one, without waiting for the next check
 - **AND** a newer waiting release stays listed
 
+#### Scenario: Experimental updates follow the dev prerelease
+- **WHEN** the operator turns on experimental updates in Valve Oil UI
+- **THEN** the update check and Update now fetch the dev prerelease instead of the latest release, and the check finds a new prerelease by its archive checksum even when its package version is unchanged
+- **AND** the setting is recorded outside firmware-cleaned configuration, kept by updates and reinstalls, and removed by uninstall
+- **AND** a manual install, which records no archive checksum, is not taken for a new release by the next check when the latest release is its version
+
+#### Scenario: Leaving experimental updates installs nothing older
+- **WHEN** the operator turns experimental updates off on a printer running a dev build
+- **THEN** no stable release older than the installed version is listed as waiting or installed
+- **AND** the first stable release at least as new is listed as waiting, although its version can be the installed one, until a build from the stable feed is installed
+
+#### Scenario: An older release is refused before it replaces the installed bundle
+- **WHEN** an update check or Update now downloads a release whose version is older than the installed one
+- **THEN** it is refused before it replaces the installed bundle, and nothing is installed
+- **AND** the same archive is not downloaded again until the feed publishes another or the installed release changes
+- **AND** a child installer that fails before it changes the installed state gets the previous bundle back, and one that fails after leaves its own bundle in place
+
 #### Scenario: Automatic updates are switched on or off
 - **WHEN** the operator switches automatic updates in Fluidd, in Valve Oil UI, or with `auto-update.sh`
 - **THEN** only the enrollment changes, without a password, and it takes effect at the next check
 - **AND** the check stays scheduled either way
 
 #### Scenario: An update window limits when enrolled work starts
-- **WHEN** the operator has set an update window of whole hours, which may wrap past midnight, and an enrolled check runs outside it in the window's saved timezone, or in UTC without one
+- **WHEN** the operator has set an update window of whole hours, which may wrap past midnight, and an enrolled check runs outside it in the printer's time zone
 - **THEN** the check publishes what is waiting, with every waiting item blocked by `outside_window` naming the window and timezone, and returns without installing, reconciling, finishing a pending Klipper activation, starting a firmware update, reading or flashing a board, or advancing release state
 - **AND** inside the window, or without one, the check proceeds as before
 - **AND** Update now, direct installs, and a firmware update continuing after a power loss ignore the window
-- **AND** the status service reports the window, its timezone and where that came from, and whether now is inside it, and judges `outside_window` from the saved window and the clock rather than from the last check
+- **AND** the status service reports the window, the printer's time zone, and whether now is inside it, and judges `outside_window` from the saved window and the clock rather than from the last check
 
-#### Scenario: The window's timezone is saved once
-- **WHEN** an install finds no timezone saved for the update window
-- **THEN** it asks a geolocation service for the timezone of the printer's public address, trying a second when the first fails, and saves an answer the printer's zone database knows, recorded as looked up
-- **AND** a failed or unknown answer leaves the timezone unset without failing the install
-- **AND** a saved timezone is never looked up again; a browser's saved with a window in Fluidd or Valve Oil UI, or one given to `auto-update.sh --timezone`, replaces it
-- **AND** the window and timezone are kept outside firmware-cleaned configuration and removed by uninstall
+#### Scenario: The window follows the printer's time zone
+- **WHEN** the operator sets the printer's time zone, or an install sets it once as the printer time zone requirements say
+- **THEN** the update window is read in that zone from the next check on, and keeps no time zone of its own
+- **AND** `auto-update.sh --timezone` sets the printer's time zone, and a time zone posted with a window from Fluidd or Valve Oil UI sets it only while the printer is still on UTC
+- **AND** the window is kept outside firmware-cleaned configuration and removed by uninstall
 
 #### Scenario: An automatic update keeps a chamber light that was off, off
 - **WHEN** an enrolled check is about to install, finish a pending Klipper activation, start a firmware update, or flash boards, and Klipper reports `output_pin caselight` at 0
 - **THEN** it records a hold that ends 3 hours later, and while it lasts every Klipper start turns the chamber light off again
 - **AND** an ended hold is removed at the next Klipper start, a light that is on or can't be read gets no hold, and a check that holds the light and then changes nothing removes the hold it wrote
+
+### Requirement: An earlier release's updater can read a newer release's package description
+A release's package description (`installer/package.yaml`) SHALL load with the package description parser of every published release from 26.11.11.2 on, because an earlier release's update check and Update now load the newly installed package description with their own parser once the install ends. Releases before 26.11.11.2 already reject fields that later releases need.
+
+#### Scenario: An update from an earlier release finishes
+- **WHEN** an earlier release's update check or Update now installs a newer release
+- **THEN** the run ends successfully, with the newer release's version recorded as installed
+- **AND** a reboot the install left pending is handled in that run, as the reboot after host tuning requires
+
+#### Scenario: A description an earlier release can't read fails the checks
+- **WHEN** a change gives `installer/package.yaml` a value or field that a published release's parser rejects
+- **THEN** `scripts/check_release_manifest_loads.py` fails, naming each such release and its parser's error
+- **AND** a set_options patch for an option QIDI's config doesn't have writes its expected value as a string those parsers accept, which this release reads as the option being absent and never writes into a config file
 
 ### Requirement: THR transfer is admitted and byte-verified
 The THR transfer SHALL require supported firmware, idle ready state, zero heater targets, exclusive service ownership, and exact known THR application/bootloader identities with validated recovery timing. It MUST preserve stock recovery files before erase, run in recovery mode with a journal, and verify the complete resulting application and unchanged bootloader before success. It MUST NOT change `printer.cfg`.
@@ -662,7 +714,7 @@ The THR transfer SHALL require supported firmware, idle ready state, zero heater
 - **WHEN** firmware admission fails or firmware work does not reach verified readback
 - **THEN** no unknown image is programmed and verified configuration installation is preserved
 - **AND** potentially changed or unverified firmware retains recovery evidence, stopped serial-owning services, and a durable record against later installer operations until a rescue verifies the THR
-- **AND** configuration restore and uninstall never claim to revert MCU firmware
+- **AND** configuration restore never claims to revert MCU firmware
 
 #### Scenario: A transfer that doesn't reach verified readback is rescued
 - **WHEN** the transfer fails or its readback doesn't verify
@@ -812,6 +864,11 @@ Normal install and update SHALL provide a Fluidd dashboard card that shows and o
 - **AND** unrecognized or operator-modified files are preserved and recorded without failing other host patches
 - **AND** uninstall restoration stops and disables the service, removes unchanged package files, and restores the unchanged nginx site
 
+#### Scenario: Cards that use the route's earlier name
+- **WHEN** a Fluidd build, a card added to QIDI's Fluidd, or a Valve Oil UI page from a release before 26.12.03.2 requests the screen at `/vo-screen/`, or one from before 26.11.22.3 at `/tltg-screen/`
+- **THEN** the site serves it from the screen's route, `/vo-remote-screen/`, with the same authorization
+- **AND** dashboards saved with the card keep its place, since its layout ID is unchanged
+
 ### Requirement: Package-built Fluidd
 Normal install and update SHALL serve the package's pinned build of the project's Fluidd fork from a package-owned directory in place of QIDI's bundled Fluidd, independently of optional OS optimization policy, leaving QIDI's bundled Fluidd in place as the rollback. Fluidd requirements in this specification apply to whichever Fluidd nginx serves; their bundle patches apply only while QIDI's bundled Fluidd is served.
 
@@ -848,22 +905,27 @@ Normal install and update SHALL serve the package's pinned build of the project'
 - **AND** the build is removed only while it carries the package marker and nginx no longer serves it; otherwise it is preserved and reported
 
 ### Requirement: Package-built Valve Oil UI
-Normal install and update SHALL serve the package's Valve Oil UI build at `/valve-oil/` on the Fluidd nginx site, alongside the Fluidd that site serves at its root, independently of optional OS optimization policy. The release bundle builder SHALL build it from the repository's `ui/` source for the package version and pin the archive's checksum in the bundled manifest; the installer verifies, extracts, marks, replaces, and removes it under the same rules as the package-built Fluidd.
+Normal install and update SHALL serve the package's Valve Oil UI build as the Fluidd nginx site's root page and at `/valve-oil/`, with the package Fluidd at `/fluidd/`, independently of optional OS optimization policy. The release bundle builder SHALL build it from the repository's `ui/` source for the package version and pin the archive's checksum in the bundled manifest; the installer verifies, extracts, marks, replaces, and removes it under the same rules as the package-built Fluidd.
 
 #### Scenario: The release bundle carries a pinned build
 - **WHEN** the release bundle is built
 - **THEN** the builder builds Valve Oil UI from source with the package version, archives it with sorted entries and fixed timestamps and permissions, and records the archive's checksum in the bundled manifest
 - **AND** the bundle build fails when Node.js or npm is unavailable or the UI build fails
 
-#### Scenario: The build is served at /valve-oil/
+#### Scenario: The build is the site's root page
 - **WHEN** install or update runs with the build in the package, the build directory free or package-owned, and a recognized Fluidd nginx site that serves the package Fluidd
-- **THEN** the build is extracted, verified against the pinned checksum, and marked as package-owned before the nginx site gains the `/valve-oil/` route, in the same guarded change as the Fluidd root and printer-screen route
-- **AND** the route serves the build's files with no fallback page, `/valve-oil` redirects to `/valve-oil/`, and the build's page and `version.json` are served with caching disabled
-- **AND** the Fluidd that nginx serves at its root is unchanged
+- **THEN** the build is extracted, verified against the pinned checksum, and marked as package-owned before the nginx site serves it, in the same guarded change as the package Fluidd and printer-screen route
+- **AND** the site's root and `/valve-oil/` serve the build's files, `/valve-oil` redirects to `/valve-oil/`, and the build's page and `version.json` are served with caching disabled at both
+- **AND** `/fluidd/` serves the package Fluidd with its page uncached, and `/fluidd` redirects to `/fluidd/`
+- **AND** a site an earlier package version patched to serve the package Fluidd at its root, with or without Valve Oil UI at `/valve-oil/`, is updated in place to the same site an install makes
+
+#### Scenario: A browser that kept Fluidd's service worker reaches Valve Oil UI
+- **WHEN** a browser that registered Fluidd's service worker at the site's root opens the root after update
+- **THEN** that service worker is replaced by one that unregisters itself and reloads the pages it controlled, so the tab shows Valve Oil UI without a manual reload or clearing site data
 
 #### Scenario: Nginx never serves a directory the package does not own
 - **WHEN** the package has no Valve Oil UI build, or the build directory is not the current package build
-- **THEN** the nginx site has no `/valve-oil/` route, and a route added by an earlier run is removed in place
+- **THEN** the nginx site serves the package Fluidd at its root and has no Valve Oil UI or `/fluidd/` routes, and routes added by an earlier run are removed in place
 - **AND** an existing directory without the package marker is left unchanged and the outcome is recorded without failing other host operations
 
 #### Scenario: Restoration removes Valve Oil UI
@@ -872,7 +934,7 @@ Normal install and update SHALL serve the package's Valve Oil UI build at `/valv
 - **AND** the build is removed only while it carries the package marker and nginx no longer serves it; otherwise it is preserved and reported
 
 ### Requirement: Touchscreen app control in Fluidd
-Normal install and update SHALL let Fluidd's service controls restart, stop, and start QIDI's touchscreen app by allowing it in Moonraker's allowed-services list, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.
+Normal install and update SHALL let Fluidd's service controls restart, stop, and start QIDI's touchscreen app by allowing it in Moonraker's allowed-services list, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches. While the VO screen is the operator's choice, starting or restarting QIDI's app from Fluidd SHALL leave the VO screen on the touchscreen, and Fluidd SHALL offer no switch between the two apps.
 
 #### Scenario: The touchscreen app is listed with Fluidd's services
 - **WHEN** install or update finds a recognized allowed-services list without the touchscreen app
@@ -883,6 +945,10 @@ Normal install and update SHALL let Fluidd's service controls restart, stop, and
 - **WHEN** the allowed-services list is missing, is not a plain list of service names, or was modified after installation
 - **THEN** it is left unchanged and recorded without failing other host patches
 - **AND** uninstall restores an unchanged list to its original content and restarts Moonraker
+
+#### Scenario: Fluidd restarts QIDI's app while the VO screen is chosen
+- **WHEN** an operator starts or restarts QIDI's touchscreen app from Fluidd while the VO screen is the chosen app
+- **THEN** QIDI's app does not start and the VO screen keeps running on the touchscreen
 
 ### Requirement: Touchscreen firmware notice accepts package board firmware
 Normal install and update SHALL patch reviewed builds of QIDI's touchscreen executable so its firmware-version notices treat a board version that starts with QIDI's manifest version as current, independently of optional OS optimization policy, with the same preservation and restoration as the other guarded host patches.
@@ -996,10 +1062,16 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 - **THEN** it runs the package tree only when the choice is Valve Oil's Klipper, no QIDI firmware update is pending, and the firmware, QIDI's compiled modules, and the tree's files still match the tree's marker, and fewer than three starts in a row on it went without a ready acknowledgement
 - **AND** otherwise, or on any error in the launcher, it runs QIDI's original command unchanged and records why in a status file the operator sees
 
+#### Scenario: Modules added to QIDI's Klipper load in Valve Oil's
+- **WHEN** Valve Oil's Klipper loads a config section whose module its tree doesn't have, and QIDI's `~/klipper/klippy/extras` has a Python module or package of that name, linked or copied there by the operator or a third-party installer
+- **THEN** it loads that module as one of its own extras, so the section loads as it does on QIDI's Klipper, across updates that replace the tree
+- **AND** the tree's own modules are always used over QIDI's, and QIDI's compiled modules are never loaded from there
+
 #### Scenario: The operator switches both ways
 - **WHEN** the operator chooses QIDI's or Valve Oil's Klipper in Valve Oil UI or with `VO_KLIPPER USE=`
 - **THEN** the status service writes the choice and restarts Klipper through Moonraker
 - **AND** it refuses while a print is running or paused, or while an installer run is in progress, and refuses Valve Oil's Klipper while it isn't available or a QIDI firmware update is pending
+- **AND** a print that starts between the switch and its restart leaves Klipper running, with the choice saved, and the status says to restart Klipper once no print is running
 
 #### Scenario: Uninstall returns to QIDI's Klipper
 - **WHEN** uninstall runs
@@ -1042,6 +1114,34 @@ Normal install and update SHALL make QIDI's boot-time camera setup for crowsnest
 - **WHEN** a file already exists at the package's drop-in path without the package marker
 - **THEN** install and update leave it unchanged and report it
 - **AND** uninstall removes only an unchanged package drop-in
+
+### Requirement: The camera captures fully only while it is watched
+Normal install and update SHALL have the camera capture about one frame a second while no stream viewer is connected and no print with Moonraker's timelapse enabled is running, and capture at its configured rate otherwise, independently of optional OS optimization policy. Uninstall SHALL put back only what Valve Oil changed that is still as Valve Oil left it.
+
+#### Scenario: Nobody watches
+- **WHEN** no stream client is connected to the camera and no print with the timelapse enabled is running
+- **THEN** the camera captures about one frame a second, and a snapshot returns the latest frame captured
+
+#### Scenario: A viewer streams
+- **WHEN** Fluidd, Valve Oil UI, or another client opens the camera stream
+- **THEN** the camera captures at its configured rate while the stream stays open
+
+#### Scenario: Timelapse frames are current
+- **WHEN** a print is printing and Moonraker's timelapse is enabled
+- **THEN** the camera captures at its configured rate, so each timelapse frame shows the printer as it is when the frame is taken
+- **AND** after the print stops printing, or when the timelapse is off, the camera goes back to about one frame a second while nobody watches
+
+#### Scenario: QIDI's camera entry streams
+- **WHEN** Moonraker's camera entry is still QIDI's `qidi` entry for the printer's camera, with QIDI's snapshot-polling viewer
+- **THEN** install switches its viewer to the MJPEG stream, so every client that follows the entry gets full frame rate
+- **AND** a camera entry the operator renamed, pointed elsewhere, or gave another viewer is left as it is
+- **AND** uninstall puts QIDI's viewer back only while the entry still has the viewer install set
+
+#### Scenario: The flag goes in and comes out
+- **WHEN** QIDI's `crowsnest.conf` camera section has no `custom_flags`
+- **THEN** install adds `custom_flags: --slowdown`, and uninstall removes it while it still holds that value
+- **AND** `custom_flags` the operator set, before install or after it, are preserved and reported as user-modified
+- **AND** crowsnest restarts after install or uninstall only when its running streamer differs from `crowsnest.conf`, never during a print, and a restart that fails or is left for later doesn't fail the run
 
 ### Requirement: QIDI's Wi-Fi starts whenever wlan0 exists
 Normal install and update SHALL make QIDI's Wi-Fi service (`makerbase-wlan0.service`, `wpa_supplicant` on `wlan0`) wait for `wlan0` without giving up, and start whenever `wlan0` appears, on every supported printer, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.
@@ -1562,9 +1662,14 @@ A run started from a USB drive on a supported firmware SHALL leave QIDI's update
 - **WHEN** QIDI's app has installed the drive's package but the installer fails to start
 - **THEN** QIDI's update folder was already restored before the start was attempted
 
+#### Scenario: Firmware the drive has no files for
+- **WHEN** the drive's package runs on a printer whose QIDI firmware the drive carries no files for, and Valve Oil's copy is for that firmware
+- **THEN** QIDI's update folder is restored from the copy before the installer is started
+
 #### Scenario: Firmware with no restore set
-- **WHEN** the drive's package runs on a printer whose QIDI firmware the drive carries no files for
+- **WHEN** the drive's package runs on a printer whose QIDI firmware neither the drive nor Valve Oil's copy has files for, and the installer can't put the folder back from the mirror either
 - **THEN** the touchscreen says QIDI's update folder was emptied and how to get QIDI's files back, and nothing else changes
+- **AND** it says the firmware isn't supported yet only when the drive's release doesn't list it
 
 ### Requirement: Installs ask first and then run unattended
 An install started from the touchscreen or over SSH SHALL show the detected printer, QIDI firmware, and installed package version, ask every question that applies, and show one summary of the answers. It MUST NOT change the package's managed state before the operator confirms the summary, and MUST NOT need input from then until the finish screen.
@@ -1603,6 +1708,21 @@ Every install, whether started from a USB drive, over SSH, or as an automatic up
 - **WHEN** the package is uninstalled
 - **THEN** the published progress is removed with the status file
 
+### Requirement: Uninstall puts QIDI's board firmware back
+Uninstall, from SSH or Valve Oil UI, SHALL put QIDI's stock firmware back on each board this release manages that reports firmware Valve Oil built, before it changes anything else, through that board's `restore` without the `FLASH` prompt. It SHALL leave the QIDI firmware version, and any board firmware Valve Oil didn't build, as they are.
+
+#### Scenario: Boards on Valve Oil's firmware
+- **WHEN** the operator uninstalls and the THR, the mainboard, or a USB Box reports Valve Oil's firmware
+- **THEN** each of them holds QIDI's stock image, verified by readback, before the uninstall removes anything
+
+#### Scenario: A board can't be restored
+- **WHEN** Klipper isn't ready or doesn't report a board, no copy of QIDI's image is found, or the board isn't recognized
+- **THEN** that board keeps its firmware, and the uninstall carries on and names the board and the command that restores it
+
+#### Scenario: A write isn't verified
+- **WHEN** a board's restore leaves its unverified-write record
+- **THEN** the uninstall stops with nothing else changed, until that board's rescue has run
+
 ### Requirement: Uninstall from the browser
 The status service SHALL start the installed bundle's uninstall when the operator asks from Valve Oil UI, with every question answered by the request, and SHALL refuse while the uninstall would refuse or stop at once. The uninstall SHALL run detached from the service, so it goes on when it stops and removes the service.
 
@@ -1627,3 +1747,168 @@ Every install, update, and uninstall run SHALL write a log of what it detected, 
 #### Scenario: Run fails
 - **WHEN** an install started over SSH or from a USB drive fails
 - **THEN** the failure message names the log, and the log holds the failed step and its error
+
+### Requirement: Configure Spoolman from Valve Oil
+Valve Oil SHALL let an operator configure an existing Spoolman server in Settings → Add-ons without installing Spoolman. It SHALL accept HTTP and HTTPS base URLs, including a reverse-proxy path prefix, without embedded credentials, query, or fragment.
+
+#### Scenario: An idle printer applies a reachable address
+- **WHEN** an operator saves a new, reachable address while the printer is idle
+- **THEN** Valve Oil changes only the `[spoolman]` server setting in Moonraker's configuration and requests a Moonraker restart
+- **AND** existing spool assignments and unrelated settings are preserved
+
+#### Scenario: A save cannot safely proceed
+- **WHEN** the address is invalid or unreachable, the saved address no longer matches the operator's copy, or the printer is printing, paused, or its state cannot be verified
+- **THEN** Valve Oil reports the problem without writing the configuration or restarting Moonraker
+
+#### Scenario: HTTPS identity cannot be verified
+- **WHEN** the HTTPS server presents an untrusted certificate or one that does not match the hostname
+- **THEN** Valve Oil rejects the address without writing the configuration or downgrading to HTTP
+
+#### Scenario: The HTTP API is reachable but the connection is not ready
+- **WHEN** the Spoolman HTTP API responds but Moonraker has not connected to its WebSocket
+- **THEN** Valve Oil does not show Spoolman as connected until Moonraker reports it connected
+
+#### Scenario: Moonraker does not restart
+- **WHEN** Moonraker refuses the restart, or keeps answering with the previous address for the whole bounded wait
+- **THEN** Valve Oil reports that the change was not applied and restores the previous file if no other process has changed it in the meantime
+
+#### Scenario: Moonraker restarts slowly
+- **WHEN** Moonraker stops answering after the restart request and has not reported the new address by the end of the bounded wait
+- **THEN** Valve Oil keeps the new file, since Moonraker may already have read it, and reports that the address is saved but not yet confirmed
+
+#### Scenario: A saved address was written by hand
+- **WHEN** Moonraker's `[spoolman]` server is an address Valve Oil would not accept as new input, such as one with credentials
+- **THEN** Valve Oil shows it as written and lets the operator replace it
+
+#### Scenario: The save takes longer than the page waits
+- **WHEN** the printer checks Spoolman and waits for Moonraker
+- **THEN** a name lookup is limited on its own, the check runs before Valve Oil takes the locks that keep prints from starting, and the service answers before Valve Oil UI stops waiting
+
+### Requirement: The update check runs when the operator asks
+When the operator asks from Valve Oil UI, the status service SHALL run the installed release's update check at once, whether or not the printer is enrolled in automatic updates. That check SHALL only publish what is waiting, as a check without enrollment does. On an enrolled printer it SHALL also publish why the waiting work hasn't run, without finishing a pending Klipper activation or changing the checksum state the next automatic run decides from.
+
+#### Scenario: Checking with automatic updates on
+- **WHEN** the operator presses Check now on a printer enrolled in automatic updates while a newer release is published
+- **THEN** the release is shown as waiting with why it hasn't been installed yet, and nothing is installed, reconciled, read, flashed, restarted, or done with sudo
+- **AND** the next automatic run installs it as it would have without the check
+
+### Requirement: An asked-for check is reported and runs alone
+The status service SHALL report while an update check runs, the timer's included, and how the check it started ended. It SHALL refuse to start one while another check, an update, an uninstall, or another installer run is in progress, and SHALL refuse Update now and Uninstall while an update check runs.
+
+#### Scenario: A check that doesn't finish
+- **WHEN** the check ends without publishing, as when another installer run holds the lock, or runs for more than 5 minutes and is stopped with everything it started
+- **THEN** Valve Oil UI says the check didn't finish and why, until a later check publishes
+
+#### Scenario: Something else is running
+- **WHEN** the operator presses Check now while an update check, an update, an uninstall, or another installer run is in progress
+- **THEN** the check is refused with every reason
+
+### Requirement: Valve Oil's services run from one native program
+Normal install and update SHALL run Valve Oil's services `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, `vo-status`, and `vo-ssh-console` from one package-built native program, each under its own unit name, user, groups, sandboxing, priority, CPU pinning, memory ceiling, and restart policy. `vo-ssh-console` SHALL start only when a browser connects to it. Every interface those services offer SHALL stay as the other requirements describe it.
+
+#### Scenario: An update from a release that ran them from Python
+- **WHEN** an install or update replaces services an earlier release ran from Python files, and the operator, VO UI, the Fluidd fork, a Klipper module, or QIDI's Moonraker extension uses them
+- **THEN** each service answers on the same address, routes, headers, messages, and agent methods, reads and writes the same files, and behaves as before
+- **AND** a VO UI or Fluidd page loaded before the update keeps working once it reconnects, without a reload
+
+#### Scenario: The services need no Python
+- **WHEN** a service starts
+- **THEN** no Python interpreter runs for it, and it starts whether or not the system Python or Moonraker's virtualenv is present or was changed by a QIDI update
+
+### Requirement: Valve Oil's services stay within a resource budget
+The services SHALL together hold at most 15 MB of proportional memory and use less CPU than the Python services they replaced, measured at idle on each supported printer over 60 s from `/proc`, with Klipper ready and no browser connected.
+
+#### Scenario: The budget is checked before the program changes
+- **WHEN** a release changes the services' program
+- **THEN** the services are measured on a Max 4, a Plus 5, and a Smart 5 with that release installed, and the release ships the change only when the measurements are within the budget
+
+#### Scenario: The remote screen while watched
+- **WHEN** one viewer watches the touchscreen while the screen changes
+- **THEN** the remote screen uses no more CPU than the Python service did on the same printer for the same screen
+
+### Requirement: The services' program is installed and removed with the package
+Install, update, rollback, and uninstall SHALL manage the services' program, the units that run it, and the Python files earlier releases ran the services from with the same recognition, journaling, preservation, and restoration as the other guarded host patches, independently of optional OS optimization policy.
+
+#### Scenario: Install and update put the package's program in place
+- **WHEN** install or update finds the program's path absent or holding an earlier package build
+- **THEN** it puts the package build there owned by root and writable only by root, replaces the services' units, and restarts each changed service once, after the other host changes in the transaction
+- **AND** a file at that path the package didn't put there is left unchanged and reported, and the services that would run from it keep running as before
+
+#### Scenario: An earlier release's Python files are removed
+- **WHEN** install or update finds the Python files an earlier release ran the services from, and they are the package's
+- **THEN** it removes them once the services run from the program
+- **AND** a Python file an operator changed is left in place and reported, and is not run
+
+#### Scenario: A service that doesn't start
+- **WHEN** a service doesn't start, or doesn't answer on its interface, after install or update replaces it
+- **THEN** the run reports which service failed, and the host transaction puts that release's earlier files and units back, so the earlier service runs again
+
+#### Scenario: Rollback and uninstall
+- **WHEN** an update rolls back, or Valve Oil is uninstalled
+- **THEN** rollback puts back the earlier release's program, Python files, and units, and uninstall stops and disables the services and removes the unchanged program and units, as for the other package services
+
+### Requirement: A hand-installed Shake&Tune is removed
+Install and update SHALL remove Shake&Tune that the operator installed by hand into QIDI's Klipper, after the config backup, because Valve Oil's own Shake&Tune replaces it on both Klippers. The removal SHALL take only what belongs to that install, and SHALL leave earlier Shake&Tune results in place. Uninstall SHALL NOT put it back.
+
+#### Scenario: Install finds a hand install
+- **WHEN** install or update finds `klippy/extras/shaketune` in QIDI's Klipper as a link into an upstream Shake&Tune checkout
+- **THEN** the link, the checkout, Moonraker's update entry for it, links in the config folder into the checkout with the `[include]` lines that load them, and the operator's `[shaketune]` section are removed
+- **AND** the install's summary lists what it removed, and Shake&Tune's commands run Valve Oil's tools after Klipper restarts
+
+#### Scenario: Upstream is loaded again later
+- **WHEN** the operator installs upstream Shake&Tune again after Valve Oil
+- **THEN** Klipper starts, and Valve Oil's tools leave upstream's commands alone until the next install or update removes it
+
+#### Scenario: Something else is at that path
+- **WHEN** `klippy/extras/shaketune` is a regular file or folder, or a link that doesn't lead to an upstream Shake&Tune checkout
+- **THEN** the install leaves it and everything else alone and says so in its summary
+
+### Requirement: Valve Oil's login message
+An install SHALL show Valve Oil's header in the printer's SSH and console login message in place of QIDI's, without editing QIDI's files, and uninstall SHALL bring QIDI's back.
+
+#### Scenario: Logging in after an install
+- **WHEN** someone logs in to a printer with Valve Oil installed
+- **THEN** the message shows the Valve Oil logo, within 80 columns, in place of QIDI's banner and warning
+- **AND** under it the installed release, the printer, its QIDI firmware, the Klipper running, and the addresses of Valve Oil UI and Fluidd, each left out when the file it comes from can't be read
+- **AND** the system figures QIDI's other login scripts print follow it unchanged
+
+#### Scenario: An operator's own setting
+- **WHEN** the setting file that switches QIDI's header off exists and Valve Oil didn't write it
+- **THEN** the install keeps it as it is, and adds only Valve Oil's header
+
+#### Scenario: Uninstall
+- **WHEN** Valve Oil is uninstalled, whether or not the operator undoes the OS optimizations
+- **THEN** the files Valve Oil wrote are removed, so QIDI's header shows again, and a setting file Valve Oil didn't write is left as it is
+
+### Requirement: A missing update folder is put back
+When QIDI's firmware manifest is missing, an install, an uninstall, the USB installer, and the update check SHALL first put back QIDI's update folder for the firmware QIDI's system package says is installed, from Valve Oil's copy or else from the mirror release `installer/package.yaml` pins, each file matching its pin and owned by root. They SHALL then read the firmware as usual.
+
+#### Scenario: The folder was emptied
+- **WHEN** QIDI's update folder has no firmware manifest and QIDI's system package names a firmware the release lists
+- **THEN** the folder holds QIDI's manifest and board images for that firmware before the run reads the firmware, and the run goes on as it would have with them
+- **AND** the run's log says the folder was put back and where its files came from
+
+#### Scenario: No network
+- **WHEN** the folder is put back on a printer without a network and Valve Oil's copy matches the installed firmware
+- **THEN** it comes back from the copy
+
+#### Scenario: The folder can't be put back
+- **WHEN** QIDI's system package names a firmware the release doesn't list, or no file source answers or matches its pin
+- **THEN** nothing is written to QIDI's update folder
+- **AND** the run stops or the check fails with a message that QIDI's update folder is empty and how to get QIDI's files back, naming the firmware QIDI's system package reports
+- **AND** a dry run says what it would restore and writes nothing
+
+#### Scenario: A manifest is present
+- **WHEN** QIDI's update folder holds a firmware manifest
+- **THEN** no run changes the folder's files for this reason, whatever the manifest names
+
+### Requirement: Valve Oil keeps a copy of QIDI's update folder
+An install SHALL keep a copy of QIDI's firmware manifest and board images for the installed firmware when every file matches a restore set's pins for that firmware, and SHALL replace an earlier copy for other firmware. Uninstall SHALL remove the copy.
+
+#### Scenario: Install on an intact folder
+- **WHEN** an install finishes on a printer whose update folder matches a restore set for its firmware
+- **THEN** Valve Oil's copy holds that set
+
+#### Scenario: Folder that doesn't match
+- **WHEN** an install finds update-folder files that don't match any restore set for the firmware
+- **THEN** the earlier copy is kept as it was if it is for the installed firmware, and removed otherwise

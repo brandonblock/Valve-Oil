@@ -1,0 +1,16 @@
+[package]
+name = "vo-moonraker"
+description = "Valve Oil's services' Moonraker client: JSON-RPC over its Unix socket, and its HTTP API on the loopback"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+ureq.workspace = true
+vo-common.workspace = true
+
+[lints]
+workspace = true

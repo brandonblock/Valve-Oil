@@ -8,6 +8,13 @@
   "reconnecting_long_other": "La impresora lleva {{count}} minutos sin responder. No la apagues. Mira su pantalla para ver qué está haciendo.",
   "dont_power_off": "No apagues la impresora hasta que termine.",
   "card": {
+    "source_changed": "La próxima comprobación buscará compilaciones de desarrollo, o Actualizar ahora instala la más reciente.",
+    "experimental": "Recibir actualizaciones experimentales",
+    "experimental_sub": "Instala compilaciones de desarrollo. Si lo desactivas, la impresora conserva su compilación hasta que salga una versión estable al menos igual de nueva.",
+    "leaving_dev": "Esta compilación de desarrollo sigue instalada hasta que salga una versión estable al menos igual de nueva.",
+    "experimental_error": "No se pudieron cambiar las actualizaciones experimentales: {{error}}",
+    "installed_build": "Compilación instalada: {{build}}",
+    "available_build": "Compilación disponible: {{build}}",
     "updating": "Actualizando",
     "waiting": "Pendiente de instalar",
     "up_to_date": "Al día",
@@ -32,21 +39,24 @@
     "open_issue": "Abrir una incidencia",
     "support_error": "No se pudo descargar el paquete de soporte: {{error}}",
     "last_checked": "Última búsqueda de actualizaciones: {{time}}",
-    "checking": "Comprobando…"
+    "checking": "Comprobando…",
+    "check_now": "Buscar ahora",
+    "checking_now": "Buscando actualizaciones…",
+    "never_checked": "Aún no se han buscado actualizaciones",
+    "check_now_failed": "La búsqueda de actualizaciones no terminó.",
+    "check_now_failed_message": "La búsqueda de actualizaciones no terminó: {{message}}",
+    "check_now_blocked": "No se pudo iniciar la búsqueda. {{reasons}}",
+    "check_now_error": "No se pudo iniciar la búsqueda: {{error}}"
   },
   "window": {
     "title": "Franja de actualización",
     "hours": "Las actualizaciones automáticas solo empiezan entre estas horas.",
     "any_hour": "Las actualizaciones automáticas pueden empezar a cualquier hora.",
     "timezone": {
-      "this_browser": "Las horas están en {{timezone}} (la zona horaria de este navegador).",
-      "utc": "Las horas están en UTC.",
-      "lookup": "Las horas están en {{timezone}} (deducida de la dirección de internet de la impresora).",
-      "operator": "Las horas están en {{timezone}} (configurada por SSH).",
-      "browser": "Las horas están en {{timezone}} (configurada desde un navegador).",
-      "other": "Las horas están en {{timezone}}."
+      "printer": "En la zona horaria de la impresora, {{timezone}}.",
+      "this_browser": "Las horas están en {{timezone}} (la zona horaria de este navegador)."
     },
-    "use_timezone": "Usar {{timezone}}",
+    "change_timezone": "Cambiar",
     "any_time": "Cualquier hora",
     "set_hours": "Elegir horas",
     "start_hour": "Hora de inicio",
@@ -92,6 +102,7 @@
     "code": {
       "run_in_progress": "Disponible cuando termine la actualización en curso.",
       "installer_busy": "Valve Oil está buscando actualizaciones o instalando. Disponible cuando termine.",
+      "check_running": "Valve Oil está buscando actualizaciones. Disponible cuando termine la búsqueda.",
       "printing": "Hay una impresión en curso o en pausa. Disponible cuando termine.",
       "heaters_on": "Hay un calentador encendido. Disponible cuando todos los calentadores estén apagados.",
       "printer_state_unknown": "Klipper no ha dicho si la impresora está inactiva. Disponible cuando esté lista.",
@@ -233,7 +244,7 @@
     "title": "Desinstalar Valve Oil",
     "sub": "Restaura Fluidd, los archivos de Klipper y Moonraker y la app de la pantalla táctil de QIDI, y quita Valve Oil UI. El firmware se queda como está.",
     "button": "Desinstalar",
-    "confirm": "¿Desinstalar Valve Oil de esta impresora? Restaura todo lo que Valve Oil cambió en los archivos de QIDI: Fluidd, los archivos de Klipper y Moonraker y la app de la pantalla táctil de QIDI, que vuelve a ofrecer las actualizaciones de firmware de QIDI. Quita Valve Oil UI, incluida esta página, y desactiva las actualizaciones automáticas. El firmware de QIDI y el firmware de las placas se quedan como están. Klipper y Moonraker se reinician mientras se ejecuta, así que la impresora no se puede usar durante unos minutos.",
+    "confirm": "¿Desinstalar Valve Oil de esta impresora? Restaura todo lo que Valve Oil cambió en los archivos de QIDI: Fluidd, los archivos de Klipper y Moonraker y la app de la pantalla táctil de QIDI, que vuelve a ofrecer las actualizaciones de firmware de QIDI. Quita Valve Oil UI, incluida esta página, y desactiva las actualizaciones automáticas. También vuelve a poner el firmware de QIDI en la placa del cabezal (THR), la placa base y las QIDI Box USB que tienen el de Valve Oil. La versión del firmware de QIDI se queda como está. Klipper y Moonraker se reinician varias veces mientras se ejecuta, así que la impresora no se puede usar durante hasta diez minutos. No la apagues hasta que termine.",
     "undo_optimizations": "Deshacer también las optimizaciones del sistema operativo",
     "undo_optimizations_sub": "Restaura los ajustes de QIDI para la swap, la CPU, el almacenamiento, las fuentes de paquetes y los servicios que Valve Oil desactivó. Si eso necesita un reinicio, la impresora se reinicia cuando termina la desinstalación.",
     "running_title": "Desinstalando Valve Oil",

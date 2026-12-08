@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Cpu,
   Ellipsis,
@@ -8,6 +8,7 @@ import {
   History,
   House,
   LoaderCircle,
+  MonitorSmartphone,
   Moon,
   Move,
   RefreshCw,
@@ -27,6 +28,7 @@ import { UploadsPanel } from './components/Upload'
 import { BedScrewsDialog, ManualProbeDialog } from './components/tune/HelperDialogs'
 import { AskHost, Loading, confirm, useModalFocus } from './components/ui'
 import { LogoMark } from './components/Logo'
+import { PrinterLogo } from './components/PrinterLogo'
 import { NotificationsButton } from './components/Notifications'
 import { HealthButton } from './components/Panels'
 import { useUiSetting } from './components/settings/fluidd'
@@ -39,8 +41,11 @@ import { useStore } from './lib/store'
 import { installStepText, installTitle } from './components/updates/Install'
 import { fluiddUrl } from './lib/links'
 import { useTheme } from './lib/theme'
+import { useApplyIdentity } from './state/identity'
 import { t, type MessageKey } from './i18n'
 import { confirmAndSaveConfig } from './components/save-config'
+import { launcher, togglePopOut } from './components/ssh-console/launcher'
+import { screenWindow, toggleScreenWindow } from './components/system/screen-window'
 
 // Screens other than Home and Updates load when first opened, so the first page a tablet shows is small.
 const FilesScreen = lazy(() => import('./screens/Files').then((m) => ({ default: m.FilesScreen })))
@@ -51,6 +56,9 @@ const HistoryScreen = lazy(() => import('./screens/History').then((m) => ({ defa
 const SystemScreen = lazy(() => import('./screens/System').then((m) => ({ default: m.SystemScreen })))
 const FilamentsScreen = lazy(() => import('./screens/Filaments').then((m) => ({ default: m.FilamentsScreen })))
 const SettingsScreen = lazy(() => import('./screens/Settings').then((m) => ({ default: m.SettingsScreen })))
+// The SSH console's pop-out window and questions, once the console has opened on this page.
+const ConsoleHost = lazy(() => import('./components/ssh-console/Host'))
+const ScreenWindowHost = lazy(() => import('./components/system/ScreenWindow'))
 
 // Labels are message keys, looked up while rendering.
 type NavItem = { route: Route; labelKey: MessageKey; icon: ReactNode; mobile?: boolean }
@@ -94,6 +102,7 @@ export function App() {
   const shown: Route = route === 'filaments' && !boxPresent && klippy === 'ready' ? 'home' : route
   // Uninstalling removes Valve Oil UI itself, so nothing else on the page is used until it ends.
   const uninstalling = useUninstallShown()
+  useApplyIdentity()
 
   let body: ReactNode
   // Updates talks to Valve Oil's status service, not Moonraker, so it stays up while an update restarts Moonraker.
@@ -112,7 +121,7 @@ export function App() {
     <div className="flex h-full">
       <aside className="rail hidden md:flex">
         <a href={href('home')} className="mb-2 grid place-items-center pt-1 pb-1" title="Valve Oil" aria-label={t('app.nav.home')}>
-          <LogoMark height={40} />
+          <PrinterLogo height={40} />
         </a>
         {NAV.map((n) => (
           <RailItem key={n.route} item={n} on={shown === n.route} />
@@ -132,7 +141,7 @@ export function App() {
         <Warnings />
         {klippy !== 'ready' && klippy !== 'unknown' && conn === 'open' && shown !== 'updates' && <KlippyStrip />}
         <div className="min-h-0 flex-1 overflow-auto">
-          <div className={cockpit ? 'h-full p-3.5 pb-24 md:p-[18px] md:pb-[18px]' : `mx-auto grid grid-cols-1 content-start gap-3.5 p-3.5 pb-24 md:p-[18px] md:pb-[18px] ${shown === 'system' ? '' : 'max-w-[1500px]'}`}>{body}</div>
+          <div className={cockpit ? 'h-full p-3.5 pb-24 md:p-[18px] md:pb-[18px]' : `mx-auto grid grid-cols-1 content-start gap-3.5 p-3.5 pb-24 md:p-[18px] md:pb-[18px] ${shown === 'system' || shown === 'tune' ? '' : 'max-w-[1500px]'}`}>{body}</div>
         </div>
         <MobileNav nav={NAV} route={shown} />
       </main>
@@ -147,7 +156,66 @@ export function App() {
         </>
       )}
       <AskHost />
+      <SshConsoleHost />
+      <ScreenHost />
     </div>
+  )
+}
+
+/** The SSH console's window and questions, loaded the first time the console opens; Ctrl+` opens or closes the window. */
+function SshConsoleHost() {
+  const loaded = useStore(launcher, (l) => l.loaded)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '`' || e.code === 'Backquote')) {
+        e.preventDefault()
+        e.stopPropagation()
+        togglePopOut()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+  if (!loaded) return null
+  return (
+    <Suspense fallback={null}>
+      <ConsoleHost />
+    </Suspense>
+  )
+}
+
+/** The Printer screen's window, loaded the first time it opens. */
+function ScreenHost() {
+  const popped = useStore(screenWindow, (s) => s.popped)
+  const [loaded, setLoaded] = useState(popped)
+  useEffect(() => {
+    if (popped) setLoaded(true)
+  }, [popped])
+  if (!loaded) return null
+  return (
+    <Suspense fallback={null}>
+      <ScreenWindowHost />
+    </Suspense>
+  )
+}
+
+/** The top bar's button for the Printer screen's window. */
+function ScreenButton() {
+  const popped = useStore(screenWindow, (s) => s.popped)
+  return (
+    <button className={`iconbtn ${popped ? 'screen-on' : ''}`} onClick={toggleScreenWindow} aria-label={t('app.topbar.printer_screen')} title={t('app.topbar.printer_screen')} aria-pressed={popped}>
+      <MonitorSmartphone size={17} />
+    </button>
+  )
+}
+
+/** The top bar's button for the SSH console's pop-out window. */
+function ConsoleButton() {
+  const popped = useStore(launcher, (l) => l.popped)
+  return (
+    <button className={`iconbtn ${popped ? 'ssh-on' : ''}`} onClick={togglePopOut} aria-label={t('app.topbar.ssh_console')} title={t('app.topbar.ssh_console')} aria-pressed={popped}>
+      <SquareTerminal size={17} />
+    </button>
   )
 }
 
@@ -341,20 +409,33 @@ function TopBar() {
   const [theme, toggleTheme] = useTheme()
   const [confirmEstop] = useUiSetting('general.confirmOnEstop')
   const conn = usePrinter((s) => s.conn)
-  // The model the installer detected (QIDI Max 4, Plus 5, or Smart 5), from Valve Oil's status service.
-  const name = useStore(valveOil, (s) => s.status?.printer.name ?? null)
+  // The operator's name for this printer, set in Settings, or else the model the installer detected (QIDI Max 4,
+  // Plus 5, or Smart 5) from Valve Oil's status service.
+  const [own] = useUiSetting('general.instanceName')
+  const model = useStore(valveOil, (s) => s.status?.printer.name ?? null)
+  const name = own.trim()
   return (
     <div className="topbar relative flex flex-wrap items-center gap-x-2 border-b border-line px-3.5 py-2.5 pt-[max(10px,env(safe-area-inset-top))] lg:gap-x-3 md:px-[18px]" style={{ background: 'var(--page)' }}>
       <a href={href('home')} className="flex flex-none items-center gap-2.5 md:hidden" aria-label={t('app.nav.home')}>
-        <LogoMark height={30} />
+        <PrinterLogo height={30} />
       </a>
       {/* i18n-ignore: the product's wordmark */}
       <span className="wordmark hidden md:inline">VALVE OIL</span>
-      {name && (
+      {name ? (
         <>
-          <span className="hidden text-ink-3 xl:inline">|</span>
-          <span className="hidden min-w-0 truncate font-semibold text-ink-2 xl:inline">{name}</span>
+          <span className="hidden text-ink-3 md:inline">|</span>
+          {/* Takes what room the row has, up to its full width, and never wraps the controls onto another row. */}
+          <span className="max-w-max min-w-0 flex-[1000_1_0%] truncate font-semibold text-ink-2" title={name}>
+            {name}
+          </span>
         </>
+      ) : (
+        model && (
+          <>
+            <span className="hidden text-ink-3 xl:inline">|</span>
+            <span className="hidden min-w-0 truncate font-semibold text-ink-2 xl:inline">{model}</span>
+          </>
+        )
       )}
       {/* Status text must not displace the controls: on a phone it wraps onto its own row below them. */}
       <div className="topbar-state order-last flex w-full min-w-0 flex-wrap items-center gap-2 empty:hidden max-md:[&:not(:empty)]:mt-2 md:order-none md:w-auto md:flex-initial [&_.pill]:max-w-full [&_.pill]:whitespace-normal [&_.pill]:[overflow-wrap:anywhere]">
@@ -363,6 +444,8 @@ function TopBar() {
       </div>
       <div className="flex-1" />
       <MiniTemps />
+      <ScreenButton />
+      <ConsoleButton />
       <HealthButton />
       <NotificationsButton />
       <button className="iconbtn" onClick={toggleTheme} aria-label={t('app.topbar.switch_theme')} title={t('app.topbar.switch_theme')}>

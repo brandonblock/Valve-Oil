@@ -7,12 +7,15 @@ import unittest
 from installer.tests.gcode_flow import checks, slicer
 from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
 from installer.tests.gcode_flow.qidi import BoxSetup
+from installer.tests.gcode_flow.test_box_flows import LOADED
 from installer.tests.gcode_flow.test_power_loss_resume import WALL_LINES, saved_state, two_parts
 
 PRINT_TEMPERATURE = 250.
 FAN_OFF_BELOW = 170.
 # How far a cancel drops the bed, mm, unless Z's travel ends sooner.
 BED_DROP = 20.
+# How far a print error drops the bed, mm, unless Z's travel ends sooner.
+ERROR_DROP = 50.
 PRINT = "\n".join(["G1 X100 Y100 E1 F3000", "G1 X120 Y100 E1 F3000", "_TEST_STOP", "G1 X140 Y100 E1 F3000"])
 
 
@@ -165,6 +168,47 @@ class CancelTests(checks.FlowTestCase):
                     self.assertEqual(printer.status("print_stats")["state"], "cancelled")
                     self.assert_parked(printer, stopped, drop=drop, chute=chute)
 
+    def fail_while_printing(self, printer, homed=None, z=2.):
+        """A print that stops on an error partway, with the nozzle `z` above the bed and only the axes in `homed`
+        homed, if given; virtual_sdcard's on_error_gcode cancels it."""
+        stopped = {}
+
+        def fail(gcmd):
+            if homed is not None:
+                printer.toolhead.homed.intersection_update(homed)
+            stopped["moves"] = len(printer.toolhead.moves)
+            stopped["trace"] = len(printer.trace)
+            stopped["at"] = tuple(printer.toolhead.get_position()[:3])
+            raise gcmd.error("test print error")
+        printer.gcode.register_command("_TEST_STOP", fail)
+        printer.start_print(PRINT, nozzle=PRINT_TEMPERATURE, at=(150., 150., z))
+        self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+        self.assertIn("!! test print error", printer.responses.errors)
+        return stopped
+
+    def test_a_print_error_drops_the_bed_without_parking(self):
+        """Issue #565: a print error left the nozzle on the part, and the next unload dragged it across the bed. With
+        Z homed the error cancel drops the bed 50 mm, or to the end of Z's travel, and moves nothing else; without Z
+        homed it moves nothing."""
+        for printer_id in FIRMWARE:
+            z_max = self.printer(printer_id).status("toolhead")["axis_maximum"].z
+            cases = {"low": (set("xyz"), 2., ERROR_DROP), "near the end of Z": (set("xyz"), z_max - 1., 1.),
+                     "at the end of Z": (set("xyz"), z_max, 0.), "z not homed": (set("xy"), 2., 0.)}
+            for case, (homed, z, drop) in cases.items():
+                with self.subTest(printer=printer_id, case=case):
+                    printer = self.printer(printer_id)
+                    stopped = self.fail_while_printing(printer, homed=homed, z=z)
+                    moves = printer.toolhead.moves[stopped["moves"]:]
+                    commands = [command.name.upper() for command in printer.trace[stopped["trace"]:]]
+                    self.assertEqual([name for name in commands if name.startswith("G28")], [])
+                    self.assertIn("VO_CANCEL_PRINT_ON_ERROR", commands)
+                    x, y, z = stopped["at"]
+                    if drop:
+                        self.assertEqual([(move.start[:3], move.end[:3]) for move in moves],
+                                         [((x, y, z), (x, y, z + drop))])
+                    else:
+                        self.assertEqual(moves, [])
+
     def test_stop_during_the_print_start_mesh_ends_it_before_its_next_probe_touch(self):
         """A cancel from Fluidd or Valve Oil UI during print start's bed mesh waited for the mesh's last point, minutes
         on a large mesh, before CANCEL_PRINT ran (operator report, 2026-11-28). Moonraker's cancel calls Klipper's
@@ -201,6 +245,8 @@ class CancelTests(checks.FlowTestCase):
                 # Klipper reports the error again at each macro it passes through.
                 self.assertEqual(set(printer.responses.errors), {"!! Probing stopped because the print was cancelled"})
                 self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+                # Valve Oil UI shows no stage of the cancelled start.
+                self.assertEqual(printer.status("vo_start_stages")["stages"], [])
                 self.assertFalse(any("Print error" in line for line in printer.responses.lines))
                 names = [command.name.upper() for command in printer.trace[cancelled_at["trace"]:]]
                 self.assertNotIn("VO_CANCEL_PRINT_ON_ERROR", names)
@@ -238,7 +284,9 @@ class CancelTests(checks.FlowTestCase):
                 printer.reactor.advance(printer.reactor.monotonic() + 300.)
                 self.assertAlmostEqual(fan.speed, 128 / 255.)
 
-            for command, speed in (("M107", 0.), ("M106 S100", 100 / 255.)):
+            # Fluidd's and Valve Oil UI's fan sliders send SET_FAN_SPEED; the cooldown turned their speed off again.
+            for command, speed in (("M107", 0.), ("M106 S100", 100 / 255.),
+                                   ("SET_FAN_SPEED FAN=cooling_fan SPEED=0.3", .3)):
                 with self.subTest(printer=printer_id, case=f"the operator sends {command}"):
                     printer = self.printer(printer_id)
                     self.stop_while_printing(printer)
@@ -246,6 +294,23 @@ class CancelTests(checks.FlowTestCase):
                     printer.command(command)
                     printer.reactor.advance(printer.reactor.monotonic() + 300.)
                     self.assertAlmostEqual(fan.speed, speed)
+
+    def test_a_box_unload_during_the_cooldown_leaves_the_fan_off_once_cool(self):
+        """vo_box_flow_recovery runs the part fan at full through a heated unload's chute wipe and puts it back after,
+        with SET_FAN_SPEED. Any part fan SET_FAN_SPEED ends the cancel's cooldown now, so without exempting the Box's
+        own fan changes, unloading after a cancel put the fan back to the cooldown's full speed with nothing left to
+        turn it off."""
+        for printer_id in FIRMWARE:
+            for unload in ("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0", "UNLOAD_FILAMENT_CONTROL SLOT=0"):
+                with self.subTest(printer=printer_id, unload=unload):
+                    printer = FlowPrinter(printer_id, box=BoxSetup(**LOADED))
+                    self.stop_while_printing(printer)
+                    printer.command(unload)
+                    checks.assert_no_errors(self, printer)
+                    self.assertEqual(printer.lookup_object("fan_generic cooling_fan").speed, 1.)
+                    printer.reactor.advance(printer.reactor.monotonic() + 1200.)
+                    self.assertLess(printer.status("extruder")["temperature"], FAN_OFF_BELOW)
+                    self.assertEqual(printer.lookup_object("fan_generic cooling_fan").speed, 0.)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,22 @@
 {
   "job": {
     "now_printing": "Now printing",
+    "starting": "Starting",
+    "stages": "Print start",
+    "stage": {
+      "heat_bed": "Heating the bed",
+      "heat_chamber": "Heating the chamber",
+      "homing": "Homing",
+      "load": "Loading filament",
+      "clean_nozzle": "Cleaning the nozzle",
+      "level": "Leveling",
+      "home_z": "Homing Z",
+      "mesh": "Bed mesh",
+      "prime": "Heating and prime line"
+    },
+    "stage_temp": "{{temp}}°",
+    "stage_to": "To {{temp}}°",
+    "stage_adaptive": "Adaptive",
     "paused": "Paused",
     "finished": "Finished",
     "cancelled": "Cancelled",
@@ -25,6 +41,21 @@
     "filament": "Filament",
     "slicer": "Slicer",
     "print_again": "Print again"
+  },
+  "runout": {
+    "title": "{{slot}} ran out",
+    "hint": "Continue from another loaded slot, or load a new spool into {{slot}} and continue from it. Resume tries {{slot}} again.",
+    "continuing": "Loading {{slot}} and resuming the print…",
+    "same_filament": "Same filament",
+    "refilled": "New spool",
+    "unknown_filament": "Unknown filament",
+    "none_loaded": "No Box slot holds filament. Load a spool to continue."
+  },
+  "spool_choice": {
+    "title": "Filament is loaded from the external spool",
+    "body": "The toolhead has filament and the Box hub is empty. Print every filament from the external spool, or cancel the print.",
+    "external": "Print from the external spool",
+    "cancel": "Cancel print"
   },
   "ready": {
     "title": "Ready to print",
@@ -61,6 +92,7 @@
   },
   "box": {
     "tools_locked": "Tool mapping can be changed while the printer is idle",
+    "use_box_locked": "Use QIDI Box can be changed while the printer is idle",
     "filament_library": "Filament library"
   },
   "exclude": {

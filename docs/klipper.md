@@ -8,8 +8,10 @@ An install or update chooses Valve Oil's Klipper when it installs it and no Klip
 
 ## What changes
 
-- Klipper's main loop does about half the work while printing, because v0.14 generates motor steps on separate threads. Klipper as a whole uses more processor time than before, spread over more cores.
+- Klipper's main loop does about half the work while printing, because v0.14 generates motor steps on separate threads.
 - Motion is the same as with QIDI's Klipper to within a few microsteps, Z moves are identical, and the QIDI Box, load cell, closed-loop motors, lights and 3MF printing work as they do with QIDI's Klipper.
+- Klipper sends the boards motor steps about 2 seconds ahead, as QIDI's Klipper does, instead of upstream's half second, which let the Max 4's X and Y motors slip when Klipper was briefly busy. A pause, a cancel, or a speed or flow change takes effect after up to 2.5 seconds of moves already planned, as with QIDI's Klipper.
+- If something holds Klipper for longer than that while the toolhead moves, the boards run out of steps and run the late ones at once, which can shift X or Y. The console then says `the boards ran out of steps while X and Y were moving`, with how late the steps were. On the Max 4 the [X/Y step-loss monitor](tools.md#xy-step-loss-monitor) checks both motors straight away and pauses a print only if one slipped. On the Plus 5 and Smart 5 nothing is paused, so check the print for a layer shift at that point.
 - Upstream fixes and features since QIDI's August 2024 Klipper come with it, among them input shaper calibration that sweeps as it shakes.
 - `PROBE` reports `Result: at X,Y estimate contact at z=…` instead of `Result is z=…`, and `PROBE` and `PROBE_ACCURACY` give the height where the nozzle touches the bed, so their values read higher by the probe's `z_offset` (0.05 mm on the Max 4, 0.075 mm on the Plus 5, 0.11 mm on the Smart 5). Range and standard deviation are the same. Bed meshes, Z offsets and homing don't change.
 - `BED_MESH_CALIBRATE` writes its table of probe points to `klippy.log` instead of the console.
@@ -26,9 +28,11 @@ It runs on the firmware whose QIDI modules were checked against it:
 
 On other firmware it isn't installed, and QIDI's Klipper runs.
 
-Some printers carry compiled modules an earlier QIDI image left in `~/klipper/klippy`, such as `heater_feng.cpython-39-aarch64-linux-gnu.so` found on a Max 4 with `01.01.07.01`. Where Valve Oil's Klipper has its own module of the same name, as it has `heater_feng`, the compiled one doesn't stop it from installing or starting, and it never uses it. Those files are left where they are.
+If your firmware is in the table but QIDI's modules in `~/klipper/klippy` aren't the ones Valve Oil's Klipper was checked with, for example because an older firmware left one behind, the installer says `QIDI's Klipper modules on this printer aren't the ones Valve Oil's Klipper was checked with; Klipper stays QIDI's.`, and the rest of the install carries on. It writes what differs to `vo_klipper_modules.json` in Fluidd's **Logs** and prints a link to a prefilled [support issue](https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml). Open it and attach that file so a release can support your printer. The file goes away once an install finds modules it was checked with.
 
-If your firmware is in the table but QIDI's modules in `~/klipper/klippy` aren't the ones Valve Oil's Klipper was checked with, as with another module an older firmware left behind, the installer says `QIDI's Klipper modules on this printer aren't the ones Valve Oil's Klipper was checked with; Klipper stays QIDI's.`, and the rest of the install carries on. It writes what differs to `vo_klipper_modules.json` in Fluidd's **Logs** and prints a link to a prefilled [support issue](https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml). Open it and attach that file so a release can support your printer. The file goes away once an install finds modules it was checked with.
+## Modules you added to Klipper
+
+Modules that you or another project's installer put in QIDI's `~/klipper/klippy/extras`, such as TMC autotune or LED effects, load in Valve Oil's Klipper too, whether linked or copied there. Valve Oil's Klipper uses its own module when it has one of the same name. Updates keep them working, so there's nothing to link again after an update. A module written for an older Klipper may not work with v0.14. Its error shows in Fluidd when Klipper starts.
 
 ## Turning it on and off
 

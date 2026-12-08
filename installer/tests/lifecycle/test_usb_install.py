@@ -33,8 +33,7 @@ def overview(**changes):
                   firmware_update=False, package_version=MANIFEST.package.version, installed_version=None,
                   new_install=True, auto_updates_on=False, ai_detection_on=True, box_count=2, box_support_on=False,
                   legacy_manual_install=False, boards=("Box 1", "Box 2"),
-                  questions=(install_flow.QUESTIONS[install_flow.AUTO_UPDATES],
-                             install_flow.QUESTIONS[install_flow.AI_DETECTION]))
+                  questions=(install_flow.QUESTIONS[install_flow.AUTO_UPDATES],))
     values.update(changes)
     return install_flow.Overview(**values)
 
@@ -91,13 +90,13 @@ class UsbInstallTests(unittest.TestCase):
             self.assertEqual(self.ui.names()[-1], "installing")  # the run's progress replaces the ready screen
             return 0
 
-        session = self.session(["start", "yes", "back", "no", "yes", "install"], run=install)
+        session = self.session(["start", "yes", "back", "no", "install"], run=install)
         self.assertEqual(session.loop(), usb_install.DONE)
-        self.assertEqual(self.ui.names()[:6], ["checking", "found", "question", "question", "question", "question"])
-        self.assertEqual(self.ui.names()[6], "ready")
-        self.assertEqual((self.answers.auto_updates, self.answers.disable_ai_detection), (False, True))
-        ready = dict(self.ui.screens[6][1])
+        self.assertEqual(self.ui.names()[:6], ["checking", "found", "question", "ready", "question", "ready"])
+        self.assertEqual(self.answers.auto_updates, False)
+        ready = dict(self.ui.screens[5][1])
         self.assertIn(("Automatic updates", "Off"), ready["rows"])
+        # QIDI's AI detection is turned off without a question.
         self.assertIn(("QIDI AI detection", "Turned off"), ready["rows"])
 
         # The finish screen comes once the log is on the drive; the printer restarts when the drive comes out.
@@ -108,7 +107,7 @@ class UsbInstallTests(unittest.TestCase):
         self.assertEqual(self.restarted, [True])
 
     def test_quitting_before_install_changes_nothing(self):
-        for taps in (["quit"], ["start", "back"], ["start", "yes", "yes", "back", "back", "back"]):
+        for taps in (["quit"], ["start", "back"], ["start", "yes", "back", "back"]):
             with self.subTest(taps=taps):
                 ran = []
                 session = self.session(taps, run=lambda front_end: ran.append(True) or 0)
@@ -124,7 +123,7 @@ class UsbInstallTests(unittest.TestCase):
 
         session = self.session(["settings", "no", "no", "install"], found=found)
         self.assertEqual(session.loop(), usb_install.DONE)
-        self.assertEqual((self.answers.auto_updates, self.answers.disable_ai_detection), (False, False))
+        self.assertEqual((self.answers.auto_updates, self.answers.vo_screen), (False, False))
 
         current = overview(installed_version=MANIFEST.package.version, new_install=False, questions=())
         session = self.session(["again"], found=current)
@@ -139,12 +138,12 @@ class UsbInstallTests(unittest.TestCase):
             with self.subTest(community=community):
                 # The touchscreen: a new install says what community support means before the questions; Back
                 # returns to the first screen. The update screen marks the printer.
-                taps = ["start", "back", "start", "ok", "yes", "yes", "install"] if community else \
-                    ["start", "yes", "yes", "install"]
+                taps = ["start", "back", "start", "ok", "yes", "install"] if community else \
+                    ["start", "yes", "install"]
                 session = self.session(taps, found=overview(community_supported=community))
                 self.assertEqual(session.loop(), usb_install.DONE)
-                self.assertEqual(self.ui.names()[1:6], ["found", "confirm", "found", "confirm", "question"]
-                                 if community else ["found", "question", "question", "ready", "installing"])
+                expected = ["found", "confirm", "found", "confirm", "question"] if community else ["found", "question"]
+                self.assertEqual(self.ui.names()[1:1 + len(expected)], expected)
                 self.assertEqual(printer_row(self.ui.screens[1]), [("Printer", "QIDI Max 4", "community-supported")]
                                  if community else [("Printer", "QIDI Max 4")])
 
@@ -169,7 +168,7 @@ class UsbInstallTests(unittest.TestCase):
         def fail(front_end):
             raise RuntimeError("Moonraker did not come back")
 
-        session = self.session(["start", "yes", "yes", "install", "view_log", "close", "quit"], run=fail)
+        session = self.session(["start", "yes", "install", "view_log", "close", "quit"], run=fail)
         self.assertEqual(session.loop(), usb_install.QUIT)
         failed = [fields for name, fields in self.ui.screens if name == "failed"][0]
         self.assertIn(f"Step 2, {progress.BACKUP}, did not finish: Moonraker did not come back", failed["text"])
@@ -190,7 +189,7 @@ class UsbInstallTests(unittest.TestCase):
                     error.install_outcome = outcome
                     raise error
 
-                session = self.session(["start", "yes", "yes", "install", "quit"], run=fail)
+                session = self.session(["start", "yes", "install", "quit"], run=fail)
                 self.assertEqual(session.loop(), usb_install.QUIT)
                 failed = [fields for name, fields in self.ui.screens if name == "failed"][0]
                 self.assertIn(said, failed["text"])
@@ -220,6 +219,50 @@ class UsbInstallTests(unittest.TestCase):
         os.symlink("usr/sbin", system / "sbin")
         restart()
         self.assertTrue([command for command in commands if "reboot" in command])
+
+    def test_an_emptied_update_folder_is_put_back_or_named_with_the_right_title(self):
+        # Issue #565: the hand-off had no files for the printer's QIDI firmware, so the folder came up empty. The
+        # session reads QIDI's files from the mirror before it reads the firmware; when it can't, the screen says the
+        # update files are missing for firmware this release lists, and "not supported" only for firmware it doesn't.
+        import dataclasses
+        import hashlib
+        from unittest import mock
+
+        from installer.runtime.models import ImagePin, RestoreSet
+        from installer.tests.lifecycle.test_update_folder_restore import Mirror, package_zip
+
+        manifest_bytes = b'{"SOC": {"version": "01.01.07.01", "file": "QD_MAX4_SOC_01.01.07.01_20260907.deb"}}'
+        files = {"firmware_manifest.json": manifest_bytes, "QD_MAX4_MCU.bin": b"mainboard"}
+        restore_set = RestoreSet(name="01.01.07.01", firmware="01.01.07.01", mirror="mirror/max4", release="r",
+                                 archive="QD_MAX4.zip", files=tuple(
+                                     (name, ImagePin(len(data), hashlib.sha256(data).hexdigest()))
+                                     for name, data in files.items()))
+        max4 = MANIFEST.printer_for_firmware("01.01.07.01")
+        cases = {"restored": ("01.01.07.01", True), "files missing": ("01.01.07.01", False),
+                 "not supported": ("01.01.99.01", False)}
+        for case, (version, reachable) in cases.items():
+            with self.subTest(case):
+                mirror = Mirror()
+                if reachable:
+                    mirror.archives[restore_set.url] = package_zip(files)
+                with mock.patch("installer.runtime.update_folder.installed_firmware", return_value=(max4, version)), \
+                        mock.patch("installer.runtime.update_folder.restore_sets",
+                                   side_effect=lambda printer, found: [restore_set] if found == "01.01.07.01" else []), \
+                        mock.patch("installer.runtime.qidi_package.mirror_urlopen", mirror):
+                    session = self.session(["quit"] if case == "restored" else ["back_to_qidi"])
+                    session.paths.firmware_manifest_path.unlink()
+                    self.assertEqual(session.loop(), usb_install.QUIT)
+                if case == "restored":
+                    self.assertEqual(session.paths.firmware_manifest_path.read_bytes(), manifest_bytes)
+                    self.assertEqual(self.ui.names()[-1], "found")
+                    continue
+                name, fields = self.ui.screens[-1]
+                self.assertEqual(name, "unsupported")
+                self.assertEqual(fields["title"], "QIDI's update files are missing" if case == "files missing"
+                                 else "This QIDI firmware isn't supported yet")
+                self.assertIn(f"QIDI firmware {version}", dict(fields["rows"])["This printer"])
+                self.assertIn("/home/qidi/update", fields["text"])
+                self.assertEqual(self.calls, [])
 
     def test_a_printer_it_cannot_install_on_says_why_and_changes_nothing(self):
         # Busy: says so, and checks again.

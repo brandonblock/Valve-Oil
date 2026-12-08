@@ -2,7 +2,33 @@
   "general": {
     "title": "General",
     "printer_name": "Nombre de la impresora",
-    "printer_name_sub": "El nombre que Fluidd muestra para esta impresora.",
+    "printer_name_sub": "Se muestra en la barra superior y en las pestañas del navegador de esta impresora, para distinguir las impresoras.",
+    "time_zone": "Zona horaria",
+    "time_zone_sub": "El reloj de la impresora, la pantalla táctil y la ventana de actualización la usan.",
+    "time_zone_sub_clock": "El reloj de la impresora, la pantalla táctil y la ventana de actualización la usan. Son las {{time}} en la impresora.",
+    "time_zone_use": "Usar {{zone}}",
+    "time_zone_error": "No se pudo cambiar la zona horaria: {{error}}",
+    "color": "Color",
+    "color_sub": "El color de acento de las páginas y el icono de pestaña de esta impresora. Se guarda en la impresora.",
+    "color_default": "Predeterminado",
+    "palette": "Colores sugeridos",
+    "palette_colors": {
+      "orange": "Naranja",
+      "red": "Rojo",
+      "teal": "Verde azulado",
+      "blue": "Azul",
+      "purple": "Morado",
+      "green": "Verde",
+      "pink": "Rosa",
+      "slate": "Pizarra"
+    },
+    "icon": "Icono",
+    "icon_sub": "Un archivo SVG de hasta {{size}} que sustituye al logotipo de Valve Oil arriba a la izquierda y en las pestañas del navegador de esta impresora. Se guarda en la impresora.",
+    "icon_upload": "Subir SVG",
+    "icon_preview": "Icono de pestaña",
+    "icon_not_svg": "{{name}} no es un archivo SVG.",
+    "icon_too_large": "{{name}} ocupa más de {{size}}.",
+    "icon_unreadable": "{{name}} no se puede mostrar como imagen SVG.",
     "language": "Idioma",
     "language_sub": "Se guarda en este navegador. Los mensajes de la impresora siguen en inglés.",
     "language_auto": "Idioma del navegador ({{name}})",
@@ -18,14 +44,14 @@
     "warn_drivers": "Avisar si un driver de motor se sobrecalienta",
     "warn_drivers_sub": "Solo drivers Trinamic.",
     "reset": "Restablecer las preferencias de Valve Oil UI",
-    "reset_sub": "Devuelve a sus valores predeterminados las preferencias propias de esta aplicación: el tema y otras opciones guardadas en este navegador, y las guardadas en la impresora. Los ajustes, cámaras y preajustes de Fluidd no cambian.",
+    "reset_sub": "Devuelve a sus valores predeterminados las preferencias propias de esta aplicación: el tema y otras opciones guardadas en este navegador, y las guardadas en la impresora. El nombre, el color y el icono de pestaña de la impresora, y los ajustes, cámaras y preajustes de Fluidd no cambian.",
     "reset_button": "Restablecer",
     "reset_confirm": "¿Devolver las preferencias de Valve Oil UI a sus valores predeterminados, en este navegador y en la impresora? Los ajustes de Fluidd no cambian."
   },
   "sections": {
     "general": {
       "label": "General",
-      "sub": "Nombre de la impresora, tema, avisos"
+      "sub": "Nombre, zona horaria, tema, avisos"
     },
     "printer": {
       "label": "Impresora",
@@ -59,6 +85,18 @@
       "label": "Complementos",
       "sub": "Acceso remoto y redes"
     },
+    "network": {
+      "label": "Red",
+      "sub": "Wi-Fi y Ethernet"
+    },
+    "touchscreen": {
+      "label": "Pantalla táctil",
+      "sub": "App, brillo y reposo"
+    },
+    "password": {
+      "label": "Contraseña",
+      "sub": "La contraseña qidi de la impresora"
+    },
     "klipper": {
       "label": "Klipper",
       "sub": "Klipper de QIDI o de Valve Oil"
@@ -73,7 +111,7 @@
     "back": "Volver a Ajustes",
     "sections": "Secciones de ajustes",
     "waiting": "Esperando a Moonraker…",
-    "valve_oil_sub": "Actualizaciones, actualizaciones automáticas, modo solo LAN",
+    "valve_oil_sub": "Actualizaciones y actualizaciones automáticas",
     "summary_release": "Valve Oil {{release}}",
     "summary_release_auto_on": "Valve Oil {{release}}, actualizaciones automáticas activadas",
     "summary_release_auto_off": "Valve Oil {{release}}, actualizaciones automáticas desactivadas",
@@ -192,6 +230,7 @@
     "title": "Preajustes de temperatura",
     "nozzle": "Boquilla",
     "bed": "Cama",
+    "aux_fan": "Ventilador auxiliar",
     "box_heater": "Calentador de Box {{n}}",
     "add": "Añadir preajuste",
     "edit": "Editar preajuste",
@@ -208,6 +247,7 @@
     "targets": "Marca cada objetivo que fija este preajuste",
     "not_on_printer": "No está en esta impresora",
     "target_named": "Objetivo de {{name}}",
+    "speed_named": "Velocidad de {{name}}",
     "gcode": "G-code, enviado después de los objetivos (opcional)"
   },
   "timelapse": {
@@ -264,12 +304,6 @@
       "y_only": "Mover solo Y",
       "custom": "Personalizada"
     }
-  },
-  "lan_only": {
-    "title": "Modo solo LAN",
-    "sub": "Desactiva la conexión a la nube de QIDI y el acceso remoto, como el interruptor LAN Only de la pantalla táctil. La app Qidi Joy y el inicio de sesión con la cuenta QIDI no funcionan mientras está activado. Fluidd y los laminadores siguen funcionando en tu red.",
-    "change_failed": "No se pudo cambiar el modo solo LAN: {{error}}",
-    "unknown_answer": "Respuesta desconocida"
   },
   "about": {
     "title": "Información de versiones",
@@ -389,7 +423,7 @@
         "tailnet": "Tailnet",
         "name": "Nombre",
         "key_expiry": "La sesión caduca",
-        "reach": "Los dispositivos de tu tailnet pueden abrir Fluidd con el nombre o la dirección de arriba, y llegar a los demás servicios de la impresora, como SSH.",
+        "reach": "Los dispositivos de tu tailnet pueden abrir Valve Oil UI con el nombre o la dirección de arriba, y llegar a los demás servicios de la impresora, como SSH.",
         "needs_approval": "Esta impresora espera que la apruebes en la consola de administración de tu tailnet, en login.tailscale.com.",
         "login_url_hint": "Abre esta dirección en cualquier dispositivo e inicia sesión en Tailscale para añadir esta impresora a tu tailnet.",
         "login_hint": "Inicia sesión para añadir esta impresora a tu tailnet.",
@@ -408,7 +442,7 @@
           "client_too_old": "ZeroTier es demasiado antiguo para esta red",
           "authentication_required": "Necesita iniciar sesión en un navegador"
         },
-        "message_ok": "Los dispositivos de esta red pueden abrir Fluidd en la dirección de arriba, y llegar a los demás servicios de la impresora, como SSH.",
+        "message_ok": "Los dispositivos de esta red pueden abrir Valve Oil UI en la dirección de arriba, y llegar a los demás servicios de la impresora, como SSH.",
         "message_access_denied": "Esperando aprobación. En los miembros de la red en my.zerotier.com, autoriza el nodo {{node}}.",
         "message_not_found": "ZeroTier no tiene ninguna red con este ID. Comprueba el ID, luego sal de esta red y únete a la correcta.",
         "message_authentication_required": "Esta red necesita iniciar sesión en un navegador, y la impresora no puede hacerlo. Desactiva el SSO de esta red para usar la impresora en ella.",
@@ -427,6 +461,84 @@
         "id_hint": "Escribe el ID de 16 caracteres de la red a la que unirse, de my.zerotier.com."
       }
     }
+  },
+  "touchscreen": {
+    "title": "Pantalla táctil",
+    "loading": "Preguntando a la impresora qué app está en la pantalla táctil…",
+    "unavailable": "El servicio de estado de Valve Oil no responde, así que no se sabe qué app está en la pantalla táctil.",
+    "not_reported": "El Valve Oil de esta impresora no tiene la VO screen. Actualiza Valve Oil para elegir aquí la app de la pantalla táctil.",
+    "name": {
+      "valve_oil": "VO screen",
+      "qidi": "App de QIDI"
+    },
+    "sub": {
+      "valve_oil": "La app de pantalla táctil propia de Valve Oil. La predeterminada.",
+      "qidi": "La app de pantalla táctil que QIDI incluye con la impresora."
+    },
+    "state": {
+      "valve_oil": "La pantalla táctil muestra la VO screen.",
+      "qidi": "La pantalla táctil muestra la app de QIDI.",
+      "none": "No hay ninguna app funcionando en la pantalla táctil.",
+      "switching": "Cambiando la pantalla táctil…",
+      "fallback": "Está elegida la VO screen, pero la pantalla táctil muestra la app de QIDI."
+    },
+    "fallback": {
+      "failed": "La VO screen se detenía una y otra vez, así que la app de QIDI la reemplazó hasta que la impresora se reinicie. Su último mensaje:",
+      "unsupported_panel": "La VO screen no admite la pantalla táctil de esta impresora, así que la app de QIDI la reemplazó hasta que la impresora se reinicie. Su último mensaje:"
+    },
+    "try_again": "Probar de nuevo la VO screen",
+    "chosen": "Elegida",
+    "running": "En marcha",
+    "not_installed": "No está en esta impresora. Puede que este Valve Oil no la incluya; al actualizar Valve Oil se instala cuando la incluye.",
+    "blocked": {
+      "none": "No se puede cambiar ahora.",
+      "other": "No se puede cambiar ahora: {{message}}.",
+      "code": {
+        "printing": "Hay una impresión en curso, en pausa o empezando. Cambia cuando termine.",
+        "printer_state_unknown": "La impresora no dijo si hay una impresión en curso. Vuelve a intentarlo en un momento.",
+        "run_in_progress": "Se está ejecutando una actualización o desinstalación de Valve Oil. Cambia cuando termine.",
+        "installer_busy": "El instalador de Valve Oil se está ejecutando. Cambia cuando termine.",
+        "check_running": "Valve Oil está buscando actualizaciones. Cambia cuando termine.",
+        "firmware_update_pending": "Una actualización del firmware de QIDI no ha terminado. Termínala primero desde las actualizaciones de Valve Oil.",
+        "vo_screen_unavailable": "La VO screen no está en esta impresora.",
+        "installer_missing": "Falta el instalador de Valve Oil en la impresora."
+      }
+    },
+    "switch_failed": "No se cambió la pantalla táctil: {{error}}",
+    "confirm": {
+      "button": "Cambiar",
+      "valve_oil": {
+        "title": "¿Usar la VO screen?",
+        "body": "La pantalla táctil se queda en blanco unos segundos mientras se detiene la app de QIDI y arranca la VO screen. Puedes volver a cambiar aquí o en la VO screen."
+      },
+      "qidi": {
+        "title": "¿Usar la app de QIDI?",
+        "body": "La pantalla táctil se queda en blanco unos segundos mientras se detiene la VO screen y arranca la app de QIDI. Puedes volver a cambiar aquí."
+      },
+      "retry": {
+        "title": "¿Probar de nuevo la VO screen?",
+        "body": "La app de QIDI se detiene y la VO screen arranca de nuevo. Si vuelve a detenerse, regresa la app de QIDI."
+      }
+    },
+    "brightness": "Brillo",
+    "brightness_sub": "El brillo de la VO screen.",
+    "sleep": "Reposo sin uso",
+    "sleep_sub": "Muestra el salvapantallas tras este tiempo sin tocarla, solo entre impresiones.",
+    "sleep_never": "Nunca",
+    "sleep_minutes": "{{minutes}} min",
+    "screensaver": "Salvapantallas",
+    "screensaver_sub": "Lo que muestra la VO screen cuando entra en reposo. Apagado apaga su retroiluminación. Los demás se mueven para que nada quede encendido en el mismo sitio.",
+    "screensaver_name": {
+      "off": "Apagado",
+      "clock": "Reloj",
+      "logo": "Logo",
+      "gallery": "Galería",
+      "spools": "Bobinas",
+      "stats": "Estadísticas",
+      "rain": "Lluvia"
+    },
+    "display_failed": "No se guardó el ajuste de la VO screen: {{error}}",
+    "footer": "No se puede cambiar durante una impresión. La elección se mantiene tras reinicios y actualizaciones. Para instalar Valve Oil desde una memoria USB, cambia primero a la app de QIDI. El brillo, el reposo y el salvapantallas son de la VO screen y no cambian la app de QIDI."
   },
   "klipper": {
     "title": "Klipper",
@@ -486,6 +598,87 @@
     },
     "footer": "Cambiar reinicia Klipper y no es posible durante una impresión. En la consola, {{status}} dice qué Klipper se ejecuta, y {{valve_oil}} o {{qidi}} lo cambia."
   },
+  "network": {
+    "title": "Red",
+    "needs_newer": "El Valve Oil de esta impresora no muestra las redes. Actualiza Valve Oil para verlas aquí.",
+    "connection": "Conexión",
+    "wifi": "Wi-Fi",
+    "ethernet": "Ethernet",
+    "no_adapter": "Esta impresora no tiene adaptador Wi-Fi.",
+    "not_present": "No está en esta impresora",
+    "not_connected": "Sin conexión",
+    "connected": "Conectada",
+    "connected_at": "Conectada, en {{address}}",
+    "connected_to": "Conectada a {{ssid}}",
+    "connected_to_at": "Conectada a {{ssid}}, en {{address}}",
+    "networks": "Redes Wi-Fi",
+    "scan": "Buscar",
+    "scanning": "Buscando redes…",
+    "not_scanned": "Busca para ver las redes que alcanza la impresora.",
+    "none_found": "La impresora no encontró ninguna red Wi-Fi.",
+    "scan_failed": "La búsqueda no terminó: {{error}}",
+    "current": "Conectada",
+    "band": "{{band}} GHz",
+    "security": {
+      "open": "Abierta",
+      "wep": "WEP",
+      "wpa": "Contraseña",
+      "enterprise": "Inicio de sesión empresarial"
+    },
+    "join": {
+      "action": "Unirse",
+      "join_named": "Unirse a {{ssid}}",
+      "password_for": "Contraseña de {{ssid}}",
+      "open": "{{ssid}} es una red abierta, sin contraseña.",
+      "stays": "La impresora sigue en su red hasta que se conecte a {{ssid}}, y vuelve a ella si {{ssid}} no funciona.",
+      "problem": {
+        "length": "Una contraseña de Wi-Fi tiene de 8 a 63 caracteres.",
+        "characters": "Una contraseña de Wi-Fi solo tiene letras sin tilde, dígitos, espacios y símbolos."
+      },
+      "joining": "Uniéndose a {{ssid}}…",
+      "joining_sub": "Tarda hasta un minuto. La impresora sigue en su red hasta que se conecte a {{ssid}}.",
+      "lost": "Esta página no llega a la impresora mientras cambia de red. Si {{ssid}} funciona, la impresora se queda allí, en una dirección nueva que esta página no puede seguir. Si no, vuelve a su red en menos de dos minutos y esta página muestra lo que pasó.",
+      "joined": "Unida a {{ssid}}.",
+      "joined_at": "Unida a {{ssid}}. La dirección de la impresora allí es {{address}}.",
+      "outcome": {
+        "wrong_password": "{{ssid}} no aceptó la contraseña. La impresora siguió en su red.",
+        "not_found": "La impresora no encontró {{ssid}}. Siguió en su red.",
+        "timed_out": "La impresora no se conectó a {{ssid}} a tiempo. Siguió en su red.",
+        "no_address": "{{ssid}} no le dio una dirección a la impresora. Siguió en su red.",
+        "failed": "No se unió a {{ssid}}. {{error}}"
+      },
+      "footer": "Al unirse, la impresora sigue en su red hasta que la nueva funcione. Valve Oil UI no se une a redes ocultas, empresariales ni WEP."
+    },
+    "blocked": {
+      "scan_running": "Hay una búsqueda en curso.",
+      "join_running": "Se está uniendo a una red.",
+      "no_wifi_adapter": "Esta impresora no tiene adaptador Wi-Fi.",
+      "printing": "Hay una impresión en curso o en pausa. No se busca ni se une a Wi-Fi hasta que termine.",
+      "printer_state_unknown": "Klipper no ha indicado si hay una impresión en curso. Podrás buscar y unirte cuando lo indique.",
+      "other": "No se puede buscar ni unirse ahora: {{message}}."
+    }
+  },
+  "password": {
+    "title": "Contraseña de la impresora",
+    "footer": "Es la contraseña del usuario qidi de la impresora, para SSH y sudo. Las actualizaciones, la desinstalación, los complementos y la búsqueda de redes Wi-Fi de Valve Oil no la usan, así que siguen funcionando después de cambiarla. Instalar o actualizar Valve Oil por SSH te la pide.",
+    "current": "Contraseña actual",
+    "new": "Contraseña nueva",
+    "confirm": "Repite la contraseña nueva",
+    "rules": "Al menos {{min}} caracteres, distinta de la predeterminada de QIDI y sin dos puntos.",
+    "change": "Cambiar la contraseña",
+    "enter_current": "Escribe la contraseña actual.",
+    "wrong_current": "La contraseña actual no es correcta, así que la contraseña no se cambió.",
+    "needs_newer": "El Valve Oil de esta impresora no puede cambiar la contraseña. Actualiza Valve Oil para cambiarla aquí.",
+    "failed": "La contraseña no se cambió. {{error}}",
+    "changed": "La contraseña se cambió. Usa la nueva para SSH y sudo.",
+    "problem": {
+      "too_short": "La contraseña nueva necesita al menos {{min}} caracteres.",
+      "too_long": "La contraseña nueva puede tener como mucho {{max}} caracteres.",
+      "default": "La contraseña nueva no puede ser la predeterminada de QIDI, qiditech.",
+      "characters": "La contraseña nueva no puede tener dos puntos, tabulaciones, saltos de línea ni otros caracteres invisibles.",
+      "mismatch": "Las contraseñas nuevas no coinciden."
+    }
+  },
   "printer": {
     "intro": "Los ajustes de Valve Oil, guardados en la impresora. Valen para todos los navegadores y para la pantalla táctil, y se aplican al instante salvo que digan otra cosa.",
     "groups": {
@@ -508,12 +701,16 @@
     "mesh_missing": "Cargar {{name}} (no guardada)",
     "vo_start_bed_mesh_profile": "Malla de la cama al iniciar",
     "vo_start_bed_mesh_profile_sub": "Mide una malla del área de la impresión en cada inicio, o carga en su lugar una malla guardada.",
+    "vo_polar_cooler_attached": "Enfriador polar conectado",
+    "vo_polar_cooler_attached_sub": "Ofrece el enfriador polar en el diálogo de impresión. La impresora no sabe si hay uno conectado.",
     "vo_staggered_start_heating": "Calentamiento escalonado",
     "vo_staggered_start_heating_sub": "Calienta la cama, luego el recinto y luego la boquilla, uno tras otro, en lugar de todo a la vez. Necesita el G-code de inicio actual.",
     "vo_staggered_start_heating_dwell_seconds": "Pausa entre etapas",
     "vo_staggered_start_heating_dwell_seconds_sub": "Cuánto espera el calentamiento escalonado antes de encender el siguiente calentador.",
     "vo_pause_timeout_hours": "Pausa más larga",
     "vo_pause_timeout_hours_sub": "Una impresión en pausa durante este tiempo se cancela.",
+    "vo_bed_mesh_fade_end": "Altura de desvanecimiento de la malla",
+    "vo_bed_mesh_fade_end_sub": "La malla de la cama se aplica por completo hasta 1 mm y se desvanece hasta esta altura. 0 la aplica a cualquier altura.",
     "vo_keep_loaded_between_prints": "Dejar cargado el filamento del Box al terminar",
     "vo_keep_loaded_between_prints_sub": "Apagado, corta y descarga el filamento al terminar una impresión.",
     "vo_homing_guard": "Protección del homing X/Y",

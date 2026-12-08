@@ -1,6 +1,6 @@
 // The Diagnostics check: Valve Oil's status service reads the printer's logs for its known fault signatures
-// (installer/runtime/diagnostics.py, run by installer/system/vo_status.py at GET and POST api/diagnostics). This file
-// reads what the service sends, defensively, as src/qidi/vo-status.ts does: a body it doesn't understand is no check,
+// (installer/runtime/diagnostics.py, run by rust/vo-services/src/status/jobs.rs at GET and POST api/diagnostics). This
+// file reads what the service sends, defensively, as src/qidi/vo-status.ts does: a body it doesn't understand is no check,
 // a finding without an id or title is left out, and an unknown severity reads as "info". The service's text (titles,
 // meanings, what to do, details, log lines, errors) is English and is shown as it arrives.
 //

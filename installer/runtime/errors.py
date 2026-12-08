@@ -26,6 +26,13 @@ class FirmwareDetectionError(InstallerError):
         super().__init__(messages.COULD_NOT_DETECT_FIRMWARE_VERSION)
 
 
+class UpdateFolderMissingError(FirmwareDetectionError):
+    """QIDI's update folder has no firmware manifest and couldn't be put back (update_folder.py)."""
+
+    def __init__(self, message: str):
+        InstallerError.__init__(self, message)
+
+
 class UnsupportedFirmwareError(InstallerError):
     def __init__(self):
         super().__init__(messages.YOUR_FIRMWARE_VERSION_IS_NOT_SUPPORTED)
@@ -77,8 +84,10 @@ class PathSafetyError(InstallerError):
 
 
 class ActivePrintError(InstallerError):
-    def __init__(self):
-        super().__init__(messages.CANNOT_CONTINUE_ACTIVE_PRINT)
+    def __init__(self, detail: str | None = None):
+        # detail names a command refused because a print is running (printer_disruption.py).
+        super().__init__(messages.CANNOT_CONTINUE_ACTIVE_PRINT if detail is None
+                         else messages.REFUSED_DURING_PRINT.format(action=detail))
 
 
 class HeaterOnError(ActivePrintError):

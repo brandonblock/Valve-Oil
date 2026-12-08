@@ -89,7 +89,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 [Add-ons →](docs/addons.md)
 
 ### Valve Oil UI
-- This project's own web interface at `http://<your printer's ip>/valve-oil/`, alongside Fluidd, in Valve Oil's look, with everything Fluidd does on these printers plus Valve Oil's updates, in English, Spanish, or Russian.
+- This project's own web interface, the page that opens at `http://<your printer's ip>/`, in Valve Oil's look, with everything Fluidd does on these printers plus Valve Oil's updates, in English, Spanish, or Russian. Fluidd is at `http://<your printer's ip>/fluidd/`.
 
 [Valve Oil UI →](docs/valve-oil-ui.md)
 
@@ -113,6 +113,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 - On the Max 4, an optional monitor that pauses the print when an X or Y motor slips, or corrects the position and keeps printing.
 - Input shaper calibration with newer Klipper's sweeping resonance test, with a switch back to QIDI's.
 - A bed soak test that shows how long the bed and chamber take to reach temperature and the bed to stop moving.
+- Shake&Tune's belt comparison, input shaper graphs, vibrations profile, and accelerometer check, built in and drawn in Valve Oil UI, without slowing Klipper down, and the toolhead's accelerometer live while you watch.
 - A [Diagnostics](docs/troubleshooting.md#diagnostics) check in Valve Oil UI that finds known faults in the printer's logs and says what to do.
 
 [Tools →](docs/tools.md)
@@ -124,7 +125,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 - [Board firmware](docs/firmware.md): fixes for the toolhead board, the QIDI Box, and the Max 4 mainboard, which the installer flashes
 - [What the installer changes on your printer](docs/under-the-hood.md)
 - [Changelog](CHANGELOG.md)
-- [Help test releases](TESTING.md) and [run the dev branch](DEVELOPMENT.md)
+- [Run the dev branch and help test releases](DEVELOPMENT.md)
 
 ## License
 

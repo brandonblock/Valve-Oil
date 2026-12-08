@@ -4,7 +4,7 @@
     "overview": "Overview",
     "services": "Services",
     "logs": "Logs",
-    "screen": "Printer screen",
+    "ssh": "SSH console",
     "diagnostics": "Diagnostics"
   },
   "refresh": "Refresh",
@@ -118,7 +118,7 @@
       "klipper_mcu": "Klipper’s host MCU, for pins on the printer’s computer",
       "qidi_client": "QIDI’s touchscreen app",
       "crowsnest": "Streams the camera",
-      "remote_screen": "Streams the touchscreen to the Printer screen tab",
+      "remote_screen": "Streams the touchscreen to the Printer screen window",
       "status": "Valve Oil’s update status"
     },
     "start": "Start",
@@ -297,18 +297,168 @@
     "not_ready": "Klipper isn’t ready."
   },
   "screen": {
+    "title": "Printer screen",
     "control_title": "Control the printer screen",
     "control_body": "Clicks, taps, and drags on the image will press the printer’s touchscreen, including during a print. Turn control on?",
     "control_confirm": "Turn control on",
     "control_on": "Control on",
     "view_only": "View only",
     "full_screen": "Full screen",
-    "about": "The touchscreen as it is now. Turn on control to press it from here. To restart the touchscreen if it freezes, restart {{service}} under Services.",
     "touch_unavailable": "touch input unavailable",
     "unavailable": "Printer screen unavailable: {{message}}",
     "disconnected": "Printer screen disconnected. Reconnecting…",
     "paused": "Paused while this tab is hidden.",
     "connecting": "Connecting to the printer screen…",
     "view_only_notice": "View only: {{message}}"
+  },
+  "ssh": {
+    "title": "SSH console",
+    "copy": "Copy",
+    "paste": "Paste",
+    "clear": "Clear",
+    "smaller": "Smaller text",
+    "larger": "Larger text",
+    "text_size": "Text size",
+    "full_screen": "Full screen",
+    "disconnect": "Disconnect",
+    "copied": "Copied",
+    "copy_failed": "Couldn’t copy.",
+    "status": {
+      "connected": "Connected",
+      "locked": "Locked",
+      "connecting": "Connecting…",
+      "offline": "Not connected"
+    },
+    "select_to_copy": "Select to copy",
+    "paste_keys": "<k>Ctrl</k> <k>Shift</k> <k>V</k> paste",
+    "paste_keys_mac": "<k>⌘</k> <k>V</k> paste",
+    "sign_in": {
+      "title": "Sign in to the printer",
+      "locked_title": "Locked",
+      "password": "Password",
+      "connect": "Connect",
+      "wrong": "Wrong password.",
+      "wait": "Wait {{seconds}} s.",
+      "full": "Four consoles are already open.",
+      "session_ended": "The session ended."
+    },
+    "state": {
+      "connecting": "Connecting…",
+      "elsewhere": "Open in another tab.",
+      "use_here": "Use here",
+      "exited": "The shell exited.",
+      "ended": "The session ended.",
+      "sign_in": "Sign in",
+      "unavailable": "SSH console unavailable.",
+      "retry": "Retry"
+    },
+    "window": {
+      "dock_bottom": "Dock to the bottom",
+      "dock_right": "Dock to the right",
+      "minimize": "Minimize",
+      "close": "Close"
+    },
+    "menu": {
+      "copy": "Copy",
+      "paste": "Paste",
+      "paste_run": "Paste and run",
+      "select_all": "Select all",
+      "find": "Find",
+      "clear": "Clear"
+    },
+    "find": {
+      "placeholder": "Find",
+      "next": "Next",
+      "previous": "Previous",
+      "close": "Close"
+    },
+    "ac": {
+      "accept": "accept",
+      "choose": "choose",
+      "dismiss": "dismiss",
+      "source": "Valve Oil’s list and your history",
+      "history": "History",
+      "stops": "Stops a print"
+    },
+    "groups": {
+      "logs": "Logs",
+      "services": "Services",
+      "system": "System",
+      "network": "Network",
+      "files": "Files"
+    },
+    "commands": {
+      "klippy_follow": "Follow Klipper’s log as it grows",
+      "klippy_tail": "The last 200 lines of Klipper’s log",
+      "moonraker_log": "The last 200 lines of Moonraker’s log",
+      "logs_folder": "The log files and their sizes",
+      "kernel": "The kernel’s latest messages: USB, disks, and drivers",
+      "journal_klipper": "Klipper’s service log",
+      "journal_moonraker": "Moonraker’s service log",
+      "journal_vo_status": "Valve Oil’s status service: updates, Wi-Fi, diagnostics",
+      "journal_vo_screen": "The VO screen, the touchscreen app",
+      "journal_vo_box_monitor": "Watches the Box’s RS-485 link",
+      "journal_vo_qidi_agent": "Valve Oil’s stand-in for QIDI’s cloud agent",
+      "status_services": "Whether Klipper and Moonraker are running",
+      "failed": "Services that failed",
+      "restart_klipper": "Restart Klipper.",
+      "restart_moonraker": "Restart Moonraker. Fluidd and this page reconnect on their own.",
+      "restart_nginx": "Restart the web server",
+      "restart_qidi_client": "QIDI’s touchscreen app",
+      "restart_vo_status": "Valve Oil’s status service",
+      "restart_vo_screen": "The VO screen, the touchscreen app",
+      "restart_vo_remote_screen": "The touchscreen stream for the Printer screen window",
+      "restart_vo_addons": "Valve Oil’s add-ons service",
+      "reboot": "Restart the printer’s computer",
+      "disk": "Disk use",
+      "memory": "Memory use",
+      "top": "The busiest processes",
+      "uptime": "How long the printer has been up, and its load",
+      "usb": "USB devices",
+      "serial": "The serial ports of the boards",
+      "network": "Network interfaces and addresses",
+      "ping": "Whether the internet answers",
+      "config": "The config folder",
+      "printer_cfg": "Read printer.cfg; q quits"
+    },
+    "quick": {
+      "label": "Quick commands",
+      "klippy_follow": "Follow klippy.log",
+      "moonraker_log": "Moonraker log",
+      "status_services": "Service status",
+      "disk": "Disk use",
+      "memory": "Memory",
+      "top": "Top processes",
+      "network": "Network",
+      "config": "Config folder",
+      "add": "Add",
+      "add_title": "Add a quick command",
+      "edit_title": "Quick command",
+      "edit": "Edit {{name}}",
+      "name": "Name",
+      "command": "Command",
+      "at_prompt": "Runs when the shell is at its prompt."
+    },
+    "paste_ask": {
+      "title_one": "Paste {{count}} line?",
+      "title_other": "Paste {{count}} lines?",
+      "body": "Each line runs as a command as soon as it lands.",
+      "flagged_one": "Line {{lines}} stops a print.",
+      "flagged_other": "Lines {{lines}} stop a print.",
+      "insert": "Paste without running",
+      "run": "Paste and run",
+      "no_bracketed": "The running program takes each line as it lands."
+    },
+    "paste_input": {
+      "title": "Paste",
+      "placeholder": "Paste here",
+      "paste": "Paste",
+      "paste_run": "Paste and run"
+    },
+    "stop": {
+      "title": "This stops the print",
+      "body": "{{command}} stops the print that’s running. Run it?",
+      "confirm": "Run it"
+    }
   }
 }

@@ -14,7 +14,9 @@ The tree was built on a branch of upstream Klipper: upstream v0.14.0, then QIDI'
 - `homing.py` keeps QIDI's homing core (with Valve Oil's homing changes); v0.14's split `home_rails` and Z homing through `[probe]` aren't merged.
 - QIDI's compiled modules use the pre-0.14 interfaces, which are kept as compatibility shims: removed `MCU` methods and `register_response`, `gcode.Coord(*args)`, integer `homing_axes`, `fan.set_speed(print_time, value)`, the old `manual_home` signature, `BulkDataQueue(mcu, name, oid)`, `stepper.PrinterRail`, the 2024 `probe.ProbeSessionHelper`, and step generation for `box_stepper.so`'s own motion queue (`MCU_stepper.flush_compat_trapq`, `trapq_get_queued_end`).
 - `lis2dw` sends QIDI's THR firmware its older `config_lis2dw` when the board's dictionary has it.
+- Homing sends QIDI's `endstop_sync_reset` to the mainboard only when the board's dictionary has it. QIDI's mainboard firmware `02.01.01.12` added it, and QIDI's Klipper for older boards never sends it.
 - Valve Oil's fixes that used to be patched in at runtime are part of the source: the stepper enable timing, the probe retry limit, the reactor timer scan, the status update savings, the Box heater settings, and the print_stats_manager reset guard. MCU code that upstream calls deprecated is logged instead of shown as a warning, because QIDI's board firmware can't be rebuilt from upstream.
+- QIDI's CoreXY kinematics retry Z homing, and the retry was indented outside the loop over the axes, so `G28 X Y` homed only Y. Here the homing runs for each axis given, as upstream.
 
 ## Testing changes
 

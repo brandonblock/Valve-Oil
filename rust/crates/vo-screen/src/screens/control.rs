@@ -1,0 +1,1248 @@
+//! Control (mockups `control-move`, `control-heat`, `control-heat-keypad`, and `control-fans`, approved 2026-12-06),
+//! with its three tabs in the top bar.
+//!
+//! - Move: the toolhead's X, Y, and Z; step sizes; the X and Y pad with Home XY; the bed's Top, Up, Down, and Bottom;
+//!   homing and Motors off. Up moves the bed toward the nozzle (Z−) and Down away (Z+) whatever VO UI's "Invert Z
+//!   control" says. Moves, homing, and Motors off are refused while a print runs or is paused, and a jog or a bed move
+//!   needs its axis homed, unless VO UI's "Move without homing" is on (No homing, offered while an axis isn't homed
+//!   and Klipper has SET_KINEMATIC_POSITION). It asks first, as VO UI does unless Fluidd's FORCE_MOVE warning is off,
+//!   jogs the unhomed axes with no limits and the motors off after each move, and turns off when every axis is homed,
+//!   a print starts, or the operator leaves Move.
+//! - Temperatures: VO UI's presets and Cool down, and − target + for each heater Klipper reports (Box heaters are on
+//!   the Box screen). − and + step as VO UI's do, show the new target at once, and send one command for a quick run of
+//!   taps; touching the target opens a keypad.
+//! - Fans: a slider for each fan Valve Oil sets (QIDI's part, auxiliary, and exhaust fans, or Klipper's part fan),
+//!   sent when the finger lifts, and All fans off.
+//!
+//! Every command is VO UI's (`src/data/control.rs` and `src/data/heaters.rs`).
+
+use super::frame::{BAR, CONTENT};
+use super::Action;
+use crate::data::commands::Call;
+use crate::data::control::{self, Fan, Toolhead, DEFAULT_STEP, FORCE_MOVE_COMMAND, STEPS, Z_SPEED, Z_STEP_MAX};
+use crate::data::heaters::{self, TargetRange, TARGET_STEP};
+use crate::data::printer::{Heater, Printer};
+use crate::data::state::State;
+use crate::gfx::color::Color;
+use crate::gfx::geom::Rect;
+use crate::gfx::icons::Icon;
+use crate::gfx::text::{baseline, TextStyle};
+use crate::ui::frame::Ui;
+use crate::ui::keypad::{self, Key, KeypadLook};
+use crate::ui::segments::{self, Segment};
+use crate::ui::slider::{self, slider_value, THUMB};
+use crate::ui::step::Step;
+use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+/// How long after the last tap on − or + the target is sent.
+pub const SEND_AFTER: Duration = Duration::from_millis(300);
+/// How long after a move without homing ends Move waits for Klipper to report the motors off.
+const SETTLE: Duration = Duration::from_secs(3);
+/// Why a move without homing didn't start, shown until the printer finishes.
+pub const WAIT: &str = "Wait for the printer to finish the last command.";
+/// How long a sent target or fan speed is shown before Klipper reports it, after which Klipper's is shown again.
+const SHOW_SENT: Duration = Duration::from_secs(3);
+
+/// Control's tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Sub {
+    #[default]
+    Move,
+    Heat,
+    Fans,
+}
+
+/// What a touch on Control asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    Sub(Sub),
+    /// Choose a step size (an index into [`STEPS`]).
+    Step(usize),
+    /// Jog an axis one step, + or −.
+    Jog(char, i8),
+    /// The bed to Top (true) or Bottom.
+    ZEnd(bool),
+    /// A homing command, as VO UI sends it.
+    Home(&'static str),
+    MotorsOff,
+    /// "Move without homing", switched.
+    Unhomed,
+    /// "Move without homing" accepted at its question.
+    UnhomedNow,
+    /// Apply a preset (an index into the state's presets).
+    Preset(usize),
+    CoolDown,
+    CoolDownNow,
+    /// Close the keypad or the question.
+    Dismiss,
+    /// − (false) or + (true) on a heater's target.
+    Target(String, bool),
+    /// Open the keypad for a heater.
+    Keypad(String),
+    Key(Key),
+    /// A fan's slider (an index into the fans), dragged.
+    Fan(usize),
+    FansOff,
+}
+
+/// A heater target shown before Klipper reports it: waiting to be sent after a run of taps, or sent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Draft {
+    pub object: String,
+    pub value: f64,
+    /// When to send it, while taps may still come.
+    pub due: Option<Instant>,
+    /// When it was sent.
+    pub sent: Option<Instant>,
+}
+
+/// The keypad open for a heater.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keypad {
+    pub object: String,
+    /// The digits typed, or "0" for Off.
+    pub entry: String,
+    /// The entry is still the target the keypad opened with; the first digit replaces it.
+    pub fresh: bool,
+}
+
+/// Control's own state: kept while the VO screen runs, as VO UI keeps its step for the session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ControlView {
+    pub sub: Sub,
+    pub step: usize,
+    pub keypad: Option<Keypad>,
+    /// Asking whether to cool down during a print.
+    pub ask_cool_down: bool,
+    /// "Move without homing" is switched on.
+    pub unhomed: bool,
+    /// Asking before "Move without homing" turns on.
+    pub ask_unhomed: bool,
+    /// The operator accepted "Move without homing"'s question since the VO screen started, as VO UI remembers it per
+    /// browser, so it switches without asking again.
+    pub unhomed_ack: bool,
+    /// Homes and moves without homing sent and not yet finished, which a move without homing waits for (VO UI's
+    /// `tracked`), so it can't queue behind a home it would undo.
+    pub inflight: u32,
+    /// A move without homing is running (None) or has finished (when) and Klipper hasn't yet reported the motors off.
+    /// QIDI's Klipper marks every axis homed from SET_KINEMATIC_POSITION until the move's M84, so meanwhile Move
+    /// shows every axis as unhomed, as they are once it ends.
+    pub forced: Option<Option<Instant>>,
+    pub drafts: Vec<Draft>,
+    /// The fan being dragged: its index, its value when the drag began, and its value now.
+    pub dragging: Option<(usize, f64, f64)>,
+    /// Fan speeds sent and not yet reported: fan object, percent, when.
+    pub fans_sent: Vec<(String, f64, Instant)>,
+    /// Why a touch did nothing, for the app to show as VO UI's error toast.
+    pub say: Option<String>,
+}
+
+impl Default for ControlView {
+    fn default() -> Self {
+        ControlView {
+            sub: Sub::Move,
+            step: DEFAULT_STEP,
+            keypad: None,
+            ask_cool_down: false,
+            unhomed: false,
+            ask_unhomed: false,
+            unhomed_ack: false,
+            inflight: 0,
+            forced: None,
+            drafts: Vec::new(),
+            dragging: None,
+            fans_sent: Vec::new(),
+            say: None,
+        }
+    }
+}
+
+impl ControlView {
+    /// Closes the keypad and the questions, as when the operator leaves Control.
+    pub fn close(&mut self) {
+        self.keypad = None;
+        self.ask_cool_down = false;
+        self.ask_unhomed = false;
+        self.dragging = None;
+    }
+
+    /// Turns "Move without homing" off, as when the operator leaves Move or the screen sleeps.
+    pub fn leave_move(&mut self) {
+        self.close();
+        self.unhomed = false;
+    }
+
+    /// Whether unhomed axes move: "Move without homing" is on, no print is running or paused, and an axis isn't homed.
+    pub fn moving_unhomed(&self, p: &Printer) -> bool {
+        self.unhomed && !p.job_active() && !all_homed(&self.toolhead(p))
+    }
+
+    /// The toolhead as Move shows it: with no axis homed while a move without homing hasn't settled.
+    pub fn toolhead(&self, p: &Printer) -> Toolhead {
+        let mut th = Toolhead::read(p);
+        if self.forced.is_some() {
+            th.homed.clear();
+        }
+        th
+    }
+
+    /// A home or a move without homing finished. True when nothing is left running.
+    pub fn move_done(&mut self, now: Instant) -> bool {
+        self.inflight = self.inflight.saturating_sub(1);
+        if self.inflight == 0 && self.forced == Some(None) {
+            self.forced = Some(Some(now));
+        }
+        self.inflight == 0
+    }
+
+    /// Forgets a finished move without homing once Klipper reports an axis unhomed again, or after [`SETTLE`] when
+    /// a home sent meanwhile homed every axis. True when that changed what Move shows.
+    pub fn settle(&mut self, p: &Printer, now: Instant) -> bool {
+        let Some(Some(at)) = self.forced else { return false };
+        if !all_homed(&Toolhead::read(p)) || now.duration_since(at) >= SETTLE {
+            self.forced = None;
+            return true;
+        }
+        false
+    }
+
+    /// Whether the toolhead's position needs to be subscribed: Move is showing.
+    pub fn watching_moves(&self, on_control: bool) -> bool {
+        on_control && self.sub == Sub::Move
+    }
+
+    /// When the next target waiting for taps to stop is due.
+    pub fn due(&self) -> Option<Instant> {
+        self.drafts.iter().filter_map(|d| d.due).min()
+    }
+
+    /// The commands due by `now`: each heater target whose taps have stopped, unless Klipper already has it. Forgets
+    /// targets and speeds Klipper has reported, or that it didn't take in time. Returns the commands and whether
+    /// anything shown changed.
+    pub fn flush(&mut self, p: &Printer, now: Instant) -> (Vec<Call>, bool) {
+        let mut calls = Vec::new();
+        let before = (self.drafts.len(), self.fans_sent.len());
+        for d in self.drafts.iter_mut() {
+            if d.due.is_some_and(|due| due <= now) {
+                d.due = None;
+                if klipper_target(p, &d.object) != d.value {
+                    calls.push(Call::gcode(heaters::heater_gcode(&d.object, d.value)));
+                    d.sent = Some(now);
+                }
+            }
+        }
+        self.drafts.retain(|d| {
+            d.due.is_some()
+                || d.sent
+                    .is_some_and(|at| now.duration_since(at) < SHOW_SENT && klipper_target(p, &d.object) != d.value)
+        });
+        self.fans_sent.retain(|(o, pct, at)| now.duration_since(*at) < SHOW_SENT && control::fan_percent(p, o) != *pct);
+        (calls, before != (self.drafts.len(), self.fans_sent.len()))
+    }
+
+    /// The target shown for a heater: one tapped or sent, else Klipper's.
+    pub fn target(&self, p: &Printer, object: &str) -> f64 {
+        self.drafts.iter().find(|d| d.object == object).map_or_else(|| klipper_target(p, object), |d| d.value)
+    }
+
+    /// A fan's speed shown: dragged, sent, or Klipper's.
+    pub fn fan_percent(&self, p: &Printer, index: usize, fan: &Fan) -> f64 {
+        if let Some((_, _, v)) = self.dragging.filter(|(i, _, _)| *i == index) {
+            return v;
+        }
+        self.fans_sent
+            .iter()
+            .find(|(o, _, _)| *o == fan.object)
+            .map_or_else(|| control::fan_percent(p, &fan.object), |f| f.1)
+    }
+
+    fn set_draft(&mut self, object: &str, value: f64, due: Option<Instant>, sent: Option<Instant>) {
+        self.drafts.retain(|d| d.object != object);
+        self.drafts.push(Draft { object: object.to_string(), value, due, sent });
+    }
+}
+
+fn all_homed(th: &Toolhead) -> bool {
+    ['X', 'Y', 'Z'].iter().all(|a| th.homed(*a))
+}
+
+/// Whether Klipper can move without homing: it has SET_KINEMATIC_POSITION.
+fn can_move_unhomed(s: &State) -> bool {
+    s.commands.iter().any(|c| c == FORCE_MOVE_COMMAND)
+}
+
+/// Whether a command is one a move without homing waits for: a home, or another move without homing.
+pub fn waits_for(call: &Call) -> bool {
+    let script = call.params["script"].as_str().unwrap_or("");
+    script.starts_with("G28") || script.starts_with(FORCE_MOVE_COMMAND)
+}
+
+fn klipper_target(p: &Printer, object: &str) -> f64 {
+    p.num(object, "target").unwrap_or(0.0)
+}
+
+/// The heaters Control sets: Klipper's, in VO UI's order, without the Box heaters (the Box screen dries).
+pub fn heaters(p: &Printer) -> Vec<Heater> {
+    p.heaters(false)
+}
+
+pub(crate) fn range_of(p: &Printer, object: &str, target: f64) -> TargetRange {
+    // Box heaters, whose limit comes from their filaments, are on the Box screen.
+    let config = p.settings.get(&object.to_lowercase()).unwrap_or(&Value::Null);
+    heaters::target_range(Some(config), None, target)
+}
+
+/// What − and + would set a heater's target to.
+fn steps_for(view: &ControlView, p: &Printer, object: &str) -> (Option<f64>, Option<f64>) {
+    let cur = view.target(p, object);
+    let range = range_of(p, object, klipper_target(p, object));
+    heaters::target_steps(cur, range, TARGET_STEP, heaters::start_target(object))
+}
+
+/// The keypad's range: the lowest and highest targets besides off.
+fn keypad_range(range: TargetRange) -> (f64, f64) {
+    (range.min.ceil().max(0.0), range.max.floor())
+}
+
+/// The keypad's entry as a target, when Set may send it.
+fn keypad_value(p: &Printer, k: &Keypad) -> Option<f64> {
+    let v: f64 = k.entry.parse().ok()?;
+    let range = range_of(p, &k.object, klipper_target(p, &k.object));
+    heaters::target_ok(v, range).then_some(v)
+}
+
+/// Carries out a touch on Control. Returns the commands to send.
+pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call> {
+    let p = &s.printer;
+    let busy = p.job_active();
+    let th = view.toolhead(p);
+    let gcode = |g: String| vec![Call::gcode(g)];
+    match a {
+        Act::Sub(sub) => {
+            if sub == view.sub {
+                view.close();
+            } else {
+                view.leave_move();
+            }
+            view.sub = sub;
+        }
+        Act::Step(i) if i < STEPS.len() => view.step = i,
+        Act::Step(_) => {}
+        Act::Jog(axis, dir) if !busy && th.homed(axis) => {
+            let step = STEPS[view.step.min(STEPS.len() - 1)];
+            let step = if axis == 'Z' { step.min(Z_STEP_MAX) } else { step };
+            if let Some(g) = control::jog(p, axis, dir as f64 * step) {
+                return gcode(g);
+            }
+            view.say = Some(format!("{axis} is at the end of its travel."));
+        }
+        Act::Jog(axis, dir) if view.moving_unhomed(p) => {
+            let step = STEPS[view.step.min(STEPS.len() - 1)];
+            let step = if axis == 'Z' { step.min(Z_STEP_MAX) } else { step };
+            if view.inflight > 0 || p.text("idle_timeout", "state") == "Printing" {
+                view.say = Some(WAIT.into());
+            } else if let Some(g) = control::unhomed_move(&th, axis, dir as f64 * step) {
+                view.forced = Some(None);
+                return gcode(g);
+            }
+        }
+        Act::ZEnd(top) if !busy && th.homed('Z') => {
+            let (up, down) = control::z_ends(th.max[2]);
+            let z = if top { Some(up) } else { down };
+            if let Some(z) = z {
+                return gcode(control::move_gcode(&[('Z', z)], Z_SPEED, true, control::client_macro(p)));
+            }
+        }
+        Act::Home(cmd) if !busy => return gcode(cmd.to_string()),
+        Act::MotorsOff if !busy && control::steppers_on(p) => return gcode("M84".into()),
+        Act::Jog(..) | Act::ZEnd(_) | Act::Home(_) | Act::MotorsOff => {}
+        Act::Unhomed if view.unhomed => view.unhomed = false,
+        Act::Unhomed if !busy && !all_homed(&th) && can_move_unhomed(s) => {
+            if s.skip_unhomed_warning || view.unhomed_ack {
+                view.unhomed = true;
+            } else {
+                view.ask_unhomed = true;
+            }
+        }
+        Act::Unhomed => {}
+        Act::UnhomedNow => {
+            view.ask_unhomed = false;
+            view.unhomed_ack = true;
+            view.unhomed = true;
+        }
+        Act::Preset(i) => {
+            let script = s.presets.get(i).map(|pr| pr.gcode()).unwrap_or_default();
+            if !script.is_empty() {
+                return gcode(script);
+            }
+        }
+        // VO UI asks before turning the heaters off during a print.
+        Act::CoolDown if busy => view.ask_cool_down = true,
+        Act::CoolDown | Act::CoolDownNow => {
+            view.ask_cool_down = false;
+            view.drafts.clear();
+            return gcode("TURN_OFF_HEATERS".into());
+        }
+        Act::Dismiss => view.close(),
+        Act::Target(object, up) => {
+            let (down_to, up_to) = steps_for(view, p, &object);
+            if let Some(v) = if up { up_to } else { down_to } {
+                view.set_draft(&object, v, Some(now + SEND_AFTER), None);
+            }
+        }
+        Act::Keypad(object) => {
+            let cur = view.target(p, &object);
+            let range = range_of(p, &object, klipper_target(p, &object));
+            if !(range.locked && cur == 0.0) {
+                view.keypad = Some(Keypad { object, entry: format!("{}", heaters::js_round(cur)), fresh: true });
+            }
+        }
+        Act::Key(key) => return keypad_key(view, p, key, now),
+        // A slider changes only by dragging; a tap does nothing, as on VO UI's sliders.
+        Act::Fan(_) => {}
+        Act::FansOff => return control::fans_off(p).into_iter().map(Call::gcode).collect(),
+    }
+    Vec::new()
+}
+
+fn keypad_key(view: &mut ControlView, p: &Printer, key: Key, now: Instant) -> Vec<Call> {
+    let Some(k) = view.keypad.as_mut() else { return Vec::new() };
+    match key {
+        Key::Digit(d) => {
+            if k.fresh || k.entry == "0" {
+                k.entry.clear();
+            }
+            k.fresh = false;
+            if k.entry.len() < 3 {
+                k.entry.push(char::from(b'0' + d));
+            }
+        }
+        Key::Off => {
+            k.entry = "0".into();
+            k.fresh = false;
+        }
+        Key::Delete => {
+            if k.fresh {
+                k.entry.clear();
+            } else {
+                k.entry.pop();
+            }
+            k.fresh = false;
+        }
+        Key::Cancel => view.keypad = None,
+        Key::Card => {}
+        Key::Set => {
+            if let Some(v) = keypad_value(p, k) {
+                let object = k.object.clone();
+                view.keypad = None;
+                if klipper_target(p, &object) == v {
+                    view.drafts.retain(|d| d.object != object);
+                    return Vec::new();
+                }
+                view.set_draft(&object, v, None, Some(now));
+                return vec![Call::gcode(heaters::heater_gcode(&object, v))];
+            }
+            // Set takes any entry and says why one can't be set, as VO UI's target field does.
+            if let Ok(v) = k.entry.parse::<f64>() {
+                let range = range_of(p, &k.object, klipper_target(p, &k.object));
+                view.say = heaters::target_error(v, range);
+            }
+        }
+    }
+    Vec::new()
+}
+
+// ---- fans: dragging ----
+
+/// The fan sliders' tracks, one per row, for the fans on screen.
+fn fan_rows(n: usize) -> Vec<(Rect, Rect)> {
+    let (card, _) = fans_areas();
+    let h = card.h / n.max(1) as f32;
+    (0..n)
+        .map(|i| {
+            let row = Rect::new(card.x, card.y + i as f32 * h, card.w, h);
+            let x = row.x + 16.0 + 20.0 + 16.0 + 200.0 + 16.0;
+            let right = row.right() - 16.0 - 64.0 - 16.0;
+            (row, Rect::new(x, row.center_y() - 22.0, right - x, 44.0))
+        })
+        .collect()
+}
+
+fn fans_areas() -> (Rect, Rect) {
+    CONTENT.split_bottom(52.0, 12.0)
+}
+
+/// A finger dragging from `from` to `to` on Control. Returns whether the screen changed.
+pub fn drag(view: &mut ControlView, s: &State, a: &Act, from: (f32, f32), to: (f32, f32)) -> bool {
+    let Act::Fan(i) = *a else { return false };
+    let fans = control::fans(&s.printer);
+    let (Some(fan), Some((_, track))) = (fans.get(i), fan_rows(fans.len()).get(i).copied()) else { return false };
+    let start = match view.dragging {
+        Some((j, start, _)) if j == i => start,
+        _ => view.fan_percent(&s.printer, i, fan),
+    };
+    let v = slider_value(start as f32, to.0 - from.0, track.w, 0.0, 100.0, 1.0) as f64;
+    let changed = view.dragging.map(|d| d.2) != Some(v);
+    view.dragging = Some((i, start, v));
+    changed
+}
+
+/// The finger lifted: a dragged fan's speed is sent.
+pub fn release(view: &mut ControlView, s: &State, now: Instant) -> Vec<Call> {
+    let Some((i, start, v)) = view.dragging.take() else { return Vec::new() };
+    let fans = control::fans(&s.printer);
+    let Some(fan) = fans.get(i) else { return Vec::new() };
+    if v == start {
+        return Vec::new();
+    }
+    view.fans_sent.retain(|(o, _, _)| *o != fan.object);
+    view.fans_sent.push((fan.object.clone(), v, now));
+    vec![Call::gcode(control::fan_gcode(fan, v))]
+}
+
+// ---- drawing ----
+
+/// The top bar's tabs, from `x` across the bar.
+pub fn title(ui: &mut Ui<Action>, view: &ControlView, x: f32) {
+    // Options 38 tall with 16 px sides, in a box 3 px bigger all round.
+    let y = ((BAR - 1.0) - (38.0 + 6.0)) / 2.0;
+    let tab = |icon, text, sub| Segment {
+        label: Label::new(text, 15.0).icon(icon, 17.0),
+        on: view.sub == sub,
+        action: Action::Control(Act::Sub(sub)),
+        enabled: true,
+    };
+    let options = vec![
+        tab(Icon::Move, "Move", Sub::Move),
+        tab(Icon::Flame, "Temperatures", Sub::Heat),
+        tab(Icon::Fan, "Fans", Sub::Fans),
+    ];
+    segments::segments(ui, x, y, 38.0, 16.0, options);
+}
+
+pub fn draw(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
+    match view.sub {
+        Sub::Move => draw_move(ui, s, view),
+        Sub::Heat => draw_heat(ui, s, view),
+        Sub::Fans => draw_fans(ui, s, view),
+    }
+}
+
+fn ui_act(a: Act) -> Action {
+    Action::Control(a)
+}
+
+/// The text color of a `.btn` of `kind`, faded when disabled, as [`widgets::button`] colors its label.
+fn ink_of(ui: &Ui<Action>, kind: ButtonKind, enabled: bool) -> Color {
+    let t = ui.theme;
+    let ink = match kind {
+        ButtonKind::Plain => t.ink,
+        ButtonKind::Primary => t.on_accent,
+        ButtonKind::Danger => t.bad,
+        ButtonKind::On => t.accent_ink,
+        ButtonKind::Hot => t.bad,
+        ButtonKind::DangerOn => t.surface,
+    };
+    if enabled {
+        ink
+    } else {
+        ink.with_alpha(0.45)
+    }
+}
+
+/// The mockups' `J` stacked: the icon over the text, 2 px apart, centred.
+fn jog_button(
+    ui: &mut Ui<Action>,
+    r: Rect,
+    kind: ButtonKind,
+    icon: Icon,
+    icon_size: f32,
+    text: &str,
+    size: f32,
+    a: Act,
+    enabled: bool,
+) {
+    widgets::button(ui, r, kind, Label::new("", size), ui_act(a), enabled);
+    let ink = ink_of(ui, kind, enabled);
+    let h = icon_size + 2.0 + lh(size);
+    let top = r.center_y() - h / 2.0;
+    ui.push(Step::Icon { icon, x: r.center_x() - icon_size / 2.0, y: top, size: icon_size, color: ink });
+    let style = TextStyle::new(size, CONTROL);
+    let w = ui.measure(text, &style);
+    let line_top = top + icon_size + 2.0;
+    ui.push(Step::Text {
+        x: r.center_x() - w / 2.0,
+        baseline: baseline(line_top, lh(size), size),
+        text: text.into(),
+        style,
+        color: ink,
+    });
+}
+
+/// The bed's buttons: the icon and text in a row from 22 px in, so the icons line up.
+fn bed_button(ui: &mut Ui<Action>, r: Rect, kind: ButtonKind, icon: Icon, text: &str, a: Act, enabled: bool) {
+    widgets::button(ui, r, kind, Label::new("", 14.0), ui_act(a), enabled);
+    let ink = ink_of(ui, kind, enabled);
+    ui.push(Step::Icon { icon, x: r.x + 22.0, y: r.center_y() - 10.0, size: 20.0, color: ink });
+    let top = r.center_y() - lh(14.0) / 2.0;
+    widgets::text(ui, r.x + 22.0 + 20.0 + 8.0, top, lh(14.0), text, TextStyle::new(14.0, CONTROL), ink);
+}
+
+/// A button with an icon and text in a row, `gap` apart.
+fn row_button(
+    ui: &mut Ui<Action>,
+    r: Rect,
+    kind: ButtonKind,
+    icon: Icon,
+    icon_size: f32,
+    text: &str,
+    size: f32,
+    gap: f32,
+    a: Act,
+    enabled: bool,
+) {
+    widgets::button(ui, r, kind, Label::new("", size), ui_act(a), enabled);
+    let ink = ink_of(ui, kind, enabled);
+    widgets::centered_label(ui, r, &Label::new(text, size).icon(icon, icon_size), CONTROL, gap, ink);
+}
+
+/// The width of a `.btn` with an icon and text and `side` padding.
+fn row_button_width(ui: &Ui<Action>, text: &str, size: f32, icon: f32, side: f32) -> f32 {
+    2.0 * side + icon + 7.0 + ui.measure(text, &TextStyle::new(size, CONTROL))
+}
+
+fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
+    let p = &s.printer;
+    let th = view.toolhead(p);
+    let busy = p.job_active();
+    // The mockup's area is 412 tall inside the 424 below the bar, so its content ends 12 px above the others'.
+    let area = Rect::new(CONTENT.x, CONTENT.y, CONTENT.w, CONTENT.h - 12.0);
+    let t = ui.theme;
+    let ink = t.ink;
+
+    // X, Y, and Z across the top.
+    let tile_h = 6.0 + lh(11.0) + lh(20.0) + 6.0;
+    let (tiles, rest) = area.split_top(tile_h, 12.0);
+    let tw = (tiles.w - 24.0) / 3.0;
+    for (i, axis) in ["X", "Y", "Z"].iter().enumerate() {
+        let r = Rect::new(tiles.x + i as f32 * (tw + 12.0), tiles.y, tw, tiles.h);
+        widgets::card(ui, r);
+        widgets::section_label(ui, r.x + 12.0, r.y + 6.0, axis);
+        let digits = if i == 2 { 3 } else { 2 };
+        let v = th.position[i].map_or("—".to_string(), |v| format!("{v:.digits$}"));
+        widgets::text(ui, r.x + 12.0, r.y + 6.0 + lh(11.0), lh(20.0), &v, TextStyle::new(20.0, BOLD), ink);
+    }
+
+    // Homing and Motors off along the bottom.
+    let (grid, bottom) = rest.split_bottom(68.0, 12.0);
+    widgets::card(ui, bottom);
+    let row = bottom.inset_xy(12.0, 8.0);
+    widgets::section_label(ui, row.x, row.center_y() - lh(11.0) / 2.0, "Home");
+    let mut x = row.x + 52.0 + 8.0;
+    for (axis, cmd) in [("X", "G28 X"), ("Y", "G28 Y"), ("Z", "G28 Z")] {
+        let r = Rect::new(x, row.y, 72.0, 52.0);
+        widgets::button(ui, r, ButtonKind::Plain, Label::new(axis, 16.0), ui_act(Act::Home(cmd)), !busy);
+        x += 72.0 + 8.0;
+    }
+    let all = Rect::new(x, row.y, 104.0, 52.0);
+    row_button(ui, all, ButtonKind::Primary, Icon::House, 18.0, "All", 16.0, 6.0, Act::Home("G28"), !busy);
+    // Motors off is hidden while moving without homing, which turns the motors off after each move.
+    let free = view.moving_unhomed(p);
+    if !free {
+        let mw = row_button_width(ui, "Motors off", 15.0, 18.0, 20.0);
+        let motors = Rect::new(row.right() - mw, row.y, mw, 52.0);
+        let can_off = !busy && control::steppers_on(p);
+        row_button(ui, motors, ButtonKind::Plain, Icon::Power, 18.0, "Motors off", 15.0, 7.0, Act::MotorsOff, can_off);
+    }
+
+    // Step sizes, the X and Y pad, and the bed.
+    let (steps, rest) = grid.split_left(132.0, 12.0);
+    let (pad, bed) = rest.split_right(132.0, 12.0);
+    let column = |ui: &mut Ui<Action>, r: Rect, label: &str| -> Vec<Rect> {
+        widgets::card(ui, r);
+        let inner = r.inset(8.0);
+        let lw = ui.measure(&label.to_uppercase(), &widgets::SECTION_LABEL);
+        widgets::section_label(ui, inner.center_x() - lw / 2.0, inner.y, label);
+        let cells = Rect::new(inner.x, inner.y + lh(11.0) + 6.0, inner.w, inner.h - lh(11.0) - 6.0);
+        let h = (cells.h - 18.0) / 4.0;
+        (0..4).map(|i| Rect::new(cells.x, cells.y + i as f32 * (h + 6.0), cells.w, h)).collect()
+    };
+    for (i, (r, v)) in column(ui, steps, "Step mm").into_iter().zip(STEPS).enumerate() {
+        let kind = if i == view.step { ButtonKind::On } else { ButtonKind::Plain };
+        let label = if v < 1.0 { format!("{v}") } else { format!("{v:.0}") };
+        widgets::button(ui, r, kind, Label::new(&label, 17.0), ui_act(Act::Step(i)), true);
+    }
+
+    widgets::card(ui, pad);
+    let cell = 68.0;
+    let g = pad.center(3.0 * cell + 16.0, 3.0 * cell + 16.0);
+    let at = |col: f32, row: f32| Rect::new(g.x + col * (cell + 8.0), g.y + row * (cell + 8.0), cell, cell);
+    // An unhomed axis that moves without homing is red, as VO UI's `.hot`.
+    let jogs = |axis: char| !busy && (th.homed(axis) || free);
+    let kind = |axis: char| if free && !th.homed(axis) { ButtonKind::Hot } else { ButtonKind::Plain };
+    let (xk, yk) = (kind('X'), kind('Y'));
+    jog_button(ui, at(1.0, 0.0), yk, Icon::ArrowUp, 26.0, "Y+", 14.0, Act::Jog('Y', 1), jogs('Y'));
+    jog_button(ui, at(0.0, 1.0), xk, Icon::ArrowLeft, 26.0, "X−", 14.0, Act::Jog('X', -1), jogs('X'));
+    jog_button(ui, at(1.0, 1.0), ButtonKind::Primary, Icon::House, 24.0, "XY", 14.0, Act::Home("G28 X Y"), !busy);
+    jog_button(ui, at(2.0, 1.0), xk, Icon::ArrowRight, 26.0, "X+", 14.0, Act::Jog('X', 1), jogs('X'));
+    jog_button(ui, at(1.0, 2.0), yk, Icon::ArrowDown, 26.0, "Y−", 14.0, Act::Jog('Y', -1), jogs('Y'));
+    // VO UI's "Move without homing" switch, in the pad's corner while an axis isn't homed.
+    if can_move_unhomed(s) && (free || !all_homed(&th)) {
+        let (kind, icon, text) = if free {
+            (ButtonKind::DangerOn, Icon::LockOpen, "Unhomed")
+        } else {
+            (ButtonKind::Danger, Icon::Lock, "No homing")
+        };
+        let r = Rect::new(pad.x + 8.0, pad.y + 8.0, g.x - pad.x - 16.0, cell);
+        jog_button(ui, r, kind, icon, 20.0, text, 13.0, Act::Unhomed, !busy);
+    }
+
+    // Up brings the bed toward the nozzle (Z−), Down takes it away (Z+). Top and Bottom need Z homed.
+    let z = !busy && th.homed('Z');
+    let has_bottom = control::z_ends(th.max[2]).1.is_some();
+    let rows = column(ui, bed, "Bed");
+    let zk = kind('Z');
+    bed_button(ui, rows[0], ButtonKind::Plain, Icon::ArrowUpToLine, "Top", Act::ZEnd(true), z);
+    bed_button(ui, rows[1], zk, Icon::ArrowUp, "Up", Act::Jog('Z', -1), jogs('Z'));
+    bed_button(ui, rows[2], zk, Icon::ArrowDown, "Down", Act::Jog('Z', 1), jogs('Z'));
+    bed_button(ui, rows[3], ButtonKind::Plain, Icon::ArrowDownToLine, "Bottom", Act::ZEnd(false), z && has_bottom);
+
+    if view.ask_unhomed {
+        let body = "Unhomed axes will move with no limits, so the toolhead can hit the frame and the bed can hit the \
+                    nozzle. After each move the motors switch off, so every axis needs homing again before printing.";
+        let yes = Label::new("Move without homing", 16.0);
+        ask(ui, Rect::new(0.0, 0.0, 800.0, 480.0), "Move without homing?", body, yes, Act::UnhomedNow);
+    }
+}
+
+fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
+    let p = &s.printer;
+    let t = ui.theme;
+    let (ink, ink_3, accent_ink, inset, line) = (t.ink, t.ink_3, t.accent_ink, t.inset, t.line);
+    let (bar, card) = CONTENT.split_top(48.0, 12.0);
+
+    // Presets, then Cool down at the right.
+    let cw = row_button_width(ui, "Cool down", 15.0, 18.0, 13.0);
+    let cool = Rect::new(bar.right() - cw, bar.y, cw, 48.0);
+    row_button(ui, cool, ButtonKind::Plain, Icon::Snowflake, 18.0, "Cool down", 15.0, 7.0, Act::CoolDown, true);
+    let lw = widgets::section_label(ui, bar.x, bar.center_y() - lh(11.0) / 2.0, "Presets");
+    let mut x = bar.x + lw + 4.0 + 8.0;
+    if s.presets.is_empty() {
+        let msg = "No presets yet. Add them in VO UI's Settings.";
+        let style = TextStyle::new(14.0, 400);
+        widgets::text_fit(ui, x, bar.center_y() - lh(14.0) / 2.0, lh(14.0), msg, style, ink_3, cool.x - 8.0 - x);
+    }
+    for (i, preset) in s.presets.iter().enumerate() {
+        let w = 40.0 + ui.measure(&preset.name, &TextStyle::new(16.0, CONTROL));
+        if x + w > cool.x - 8.0 {
+            break;
+        }
+        widgets::button(
+            ui,
+            Rect::new(x, bar.y, w, 48.0),
+            ButtonKind::Plain,
+            Label::new(&preset.name, 16.0),
+            ui_act(Act::Preset(i)),
+            true,
+        );
+        x += w + 8.0;
+    }
+
+    // A row for each heater.
+    widgets::card(ui, card);
+    let list = heaters(p);
+    let h = card.h / list.len().max(1) as f32;
+    for (i, heater) in list.iter().enumerate() {
+        let row = Rect::new(card.x, card.y + i as f32 * h, card.w, h);
+        if i > 0 {
+            ui.push(Step::Box { r: Rect::new(row.x, row.y, row.w, 1.0), radius: 0.0, fill: line, ring: None });
+        }
+        let object = heater.object.as_str();
+        let target = view.target(p, object);
+        let on = target > 0.0;
+        let mid = row.center_y();
+        let icon = match object {
+            "extruder" => Icon::Flame,
+            "heater_bed" => Icon::Layers,
+            _ => Icon::Thermometer,
+        };
+        let x0 = row.x + 16.0;
+        ui.push(Step::Icon { icon, x: x0, y: mid - 10.0, size: 20.0, color: if on { accent_ink } else { ink_3 } });
+        let name_x = x0 + 20.0 + 16.0;
+        widgets::text_fit(
+            ui,
+            name_x,
+            mid - lh(17.0) / 2.0,
+            lh(17.0),
+            &heater.name,
+            TextStyle::new(17.0, SEMIBOLD),
+            ink,
+            100.0,
+        );
+        let temp = p.num(object, "temperature");
+        let reading = temp.map_or("—".to_string(), |v| format!("{v:.0}°"));
+        let temp_x = name_x + 100.0 + 16.0;
+        widgets::text(ui, temp_x, mid - lh(30.0) / 2.0, lh(30.0), &reading, TextStyle::new(30.0, BOLD), ink);
+        let (doing, color) = match (on, temp) {
+            (false, _) => ("Off", ink_3),
+            (true, Some(now)) if now < target - 1.5 => ("Heating", accent_ink),
+            (true, Some(now)) if now > target + 1.5 => ("Cooling", accent_ink),
+            (true, _) => ("At target", accent_ink),
+        };
+        widgets::text(
+            ui,
+            temp_x + 90.0 + 16.0,
+            mid - lh(14.0) / 2.0,
+            lh(14.0),
+            doing,
+            TextStyle::new(14.0, SEMIBOLD),
+            color,
+        );
+
+        // − target +, the target in an inset box that opens the keypad.
+        let (down, up) = steps_for(view, p, object);
+        let plus = Rect::new(row.right() - 16.0 - 56.0, mid - 28.0, 56.0, 56.0);
+        let value = Rect::new(plus.x - 8.0 - 104.0, plus.y, 104.0, 56.0);
+        let minus = Rect::new(value.x - 8.0 - 56.0, plus.y, 56.0, 56.0);
+        widgets::button(
+            ui,
+            minus,
+            ButtonKind::Plain,
+            Label::new("−", 24.0),
+            ui_act(Act::Target(heater.object.clone(), false)),
+            down.is_some(),
+        );
+        widgets::button(
+            ui,
+            plus,
+            ButtonKind::Plain,
+            Label::new("+", 24.0),
+            ui_act(Act::Target(heater.object.clone(), true)),
+            up.is_some(),
+        );
+        widgets::rounded(ui, value, 12.0, inset);
+        let shown = if on { format!("{}°", heaters::js_round(target)) } else { "Off".to_string() };
+        let style = TextStyle::new(26.0, BOLD);
+        let w = ui.measure(&shown, &style);
+        widgets::text(
+            ui,
+            value.center_x() - w / 2.0,
+            value.center_y() - lh(26.0) / 2.0,
+            lh(26.0),
+            &shown,
+            style,
+            if on { ink } else { ink_3 },
+        );
+        let range = range_of(p, object, klipper_target(p, object));
+        if !(range.locked && !on) {
+            ui.hit(value, ui_act(Act::Keypad(heater.object.clone())));
+        }
+    }
+
+    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    if let Some(k) = &view.keypad {
+        let name = list.iter().find(|h| h.object == k.object).map_or_else(|| k.object.clone(), |h| h.name.clone());
+        let range = range_of(p, &k.object, klipper_target(p, &k.object));
+        let (lo, hi) = keypad_range(range);
+        let title = format!("{name} target");
+        let range_text = format!("{lo} to {hi} °C");
+        let entry = if k.entry == "0" { "Off".to_string() } else { k.entry.clone() };
+        let look = KeypadLook {
+            title: &title,
+            range: &range_text,
+            entry: &entry,
+            selected: k.fresh,
+            error: false,
+            can_set: !k.entry.is_empty(),
+        };
+        keypad::keypad(ui, screen, &look, |key| ui_act(Act::Key(key)));
+    }
+    if view.ask_cool_down {
+        cool_down_ask(ui, screen);
+    }
+}
+
+/// VO UI's question before cooling down during a print.
+fn cool_down_ask(ui: &mut Ui<Action>, screen: Rect) {
+    let body = "The printer is busy. Turning off the heaters may result in a failed print.";
+    let cool = Label::new("Cool down", 16.0).icon(Icon::Snowflake, 20.0);
+    ask(ui, screen, "Turn off the heaters?", body, cool, Act::CoolDownNow);
+}
+
+/// A question with a body, Cancel, and a danger button for `yes`, in a card 440 wide over the whole screen.
+fn ask(ui: &mut Ui<Action>, screen: Rect, title: &str, body: &str, yes: Label, on_yes: Act) {
+    widgets::dim(ui, screen);
+    ui.hit(screen, ui_act(Act::Dismiss));
+    let body_style = TextStyle::new(15.0, 400);
+    let lines = widgets::wrap(ui, body, &body_style, 400.0, 6);
+    let h = 20.0 + lh(20.0) + 8.0 + lines.len() as f32 * lh(15.0) + 20.0 + 56.0 + 20.0;
+    let r = screen.center(440.0, h);
+    widgets::card(ui, r);
+    ui.hit(r, ui_act(Act::Key(Key::Card)));
+    let inner = r.inset(20.0);
+    let t = ui.theme;
+    let (ink, ink_2) = (t.ink, t.ink_2);
+    widgets::text(ui, inner.x, inner.y, lh(20.0), title, TextStyle::new(20.0, BOLD), ink);
+    for (i, l) in lines.iter().enumerate() {
+        widgets::text(ui, inner.x, inner.y + lh(20.0) + 8.0 + i as f32 * lh(15.0), lh(15.0), l, body_style, ink_2);
+    }
+    let row = Rect::new(inner.x, inner.bottom() - 56.0, inner.w, 56.0);
+    let half = (row.w - 12.0) / 2.0;
+    widgets::button(
+        ui,
+        Rect::new(row.x, row.y, half, 56.0),
+        ButtonKind::Plain,
+        Label::new("Cancel", 16.0),
+        ui_act(Act::Dismiss),
+        true,
+    );
+    widgets::button(
+        ui,
+        Rect::new(row.x + half + 12.0, row.y, half, 56.0),
+        ButtonKind::Danger,
+        yes,
+        ui_act(on_yes),
+        true,
+    );
+}
+
+fn draw_fans(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
+    let p = &s.printer;
+    let t = ui.theme;
+    let (ink, ink_3, accent_ink, line) = (t.ink, t.ink_3, t.accent_ink, t.line);
+    let (card, off) = fans_areas();
+    widgets::card(ui, card);
+    let fans = control::fans(p);
+    if fans.is_empty() {
+        let msg = "Klipper reports no fans Valve Oil sets.";
+        let style = TextStyle::new(16.0, SEMIBOLD);
+        let w = ui.measure(msg, &style);
+        widgets::text(ui, card.center_x() - w / 2.0, card.center_y() - lh(16.0) / 2.0, lh(16.0), msg, style, ink_3);
+    }
+    for (i, ((row, track), fan)) in fan_rows(fans.len()).into_iter().zip(&fans).enumerate() {
+        if i > 0 {
+            ui.push(Step::Box { r: Rect::new(row.x, row.y, row.w, 1.0), radius: 0.0, fill: line, ring: None });
+        }
+        let v = view.fan_percent(p, i, fan);
+        let on = v > 0.0;
+        let mid = row.center_y();
+        ui.push(Step::Icon {
+            icon: Icon::Fan,
+            x: row.x + 16.0,
+            y: mid - 10.0,
+            size: 20.0,
+            color: if on { accent_ink } else { ink_3 },
+        });
+        let name_x = row.x + 16.0 + 20.0 + 16.0;
+        widgets::text_fit(
+            ui,
+            name_x,
+            mid - lh(17.0) / 2.0,
+            lh(17.0),
+            fan.name,
+            TextStyle::new(17.0, SEMIBOLD),
+            ink,
+            200.0,
+        );
+        let target = Rect::new(track.x - THUMB / 2.0, row.y, track.w + THUMB, row.h);
+        slider::slider(ui, track, (v / 100.0) as f32, target, ui_act(Act::Fan(i)));
+        let shown = if on { format!("{v:.0}%") } else { "Off".to_string() };
+        let value_right = row.right() - 16.0;
+        widgets::text_right(
+            ui,
+            value_right,
+            mid - lh(20.0) / 2.0,
+            lh(20.0),
+            &shown,
+            TextStyle::new(20.0, BOLD),
+            if on { ink } else { ink_3 },
+        );
+    }
+    let running = !control::fans_off(p).is_empty();
+    widgets::button(ui, off, ButtonKind::Plain, Label::new("All fans off", 16.0), ui_act(Act::FansOff), running);
+}
+
+/// Control's view from a fixture's `view.control`: `{"tab": "heat", "step": 2, "keypad": {"heater": "...",
+/// "entry": "6"}}`, with `ask_cool_down`, `unhomed` ("Move without homing" on), and `ask_unhomed`.
+pub fn from_fixture(v: &Value) -> ControlView {
+    let mut view = ControlView {
+        sub: match v["tab"].as_str() {
+            Some("heat") => Sub::Heat,
+            Some("fans") => Sub::Fans,
+            _ => Sub::Move,
+        },
+        ..ControlView::default()
+    };
+    if let Some(step) = v["step"].as_u64() {
+        view.step = step as usize;
+    }
+    if let Some(object) = v["keypad"]["heater"].as_str() {
+        view.keypad = Some(Keypad {
+            object: object.to_string(),
+            entry: v["keypad"]["entry"].as_str().unwrap_or("").to_string(),
+            fresh: false,
+        });
+    }
+    view.ask_cool_down = v["ask_cool_down"].as_bool().unwrap_or(false);
+    view.unhomed = v["unhomed"].as_bool().unwrap_or(false);
+    view.ask_unhomed = v["ask_unhomed"].as_bool().unwrap_or(false);
+    view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn max4() -> State {
+        let mut s = State { connected: true, ..State::default() };
+        s.printer.set_objects(&json!({"objects": ["webhooks", "print_stats", "toolhead", "stepper_enable", "extruder", "heater_bed", "heater_generic chamber", "heater_generic heater_box1", "fan_generic cooling_fan", "fan_generic auxiliary_cooling_fan", "fan_generic chamber_circulation_fan", "gcode_macro M106"]}));
+        s.printer.merge(&json!({
+            "webhooks": {"state": "ready"},
+            "print_stats": {"state": "standby"},
+            "toolhead": {"position": [195.0, 120.5, 10.0, 0.0], "homed_axes": "xyz", "axis_minimum": [-2.0, -2.0, 0.0, 0.0], "axis_maximum": [392.0, 392.0, 342.0, 0.0]},
+            "stepper_enable": {"steppers": {"stepper_x": true}},
+            "extruder": {"temperature": 212.0, "target": 250.0},
+            "heater_bed": {"temperature": 58.0, "target": 60.0},
+            "heater_generic chamber": {"temperature": 38.0, "target": 0.0},
+        }));
+        s.printer.set_settings(&json!({
+            "extruder": {"min_temp": 0, "max_temp": 375, "target_max_temp": 350},
+            "heater_bed": {"min_temp": -100, "max_temp": 125},
+            "heater_generic chamber": {"min_temp": -100, "max_temp": 68, "target_min_temp": 30},
+        }));
+        s
+    }
+
+    fn scripts(calls: Vec<Call>) -> Vec<String> {
+        calls.into_iter().map(|c| c.params["script"].as_str().unwrap_or("").to_string()).collect()
+    }
+
+    #[test]
+    fn moves_send_vo_ui_commands() {
+        let s = max4();
+        let mut v = ControlView::default();
+        let now = Instant::now();
+        let wrap = |g: &str, line: &str| {
+            format!("SAVE_GCODE_STATE NAME=_ui_movement\n{g}\n{line}\nRESTORE_GCODE_STATE NAME=_ui_movement")
+        };
+        assert_eq!(scripts(act(&mut v, &s, Act::Jog('X', 1), now)), [wrap("G91", "G1 X10 F7800")]);
+        // Up is toward the nozzle: Z−. Z steps stop at 25.
+        act(&mut v, &s, Act::Step(3), now);
+        assert_eq!(scripts(act(&mut v, &s, Act::Jog('Z', -1), now)), [wrap("G91", "G1 Z-10 F600")], "clamped at Z 0");
+        assert_eq!(scripts(act(&mut v, &s, Act::Jog('Z', 1), now)), [wrap("G91", "G1 Z25 F600")]);
+        assert_eq!(scripts(act(&mut v, &s, Act::ZEnd(true), now)), [wrap("G90", "G1 Z10 F600")]);
+        assert_eq!(scripts(act(&mut v, &s, Act::ZEnd(false), now)), [wrap("G90", "G1 Z332 F600")]);
+        assert_eq!(scripts(act(&mut v, &s, Act::Home("G28 X Y"), now)), ["G28 X Y"]);
+        assert_eq!(scripts(act(&mut v, &s, Act::Home("G28 Z"), now)), ["G28 Z"]);
+        assert_eq!(scripts(act(&mut v, &s, Act::MotorsOff, now)), ["M84"]);
+    }
+
+    #[test]
+    fn no_moves_while_printing_or_paused_or_unhomed() {
+        let mut s = max4();
+        let mut v = ControlView::default();
+        let now = Instant::now();
+        for state in ["printing", "paused"] {
+            s.printer.merge(&json!({"print_stats": {"state": state}}));
+            for a in [Act::Jog('X', 1), Act::ZEnd(true), Act::Home("G28"), Act::MotorsOff] {
+                assert!(act(&mut v, &s, a.clone(), now).is_empty(), "{a:?} while {state}");
+            }
+        }
+        let mut s = max4();
+        s.printer.merge(&json!({"toolhead": {"homed_axes": "xy"}}));
+        assert!(act(&mut v, &s, Act::Jog('Z', 1), now).is_empty());
+        assert!(act(&mut v, &s, Act::ZEnd(false), now).is_empty());
+        assert_eq!(act(&mut v, &s, Act::Jog('Y', 1), now).len(), 1);
+        s.printer.merge(&json!({"stepper_enable": {"steppers": {"stepper_x": false}}}));
+        assert!(act(&mut v, &s, Act::MotorsOff, now).is_empty(), "nothing powered");
+    }
+
+    #[test]
+    fn moves_without_homing_as_vo_ui_does() {
+        let mut s = max4();
+        s.printer.merge(&json!({"toolhead": {"homed_axes": "z"}}));
+        let mut v = ControlView::default();
+        let now = Instant::now();
+        assert!(act(&mut v, &s, Act::Jog('X', 1), now).is_empty(), "unhomed X doesn't move");
+        act(&mut v, &s, Act::Unhomed, now);
+        assert!(!v.unhomed && !v.ask_unhomed, "not offered without SET_KINEMATIC_POSITION");
+
+        s.commands = vec!["SET_KINEMATIC_POSITION".into()];
+        act(&mut v, &s, Act::Unhomed, now);
+        assert!(v.ask_unhomed && !v.unhomed, "asks first");
+        act(&mut v, &s, Act::Dismiss, now);
+        assert!(!v.ask_unhomed && !v.unhomed);
+        act(&mut v, &s, Act::Unhomed, now);
+        act(&mut v, &s, Act::UnhomedNow, now);
+        assert!(v.moving_unhomed(&s.printer));
+        let homed_z = act(&mut v, &s, Act::Jog('Z', 1), now);
+        assert!(!waits_for(&homed_z[0]), "a homed axis jogs the usual way");
+        assert!(act(&mut v, &s, Act::ZEnd(true), now).len() == 1);
+        assert_eq!(
+            scripts(act(&mut v, &s, Act::Jog('X', -1), now)),
+            ["SET_KINEMATIC_POSITION X=195.0 Y=195.0\nG91\nG1 X-10 F3000\nG90\nM84"]
+        );
+        v.forced = None;
+
+        // Waits for a home or another move without homing, and for Klipper to be idle.
+        v.inflight = 1;
+        assert!(act(&mut v, &s, Act::Jog('Y', 1), now).is_empty());
+        assert!(v.say.take().is_some());
+        v.inflight = 0;
+        s.printer.merge(&json!({"idle_timeout": {"state": "Printing"}}));
+        assert!(act(&mut v, &s, Act::Jog('Y', 1), now).is_empty());
+        s.printer.merge(&json!({"idle_timeout": {"state": "Ready"}}));
+        assert!(waits_for(&act(&mut v, &s, Act::Jog('Y', 1), now)[0]));
+        assert!(waits_for(&act(&mut v, &s, Act::Home("G28"), now)[0]));
+
+        // While a move without homing runs, Klipper reports every axis homed until its M84: Move still shows them
+        // unhomed, and refuses another move until it finishes.
+        v.inflight = 1;
+        v.forced = Some(None);
+        s.printer.merge(&json!({"toolhead": {"homed_axes": "xyz"}}));
+        assert!(v.moving_unhomed(&s.printer), "still moving without homing mid-move");
+        assert!(act(&mut v, &s, Act::Jog('Z', 1), now).is_empty(), "Z, homed before, is unhomed after M84");
+        assert_eq!(v.say.take().as_deref(), Some(WAIT));
+        assert!(v.move_done(now));
+        assert!(!v.settle(&s.printer, now), "kept until Klipper reports the motors off");
+        s.printer.merge(&json!({"toolhead": {"homed_axes": ""}}));
+        assert!(v.settle(&s.printer, now) && v.forced.is_none());
+        v.forced = Some(Some(now));
+        s.printer.merge(&json!({"toolhead": {"homed_axes": "xyz"}}));
+        assert!(v.settle(&s.printer, now + SETTLE), "a home sent meanwhile");
+        assert!(!v.moving_unhomed(&s.printer));
+        s.printer.merge(&json!({"toolhead": {"homed_axes": "z"}}));
+
+        // Off with the switch, and on again without asking.
+        act(&mut v, &s, Act::Unhomed, now);
+        assert!(!v.unhomed);
+        act(&mut v, &s, Act::Unhomed, now);
+        assert!(v.unhomed && !v.ask_unhomed, "asked once");
+        // Not while printing, nor once every axis is homed, nor after leaving Move.
+        s.printer.merge(&json!({"print_stats": {"state": "printing"}}));
+        assert!(!v.moving_unhomed(&s.printer));
+        assert!(act(&mut v, &s, Act::Jog('X', 1), now).is_empty());
+        s.printer.merge(&json!({"print_stats": {"state": "standby"}, "toolhead": {"homed_axes": "xyz"}}));
+        assert!(!v.moving_unhomed(&s.printer));
+        s.printer.merge(&json!({"toolhead": {"homed_axes": ""}}));
+        act(&mut v, &s, Act::Sub(Sub::Move), now);
+        assert!(v.moving_unhomed(&s.printer), "touching Move again keeps it");
+        act(&mut v, &s, Act::Sub(Sub::Heat), now);
+        assert!(!v.unhomed);
+
+        // Without Fluidd's FORCE_MOVE warning, it switches on without asking.
+        let mut v = ControlView::default();
+        s.skip_unhomed_warning = true;
+        act(&mut v, &s, Act::Unhomed, now);
+        assert!(v.unhomed && !v.ask_unhomed);
+    }
+
+    #[test]
+    fn a_run_of_taps_sends_one_target() {
+        let s = max4();
+        let mut v = ControlView::default();
+        let t0 = Instant::now();
+        let chamber = "heater_generic chamber".to_string();
+        // Off, then + starts at 40, then 45, 50.
+        for i in 0..3 {
+            let at = t0 + Duration::from_millis(100 * i);
+            assert!(act(&mut v, &s, Act::Target(chamber.clone(), true), at).is_empty());
+            assert!(v.flush(&s.printer, at).0.is_empty(), "nothing until the taps stop");
+        }
+        assert_eq!(v.target(&s.printer, &chamber), 50.0, "shown at the tap");
+        let due = v.due().unwrap();
+        assert_eq!(due, t0 + Duration::from_millis(200) + SEND_AFTER);
+        let (calls, _) = v.flush(&s.printer, due);
+        assert_eq!(scripts(calls), ["SET_HEATER_TEMPERATURE HEATER=chamber TARGET=50"]);
+        assert_eq!(v.target(&s.printer, &chamber), 50.0, "still shown until Klipper reports it");
+        assert!(v.flush(&s.printer, due + Duration::from_millis(10)).0.is_empty(), "sent once");
+        let mut s2 = max4();
+        s2.printer.merge(&json!({"heater_generic chamber": {"target": 50.0}}));
+        v.flush(&s2.printer, due + Duration::from_millis(20));
+        assert!(v.drafts.is_empty());
+    }
+
+    #[test]
+    fn targets_step_through_the_limits() {
+        let mut s = max4();
+        s.printer.merge(&json!({"heater_generic chamber": {"target": 65.0}}));
+        let mut v = ControlView::default();
+        let now = Instant::now();
+        let chamber = "heater_generic chamber".to_string();
+        act(&mut v, &s, Act::Target(chamber.clone(), true), now);
+        assert_eq!(v.target(&s.printer, &chamber), 68.0);
+        act(&mut v, &s, Act::Target(chamber.clone(), false), now);
+        assert_eq!(v.target(&s.printer, &chamber), 65.0);
+        // Back to Klipper's target: nothing is sent.
+        let (calls, _) = v.flush(&s.printer, now + SEND_AFTER);
+        assert!(calls.is_empty());
+    }
+
+    #[test]
+    fn keypad_sets_within_the_range_or_off() {
+        let s = max4();
+        let mut v = ControlView::default();
+        let now = Instant::now();
+        let chamber = "heater_generic chamber".to_string();
+        act(&mut v, &s, Act::Keypad(chamber.clone()), now);
+        assert_eq!(v.keypad.as_ref().unwrap().entry, "0");
+        for k in [Key::Digit(2), Key::Digit(5)] {
+            act(&mut v, &s, Act::Key(k), now);
+        }
+        let k = v.keypad.as_ref().unwrap();
+        assert_eq!(k.entry, "25");
+        assert!(keypad_value(&s.printer, k).is_none(), "below the chamber's 30");
+        assert!(act(&mut v, &s, Act::Key(Key::Set), now).is_empty());
+        act(&mut v, &s, Act::Key(Key::Delete), now);
+        act(&mut v, &s, Act::Key(Key::Digit(0)), now);
+        assert!(act(&mut v, &s, Act::Key(Key::Set), now).is_empty(), "20 is below 30 too");
+        act(&mut v, &s, Act::Key(Key::Delete), now);
+        act(&mut v, &s, Act::Key(Key::Delete), now);
+        for k in [Key::Digit(6), Key::Digit(0)] {
+            act(&mut v, &s, Act::Key(k), now);
+        }
+        assert_eq!(
+            scripts(act(&mut v, &s, Act::Key(Key::Set), now)),
+            ["SET_HEATER_TEMPERATURE HEATER=chamber TARGET=60"]
+        );
+        assert!(v.keypad.is_none());
+        assert_eq!(v.target(&s.printer, &chamber), 60.0);
+        act(&mut v, &s, Act::Keypad("extruder".into()), now);
+        act(&mut v, &s, Act::Key(Key::Off), now);
+        assert_eq!(
+            scripts(act(&mut v, &s, Act::Key(Key::Set), now)),
+            ["SET_HEATER_TEMPERATURE HEATER=extruder TARGET=0"]
+        );
+    }
+
+    #[test]
+    fn presets_cool_down_and_fans() {
+        let mut s = max4();
+        s.set_fluidd_settings(&json!({"dashboard": {"tempPresets": [{"id": 1, "name": "PLA", "values": {"extruder": {"value": 220, "type": "heater", "active": true}, "auxiliary_cooling_fan": {"value": 50, "type": "fan_speed", "active": true}}, "gcode": ""}]}}));
+        let mut v = ControlView::default();
+        let now = Instant::now();
+        assert_eq!(
+            scripts(act(&mut v, &s, Act::Preset(0), now)),
+            ["SET_HEATER_TEMPERATURE HEATER=extruder TARGET=220\nM106 P2 S128"],
+            "in the preset's order, as VO UI's Object.entries"
+        );
+        assert_eq!(scripts(act(&mut v, &s, Act::CoolDown, now)), ["TURN_OFF_HEATERS"]);
+        s.printer.merge(&json!({"print_stats": {"state": "printing"}}));
+        assert!(act(&mut v, &s, Act::CoolDown, now).is_empty());
+        assert!(v.ask_cool_down, "asks during a print, as VO UI does");
+        assert_eq!(scripts(act(&mut v, &s, Act::CoolDownNow, now)), ["TURN_OFF_HEATERS"]);
+
+        // A drag on the aux fan's slider sends one command when the finger lifts.
+        v.sub = Sub::Fans;
+        let (_, track) = fan_rows(3)[1];
+        assert!(drag(&mut v, &s, &Act::Fan(1), (track.x, track.y), (track.x + track.w * 0.4, track.y)));
+        assert!(drag(&mut v, &s, &Act::Fan(1), (track.x, track.y), (track.x + track.w * 0.41, track.y)));
+        assert_eq!(scripts(release(&mut v, &s, now)), ["M106 P2 S105"]);
+        assert!(release(&mut v, &s, now).is_empty());
+        assert_eq!(v.fan_percent(&s.printer, 1, &control::fans(&s.printer)[1]), 41.0);
+        assert!(act(&mut v, &s, Act::Fan(1), now).is_empty(), "a tap does nothing");
+    }
+}

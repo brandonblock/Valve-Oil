@@ -7,7 +7,7 @@ import { Spool } from '../Spool'
 import { useDryLeft } from '../../state/box-dry'
 import { fmtDuration } from '../../lib/format'
 import { useJobActive } from '../../state/job'
-import { QIDI_BOX_EXTERNAL_SLOT, slotStatus, type BoxState, type QidiBoxSlot } from '../../state/box'
+import { externalIdle, QIDI_BOX_EXTERNAL_SLOT, slotStatus, type BoxState, type QidiBoxSlot } from '../../state/box'
 import { t, type MessageKey } from '../../i18n'
 
 type Handlers = { selected: number | null; onSelect: (slot: number) => void; onTool: (tool: number, slot: number) => void; onHeater: (box: number) => void }
@@ -69,24 +69,30 @@ function SlotTile({ box, slot, selected, onSelect, onTool }: { box: BoxState; sl
   const title = slot.present ? [slot.label, slot.vendor, slot.name, loaded ? t('box.slot.loaded') : null].filter(Boolean).join(' · ') : t('box.units.empty_title', { slot: slot.label })
   // The slot's one control for keyboards and screen readers: supplement its visible text with the slot identity and tag state.
   const details = [title, box.fromTag[slot.index] ? t('box.units.from_tag') : null, turning ? t('box.units.turning') : null].filter(Boolean).join(' · ')
+  const toolButtons = (cls: string) => (
+    <div className={cls}>
+      {tools.map((tool) => (
+        <button key={tool} type="button" className={`min-h-6 min-w-6 rounded-[5px] border-0 px-1 py-px text-[10.5px] font-semibold ${loaded ? 'bg-accent text-on-accent' : 'tone-muted'}`} title={`${tool} → ${slot.label}`} aria-label={`${tool} → ${slot.label}`} onClick={() => onTool(Number(tool.slice(1)), slot.index)}>
+          {tool}
+        </button>
+      ))}
+    </div>
+  )
   return (
     <div className={`tile box-selectable flex! flex-col items-center gap-0.5! px-1! pt-1.5! pb-2! text-center @container ${selected ? 'bg-accent-tint!' : ''}`} style={selected ? SELECTED : undefined}>
-      {/* The slot and its tag mark at the left of the top line, its tools and auto-reload group at the right. Where the
-          tile is wide enough, 100 px (92 inside its padding) for a two-digit tool beside the spool, they sit in the
-          top corners, the tag mark under the slot and the group under the tools, and the spool comes up between. */}
-      <div className="pointer-events-none flex w-full min-w-0 flex-wrap items-center gap-0.5 pl-1 *:pointer-events-auto @min-[92px]:absolute @min-[92px]:inset-x-0 @min-[92px]:top-1.5 @min-[92px]:z-1 @min-[92px]:flex-nowrap @min-[92px]:items-start @min-[92px]:px-1.5">
+      {/* The slot and its tag mark at the left of the top line, its auto-reload group at the right, on one line so every
+          tile's spool sits at the same height. Where the tile is wide enough, 100 px (92 inside its padding) for a
+          two-digit tool beside the spool, they sit in the top corners with the tools above the group, the tag mark
+          under the slot, and the spool comes up between. In narrower tiles the tools go in a row along the bottom. */}
+      <div className="pointer-events-none flex w-full min-w-0 items-center gap-0.5 pl-1 *:pointer-events-auto @min-[92px]:absolute @min-[92px]:inset-x-0 @min-[92px]:top-1.5 @min-[92px]:z-1 @min-[92px]:items-start @min-[92px]:px-1.5">
         {/* A second tap target for the same slot; the button below is the one keyboards and screen readers use. */}
-        <button type="button" tabIndex={-1} aria-hidden="true" title={title} onClick={() => onSelect(slot.index)} className="flex min-h-6 items-center gap-0.5 border-0 bg-transparent p-0 text-inherit @min-[92px]:flex-col @min-[92px]:items-start @min-[92px]:pt-1">
+        <button type="button" tabIndex={-1} aria-hidden="true" title={title} onClick={() => onSelect(slot.index)} className="flex min-h-6 min-w-0 items-center gap-0.5 border-0 bg-transparent p-0 text-inherit @min-[92px]:flex-col @min-[92px]:items-start @min-[92px]:pt-1">
           <span className="text-[11px] font-bold text-ink-3">{slot.label}</span>
-          {box.fromTag[slot.index] && <Tag size={11} className="ml-0.5 text-ink-3 @min-[92px]:ml-0" aria-label={t('box.units.from_tag')} />}
+          {box.fromTag[slot.index] && <Tag size={11} className="ml-0.5 shrink-0 text-ink-3 @min-[92px]:ml-0" aria-label={t('box.units.from_tag')} />}
         </button>
         <span className="flex-1" />
-        <div className="flex flex-wrap items-center justify-end gap-0.5 @min-[92px]:flex-col @min-[92px]:items-end">
-          {tools.map((tool) => (
-            <button key={tool} type="button" className={`min-h-6 min-w-6 rounded-[5px] border-0 px-1.5 py-px text-[10.5px] font-semibold @min-[92px]:px-1 ${loaded ? 'bg-accent text-on-accent' : 'tone-muted'}`} title={`${tool} → ${slot.label}`} aria-label={`${tool} → ${slot.label}`} onClick={() => onTool(Number(tool.slice(1)), slot.index)}>
-              {tool}
-            </button>
-          ))}
+        <div className="flex shrink-0 flex-col items-end gap-0.5">
+          {toolButtons('hidden flex-col items-end gap-0.5 @min-[92px]:flex')}
           {group && (
             <span className="tone-warn rounded-[5px] px-1.5 py-px text-[10.5px] font-semibold" title={t('box.units.reload_group', { group })}>
               {group}
@@ -107,6 +113,7 @@ function SlotTile({ box, slot, selected, onSelect, onTool }: { box: BoxState; sl
         {status && <span className={`mt-0.5 text-[10px] font-bold tracking-[0.07em] uppercase ${status.cls}`}>{t(status.textKey)}</span>}
         <span className="sr-only">{details}</span>
       </button>
+      {tools.length > 0 && toolButtons('mt-1 flex flex-wrap justify-center gap-0.5 @min-[92px]:hidden')}
     </div>
   )
 }
@@ -155,14 +162,16 @@ function ClimateRow({ box, unit, onHeater }: { box: BoxState; unit: number; onHe
 function ExternalRow({ box, slot, selected, onSelect, onTool }: { box: BoxState; slot: QidiBoxSlot } & Handlers) {
   const tools = box.toolsBySlot[slot.index] ?? []
   const loaded = box.loadedSlot === slot.index
+  // Not at the toolhead: an empty spool, with the saved filament dimmed, so it doesn't read as a spool on the holder.
+  const idle = externalIdle(box, slot)
   const on = selected === slot.index
   return (
     <div className={`tile box-selectable grid-cols-[minmax(0,1fr)_auto] items-center gap-3! px-3! py-2! ${on ? 'bg-accent-tint!' : ''}`} style={on ? SELECTED : undefined}>
       <button type="button" aria-pressed={on} onClick={() => onSelect(slot.index)} className="flex min-w-0 items-center gap-3 border-0 bg-transparent p-0 text-left text-inherit">
-        <Spool slot={slot} size={30} label={false} loaded={loaded && !on} />
+        <Spool slot={idle ? { ...slot, present: false } : slot} size={30} label={false} loaded={loaded && !on} />
         <span className="min-w-0">
           <span className="section-label block">{t('box.external_spool')}</span>
-          <span className="block truncate font-semibold">{slot.name || slot.type ? [slot.vendor, slot.name ?? slot.type].filter(Boolean).join(' ') : <span className="text-ink-3">{t('box.units.not_set')}</span>}</span>
+          <span className={`block truncate font-semibold ${idle ? 'text-ink-3' : ''}`}>{slot.name || slot.type ? [slot.vendor, slot.name ?? slot.type].filter(Boolean).join(' ') : <span className="text-ink-3">{t('box.units.not_set')}</span>}</span>
         </span>
       </button>
       <div className="flex items-center gap-1.5">
@@ -172,6 +181,7 @@ function ExternalRow({ box, slot, selected, onSelect, onTool }: { box: BoxState;
           </button>
         ))}
         {loaded && <span className="text-[10px] font-bold tracking-[0.07em] text-accent-ink uppercase">{t('box.units.status.loaded')}</span>}
+        {idle && <span className="text-[10px] font-bold tracking-[0.07em] text-ink-3 uppercase">{t('box.slot.not_at_toolhead')}</span>}
       </div>
     </div>
   )

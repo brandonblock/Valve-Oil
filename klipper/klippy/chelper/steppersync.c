@@ -58,6 +58,10 @@ void __visible
 syncemitter_set_stepper_kinematics(struct syncemitter *se
                                    , struct stepper_kinematics *sk)
 {
+    // Valve Oil: the position filter belongs to the stepper, so it moves to
+    // the stepper's new kinematics (input shaping, FORCE_MOVE)
+    if (se->sk && sk)
+        itersolve_move_position_filter(sk, se->sk);
     se->sk = sk;
 }
 

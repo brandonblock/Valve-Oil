@@ -1,5 +1,19 @@
+import { useMemo } from 'react'
 import { usePrinter } from './printer'
 import type { FileMeta } from './files'
+import { startStages } from './start-stages'
+import { startSpoolChoicePending } from './start-spool-choice'
+
+/** The print start's stages while one is under way, else null. */
+export function useStartStages() {
+  const [status, state] = usePrinter((s) => [s.status.vo_start_stages, s.status.print_stats?.state] as const)
+  return useMemo(() => startStages(status, state), [status, state])
+}
+
+/** The print start is paused to ask whether to print every filament from the external spool. */
+export function useStartSpoolChoice() {
+  return usePrinter((s) => startSpoolChoicePending(s.status))
+}
 
 export type JobState = 'printing' | 'paused' | 'complete' | 'cancelled' | 'error' | 'standby'
 

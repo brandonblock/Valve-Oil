@@ -266,3 +266,40 @@ it('holds requests that can wait until Klipper is ready', async () => {
   expect(waited).toHaveBeenCalledOnce()
   expect(afterKlipperAnswers()).toBeNull()
 })
+
+it('takes file changes per root, back-to-back ones at most once a second (issue #489)', async () => {
+  const { printer } = await load()
+  const changed = fake.handlers.get('notify_filelist_changed')!
+  const change = (root: string, source?: string) => changed([{ action: 'move_file', item: { root, path: 'a' }, ...(source ? { source_item: { root: source, path: 'b' } } : {}) }])
+  // The first change after a quiet second is taken at once, and only for its root.
+  change('config')
+  expect(printer.get().fileRevs).toEqual({ config: 1 })
+  for (let i = 0; i < 50; i++) change('gcodes')
+  change('timelapse', 'gcodes')
+  expect(printer.get().fileRevs).toEqual({ config: 1 })
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(printer.get().fileRevs).toEqual({ config: 1, gcodes: 1, timelapse: 1 })
+  await vi.advanceTimersByTimeAsync(5000)
+  changed([{}])
+  expect(printer.get().fileRevs.gcodes).toBe(2)
+})
+
+it("merges the Box controller's partial updates at every depth and keeps other objects' fields whole", async () => {
+  const { printer } = await load()
+  await answer('server.info', READY_INFO)
+  await answer('printer.objects.list', { objects: ['multi_color_controller', 'box_extras'] })
+  await answer('printer.objects.subscribe', {
+    status: {
+      multi_color_controller: { box: { b_endstop_state: 0, box0_aht20_temp: 25.7 }, extra: { filament_info: { filament_id: 'QFA00', min_temp: 190 } } },
+      box_extras: { buffer: { photo0: true, photo1: false } },
+    },
+  })
+  // As the Max 4 sends once a second: only the keys that changed.
+  fake.handlers.get('notify_status_update')?.([{ multi_color_controller: { box: { box0_aht20_temp: 25.76 }, extra: { filament_info: { min_temp: 200 } } } }])
+  fake.handlers.get('notify_status_update')?.([{ box_extras: { buffer: { photo0: false } } }])
+  await tick()
+  const mc = printer.get().status.multi_color_controller as Record<string, Record<string, unknown>>
+  expect(mc.box).toEqual({ b_endstop_state: 0, box0_aht20_temp: 25.76 })
+  expect(mc.extra.filament_info).toEqual({ filament_id: 'QFA00', min_temp: 200 })
+  expect(printer.get().status.box_extras?.buffer).toEqual({ photo0: false })
+})

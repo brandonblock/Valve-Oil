@@ -1,0 +1,10 @@
+{
+ "now": 1796589120.0,
+ "objects": ["webhooks", "print_stats", "extruder", "heater_bed"],
+ "identity": {"name": "", "model": "QIDI Max 4", "color": null, "icon": null},
+ "view": {"tab": "settings", "pane": "network", "edit": {"what": "password", "ssid": "Workshop-2G", "text": "hunter22"}},
+ "status": {
+  "webhooks": {"state": "ready", "state_message": "Printer is ready"},
+  "print_stats": {"state": "standby", "filename": ""}
+ }
+}

@@ -13,6 +13,7 @@ import { getRenamedItem } from '../lib/storage'
 import { errorText, saveBlob, saveLocal } from '../lib/browser'
 import { client, printer, type PrinterState } from './printer'
 import {
+  parseVoCheckNowAnswer,
   parseVoKlipperAnswer,
   parseVoStatus,
   parseVoStatusJob,
@@ -26,6 +27,7 @@ import {
   voSupportBundle,
   VO_STATUS_RECONNECT_PATIENCE_MS,
   type VoKlipperTree,
+  type VoScreenApp,
   type VoStatus,
   type VoStatusBlocker,
   type VoStatusView,
@@ -47,6 +49,8 @@ export type ValveOilState = {
   now: number
   autoUpdateRequest: boolean | null
   autoUpdateError: string
+  experimentalRequest: boolean | null
+  experimentalError: string
   /** A change to the update window or its timezone is being saved. */
   windowPending: boolean
   windowError: string
@@ -54,6 +58,11 @@ export type ValveOilState = {
   updateNowError: string
   /** Why the printer refused Update now, when it said. */
   updateNowBlockedBy: VoStatusBlocker[]
+  /** Check now was asked for and hasn't been answered yet. */
+  checkNowPending: boolean
+  checkNowError: string
+  /** Why the printer refused Check now, when it said. */
+  checkNowBlockedBy: VoStatusBlocker[]
   dismissed: string[]
   supportPending: boolean
   supportError: string
@@ -64,6 +73,11 @@ export type ValveOilState = {
   klipperError: string
   /** Why the printer refused the switch, when it said. */
   klipperBlockedBy: VoStatusBlocker[]
+  /** The touchscreen app a switch is being asked for, until the printer answers. */
+  screenRequest: VoScreenApp | null
+  screenError: string
+  /** Why the printer refused the touchscreen switch, when it said. */
+  screenBlockedBy: VoStatusBlocker[]
 }
 
 // The same keys as the Fluidd fork's section: both are served from the printer's one origin, so a result closed in
@@ -116,11 +130,16 @@ export const valveOil = createStore<ValveOilState>({
   now: Date.now(),
   autoUpdateRequest: null,
   autoUpdateError: '',
+  experimentalRequest: null,
+  experimentalError: '',
   windowPending: false,
   windowError: '',
   updateNowPending: false,
   updateNowError: '',
   updateNowBlockedBy: [],
+  checkNowPending: false,
+  checkNowError: '',
+  checkNowBlockedBy: [],
   dismissed: loadDismissed(),
   supportPending: false,
   supportBundleName: '',
@@ -128,6 +147,9 @@ export const valveOil = createStore<ValveOilState>({
   klipperRequest: null,
   klipperError: '',
   klipperBlockedBy: [],
+  screenRequest: null,
+  screenError: '',
+  screenBlockedBy: [],
 })
 
 const patch = (changes: Partial<ValveOilState>) => valveOil.set((s) => ({ ...s, ...changes }))
@@ -269,7 +291,7 @@ export function watchValveOil() {
 
 // ---- actions ----
 /** Posts to api/auto-update, with `busy` set while it's saving and a failure kept in `error`. */
-async function postAutoUpdate(body: Record<string, unknown>, busy: Partial<ValveOilState>, done: Partial<ValveOilState>, error: 'autoUpdateError' | 'windowError') {
+async function postAutoUpdate(body: Record<string, unknown>, busy: Partial<ValveOilState>, done: Partial<ValveOilState>, error: 'autoUpdateError' | 'experimentalError' | 'windowError') {
   patch({ ...busy, [error]: '' })
   try {
     const status = parseVoStatus(await request('/auto-update', 'POST', undefined, body))
@@ -288,6 +310,12 @@ export async function setAutoUpdate(enabled: boolean) {
   await postAutoUpdate({ enabled }, { autoUpdateRequest: enabled }, { autoUpdateRequest: null }, 'autoUpdateError')
 }
 
+export async function setExperimentalUpdates(enabled: boolean) {
+  const s = valveOil.get()
+  if (autoUpdateDisabled(s) || enabled === s.status?.auto_update.experimental) return
+  await postAutoUpdate({ experimental: enabled }, { experimentalRequest: enabled }, { experimentalRequest: null }, 'experimentalError')
+}
+
 /** Saves the update window or its timezone: any of {"window": {...} | null, "timezone": "<IANA name>"}. */
 export async function setUpdateWindow(body: { window?: VoUpdateWindowHours | null; timezone?: string }) {
   if (autoUpdateDisabled(valveOil.get())) return
@@ -295,6 +323,7 @@ export async function setUpdateWindow(body: { window?: VoUpdateWindowHours | nul
 }
 
 export const clearWindowError = () => patch({ windowError: '' })
+export const clearExperimentalError = () => patch({ experimentalError: '' })
 
 export async function updateNow() {
   if (updateNowDisabled(valveOil.get())) return
@@ -314,6 +343,35 @@ export async function updateNow() {
     patch({ updateNowPending: false })
   }
   poll()
+}
+
+/**
+ * Runs the update check now. The printer only checks and shows what's waiting, whether or not automatic updates are on;
+ * the status says while it runs and holds what it found once it has.
+ */
+export async function checkNow() {
+  if (checkNowDisabled(valveOil.get())) return
+  patch({ checkNowPending: true, checkNowError: '', checkNowBlockedBy: [] })
+  try {
+    const checkNow = parseVoCheckNowAnswer(await request('/check-now', 'POST'))
+    const status = valveOil.get().status
+    if (checkNow && status) patch({ status: { ...status, check: { ...status.check, running: checkNow.last?.state === 'running' }, check_now: checkNow } })
+  } catch (e) {
+    patch({
+      checkNowError: errorText(e),
+      checkNowBlockedBy: e instanceof VoStatusRequestError && e.status === 409 ? e.blockedBy : [],
+    })
+  } finally {
+    patch({ checkNowPending: false })
+  }
+  poll()
+}
+
+export const clearCheckNowError = () => patch({ checkNowError: '', checkNowBlockedBy: [] })
+
+export const checkNowDisabled = (s: ValveOilState) => {
+  const view = s.status ? voStatusView(s.status) : null
+  return view?.checkNow == null || !view.checkNow.allowed || view.updating || s.checkNowPending || reconnecting(s)
 }
 
 export function dismissUpdate(id: string) {
@@ -378,6 +436,35 @@ export async function switchKlipper(use: VoKlipperTree) {
 
 export const clearKlipperError = () => patch({ klipperError: '', klipperBlockedBy: [] })
 
+/**
+ * Puts the chosen app on the touchscreen. The printer starts the installer's switch as a job, which stops the app that
+ * runs, records the choice, and starts the chosen one; the status says while it runs and how it ended.
+ */
+export async function switchScreen(use: VoScreenApp) {
+  if (screenSwitchDisabled(valveOil.get())) return
+  patch({ screenRequest: use, screenError: '', screenBlockedBy: [] })
+  try {
+    const job = parseVoStatusJob(await request('/screen', 'POST', undefined, { use }))
+    const status = valveOil.get().status
+    if (job && status) patch({ status: { ...status, job } })
+  } catch (e) {
+    patch({
+      screenError: errorText(e),
+      screenBlockedBy: e instanceof VoStatusRequestError && e.status === 409 ? e.blockedBy : [],
+    })
+  } finally {
+    patch({ screenRequest: null })
+  }
+  poll()
+}
+
+export const clearScreenError = () => patch({ screenError: '', screenBlockedBy: [] })
+
+/** A touchscreen switch is running. */
+export const screenSwitching = (s: ValveOilState) => s.status?.job?.kind === 'screen' && s.status.job.state === 'running'
+
+export const screenSwitchDisabled = (s: ValveOilState) => s.status?.screen == null || s.screenRequest != null || screenSwitching(s) || reconnecting(s)
+
 export const klipperSwitchDisabled = (s: ValveOilState) => s.status?.klipper == null || s.klipperRequest != null || reconnecting(s)
 
 export const clearSupportError = () => patch({ supportError: '' })
@@ -387,11 +474,11 @@ export const clearUpdateNowError = () => patch({ updateNowError: '', updateNowBl
 // ---- derived ----
 export const reconnecting = (s: ValveOilState) => s.reconnectingSince != null
 
-export const autoUpdateDisabled = (s: ValveOilState) => s.status?.auto_update.enabled == null || s.autoUpdateRequest != null || s.windowPending || reconnecting(s)
+export const autoUpdateDisabled = (s: ValveOilState) => s.status?.auto_update.enabled == null || s.autoUpdateRequest != null || s.experimentalRequest != null || s.windowPending || reconnecting(s)
 
 export const updateNowDisabled = (s: ValveOilState) => {
   const view = s.status ? voStatusView(s.status) : null
-  return view == null || !view.updateNow.offered || !view.updateNow.allowed || s.updateNowPending || reconnecting(s)
+  return view == null || !view.updateNow.offered || !view.updateNow.allowed || s.updateNowPending || s.experimentalRequest != null || reconnecting(s)
 }
 
 /** How long the printer hasn't answered during an update, in minutes, once that's unusually long; otherwise null. */

@@ -536,6 +536,8 @@ class CommandStallTest(unittest.TestCase):
         self.messages = []
         health.gcode = types.SimpleNamespace(respond_info=self.messages.append)
         health._ready()
+        # The minute's main-loop report isn't what these tests watch.
+        health._next_report = float("inf")
         self.health = health
 
     def tick(self, seconds=1., sent=0, acked=0, read=40, resent=0):
@@ -615,6 +617,256 @@ class CommandStallTest(unittest.TestCase):
         self.health._shutdown()
         self.assertEqual(self.messages, [])
 
+    def lose(self, gap, resent=(183,)):
+        """A burst of resends over consecutive readings, after `gap` quiet
+        seconds, as the THR of issue #544 lost commands."""
+        for _ in range(int(gap)):
+            self.tick(sent=27, acked=27)
+        for count in resent:
+            self.tick(sent=27, acked=27, resent=count)
+
+    def test_resends_now_and_then_are_not_reported(self) -> None:
+        self.tick(sent=5, acked=5)
+        with self.assertNoLogs(level="WARNING"):
+            for _ in range(6):
+                # Two bursts in any 10 minutes.
+                self.lose(400, resent=(56, 182))
+        self.assertEqual(self.messages, [])
+
+    def test_a_lossy_link_is_reported_and_repeated_hourly(self) -> None:
+        self.tick(sent=5, acked=5)
+        self.lose(60, resent=(44,))
+        self.lose(200, resent=(99, 36))
+        with self.assertLogs(level="WARNING") as logs:
+            self.lose(200, resent=(48, 16))
+        self.assertEqual(len(self.messages), 1)
+        self.assertTrue(self.messages[0].startswith(
+            "Klipper had to resend commands to THR 3 times in the last 10 "
+            "minutes, and 3 times since Klipper started. A healthy board "
+            "needs no resends."), self.messages[0])
+        self.assertIn("vo_klipper_health: Klipper had to resend commands to "
+                      "THR 3 times", logs.output[0])
+
+        # Still lossy: nothing more until an hour after the first report.
+        for _ in range(17):
+            self.lose(200)
+        self.assertEqual(len(self.messages), 1)
+        self.lose(200)
+        self.assertEqual(len(self.messages), 2)
+        self.assertIn("THR 3 times in the last 10 minutes, and 21 times "
+                      "since Klipper started", self.messages[1])
+
+    def test_a_stall_alone_is_not_a_lossy_link(self) -> None:
+        self.tick(sent=5, acked=5)
+        self.tick(sent=12)
+        # Klipper's resends come further apart as it backs off.
+        for second in range(41):
+            self.tick(sent=1, resent=143 if second % 5 == 0 else 0)
+        self.tick(acked=53, resent=143)
+        self.assertEqual(len(self.messages), 2)
+        self.assertTrue(self.messages[1].startswith("THR took no commands"))
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _check_fd_activity():
+    """The reactor's wait, as the main thread sits in it while the loop is idle."""
+    return sys._getframe()
+
+
+def render_macro():
+    """A stand-in for whatever holds the main loop."""
+    return sys._getframe()
+
+
+class LoopReactor:
+    def __init__(self, last):
+        self._recent_eventtime = last
+
+    def monotonic(self):
+        return 0.
+
+
+class LoopBlockWatcherTest(unittest.TestCase):
+    """A field Max 4's X/Y motors slipped right after Klipper's main loop was held for 0.71 s by the G-code reader,
+    which let the motion queue run dry (issue #454; 26.11.29.1, 2026-11-30). Klipper's "Reactor busy" line named only
+    the callback, so the main thread's stack is sampled during a block and logged with it."""
+
+    def watcher(self, last=10.):
+        self.reactor = LoopReactor(last)
+        self.frame = render_macro()
+        self.logged = []
+        return klipper_health.LoopBlockWatcher(
+            self.reactor, 1, frames=lambda: {1: self.frame}, log=self.logged.append)
+
+    def run_block(self, watcher, start, end, step=0.02, frame=None):
+        now = start
+        while now < end - 1e-9:
+            if frame is not None:
+                self.frame = frame
+            watcher.check(now)
+            now += step
+
+    def test_a_long_block_is_logged_with_the_stack_it_spent_its_time_in(self) -> None:
+        watcher = self.watcher()
+        self.run_block(watcher, 10.02, 10.72)
+        self.assertEqual(self.logged, [])
+        self.reactor._recent_eventtime = 10.72
+        watcher.check(10.73)
+        self.assertEqual(len(self.logged), 1)
+        message = self.logged[0]
+        self.assertIn("blocked for 0.72 s", message)
+        self.assertIn("100% in test_klipper_health.py:", message)
+        self.assertIn(" render_macro < ", message)
+
+    def test_short_blocks_and_idle_waits_are_not_logged(self) -> None:
+        watcher = self.watcher()
+        self.run_block(watcher, 10.02, 10.3)
+        self.reactor._recent_eventtime = 10.3
+        watcher.check(10.31)
+        # A sleep of up to a second between timers, with the loop's last pass still at its start.
+        self.run_block(watcher, 10.32, 11.3, frame=_check_fd_activity())
+        self.reactor._recent_eventtime = 11.3
+        watcher.check(11.31)
+        self.assertEqual(self.logged, [])
+
+    def test_a_block_that_ends_in_a_sleep_ends_at_its_last_busy_sample(self) -> None:
+        watcher = self.watcher()
+        self.run_block(watcher, 10.02, 10.5)
+        self.run_block(watcher, 10.5, 11.2, frame=_check_fd_activity())
+        self.reactor._recent_eventtime = 11.2
+        watcher.check(11.21)
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn("blocked for at least 0.48 s", self.logged[0])
+
+    def test_reports_are_rate_limited_and_count_the_rest(self) -> None:
+        watcher = self.watcher()
+        for start in (10., 12., 14., 30.):
+            self.reactor._recent_eventtime = start
+            self.frame = render_macro()
+            self.run_block(watcher, start + 0.02, start + 0.62)
+            self.reactor._recent_eventtime = start + 0.62
+            watcher.check(start + 0.63)
+        self.assertEqual(len(self.logged), 2)
+        self.assertIn("(2 more since the last report)", self.logged[1])
+
+    def test_blocks_of_a_tenth_of_a_second_or_more_are_kept_for_slip_reports(self) -> None:
+        watcher = self.watcher()
+        # 0.06 s is never sampled; 0.2 s and 0.7 s are, and only 0.7 s is logged.
+        for start, end in ((10., 10.06), (11., 11.2), (12., 12.7)):
+            self.reactor._recent_eventtime = start
+            self.run_block(watcher, start + 0.02, end)
+            self.reactor._recent_eventtime = end
+            watcher.check(end + 0.01)
+        self.assertEqual(len(self.logged), 1)
+        self.assertEqual([(end, round(duration, 2)) for end, duration in watcher.history],
+                         [(11.2, 0.2), (12.7, 0.7)])
+
+    def test_a_klipper_that_does_not_note_its_loop_passes_is_not_watched(self) -> None:
+        self.assertFalse(klipper_health.LoopBlockWatcher.supported(Reactor()))
+        self.assertTrue(klipper_health.LoopBlockWatcher.supported(LoopReactor(1.)))
+
+
+class Move:
+    def __init__(self, print_time, move_t, x_r=0., y_r=0., z_r=0., start_v=100., accel=0.):
+        self.print_time, self.move_t = print_time, move_t
+        self.start_v, self.accel = start_v, accel
+        self.x_r, self.y_r, self.z_r = x_r, y_r, z_r
+
+
+class DumpTrapQ:
+    """motion_report's trapq dump: real moves overlapping [start, end)."""
+
+    def __init__(self, moves):
+        self.moves = moves
+
+    def extract_trapq(self, start, end):
+        moves = [m for m in self.moves if m.print_time + m.move_t > start and m.print_time < end]
+        return moves, None
+
+
+class StepUnderrunTest(unittest.TestCase):
+    """A main-loop block longer than the steps sent leaves the boards without steps, and QIDI's mainboard runs the late
+    ones at once, which slipped the Max 4's X/Y motors (issue #454). Valve Oil's Klipper hands each step generation
+    that starts behind the boards to vo_klipper_health, which reports it only if the toolhead or an extruder moved."""
+
+    def setUp(self) -> None:
+        test = self
+        self.now = [500.]
+        self.dumps = {"toolhead": DumpTrapQ([]), "extruder": DumpTrapQ([]), "manual_stepper belt": DumpTrapQ([])}
+        self.events = []
+        health = object.__new__(klipper_health.KlipperHealth)
+        health.printer = types.SimpleNamespace(
+            lookup_object=lambda name, default=None: (
+                types.SimpleNamespace(dtrapqs=test.dumps) if name == "motion_report" else default),
+            send_event=lambda event, *params: test.events.append((event,) + params))
+        health.reactor = types.SimpleNamespace(monotonic=lambda: test.now[0])
+        self.messages = []
+        health.gcode = types.SimpleNamespace(respond_info=self.messages.append)
+        health.underruns = collections.deque(maxlen=klipper_health.EVENT_HISTORY_COUNT)
+        health.last_underrun_report = None
+        health.underruns_skipped = 0
+        self.health = health
+
+    def test_moves_in_the_late_span_are_an_underrun(self) -> None:
+        # Steps ran out at 99.5; the loop came back with the boards at 100.0, mid X/Y move and mid extrusion.
+        self.dumps["toolhead"].moves = [Move(99.0, 0.8, x_r=0.6, y_r=0.8)]
+        self.dumps["extruder"].moves = [Move(99.0, 0.8)]
+        with self.assertLogs(level="WARNING") as logs:
+            self.health._late_step_gen(99.5, 100.)
+        self.assertEqual(len(self.messages), 1)
+        self.assertIn("ran out of steps while X, Y and the extruder were moving", self.messages[0])
+        self.assertIn("The next steps were 500 ms late", self.messages[0])
+        self.assertIn("vo_klipper_health: Klipper's main loop was held", logs.output[0])
+        self.assertEqual(self.events, [("vo_klipper_health:underrun", 500., 0.5, ("X", "Y", "the extruder"))])
+
+    def test_lateness_counts_from_the_first_late_move(self) -> None:
+        # A dwell until 99.8, then a Z move.
+        self.dumps["toolhead"].moves = [Move(99.8, 0.5, z_r=1.)]
+        with self.assertLogs(level="WARNING"):
+            self.health._late_step_gen(99.5, 100.)
+        self.assertIn("while Z was moving. The next steps were 200 ms late", self.messages[0])
+
+    def test_no_moves_in_the_span_is_no_underrun(self) -> None:
+        # Motion starting after the toolhead was still, or after a dwell, starts after the span, and a stepper other
+        # than the toolhead's and extruders' isn't counted.
+        self.dumps["toolhead"].moves = [Move(90., 2.), Move(100.25, 0.4, x_r=1.)]
+        self.dumps["manual_stepper belt"].moves = [Move(99., 2.)]
+        with self.assertNoLogs(level="WARNING"):
+            self.health._late_step_gen(95., 100.)
+        self.assertEqual((self.messages, self.events, list(self.health.underruns)), ([], [], []))
+
+    def test_history_markers_and_extrude_only_moves_are_no_underrun(self) -> None:
+        # QIDI's homing runs SET_KINEMATIC_POSITION, which leaves a marker with no speed in the trapq history; the
+        # history also keeps null moves. Both showed as underruns with no axis at the start of every home. An
+        # extrude-only move has no X/Y/Z ratio on the toolhead's queue, and the extruder's queue reports it.
+        self.dumps["toolhead"].moves = [
+            Move(99.6, 0., start_v=0.), Move(99.0, 0.8, start_v=0.), Move(99.2, 0.5, start_v=20.)]
+        with self.assertNoLogs(level="WARNING"):
+            self.health._late_step_gen(98.5, 100.)
+        self.assertEqual((self.messages, self.events), ([], []))
+
+    def test_reports_are_rate_limited_and_count_the_rest(self) -> None:
+        self.dumps["toolhead"].moves = [Move(0., 1000., x_r=1.)]
+        with self.assertLogs(level="WARNING"):
+            for when in (500., 503., 506., 512.):
+                self.now[0] = when
+                self.health._late_step_gen(when - 0.5, when)
+        self.assertEqual(len(self.messages), 2)
+        self.assertIn("(2 more since the last report)", self.messages[1])
+        self.assertEqual(len(self.events), 4)
+        self.assertEqual([event[0] for event in self.health.underruns], [500., 503., 506., 512.])
+
+    def test_recent_events_returns_blocks_and_underruns_in_the_window(self) -> None:
+        self.dumps["toolhead"].moves = [Move(0., 1000., x_r=1.)]
+        with self.assertLogs(level="WARNING"):
+            self.health._late_step_gen(499.5, 500.)
+        self.health.block_watcher = None
+        blocks, underruns = self.health.recent_events(495., 501.)
+        self.assertIsNone(blocks)
+        self.assertEqual(underruns, [(500., 0.5, ("X",))])
+        self.health.block_watcher = types.SimpleNamespace(history=collections.deque([(490., 0.3), (499.9, 2.4)]))
+        self.assertEqual(self.health.recent_events(495., 501.), ([(499.9, 2.4)], [(500., 0.5, ("X",))]))
+        self.assertEqual(self.health.recent_events(501., 510.), ([], []))

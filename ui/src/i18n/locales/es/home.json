@@ -1,6 +1,22 @@
 {
   "job": {
     "now_printing": "Imprimiendo",
+    "starting": "Empezando",
+    "stages": "Inicio de la impresión",
+    "stage": {
+      "heat_bed": "Calentando la cama",
+      "heat_chamber": "Calentando el recinto",
+      "homing": "Haciendo home",
+      "load": "Cargando filamento",
+      "clean_nozzle": "Limpiando la boquilla",
+      "level": "Nivelando",
+      "home_z": "Haciendo home en Z",
+      "mesh": "Malla de la cama",
+      "prime": "Calentando y línea de cebado"
+    },
+    "stage_temp": "{{temp}}°",
+    "stage_to": "A {{temp}}°",
+    "stage_adaptive": "Adaptativa",
     "paused": "En pausa",
     "finished": "Terminada",
     "cancelled": "Cancelada",
@@ -25,6 +41,21 @@
     "filament": "Filamento",
     "slicer": "Slicer",
     "print_again": "Imprimir de nuevo"
+  },
+  "runout": {
+    "title": "{{slot}} se quedó sin filamento",
+    "hint": "Continúa desde otra ranura cargada, o carga una bobina nueva en {{slot}} y continúa desde ella. Reanudar vuelve a intentar {{slot}}.",
+    "continuing": "Cargando {{slot}} y reanudando la impresión…",
+    "same_filament": "Mismo filamento",
+    "refilled": "Bobina nueva",
+    "unknown_filament": "Filamento desconocido",
+    "none_loaded": "Ninguna ranura del Box tiene filamento. Carga una bobina para continuar."
+  },
+  "spool_choice": {
+    "title": "Hay filamento cargado desde la bobina externa",
+    "body": "El cabezal tiene filamento y el hub del Box está vacío. Imprime todos los filamentos desde la bobina externa o cancela la impresión.",
+    "external": "Imprimir desde la bobina externa",
+    "cancel": "Cancelar impresión"
   },
   "ready": {
     "title": "Lista para imprimir",
@@ -61,6 +92,7 @@
   },
   "box": {
     "tools_locked": "La asignación de herramientas se puede cambiar con la impresora inactiva",
+    "use_box_locked": "Usar QIDI Box se puede cambiar con la impresora inactiva",
     "filament_library": "Biblioteca de filamentos"
   },
   "exclude": {

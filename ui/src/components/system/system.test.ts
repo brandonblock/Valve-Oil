@@ -189,7 +189,7 @@ describe('log-tail.ts', () => {
 })
 
 describe('fault-check.ts', () => {
-  // A finished check as installer/system/vo_status.py sends it.
+  // A finished check as the status service (`vo-services status`) sends it.
   const finding = (over: Record<string, unknown> = {}) => ({
     id: 'box_step_clock_offset',
     title: "A Box slot motor's step clock is off Klipper's",

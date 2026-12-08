@@ -6,17 +6,12 @@ import json
 import os
 import tarfile
 import tempfile
-import threading
 import unittest
-import urllib.error
-import urllib.request
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from subprocess import CompletedProcess
 
 from installer.runtime import addons
 from installer.runtime.models import AddonSpec, AddonsSpec, SystemKernelModuleSpec, SystemWheelSpec
-from installer.tests.helpers import load_source
 
 ADDON = addons.OCTOEVERYWHERE
 OBICO = addons.OBICO
@@ -446,98 +441,10 @@ def _deb(members: dict[str, bytes]) -> bytes:
     return out.getvalue()
 
 
-def _load_server():
-    path = Path(__file__).resolve().parents[2] / "system/vo_addons.py"
-    return load_source("vo_addons_under_test", path)
-
-
-class AddonServiceRequestTests(unittest.TestCase):
-    """The add-ons service starts root-level changes, so only same-origin Fluidd requests may start them."""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        server = _load_server()
-        started: list[tuple[str, str]] = []
-
-        class Catalog:
-            error = None
-
-            def entries(self):
-                return [{"id": "octoeverywhere", "state": "not_installed"}, {"id": "obico", "state": "installed"}]
-
-            def reload(self, *, force=False):
-                pass
-
-        class Jobs:
-            def busy(self):
-                return False
-
-            def current(self):
-                return None
-
-            def start(self, addon, action, options=()):
-                started.append((addon, action, *options))
-                return {"addon": addon, "action": action, "state": "running"}
-
-        server.printer_busy = lambda: False
-        server.Handler.catalog = Catalog()
-        server.Handler.jobs = Jobs()
-        cls.started = started
-        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        threading.Thread(target=cls.httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-        cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.httpd.shutdown()
-        cls.httpd.server_close()
-
-    def request(self, path: str, *, method: str = "POST", headers: dict[str, str] | None = None, body: bytes = b"{}") -> tuple[int, dict]:
-        request = urllib.request.Request(self.base + path, data=body if method == "POST" else None, method=method, headers=headers or {})
-        try:
-            with urllib.request.urlopen(request, timeout=5) as response:
-                return response.status, json.load(response)
-        except urllib.error.HTTPError as exc:
-            with exc:
-                return exc.code, json.load(exc)
-
-    def test_only_marked_same_origin_json_posts_start_jobs(self) -> None:
-        good = {"X-Valve-Oil": "addons", "Content-Type": "application/json", "Host": "printer.local", "Origin": "http://printer.local"}
-        rejected = (
-            {key: value for key, value in good.items() if key != "X-Valve-Oil"},
-            {**good, "Content-Type": "application/x-www-form-urlencoded"},
-            {**good, "Origin": "http://evil.example"},
-        )
-        for headers in rejected:
-            with self.subTest(headers=headers):
-                status, _ = self.request("/api/addons/octoeverywhere/install", headers=headers)
-                self.assertIn(status, {400, 403})
-        self.assertEqual(self.started, [])
-        self.assertEqual(self.request("/api/addons/unknown/install", headers=good)[0], 404)
-        self.assertEqual(self.request("/api/addons/octoeverywhere/reboot", headers=good)[0], 404)
-        status, body = self.request("/api/addons/octoeverywhere/install", headers=good)
-        self.assertEqual((status, body["job"]["action"]), (202, "install"))
-        self.assertEqual(self.started, [("octoeverywhere", "install")])
-        # A relink may name a server, passed to addons.sh as a single option; nothing else takes a body.
-        for body in (b'{"server": ["x"]}', b'{"server": "' + b"a" * 300 + b'"}', b"[]", b"not json"):
-            with self.subTest(body=body[:20]):
-                self.assertEqual(self.request("/api/addons/obico/relink", headers=good, body=body)[0], 400)
-        self.assertEqual(self.request("/api/addons/obico/install", headers=good, body=b'{"server": "http://x"}')[0], 400)
-        status, _ = self.request("/api/addons/obico/relink", headers=good, body=b'{"server": "--help http://x"}')
-        self.assertEqual(status, 202)
-        self.assertEqual(self.started[-1], ("obico", "relink", "--server=--help http://x"))
-        # A ZeroTier network ID reaches zerotier-one's command line, so only 16 hex digits are accepted.
-        for body in (b'{"network": "--help"}', b'{"network": "8056c2e21c00000"}', b'{"network": "8056c2e21c00000g"}', b"{}"):
-            with self.subTest(body=body):
-                self.assertEqual(self.request("/api/addons/zerotier/join", headers=good, body=body)[0], 400)
-                self.assertEqual(self.request("/api/addons/zerotier/leave", headers=good, body=body)[0], 400)
-        status, body = self.request("/api/addons", method="GET")
-        self.assertEqual((status, body["addons"][0]["id"], body["busy"]), (200, "octoeverywhere", False))
-
-
 class AddonPrinterStateTests(unittest.TestCase):
-    """Building an add-on takes the CPU and memory a print or a calibration needs, so the service and addons.sh refuse
-    installs, updates, and relinks while either runs; a heater that is on doesn't block."""
+    """Building an add-on takes the CPU and memory a print or a calibration needs, so addons.sh refuses installs,
+    updates, and relinks while either runs; a heater that is on doesn't block. The service's own check is in
+    installer/tests/interface/test_addons.py."""
 
     STATES = (
         ({"print_stats": {"state": "printing"}, "idle_timeout": {"state": "Printing"}}, True),
@@ -552,12 +459,8 @@ class AddonPrinterStateTests(unittest.TestCase):
     def test_installs_wait_for_prints_and_calibrations_but_not_heaters(self) -> None:
         from installer.runtime import addons_cli
 
-        server = _load_server()
         for status, busy in self.STATES:
             with self.subTest(status=status):
-                server._get_json = lambda url, timeout, status=status: {"result": {"status": status}}
-                self.assertEqual(server.printer_busy(), busy)
-
                 def urlopen(url, timeout, status=status):
                     return io.BytesIO(json.dumps({"result": {"status": status}}).encode())
 

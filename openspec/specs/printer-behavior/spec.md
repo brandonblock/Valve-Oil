@@ -54,6 +54,12 @@ Valve Oil's configuration SHALL reduce homing, probing, mesh, and filament-trans
 - **THEN** end-of-print handling leaves the saved `z_offset` unchanged and reports that it was not saved
 - **AND** a print that ends after reapplication saves the runtime offset, including touchscreen adjustments, as before
 
+#### Scenario: The print file's own Z adjustments are not saved
+- **WHEN** the print file, or a macro one of its lines calls, adjusts the runtime Z offset by `Z_ADJUST`, such as a filament profile's start G-code
+- **THEN** the offset saved at the print's end, finished or cancelled, leaves those adjustments out, so a cancel that skips the profile's end G-code doesn't add them to the saved offset
+- **AND** adjustments from the touchscreen, Valve Oil UI, Fluidd, or the console during the print are still saved
+- **AND** an absolute Z offset set from anywhere replaces the earlier adjustments, so only the file's adjustments after it are left out
+
 ### Requirement: Motion-free nozzle load-cell signal check
 Valve Oil's configuration SHALL provide an operator-invoked load-cell response check with console prompts and an automatic signal assessment, without homing, movement, heating, calibration changes, or homing-safety certification.
 
@@ -209,13 +215,19 @@ Valve Oil's print start SHALL accept a chamber startup minimum independently of 
 
 #### Scenario: Exhaust turned off before the chamber heater check fails
 - **WHEN** the exhaust fan is on while the chamber heater has a positive target
-- **AND** the chamber either falls back to within 1 °C below the lower edge of the chamber heater check's hysteresis band after reaching the band, starts accruing heater-check error, or goes half the check's gain time without the required gain while approaching its target
+- **AND** the chamber either accrues half the heater check's maximum error, stays below the line 1 °C above the lower edge of the check's hysteresis band for 10 readings in a row after holding at or above it for 10 readings in a row, or goes half the check's gain time without the required gain while approaching its target
 - **THEN** the exhaust fan is turned off before the check can stop the printer, and the console warns with the chamber temperature and target
-- **AND** during a print, later `M106 P3` requests above zero leave the fan off while the chamber heater has a positive target, until no print is running or paused
 - **AND** the chamber heater target and the heater check are unchanged
+
+#### Scenario: Print file can't turn the exhaust back on
+- **WHEN** the exhaust fan was turned off this way during a print
+- **AND** `M106 P3` above zero comes from the print file, or a macro it ran, while the chamber heater has a positive target
+- **THEN** the fan stays off and the console says the console, Fluidd, Valve Oil UI, or the touchscreen can still turn it on, until no print is running or paused
+- **AND** `M106 P3` from anywhere else sets the fan, and the exhaust fan is turned off again if the chamber falls behind
 
 #### Scenario: Chamber keeping up leaves the exhaust on
 - **WHEN** the exhaust fan is on and the chamber stays within the band or keeps gaining at the heater check's required rate
+- **AND** single readings wander across the band's edge or the line above it
 - **THEN** the exhaust fan is left at its requested speed
 
 #### Scenario: Exhaust speed changes without a repeated warning
@@ -289,6 +301,12 @@ Valve Oil's macros SHALL keep external-spool runout policy independent from vend
 - **THEN** print start turns the Box off, records that print start turned it off, and prepares the external spool without `BOX_PRINT_START`
 - **AND** the start tool change and the rest of the print take their external-spool paths
 - **AND** a tool mapped to a connected Box slot, or any tool on a printer without the USB Box stack, keeps the Box start
+
+#### Scenario: Use QIDI Box on with no Box attached prints from the external spool
+- **WHEN** a print starts with the Box enabled and no Box attached, by the Box-availability definition
+- **THEN** print start turns the Box off, says that no Box is attached, and prepares the external spool without `BOX_PRINT_START`
+- **AND** the Box stays off after the print, and any record that print start turned it off for a tool is cleared, so neither the print end nor a later print start turns it back on
+- **AND** the start tool change and the rest of the print take their external-spool paths
 
 #### Scenario: The Box returns after an external-spool tool print
 - **WHEN** print start turned the Box off for a tool on no connected Box
@@ -385,15 +403,27 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 - **AND** the print stays recorded as cancelled, and the error that ended the probing does not run the error cancellation
 - **AND** scripts started after the cancel, `CANCEL_PRINT` and the next print's mesh included, probe as before
 
-#### Scenario: Error cancellation is motion-free
+#### Scenario: Error cancellation drops the bed and parks nothing
 - **WHEN** Valve Oil error cancellation executes
 - **THEN** heaters, fans, optional Box heat, pause state, and print state are cleaned up before base cancellation
-- **AND** no parking, wiping, or other toolhead motion occurs
+- **AND** with Z homed in Klipper's toolhead, the bed drops 50 mm, or less where Z's travel ends sooner, and without Z homed it doesn't move
+- **AND** no homing, parking, wiping, or other toolhead motion occurs
 
 #### Scenario: Operator helpers remain guarded and available
 - **WHEN** Valve Oil macros load
 - **THEN** supported bed-screw, probe-accuracy, mapping-reset, and startup reporting helpers are available
 - **AND** each helper validates required printer state and hardware bounds before acting
+
+### Requirement: Any part-fan command ends the cancel cooldown
+After a cancel starts its nozzle cooldown, any command that sets the part fan's speed, `M106`, `M107`, or `SET_FAN_SPEED FAN=cooling_fan` from the console, Fluidd, or Valve Oil UI, SHALL end the cooldown, so the cooldown no longer changes the fan. `M107` during the cancel's own print end SHALL still leave the fan at full.
+
+#### Scenario: Fan slider during the cooldown
+- **WHEN** an operator sets the part fan with a fan slider while the cancel cooldown holds it at full
+- **THEN** the fan stays at the operator's speed after the nozzle cools below 170 °C
+
+#### Scenario: Commands with no cooldown running
+- **WHEN** a print sends part-fan commands and no cancel cooldown is active
+- **THEN** the cooldown's state is not written
 
 ### Requirement: Paused prints cancel after the pause timeout
 A paused print's idle timeout SHALL be the hours in the `vo_pause_timeout_hours` saved variable, or QIDI's 72 when it is absent or not a positive number. When that idle timeout runs out with the print still paused, the print SHALL be cancelled as Fluidd's cancel does.
@@ -406,11 +436,27 @@ A paused print's idle timeout SHALL be the hours in the `vo_pause_timeout_hours`
 #### Scenario: Timeout on a paused print
 - **WHEN** the idle timeout runs out while the print is paused
 - **THEN** after QIDI's idle G-code, the file print ends, `CANCEL_PRINT` runs, and the console says why
-- **AND** if `CANCEL_PRINT` fails, the motion-free error cancellation ends the print instead
+- **AND** if `CANCEL_PRINT` fails, the error cancellation ends the print instead
 
 #### Scenario: Timeout without a paused print
 - **WHEN** the idle timeout runs out with no paused print
 - **THEN** only QIDI's idle G-code runs
+
+#### Scenario: The idle G-code's message
+- **WHEN** QIDI's idle G-code runs, paused or not
+- **THEN** its `Pause Timeout: Turn off heaters` line instead says how many hours nothing ran and that the heaters and part fan are off, and `klippy.log` records it
+- **AND** an idle G-code without QIDI's line is left as it is
+
+### Requirement: Nozzle off after CLEAR_NOZZLE outside a print
+QIDI's `CLEAR_NOZZLE` SHALL run unchanged. When it ends or fails while no print is running or paused and QIDI's main status is ready, the nozzle heater SHALL be turned off and the console SHALL say so.
+
+#### Scenario: Run on its own
+- **WHEN** `CLEAR_NOZZLE` is run from the console or a macro button with no print or calibration running
+- **THEN** after QIDI's purge and wipe the nozzle heater is off instead of at 140 °C, also when `CLEAR_NOZZLE` stops with an error
+
+#### Scenario: Print start, calibration, and prints
+- **WHEN** `CLEAR_NOZZLE` runs in a print, a paused print, QIDI's print start, or QIDI's bed calibration
+- **THEN** the nozzle stays at QIDI's 140 °C for what follows
 
 ### Requirement: A print resuming is shown
 Klipper's status SHALL report a `RESUME` as resuming for as long as it runs, however it was sent, and no longer once it ends, also when it ends with an error. While a paused print resumes, Valve Oil UI SHALL show it resuming, with the nozzle heating to its target until it reaches it and the purge and wipe after, and SHALL NOT offer **Resume** again.
@@ -423,6 +469,21 @@ Klipper's status SHALL report a `RESUME` as resuming for as long as it runs, how
 #### Scenario: Resume that stops with an error
 - **WHEN** `RESUME` stops with an error and the print stays paused
 - **THEN** Valve Oil UI shows the print paused, with **Resume**
+
+### Requirement: Continue from another slot after a Box runout
+While a print is paused because a QIDI Box slot ran out, VO UI SHALL show which slot ran out, suggest a loaded slot holding the same filament, and let the operator continue the print from any loaded slot or after loading a new spool into the empty slot. Continuing SHALL be refused unless the print is paused for a Box slot runout and the chosen slot has filament.
+
+#### Scenario: Continue from another slot
+- **WHEN** an operator continues a print paused by a Box slot runout from another loaded slot
+- **THEN** the slot loads, the print resumes feeding from it, VO UI shows it as the feeding slot, and later tool changes to that tool use it
+
+#### Scenario: Refill the same slot
+- **WHEN** the operator loads a new spool into the slot that ran out and continues from it
+- **THEN** the print resumes feeding from that slot
+
+#### Scenario: Load fails
+- **WHEN** the chosen slot fails to load
+- **THEN** the print stays paused and VO UI shows why
 
 ### Requirement: Firmware and vendor compatibility surfaces
 Valve Oil's configuration SHALL preserve firmware-scoped peripheral ownership, stock integration names, and fan-failure safety while applying guarded hardware optimizations.
@@ -484,6 +545,48 @@ Valve Oil's configuration SHALL provide a default-disabled print-start mode that
 - **WHEN** staggered heating is enabled and the bed or chamber target is zero or its heater is unavailable
 - **THEN** that stage is skipped without waiting
 - **AND** the remaining requested stages retain bed-before-chamber-before-nozzle order
+
+### Requirement: Print start reports its stages
+Valve Oil's print start SHALL report, while it runs, every stage of that start in the order it runs them and the current one, as status any client can read, whichever UI started the print, with the start G-code Valve Oil has shipped and without new start G-code. A planned stage the start doesn't run SHALL leave the list. Reporting SHALL NOT wait, move, or copy another object's status. `openspec/contracts/gcode-paths/` holds where each start path reports its stages.
+
+#### Scenario: Box print start
+- **WHEN** a print starts on a Box slot on a Max 4 or Plus 5 without staggered heating
+- **THEN** the stages are homing, loading filament, cleaning the nozzle, heating the bed, leveling, homing Z, the bed mesh, and heating the nozzle with the prime line, each current while it runs
+- **AND** heating stages carry their targets, the last stage the first layer's temperature, loading the Box slot, and the bed mesh the saved mesh it uses or that it is adaptive
+
+#### Scenario: Staggered heating with a chamber
+- **WHEN** staggered heating is on and the print has bed and chamber targets
+- **THEN** heating the bed and heating the chamber come before homing and don't appear again later
+
+#### Scenario: Printer without leveling
+- **WHEN** a print starts on a Smart 5
+- **THEN** the stages have no leveling or Z home
+
+### Requirement: Print start stages end with the start
+The reported stages SHALL clear when the start ends, is cancelled, or fails, and SHALL stay through a pause during the start, all without new start G-code.
+
+#### Scenario: Start ends
+- **WHEN** the prime line's retract runs, or the start G-code sets the print going without a pause during the start
+- **THEN** no stage is reported afterwards
+
+#### Scenario: Start stops
+- **WHEN** the start is cancelled or a command in it fails
+- **THEN** no stage is reported afterwards
+
+#### Scenario: Pause during the start
+- **WHEN** the start pauses, such as for a Box load that fails, and resumes
+- **THEN** the stages stay until the prime line's retract, or the print's first layer with start G-code that has no retract
+
+### Requirement: QIDI's start sub status gets values it takes
+During a print start Valve Oil SHALL NOT pass QIDI's `print_stats_manager` a sub status its start list refuses. A refused value SHALL become QIDI's value for the same step where one exists, and SHALL be left out where none does. Outside a start, sub statuses SHALL reach QIDI unchanged.
+
+#### Scenario: Homing and heating during a start
+- **WHEN** a print start homes, waits for the bed or chamber, waits for the nozzle, or meshes
+- **THEN** QIDI's sub status is its own value for that step or stays as it was, and the console has no `not valid for main status` line
+
+#### Scenario: Homing outside a print
+- **WHEN** the printer homes outside a print
+- **THEN** QIDI's sub status is `homing`, as before
 
 ### Requirement: Operator-configurable QIDI Box feed motion
 Valve Oil's configuration SHALL let operators set the QIDI Box hub push and park speeds, the load fast distance, fast and approach speeds, and acceleration, and the unload speeds and acceleration, in Klipper saved variables. Where QIDI's Box code loads and unloads in stages, as on the Max 4, the fast, approach, and unload settings SHALL also be settable per slot. It SHALL keep vendor motion when settings are absent, invalid, or unsupported. Hot phases and flow control SHALL remain vendor-owned.
@@ -679,23 +782,27 @@ Valve Oil's cut and the stock-named cutter macro SHALL let their post-cut retrac
 - **THEN** the toolhead still moves off the cutter to the cut's normal exit position before the error is reported
 
 ### Requirement: QIDI Box unload and eject with the nozzle cold
-Valve Oil's configuration SHALL run a Box slot's `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMENT_CONTROL` without heating the hotend while no print is running or paused, with `COLD=1` or no `COLD`, when the vendor flow has only Box heat, cut, unload, and eject steps; `COLD=0` SHALL leave them unchanged. Cold extruder retracts SHALL pass as during a cold cut, and extrusion below `min_extrude_temp` SHALL still be refused.
+Valve Oil's configuration SHALL run `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMENT_CONTROL` of a Box slot or the external spool without heating the hotend while no print is running or paused, with `COLD=1` or no `COLD`, when the vendor flow has only heat, cut, unload, and eject steps of the Box or the external spool; `COLD=0` SHALL leave them unchanged. Cold extruder retracts SHALL pass as during a cold cut, and extrusion below `min_extrude_temp` SHALL still be refused.
 
 #### Scenario: A cold unload or eject
 - **WHEN** a Box slot's unload or eject runs with `COLD=1` or no `COLD`, no print is running or paused, and the nozzle is below `min_extrude_temp`
 - **THEN** the vendor flow parks, cuts, retracts, and unloads or ejects without any `M109`, and finishes with the hotend off and without the vendor's post-heat dwell and wipe
 - **AND** afterwards extruder moves below `min_extrude_temp` are refused again
 
+#### Scenario: A cold external spool unload
+- **WHEN** the external spool's unload runs with `COLD=1` or no `COLD`, and no print is running or paused
+- **THEN** the vendor flow parks, cuts, retracts, and wipes without any `M109`, and finishes with the hotend off
+
 #### Scenario: Retrying a cold flow
 - **WHEN** a cold flow pauses at a failed step and `FLOW_RETRY` runs
 - **THEN** the step reruns cold, without heating
 
 #### Scenario: A flow with other steps
-- **WHEN** the vendor chooses a flow with steps other than Box heat, cut, unload, and eject, such as an external-spool unload
+- **WHEN** the vendor chooses a flow with steps other than heat, cut, unload, and eject, such as one that loads
 - **THEN** the flow runs and heats as the vendor's does, and with `COLD=1` the console says why it heats
 
 #### Scenario: A heated unload or eject
-- **WHEN** a Box unload or eject runs with `COLD=0`, during a print, for the external spool, or without `vo_cold_cut`, and gives no `COLD=1`
+- **WHEN** an unload or eject runs with `COLD=0`, during a print, or without `vo_cold_cut`, and gives no `COLD=1`
 - **THEN** the vendor flow runs and heats as the vendor's does
 
 #### Scenario: Cold during a print
@@ -722,6 +829,25 @@ Valve Oil's configuration SHALL run the part fan at full speed from the first of
 #### Scenario: A wipe on its own
 - **WHEN** a chute wipe runs outside a Box flow or tool change
 - **THEN** the part fan runs at full speed during the wipe and returns to its earlier speed when it ends
+
+### Requirement: QIDI Box flows never home Z
+Valve Oil's configuration SHALL let a `G28` that a vendor Box or external-spool flow runs home only X and Y, lazily when the vendor asked lazily, and SHALL leave `G28` outside those flows unchanged. Before a vendor flow with a cut or unload step starts with no print running or paused, and before anything else moves, it SHALL move a homed Z below 10 mm to 10 mm, or to the end of Z's travel if that's sooner, and SHALL drop the bed 10 mm with Z not homed and leave Z not homed.
+
+#### Scenario: A flow after a print with the motors off
+- **WHEN** a vendor flow's bare `G28 O` runs with no axis homed, as after print end turns the motors off with a part on the bed
+- **THEN** X and Y home, Z doesn't, and the bed stays where the unload's drop left it
+
+#### Scenario: An unload with Z not homed
+- **WHEN** an unload, eject, or load that cuts first starts between prints with Z not homed, as after a failed print start
+- **THEN** the bed drops 10 mm from wherever it is before the toolhead moves, and the drop leaves Z not homed
+
+#### Scenario: An unload with the nozzle low and Z homed
+- **WHEN** an unload, eject, or load that cuts first starts between prints with Z homed below 10 mm
+- **THEN** the bed drops to Z 10 mm before the toolhead moves, and a Z at or above 10 mm stays where it is
+
+#### Scenario: A flow that doesn't cut or unload, or one during a print
+- **WHEN** a vendor flow without a cut or unload step runs, or a flow runs while a print is running or paused
+- **THEN** the bed doesn't drop for it
 
 ### Requirement: QIDI Box flow stop
 Valve Oil's configuration SHALL let a vendor Box flow stop, from `FLOW_STOP` or the vendor's flow-stop endpoint, end the flow and return without blocking later G-code, SHALL turn the hotend off after stopping a flow only when no print is running or paused, and SHALL leave `FLOW_RETRY` unchanged. A vendor Box flow step that raises an error instead of failing SHALL leave the flow paused on that step, as a failed step does, so `FLOW_RETRY` and `FLOW_STOP` apply.
@@ -782,6 +908,40 @@ When the USB Box hub sensor detects filament, the toolhead filament sensor does 
 #### Scenario: Prints, loaded toolheads, and unrecognized controllers are unchanged
 - **WHEN** a print is running or paused, the toolhead sensor detects filament, a vendor Box flow is running, the Box adapter is not the USB adapter, or QIDI's Box controller lacks the traced flow structure
 - **THEN** the vendor command runs unchanged, except that an unload with nothing past the hub does not run, as above, and an unload of stranded filament during a print does not run and the console says to resume or cancel the print first
+
+### Requirement: External spool unload with a QIDI Box attached
+With a USB Box attached, when the toolhead filament sensor detects filament, the Box hub sensor does not, no print is running or paused, and no vendor Box flow is running, Valve Oil's configuration SHALL make `UNLOAD_FILAMENT_CONTROL SLOT=16` unload the external spool through the vendor's external-spool unload, even when `last_load_slot` names a Box slot. Fluidd's and Valve Oil UI's Box cards SHALL offer the external spool's Unload in exactly that state.
+
+#### Scenario: The vendor still records a Box slot as loaded
+- **WHEN** the external spool is unloaded in that state and `last_load_slot` names a Box slot
+- **THEN** `last_load_slot` becomes `slot16` before the vendor's unload decision, the console says the filament is the external spool's, and the vendor's external-spool unload heats, cuts, and pulls the filament back
+
+#### Scenario: Other states are unchanged
+- **WHEN** the hub sensor detects filament or reports nothing, the toolhead sensor detects nothing, a print is running or paused, a vendor flow is running, or the Box adapter is not the USB adapter
+- **THEN** `last_load_slot` is unchanged and the vendor command runs as before
+- **AND** the Box cards offer no external spool Unload while a Box is attached
+
+### Requirement: Print start uses external spool filament found at the toolhead
+With a USB Box attached and Use QIDI Box on, when print start finds filament at the toolhead filament sensor while the Box hub sensor reads clear, Valve Oil's configuration SHALL treat that filament as the external spool's. It SHALL do so before any Box motion, whatever the start tool's mapping. A print that uses one filament SHALL print it from the external spool, and a print that uses several SHALL pause and ask.
+
+#### Scenario: One filament prints from the external spool
+- **WHEN** a print that uses one filament starts in that state
+- **THEN** print start turns the Box off for this print, prepares the external spool without loading a Box slot, and the console says the toolhead holds the external spool's filament and the print uses it
+- **AND** normal slicer end G-code turns the Box back on, as after a start tool on no connected Box
+
+#### Scenario: Several filaments pause for the operator
+- **WHEN** a print that uses several filaments, or a print whose start G-code doesn't say how many it uses, starts in that state
+- **THEN** print start pauses the print before any Box motion, and the console says the toolhead holds the external spool's filament and asks to print every filament from it or cancel
+- **AND** VO UI and the VO screen show that question with Print from the external spool and Cancel print
+
+#### Scenario: The operator answers
+- **WHEN** the operator picks Print from the external spool, or resumes the paused start from any client
+- **THEN** print start turns the Box off for this print and continues from the external spool, and every later filament change keeps to it
+- **AND** when the operator picks Cancel print, the print is cancelled with no Box motion
+
+#### Scenario: Filament through the hub or an empty toolhead
+- **WHEN** the hub sensor detects filament or reports nothing, the toolhead sensor detects nothing, Use QIDI Box is off, no Box is attached, or the Box adapter is not the USB adapter
+- **THEN** print start prepares filament as it did before
 
 ### Requirement: QIDI Box tool change only during a print
 Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused. Otherwise it SHALL move nothing and the console SHALL say how to load a slot instead. During a print, a vendor tool-change step that raises an error instead of failing SHALL pause the tool-change flow on that step and pause the print, as a failed step does, unless Klipper has shut down.
@@ -886,16 +1046,16 @@ When parts were cancelled before a power loss, optimized configuration SHALL, af
 - **THEN** the toolhead lifts and goes to the chute before the rest of the filament change, which moves the toolhead and extruder, and the cancelled part's lines after `TOOL_CHANGE_END` are dropped
 
 ### Requirement: Spoolman spools follow the loaded QIDI Box slot
-Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for each QIDI Box slot and the external spool, and SHALL make the loaded slot's spool Moonraker's active spool whenever the slot recorded as loaded changes.
+Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for each QIDI Box slot and the external spool, SHALL keep each spool in at most one slot, and SHALL make the loaded slot's spool Moonraker's active spool whenever the slot recorded as loaded changes.
 
 #### Scenario: A slot is loaded
-- **WHEN** at least one slot has a spool and the slot recorded as loaded changes
+- **WHEN** at least one slot or tag has a spool and the slot recorded as loaded changes
 - **THEN** that slot's spool becomes the active spool, or no spool is active when that slot has none
 - **AND** the external spool's spool applies when no Box slot is loaded or the Box is disabled
 
 #### Scenario: No slot spools are assigned
-- **WHEN** no slot has a spool
-- **THEN** the active spool is never changed
+- **WHEN** no slot and no tag has a spool
+- **THEN** the active spool is never changed, and tag reads print nothing to the console
 
 #### Scenario: Moonraker is unavailable
 - **WHEN** Moonraker is not connected or has no Spoolman section
@@ -904,7 +1064,23 @@ Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for eac
 #### Scenario: Assigning spools
 - **WHEN** the operator runs `VO_SPOOLMAN_SLOT` with a slot number and spool ID, with only a spool ID, or with `RESET=1`
 - **THEN** the named slot, the loaded slot, or every slot is assigned or cleared, the assignment is saved, and the active spool is updated immediately
+- **AND** a spool assigned to a slot leaves any other slot, and `RESET=1` also forgets every tag's spool
 - **AND** without parameters the command lists the assignments and the loaded slot, and names a missing Moonraker Spoolman connection
+
+### Requirement: Spoolman spools follow spool tags
+On USB Boxes running the Valve Oil Box firmware, a spool assigned to a slot SHALL become the spool of the tag last read in that slot, a tag read in a slot SHALL give the slot that tag's spool, and tags SHALL be told apart by their UIDs without the UIDs being recorded.
+
+#### Scenario: A tagged spool is inserted
+- **WHEN** QIDI's read of a slot accepts a tag that has a spool
+- **THEN** that spool becomes the slot's spool and leaves any other slot
+
+#### Scenario: A spool with a new tag replaces a slot's spool
+- **WHEN** QIDI's read of a slot accepts a tag that has no spool, while any slot or tag has one
+- **THEN** the slot's spool is cleared so the spool it held is not charged, the console says how to choose one, and Valve Oil UI lists the slot as needing a spool until one is given
+
+#### Scenario: A read finds no tag
+- **WHEN** QIDI's read of a slot ends without accepting a tag, or its two confirming reads came from different tags
+- **THEN** no slot's spool changes
 
 ### Requirement: QIDI Box processor temperature
 Valve Oil's configuration SHALL provide a temperature sensor named `BoxN_MCU` for the processor of each USB QIDI Box Klipper is configured with, numbered as that Box's MCU, and none when no Box is configured. These sensors SHALL set no temperature limits.
@@ -955,13 +1131,27 @@ The X/Y step-loss monitor SHALL be on unless its saved variable turns it off, an
 #### Scenario: Only position-error queries, one at a time
 - **WHEN** the monitor is on and X and Y are homed with their motors on, outside homing and driver firmware upgrades
 - **THEN** it sends each driver only the position-error query, through QIDI's closed-loop interface queue, with at most one of its requests outstanding
-- **AND** it takes each motor's baseline from a read at rest after every X/Y home and after `RESET_MOTOR_POSITION_ERROR`
+- **AND** it takes each motor's baseline from a read at rest after every X/Y home, after `RESET_MOTOR_POSITION_ERROR`, and after every cutter strike
+
+#### Scenario: A read over the threshold is checked again at once
+- **WHEN** a motor's position error is at least three quarters of an electrical cycle (768 of 1024 counts) from its baseline on one read
+- **THEN** the monitor's next read is of that motor, sent no more than 0.1 s after the first read's reply, instead of the other motor's on its usual turn
+- **AND** that read decides whether the motor slipped
 
 #### Scenario: Slip during a print
-- **WHEN** the monitor is on during a print, after print start, with recovery off, and a motor's position error is at least three quarters of an electrical cycle (768 of 1024 counts) from its baseline on two consecutive reads
+- **WHEN** the monitor is on during a print, after print start, with recovery off, and a motor's position error is at least three quarters of an electrical cycle (768 of 1024 counts) from its baseline on two consecutive reads of that motor
 - **THEN** the print pauses
 - **AND** the console and Fluidd's warning banner name the motor and the slip in whole electrical cycles and millimeters of belt
 - **AND** the warning stays until X and Y have both been homed since the slip
+
+#### Scenario: Slip report names the block before it
+- **WHEN** the monitor reports a slip on Valve Oil's Klipper
+- **THEN** the console and `klippy.log` add the longest main-loop block of 0.1 s or more, and any step underrun, from 5 s before the first read over the threshold until the report, or say there was neither
+
+#### Scenario: Underrun during X/Y motion
+- **WHEN** a step underrun is reported while X or Y was moving and the monitor is on
+- **THEN** the monitor reads both motors as soon as the late steps are due to have run, without waiting for their usual turns
+- **AND** a print pauses, cancels, or recovers only for a slip those reads confirm
 
 #### Scenario: Slip during print start
 - **WHEN** the same slip occurs while QIDI's print status is `print_start`
@@ -977,9 +1167,21 @@ The X/Y step-loss monitor SHALL be on unless its saved variable turns it off, an
 - **WHEN** the same slip occurs with no print running
 - **THEN** the console and warning banner report it and nothing pauses
 
+#### Scenario: Slip during a resonance test
+- **WHEN** the same slip occurs while `SHAPER_CALIBRATE` or `TEST_RESONANCES` runs
+- **THEN** the console also names the axis under test and says the toolhead is off position until X and Y are homed
+- **AND** when Valve Oil's resonance test runs, on either Klipper, it names the test frequencies between the motor's last read within the threshold and its first read over it, and says the test's results above the lower of those frequencies may be wrong
+- **AND** when QIDI's own resonance test runs because sweeping is off, it says the test's results may be wrong
+- **AND** the test carries on
+
 #### Scenario: Motion, single spikes, and homing offsets are not slips
 - **WHEN** a motor's position error swings during motion and returns, exceeds the threshold on a single read, or takes a new whole-cycle offset from an X/Y home or `RESET_MOTOR_POSITION_ERROR`
 - **THEN** no slip is reported and the print continues
+
+#### Scenario: A cutter strike is not a slip
+- **WHEN** `_VO_CUTTER_STRIKE` presses the cutter, by hand, in a filament change, or in a QIDI Box flow
+- **THEN** the monitor sends no query from the strike's start until 0.25 s after the print time its last queued move ends, including the move off the cutter, also when the strike fails
+- **AND** it drops each motor's baseline and takes a new one from a read at rest afterwards, so a whole-cycle offset the strike leaves is not reported as a slip
 
 #### Scenario: Disabled or unsupported monitor sends nothing
 - **WHEN** the saved variable is false, X or Y is not homed, or the printer has no QIDI closed-loop X/Y drivers
@@ -995,6 +1197,13 @@ Valve Oil's homing SHALL clear the active bed mesh only for a home that includes
 #### Scenario: A home that includes Z
 - **WHEN** a home includes Z
 - **THEN** the active bed mesh is cleared before homing
+
+### Requirement: A home counts as homed only what it homed
+Valve Oil's homing SHALL leave an axis it didn't home counted as homed only if it was homed before, on every printer, so a position Klipper never measured isn't taken as known.
+
+#### Scenario: X and Y homed with Z not homed
+- **WHEN** X, Y, or both are homed while Z isn't homed, as after the motors were turned off
+- **THEN** Z is still not homed afterwards, and an X-only or Y-only home leaves the other of them as it was
 
 ### Requirement: X/Y homing guard
 On printers with QIDI's closed-loop X/Y drivers, the X/Y homing guard SHALL stop an X or Y homing touch whose motor falls behind before its driver reports the end of the axis, and QIDI's closed-loop homing SHALL back off and touch again, homing X first when Y is stopped twice. The guard SHALL be on unless its saved variable turns it off, and during a homing move SHALL send only the position-error query, and only to the other X/Y motor's driver.
@@ -1063,17 +1272,40 @@ On printers with QIDI's closed-loop X/Y drivers, while the X/Y homing guard is o
 - **WHEN** QIDI's `cl_interface` reports a closed-loop motor firmware upgrade in progress as QIDI's homing arms the drivers for an X or Y touch
 - **THEN** homing fails before the toolhead moves, with an error saying a motor firmware upgrade is running
 
+### Requirement: G28 with several X/Y axes homes each
+On Valve Oil's Klipper, a CoreXY `G28` that names several axes SHALL home each of them in turn, X, then Y, then Z, as upstream Klipper does. QIDI's Z homing retries SHALL apply to Z only. QIDI's Klipper keeps its own behavior, where only the last axis given homes.
+
+#### Scenario: G28 X Y
+- **WHEN** `G28 X Y` runs on Valve Oil's Klipper on a CoreXY printer, with no homing macro splitting the axes
+- **THEN** X homes, then Y homes, and both are marked homed
+
+#### Scenario: Z homing retry
+- **WHEN** a `G28` that includes Z fails with no trigger on the Z endstop
+- **THEN** Z homing is retried up to QIDI's five times, and the other axes home once as before
+
 ### Requirement: QIDI RS-485 device evidence
-Valve Oil's configuration SHALL detect QIDI RS-485 Boxes, buffers, and racks, and evidence that one was attached, without changing how QIDI's code talks to them. Once detected, it SHALL record RS-485 frames in both directions, QIDI's RS-485 log lines, and status changes outside `klippy.log`, keep a shareable report current, and ask once per Klipper start for an issue. Chip ids and USB serial numbers SHALL be salted hashes. `VO_RS_BOX_REPORT` SHALL write the report on demand.
+Valve Oil's configuration SHALL detect QIDI RS-485 Boxes, buffers, and racks without changing how QIDI's code talks to them. Once detected, it SHALL record RS-485 frames in both directions, QIDI's RS-485 log lines, and status changes outside `klippy.log`, keep a shareable report current, and ask once per Klipper start for an issue. Chip ids and USB serial numbers SHALL be salted hashes. `VO_RS_BOX_REPORT` SHALL write the report on demand.
 
 #### Scenario: Printer without RS-485 hardware
-- **WHEN** no RS-485 adapter, device, or saved RS-485 Box id is present
+- **WHEN** no RS-485 adapter, device, or non-Klipper USB serial adapter is present
 - **THEN** no RS-485 log, report, or salt file is written unless `VO_RS_BOX_REPORT` runs
 - **AND** QIDI's code retries its missing adapter every 30 s instead of every 2 s, and detection runs every minute instead of every 10 s, until RS-485 hardware is seen
 
 #### Scenario: RS-485 hardware is attached
-- **WHEN** QIDI's RS-485 code opens its adapter or an RS-485 device or saved RS-485 Box id appears
+- **WHEN** QIDI's RS-485 code opens its adapter, an RS-485 device registers or sends traffic, or a non-Klipper USB serial adapter appears
 - **THEN** every frame in both directions is recorded with its time, address, command, and payload, identical repeats are counted rather than repeated, and the console asks once for an issue with the report and log
+
+#### Scenario: Only saved RS-485 Box ids or leases
+- **WHEN** saved variables hold RS-485 Box ids or address leases and nothing else points to RS-485 hardware
+- **THEN** nothing is recorded and the console asks for nothing, and a report written by `VO_RS_BOX_REPORT` lists them with the ids as salted hashes
+
+### Requirement: RS-485 report keeps Klipper's main loop free
+Keeping the RS-485 report current SHALL hold Klipper's main loop only to read the printer's state. Hashing QIDI's modules, reading the kernel log, and writing the report SHALL happen outside it, and the hashes and kernel log SHALL be read again only when the modules or the USB serial devices change.
+
+#### Scenario: Report rewritten while recording
+- **WHEN** RS-485 hardware is being recorded and the report is due
+- **THEN** Klipper's main loop reads the printer's state and moves on, and the report file is written without holding it
+- **AND** `VO_RS_BOX_REPORT`, and the report at shutdown, read the kernel log again and are written before they return
 
 ### Requirement: QIDI RS-485 code stays off Klipper MCU ports
 Valve Oil's configuration SHALL keep QIDI's RS-485 code from opening a serial port that belongs to a Klipper MCU, and SHALL say in the console how to fix `[box485] serial_port`.
@@ -1105,6 +1337,55 @@ When Valve Oil print start calibrates a fresh adaptive mesh, it SHALL save the p
 #### Scenario: Config save during a background save
 - **WHEN** `SAVE_CONFIG` or `SAVE_CONFIG_QD` runs while a background save is writing
 - **THEN** it starts only after the background save finishes
+
+### Requirement: Bed mesh fade
+Valve Oil's configuration SHALL fade the bed mesh from 1 mm to the height in the saved variable `vo_bed_mesh_fade_end`, default `10`, converging on the mesh's average, and SHALL leave fade off when it is `0`. A height above `0` and below `5` SHALL count as `5`. A change SHALL take effect when Klipper next restarts. A `fade_start`, `fade_end`, or `fade_target` in `printer.cfg`'s `[bed_mesh]` SHALL leave the fade as configured there. Valve Oil UI SHALL show the setting in Settings → Printer.
+
+#### Scenario: Default fade
+- **WHEN** a print starts with a bed mesh and `vo_bed_mesh_fade_end` unset
+- **THEN** mesh correction fades out by 10 mm, and moves above 10 mm are not split by the mesh
+
+#### Scenario: Fade turned off
+- **WHEN** `vo_bed_mesh_fade_end` is `0` and Klipper has restarted
+- **THEN** the mesh applies at every height, as in QIDI's configuration
+
+#### Scenario: Small fade height
+- **WHEN** `vo_bed_mesh_fade_end` is `2` and a print start loads a mesh with a point 1.5 mm below Z0
+- **THEN** the mesh fades out by 5 mm and loads, where Klipper would refuse a mesh with a point further from Z0 than the fade distance
+
+### Requirement: Bed mesh and polar cooler chosen for one print
+VO UI's print dialog SHALL let the operator choose, for the print it starts, an adaptive bed mesh or any mesh saved in Klipper by name, and, on printers known to have a polar cooler attached, whether to run it. The dialog SHALL start from the printer's settings. The choice SHALL apply to that print only and SHALL NOT change the printer's settings. The dialog SHALL NOT offer a full-bed mesh.
+
+#### Scenario: Saved mesh chosen for one print
+- **WHEN** an operator picks a saved mesh in the print dialog and starts the file
+- **THEN** that print loads the chosen mesh and calibrates no other, the printer's mesh setting is unchanged, and the next print started from a slicer uses the setting
+
+#### Scenario: Polar cooler turned off for one print
+- **WHEN** an operator turns the polar cooler off in the print dialog on a printer that has one and starts the file
+- **THEN** that print runs without the polar cooler, and the next print uses the printer's polar cooler setting
+
+#### Scenario: A choice that isn't used
+- **WHEN** a choice is made but that file's print doesn't start, or another file starts first
+- **THEN** no print uses the choice, and the print that starts uses the printer's settings
+
+#### Scenario: No polar cooler known to be attached
+- **WHEN** the print dialog opens on a printer with no polar cooler known to be attached, including a Max 4 or Plus 5 whose configuration defines the cooler's pin
+- **THEN** the dialog offers no polar cooler choice
+
+### Requirement: Filament source chosen for one print
+VO UI's print dialog SHALL offer each Box slot that suits a filament and the external spool as that filament's source, for the print it starts. With Use QIDI Box on, choosing the external spool for any filament SHALL choose it for every filament, and the print SHALL run from the external spool with the Box back on at its end. With Use QIDI Box off, the dialog SHALL show every filament on the external spool and say the Box is off.
+
+#### Scenario: External spool chosen with the Box on
+- **WHEN** an operator chooses the external spool for a filament and starts the print
+- **THEN** every filament in the dialog shows the external spool, print start prints from the external spool without loading a Box slot, and Use QIDI Box is on again after the print ends normally
+
+#### Scenario: Box slots chosen
+- **WHEN** an operator chooses a Box slot for every filament and starts the print
+- **THEN** each tool's slot is saved before the print starts and Use QIDI Box is unchanged
+
+#### Scenario: Use QIDI Box is off
+- **WHEN** the print dialog opens with Use QIDI Box off and a Box attached
+- **THEN** every filament shows the external spool, the dialog says the Box is off and where to turn it on, and starting the print saves no tool's slot and leaves Use QIDI Box off
 
 ### Requirement: Config saves reach storage before Klipper restarts
 With the root filesystem mounted without `sync`, `SAVE_CONFIG` and `SAVE_CONFIG_QD` SHALL flush the `printer.cfg` they wrote, and its folder, to storage before Klipper restarts or the command finishes, so a power cut after the command leaves either the old or the new file, never an empty one.
@@ -1281,6 +1562,62 @@ Valve Oil's configuration SHALL report an MCU that leaves Klipper's commands una
 - **THEN** the console and `klippy.log` name the MCU, how long it has taken no commands, and whether it still sends data
 - **AND** when it acknowledges commands again, or Klipper shuts down first, the console and `klippy.log` give how long it took none, from when, and how many bytes Klipper resent to it
 - **AND** Diagnostics reports each such stall with its length
+
+### Requirement: Lossy MCU links are reported
+Valve Oil's configuration SHALL report an MCU whose commands Klipper keeps resending after Klipper is ready, before the losses grow into a stall that stops a print.
+
+#### Scenario: Klipper keeps resending an MCU its commands
+- **WHEN** Klipper's resends to one MCU, by its serial counters read once a second, come in 3 or more separate runs of readings within 10 minutes
+- **THEN** the console and `klippy.log` name the MCU, how many runs the last 10 minutes held and how many Klipper has had since it started, and say to reseat the board's cable
+- **AND** while the link stays that way, the report comes again at most once an hour
+- **AND** Diagnostics reports each such report with the MCU and its count
+
+#### Scenario: Occasional resends or a stall
+- **WHEN** an MCU's resends come in fewer than 3 runs in any 10 minutes, or all come during a reported command stall
+- **THEN** no lossy link is reported
+
+### Requirement: Valve Oil's Klipper keeps about 2 s of steps queued
+While the toolhead moves, Valve Oil's Klipper SHALL send the boards motor steps 1.95 to 2.2 s before they run, and SHALL plan moves up to 2.5 s ahead, so a lone main-loop block shorter than 1.95 s leaves motion unbroken. Work a block leaves queued, such as an accelerometer's samples during a resonance test, holds the loop again afterwards and counts toward that time. QIDI's Klipper keeps its own lead.
+
+#### Scenario: Main-loop block during motion
+- **WHEN** Klipper's main loop is held for less than 1.95 s while the toolhead moves on Valve Oil's Klipper, and nothing holds it for long in the seconds after
+- **THEN** the boards run every step on time and no step underrun is reported
+
+#### Scenario: Block during a resonance test
+- **WHEN** Klipper's main loop is held for 1.5 s during a resonance test, and the accelerometer's queued samples hold it again for 0.2–0.6 s at a time afterwards
+- **THEN** the boards can run out of steps, and the underrun is reported as for any other
+
+#### Scenario: Catching up after a block
+- **WHEN** Klipper's main loop was held while the toolhead moves on Valve Oil's Klipper, and steps are now less than 1.7 s ahead of the boards
+- **THEN** Klipper's next step generation sends steps up to 2.2 s ahead, or to the end of the planned moves if sooner, instead of a quarter second at a time
+
+#### Scenario: Pause, cancel, or speed change during a print
+- **WHEN** a print is paused or cancelled, or its speed or flow is changed
+- **THEN** the change takes effect after the moves already planned, up to 2.5 s of them, as with QIDI's Klipper
+
+### Requirement: Long main-loop blocks are logged
+On Valve Oil's Klipper, Valve Oil's configuration SHALL log each block of Klipper's main loop by one task lasting 0.4 s or more, with its length and the calls the main thread was running during it.
+
+#### Scenario: A long block
+- **WHEN** Klipper's main loop is held by one task for 0.4 s or more
+- **THEN** `klippy.log` gives the block's length and the three call stacks sampled most often during it, each with its share of the samples, innermost call first
+- **AND** a block within 10 s of the last report is not reported itself and is counted in the next report
+
+#### Scenario: QIDI's Klipper
+- **WHEN** QIDI's Klipper runs
+- **THEN** no block is logged this way
+
+### Requirement: Step underruns are reported
+On Valve Oil's Klipper, Valve Oil's configuration SHALL say in `klippy.log` and the console when the boards run out of steps while the toolhead has moves to make, and SHALL raise no printer warning for it.
+
+#### Scenario: Block longer than the step lead during motion
+- **WHEN** Klipper's main loop is held longer than the steps already sent while the toolhead moves, so steps are generated after their time has passed
+- **THEN** `klippy.log` and the console say the boards ran out of steps, how late the first late steps were in milliseconds, and which of X, Y, Z, and the extruder were moving then
+- **AND** an underrun within 10 s of the last report is not reported itself and is counted in the next report
+
+#### Scenario: Motion after the toolhead was still
+- **WHEN** the toolhead starts moving after it was still, or after the main loop was held while it was still
+- **THEN** no underrun is reported
 
 ### Requirement: Macros read cheap printer facts
 Valve Oil's macros SHALL NOT read `printer.configfile`, `printer.gcode`, `printer.multi_color_controller`, or `printer.box_extras`, whose whole status Klipper copies on its main loop. They SHALL read Box availability, whether `T_MANAGER` is registered, the loaded slot, and the configured `max_accel` from `vo_macro_status`, which SHALL report the values those objects gave.
@@ -1459,6 +1796,73 @@ When the same fix is in place, a toolhead move in normal printing that does not 
 #### Scenario: Extruding move
 - **WHEN** a move extrudes, however long it takes
 - **THEN** it is queued as one move
+
+### Requirement: Extended parameters parsed cheaply
+Klipper SHALL parse an extended command's parameters without Python's `shlex` when its parameter text holds no quote, backslash, `#`, or `;`, giving the parameters `shlex` gives, and SHALL parse a command a wrapper passes on only once. On QIDI's Klipper this SHALL apply only when the vendor function matches its original, listed as applied or skipped as the upstream Klipper fixes are.
+
+#### Scenario: Plain parameters
+- **WHEN** a macro sends `SET_FAN_SPEED FAN=cooling_fan SPEED=0.5`
+- **THEN** the command gets the same parameters as with `shlex`
+
+#### Scenario: Quoted or commented parameters
+- **WHEN** a command's parameter text holds a quote, backslash, `#`, or `;`
+- **THEN** it is parsed with `shlex` as before, including its errors
+
+### Requirement: Blank script lines skipped
+Klipper SHALL skip blank lines from macros and scripts while the printer is ready, with the result its default handler gives them today. On QIDI's Klipper this SHALL apply only when the vendor function matches its original, listed as the upstream Klipper fixes are.
+
+#### Scenario: Macro with blank lines
+- **WHEN** a macro renders blank lines between its commands while the printer is ready
+- **THEN** its commands run as before and the blank lines produce no reply or error
+
+#### Scenario: Blank line while Klipper is not ready
+- **WHEN** a blank line arrives while the printer is not ready, or from a source that needs an acknowledgement
+- **THEN** it is handled as before
+
+### Requirement: Speed-only moves
+A `G1` or `G0` with `F` and no axis word SHALL set the G-code speed without queuing a move when the toolhead is where G-code last moved it. When something else has moved the toolhead since, when G-code's position has been read back from the move transforms since, or once a part of the print has been cancelled, it SHALL move as before. On QIDI's Klipper this SHALL apply only when the vendor `G1` handler matches its original.
+
+#### Scenario: Speed change in a print
+- **WHEN** a print sends `G1 F3000` between moves
+- **THEN** the next move runs at that speed, and no move is queued for the `G1 F3000` itself
+
+#### Scenario: Toolhead moved outside G-code
+- **WHEN** a module moved the toolhead without updating G-code's position and the next line is `G1 F3000`
+- **THEN** the toolhead moves back to G-code's position, as before
+
+#### Scenario: Cancelled part
+- **WHEN** a part of the print has been cancelled and `G1 F3000` follows `EXCLUDE_OBJECT_END`
+- **THEN** the travels and retracts around the cancelled part are the same as before
+
+### Requirement: Part-fan commands skip the macro
+When Valve Oil's `M106` and `M107` macros are the ones installed, unchanged, Valve Oil's configuration SHALL run a part-fan `M106` (no `P` or `P0`, with a numeric `S`) and a plain `M107` without rendering the macros, with the same fan speed, cancel-cooldown state, and console output as the macros. Every other `M106` or `M107` SHALL run the macro.
+
+#### Scenario: Slicer part-fan commands
+- **WHEN** a print sends `M106 S<n>` and `M107` for the part fan
+- **THEN** the part fan is set as the macro would set it, and no macro is rendered
+
+#### Scenario: Other fans and unusual parameters
+- **WHEN** `M106` names `P2`, `P3`, or `P4`, has no `S`, or has an `S` that is not a number
+- **THEN** the `M106` macro runs, including the exhaust guard and its warnings
+
+#### Scenario: Operator's own macro
+- **WHEN** the installed `M106` or `M107` macro differs from Valve Oil's
+- **THEN** every `M106` and `M107` runs that macro, and `klippy.log` says the fast path is off and why
+
+### Requirement: Quiet per-layer commands
+`SET_PRESSURE_ADVANCE` SHALL apply every call but write its `klippy.log` line and console reply only when it changes the pressure advance or smoothing time, or is sent with neither. A disabled timelapse SHALL NOT post a console message for each frame unless an operator turned its verbose setting on.
+
+#### Scenario: Slicer repeats the same pressure advance each layer
+- **WHEN** a print sends `SET_PRESSURE_ADVANCE ADVANCE=0.034` at every layer with an unchanged value
+- **THEN** only the first changes the log and console
+
+#### Scenario: Operator asks for the values
+- **WHEN** an operator sends `SET_PRESSURE_ADVANCE` with no parameters
+- **THEN** the console shows the current values
+
+#### Scenario: Timelapse off
+- **WHEN** a print runs `TIMELAPSE_TAKE_FRAME` at each layer with timelapse disabled and verbose not turned on by the operator
+- **THEN** the console gets no timelapse message
 
 ### Requirement: Sweeping resonance test
 Valve Oil's configuration SHALL run upstream Klipper's sweeping resonance test for `SHAPER_CALIBRATE` and `TEST_RESONANCES` unless the saved variable `vo_resonance_sweep` is false or the command passes `SWEEPING_PERIOD=0`, in which case the vendor test SHALL run unchanged.
@@ -1751,11 +2155,16 @@ On the Plus 5, Valve Oil's macros SHALL use the Plus 5's homing sequence, positi
 - **THEN** its start path follows the Plus 5 start-print contract, including the Plus 5 prime line and `M1006 Z` temperature compensation
 
 ### Requirement: Plus 5 and Smart 5 extruder current
-On the Plus 5 and Smart 5, Valve Oil SHALL run the extruder motor at 0.6 A, below QIDI's 0.857 A, so its toolhead driver doesn't overheat in a hot chamber.
+On the Plus 5 and Smart 5, Valve Oil SHALL run the extruder motor at 0.7 A, below QIDI's 0.857 A, so its toolhead driver doesn't overheat in a hot chamber.
 
-#### Scenario: Extruder runs at 0.6 A
+#### Scenario: Extruder runs at 0.7 A
 - **WHEN** Klipper starts on a Plus 5 or Smart 5 with Valve Oil installed
-- **THEN** the TMC2209 extruder driver's `run_current` is 0.6 A, where QIDI set 0.857 A
+- **THEN** the TMC2209 extruder driver's `run_current` is 0.7 A, where QIDI set 0.857 A
+
+#### Scenario: An install at 0.6 A moves to 0.7 A
+- **WHEN** Valve Oil is installed over a release that set the extruder to 0.6 A (26.11.23.3 to 26.11.29.1)
+- **THEN** the extruder's `run_current` becomes 0.7 A
+- **AND** uninstall puts back QIDI's 0.857 A
 
 ### Requirement: Writing a slot's filament to a spool tag
 On a USB Box running the Valve Oil Box firmware, Valve Oil configuration SHALL, on operator request, write a filament from the printer's filament database, by default the slot's own, and up to four colors to the tag of the spool in that slot, then read the tag back and report whether the write took. It MUST NOT write a tag that is locked, a Bambu Lab tag, or a tag holding another brand's data.
@@ -1829,3 +2238,60 @@ Valve Oil's macros SHALL run `Z_TILT_ADJUST` only when Klipper has a `z_tilt` ob
 #### Scenario: Bed screw check without screw positions
 - **WHEN** `VO_CORNER_BED_SCREW_CHECK` runs on a printer without `[screws_tilt_adjust]`
 - **THEN** it stops before homing and says the printer has no bed screw positions set up
+
+### Requirement: Pending configuration status reflects unsaved values
+
+Valve Oil SHALL report pending configuration changes when current saveable values or deleted saved sections differ from confirmed persisted state, or an attempted save remains unconfirmed. With confirmed persistence, repeating or reverting an edit SHALL not leave a false pending indication. Save failure SHALL not acknowledge unsaved values.
+
+#### Scenario: An edit repeats or returns to a saved value
+
+- **WHEN** a configuration setter repeats a saved value, an edit returns to that value, or a newly added section is removed before saving
+- **THEN** those operations leave no pending item unless other unsaved changes remain
+- **AND** saved values outside the generated autosave block are also recognized
+
+#### Scenario: A background or native save succeeds
+
+- **WHEN** configuration values are written and flushed to storage and the persisted state is read back
+- **THEN** the pending items reflect differences from that saved state
+- **AND** with no newer differences the native pending flag is false for all UI consumers
+
+#### Scenario: A saved value spans several lines
+
+- **WHEN** a bed mesh profile's indented `points` are saved and read back with the indentation stripped
+- **THEN** the saved profile is not pending
+
+#### Scenario: A re-added section lacks a saved option
+
+- **WHEN** a saved autosave section is removed and added again without one of its saved options
+- **THEN** the section is pending, since saving would drop that option
+
+#### Scenario: A native save without restart is confirmed
+
+- **WHEN** QIDI's `SAVE_CONFIG_QD` has written printer.cfg
+- **THEN** reading it back to confirm the save runs off Klipper's main loop, and later saves wait for it
+
+#### Scenario: A native save is refused before writing
+
+- **WHEN** a native save fails before printer.cfg changes, such as for an option that conflicts with an included file
+- **THEN** persistence is not marked unconfirmed
+- **AND** reverting the edit leaves nothing pending
+
+#### Scenario: Edits arrive while a background save is running
+
+- **WHEN** the worker saves one snapshot and newer values or section removals arrive before completion is reconciled
+- **THEN** only the snapshot confirmed on disk becomes the saved baseline
+- **AND** newer differences remain pending, including an edit back to a value from before the save
+- **AND** a delayed older completion cannot replace a newer acknowledged save
+
+#### Scenario: Saving or confirming persistence fails
+
+- **WHEN** a write, storage flush or persisted-state read fails
+- **THEN** the prior confirmed baseline remains authoritative and unsaved changes remain pending
+- **AND** the error is reported rather than announcing a completed save
+- **AND** reverting an edit after a failed write or flush does not claim that disk contents are unchanged; the pending indication remains until a save is confirmed
+
+#### Scenario: A saved section is removed
+
+- **WHEN** an operator removes a previously saved section
+- **THEN** its removal remains pending until it is absent from the persisted configuration
+- **AND** background saving supports removal of the final autosave section
