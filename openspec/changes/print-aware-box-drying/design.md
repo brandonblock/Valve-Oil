@@ -1,70 +1,61 @@
-## Scope and product contract
+## Context
 
-Implement for reviewed USB QIDI Box stacks on Max 4, Plus 5, and Smart 5. Gate support on verified command and status contracts, not only the printer name. RS-485 support, new Box firmware, and a replacement touchscreen are outside this change.
+- QIDI's drying (`box_extras`) sets the Box heater and starts a timer that, every 300 s, sends `RUN_STEPPER` and `G4 P5000` for each of the Box's four slots through `run_script_from_command`. Those dwells stall a print, and a turn during print start's Z homing shut Klipper down (`openspec/observations/qidi-box/state-and-commands.md`, Heater/dryer).
+- `installer/klipper/extras/box_dry_guard.py` therefore refuses print starts while a Box dries and drying starts during a print. `print_guard.py` takes the installer lock for the same drying starts.
+- `installer/klipper/extras/box_spool_roll.py` already turns empty slots of a heated Box during prints on its own motion queue, behind the `vo_box_spool_roll` saved variable (off unless 1), and leaves a Box alone while QIDI's drying runs.
+- QIDI's reported time left (`box_extras` `boxes[N].end_time`) doesn't count down on some firmware, so the VO UI keeps its own record of each dry it starts in Moonraker (`ui/src/state/box-dry.ts`). A dry started on QIDI's screen shows no time.
+- The VO UI heater dialog (`ui/src/components/box/HeaterDialog.tsx`) and the VO screen's (`rust/crates/vo-screen/src/screens/qbox/heater.rs`) offer Dry (QIDI's drying, between prints with every slot empty) and Heat (a target until turned off). The Fluidd fork has no drying control. It has the spool-turning switch in its Box settings.
+- The VO screen is the default touchscreen app. An operator can still switch back to QIDI's app.
 
-The central scenario is: a drying job is running; the operator starts printing from slot 1; an unthreaded spool in selected slot 4 keeps drying and can turn without interfering with the print. The Box remains one thermal chamber. Selecting rotation slots does not select which materials are exposed to heat.
+## Goals / Non-Goals
 
-## Delivery order
+**Goals:**
+- One owner for Box heat. Drying is Box heat that turns off after a time.
+- Prints and drying run together, with no guard.
+- Every client shows the same time left, read from the printer.
+- Empty slots turn whenever a Box heats.
 
-Stage 0 exposes the existing `vo_box_spool_roll` switch directly in `HeaterDialog` before and during Heat. Reuse the command and printer-reported state used by `BoxSettingsDialog`; both entry points remain synchronized, including across Boxes because the current preference is printer-wide. This is a UI-only convenience: no new setting, scheduler, heater action, or timer behavior. Preserve module availability and Klipper readiness checks, report write errors, and do not imply that the switch controls QIDI timed Dry rotation.
+**Non-Goals:**
+- A material temperature ceiling for drying, temperature checks before feeding, or choosing which slots turn.
+- Showing QIDI's own drying countdown on QIDI's screen.
+- RS-485 Boxes, whose drying path hasn't been traced.
 
-Next deliver rotation-slot selection as an independently usable extension of existing Heat and `box_spool_roll.py`, with its own UI, persistence, safety tests, and acceptance. This stage must not wait for a new timed drying owner or change QIDI's timed Dry, material-temperature policy, or print/dry guard. It only narrows which otherwise eligible motors the existing safe scheduler may turn. Preserve legacy enable/disable controls without allowing them to overwrite the slot selection.
+## Decisions
 
-Then implement the print-aware drying job and unified material/feed-safe ceiling on top of that same selection policy and scheduler. Stage 1 settings and controls carry forward unchanged; there is no second slot-selection implementation or migration. The remaining sections describe the full target, not additional prerequisites for stage 1.
+### Valve Oil takes over QIDI's drying commands
 
-## Current owners and callers
+A new module, `vo_box_heat` (`installer/klipper/extras/box_heat.py`), replaces `box_dry_guard`. At `klippy:ready`, when `box_extras` exists, it registers its own handlers for `BOX_START_DRYING`, `BOX_STOP_DRYING`, and `ENABLE_BOX_DRY` and `DISABLE_BOX_DRY` where the firmware has them. Nothing calls QIDI's handlers, so QIDI's drying timer never starts. `print_guard`'s installer lock still wraps the start commands, so the order the two modules wrap them in is tested.
 
-- `installer/klipper/extras/box_dry_guard.py` wraps print and drying starts and currently rejects concurrency. Keep this protection until the replacement owns the applicable vendor timer and feeding gates.
-- `installer/klipper/extras/box_spool_roll.py` owns non-blocking motor turns and their handoff. Reuse its motion scheduling, sensor checks, and busy-state exclusions; do not introduce another motor scheduler or copy QIDI's `RUN_STEPPER`/`G4` sequence.
-- QIDI's Box drying implementation owns the existing start/stop commands and published drying state. Inventory each reviewed firmware's commands, aliases, callbacks, heater writes, saved records, and restart behavior before intercepting it.
-- `ui/src/state/box-dry.ts` stores a client-created run record in Moonraker. Its timer requires an exact match with the heater target, so material-limit target changes cannot be layered onto it. Replace this record as the active authority with printer-reported job status; remove the obsolete reconstruction path.
-- `ui/src/components/box/HeaterDialog.tsx`, `BoxSettingsDialog.tsx`, and `ui/src/state/box-model.ts` own the visible controls and command generation. Trace their Fluidd and stock-screen counterparts separately.
-- Existing Box circulation and heater modules remain the physical owners. The drying job supplies policy through their supported interfaces instead of creating a parallel fan or heater controller.
+The command names stay because the VO UI, the VO screen, and QIDI's app already send them, and `installer-lifecycle`'s lock rule already lists them. A new `VO_` command would only add a second name for the same thing.
 
-## One drying job per Box
+The start handler sets `heater_generic heater_box<N>` through Klipper's heater object, as `SET_HEATER_TEMPERATURE` does, and records the end time. Klipper's own heater limits apply. `TIME=` keeps QIDI's meaning, whole hours.
 
-The printer owns the requested temperature, duration, deadline, effective target, requested rotation selection, current eligible slots, and reason for any restriction. Start is atomic: validate and acquire the existing owners before publishing a running job. A rejected start leaves no timer or misleading running state. Stop is idempotent and terminates only that Box's job, its pending turns, and its drying-owned heat.
+### The timer follows the heater
 
-A supported legacy start command creates the same job; a legacy stop command stops it. Preserve the vendor status semantics needed by QIDI's screen while exposing richer status for Valve Oil clients. Verify a per-firmware field mapping, including constant versus countdown `end_time` and `end_timestamp`; an unverified screen/firmware combination remains outside managed support with its existing protections. No browser heartbeat is required to keep or finish a job. There is no period in which the stock timed roller and Valve Oil's roller both own a motor.
+The module keeps one end time per Box and checks it from a reactor timer. When the time runs out it sets the target to 0. A target of 0 from any writer ends the timer. Any other target change keeps it, because drying is Heat plus a timer, not a separate mode.
 
-Manual heating remains a separate untimed operator action, not a second timed drying implementation. It uses the same material, hardware, and feed-safety limits, including direct console heater writes; the UI is not the enforcement boundary. During a drying job, a direct nonzero target change must be rejected with a route to editing/stopping the job; setting the heater off cancels the job. Internal writes from the owner must not trigger that cancellation. Inventory all direct target writers before choosing the interception point.
+Nothing is saved. Klipper starts every heater target at 0, so after a restart or power loss there's nothing to resume and nothing to clean up. If QIDI's `box_extras` restarts its drying from the saved `box_drying_state` at start, the module stops that before any turn (task 1.3).
 
-## Temperature and feed admission
+The status publishes, per Box, the end time as epoch seconds, or nothing. It changes only when a timer starts or ends, so Moonraker doesn't send an update every second. Clients count down from it.
 
-Use the existing QIDI filament catalog as the sole source of material limits: each selected profile supplies `box_max_temp` (exposed as `boxMaxTemp` in the UI). Reuse the minimum-across-materials rule already implemented by `boxHeaterMax` and `boxHeatLimiters`, including the heater configuration cap, for both drying and manual heating. Extend its inventory coverage to declared unthreaded spools and enforce the same rule through the printer-owned command boundary. Do not introduce a second material table, Tg-derived limits, additional margins, or a separate feed-temperature policy. Reject above-limit targets at every entry point. A profile value of zero means heating is disabled, not that filament must cool to zero before feeding. An unresolved profile must be selected from the existing catalog rather than assigned an invented limit. There is no hotter drying-only mode or automatic return to a hotter target after printing.
+### Spools turn whenever a Box heats
 
-Consider every declared material in the common chamber, including unthreaded drying spools. Slot sensor absence does not establish that the chamber contains no spool: the UI must let the operator identify those spools using the existing filament catalog and profile data, not a separate drying-material database. Before admitting heating, require a compatible declared inventory. Confirming removal updates that inventory and recomputes the limit; acknowledgement must never override an incompatible or unknown material limit. A newly inserted or changed material immediately re-evaluates the same limit. If it falls below an active target, reduce that target without resetting the drying timer and do not automatically restore the earlier hotter request if the inventory later changes again.
+`box_spool_roll` drops `vo_box_spool_roll` and its exception for Boxes where QIDI's drying runs. A leftover saved `vo_box_spool_roll` is ignored. Its status loses `enabled` and keeps `rolling`.
 
-Feed admission applies at the common loading boundary, including print start, manual loading, tool changes, runout replacement, resume, and automatic insertion feeding. With unchanged inventory and valid temperature within the common ceiling, starting a print or changing the active slot requires neither a new target nor a routine cooling phase. Measured-temperature admission uses that same positive profile limit, not another calculated threshold, as a backstop for residual heat, overshoot, or a newly declared lower-limit material: reduce the target as needed and use the existing circulation owner; do not move the filament until a valid measured temperature is safe. Waiting remains cancellable and does not block the reactor. Missing/stale temperature or a bounded cooling timeout leaves the feed stopped with a specific reason.
+### Clients
 
-Print start/end, cancel, pause, resume, and slot selection do not change the material ceiling for unchanged Box contents. Do not unload filament automatically to raise the ceiling. The trade-off is intentional: some materials may dry more slowly or not reach their recommended drying conditions at a feed-safe temperature; do not claim equivalent drying performance.
+- VO UI: the heater dialog becomes one Heat form with the target, under the limit `boxHeaterMax`/`boxHeatLimiters` already applies, and "Turn off after" (Never, 4, 8, 12, 24 h, or a 1–24 h stepper). With a time it sends `BOX_START_DRYING`. Without one it sends `SET_HEATER_TEMPERATURE`. While heating it shows the time left from the printer's status and lets the operator add, change, or clear the time. `box-dry.ts`, its `box_dry` Moonraker record, `dryBlocker`, `canDry`, `dryRolls`, and the Box settings spool switch go.
+- VO screen: the same form and running view, from the same status.
+- Fluidd fork: the spool switch goes from Box settings, and the Box card shows time left beside the Box heater. It ships as a fork release pinned in `installer/package.yaml`.
+- QIDI's app, when an operator switches back to it: its Dry button starts timed heat. Its own drying display stays idle, and it shows the heater target.
 
-## Time and interruption policy
+### Installer
 
-Proposed Valve Oil behavior, not an assertion about Bambu firmware:
+Install removes `box_dry_guard` and adds `vo_box_heat` through `installer/package.yaml` operations. An upgrade from any earlier version leaves no guard behind. Uninstall removes `vo_box_heat`, which hands the drying commands back to QIDI.
 
-- Duration is a wall-clock session duration starting after successful admission. Heating, protective cooling, and material-limited operation remain part of the same countdown; target changes do not reset it.
-- Do not silently extend the job or claim equivalent drying performance at a reduced temperature. Show the effective target and limitation; completion means the scheduled session ended, not that moisture content was measured dry.
-- A print ending or being cancelled does not cancel an independent drying job. A paused print retains feed restrictions; pending drying turns stay suppressed as in the existing motor safety policy.
-- Browser reconnects retain the same job. Persist a minimal active-job recovery record atomically before enabling heat or turns; clear the active marker only after outputs stop on normal completion or cancellation. On startup, neutralize legacy callbacks and verify outputs are off before converting an active record to a durable interrupted result. Klipper restart, power loss, Box disconnect, and thermal faults must never silently resume heating or motor motion. A new explicit start is required.
+## Risks / Trade-offs
 
-## Rotation selection
-
-Offer no rotation or an explicit set of slots in the selected Box. Selection expresses user intent, never permission to bypass a sensor or filament-path check. Display selected-but-ineligible slots with a concrete reason. A newly detected inlet filament cancels pending drying turns for that slot before automatic feeding takes the motor. Loading, unloading, RFID motion, tool changes, homing/probing, and pause transitions need an audited ownership handoff and concurrency tests.
-
-Preserve existing safe movement distances and timing until measured on the target hardware; Bambu's angular rotation is not a QIDI calibration. In stage 1, migrate the existing `vo_box_spool_roll` preference once to an explicit compatible selection policy; legacy enable/disable entry points must use that same policy without resetting selection. Keep manual-heat rotation usable through the same policy and scheduler.
-
-## Surfaces and replacement boundaries
-
-One Box control presents duration, requested/effective temperature, remaining time, material restrictions, rotation selection, and stop. Display only information needed to operate or resolve a restriction. Idle/static/rotating/material-limited/protective-cooling/interrupted behavior should not require the user to understand vendor timers.
-
-Update Valve Oil UI and its en/es/ru strings, fake Moonraker, and tests. Keep legacy clients safe through backend routing and accurate status. Rich Fluidd controls need a separate fork change and version pin; do not claim they are delivered by this repository-only draft. Install/update/uninstall must remove the superseded active timer/guard/record ownership without weakening installer locks or leaving callbacks alive.
-
-## Evidence and unresolved implementation gates
-
-- [Bambu drying workflow](https://wiki.bambulab.com/en/ams-2-pro/manual/drying-function): rotating/static drying, temperature reduction on print start, cooling before feeding, firmware and power restrictions.
-- [Bambu Studio drying command](https://github.com/bambulab/BambuStudio/blob/23a33758933e712c6041e1f8f135f7d6b50004aa/src/slic3r/GUI/DeviceCore/DevDryer.cpp): timed job and a single rotation boolean; not evidence of per-slot rotation selection or exact device timer behavior.
-- [QIDI drying while printing](https://wiki.qidi3d.com/en/QIDIBOX/drying-while-printing): use the preset maximum from the filament profile. The existing catalog and `boxHeaterMax`/`boxHeatLimiters` are the source and aggregation rule to reuse.
-- `docs/qidi-box.md` and `openspec/observations/qidi-box/state-and-commands.md`: current guard, safe empty-slot motion, vendor drying timer failure, sensor polarity, and material-limit gaps.
-
-Before implementation can be declared ready: identify the common pre-feed boundary including autonomous insertion; prove reliable temperature freshness and cooling bounds; verify catalog-to-slot limit propagation; reconcile stock-screen status and direct heater writers; exercise the motor handoff on each claimed firmware. These are validation gates, not reasons to remove the existing guard early.
+- A QIDI Box heater timeout could turn the heat off before a long timed heat ends. Task 1.4 checks for one. If it exists, the module keeps the heat alive within the Heat limit or ends the timer with a console message. It doesn't patch QIDI's code.
+- With the guard gone, a print can start with a Box at the heat the operator chose. The Heat limit in the VO clients is the only limit, as it already is for plain Box heat. This is the agreed trade-off for not adding a material ceiling.
+- Drying from QIDI's screen no longer turns spools by its own `box_drying_roll_enable`. Spools turn by Valve Oil's empty-slot rule instead, which is safer during a print and turns fewer slots.
+- An operator on QIDI's app sees heat but not a countdown. This is accepted because the VO screen is the default.
