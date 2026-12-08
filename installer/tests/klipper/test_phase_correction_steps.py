@@ -14,6 +14,7 @@ Batch mode needs Linux, a C compiler, cffi and greenlet, as on the printers."""
 from __future__ import annotations
 
 import json
+import importlib.util
 import math
 import re
 import shutil
@@ -66,7 +67,11 @@ def muted(log: str) -> list:
             for a, b in re.findall(r"vo_test_phase_correction_fakes muted ([\d.]+) ([\d.]+)", log)]
 
 
-@unittest.skipUnless(steps_test.CAN_RUN, steps_test.WHY_NOT)
+# QIDI's save_variables, which the profile's on/off choice uses, imports requests.
+HAS_REQUESTS = importlib.util.find_spec("requests") is not None
+
+
+@unittest.skipUnless(steps_test.CAN_RUN and HAS_REQUESTS, steps_test.WHY_NOT + " (and requests)")
 class PhaseCorrectionStepsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
