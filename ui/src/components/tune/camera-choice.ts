@@ -1,4 +1,4 @@
-import type { Webcam } from '../../../screens/Home'
+import type { Webcam } from '../../screens/Home'
 
 /** Home's first chosen camera (CameraDeck's `vo-home-cams`) when it still exists, else the first camera. */
 export function motionCamera(cams: Webcam[], saved: string | null): Webcam | null {

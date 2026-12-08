@@ -14,6 +14,7 @@ import { bedSoakPointName } from './bed-soak-format'
 import { useMedia } from '../../lib/browser'
 import { locale, t } from '../../i18n'
 import { tr } from '../../i18n/rich'
+import { HelpTip } from './HelpTip'
 
 const bold = (c: ReactNode) => <b className="text-ink-2">{c}</b>
 
@@ -47,6 +48,7 @@ export function MeshCard() {
     <Card
       title={t('tune.mesh.title')}
       icon={<Grid3x3 size={14} />}
+      help={<HelpTip topic="mesh" />}
       aside={
         <span className="flex items-center justify-end gap-1.5">
           {!preview && problems.length > 0 && <ProblemChip>{t('tune.mesh.problem_points', { count: problems.length })}</ProblemChip>}

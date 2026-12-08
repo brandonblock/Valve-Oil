@@ -426,5 +426,78 @@
     "chart_peak_power": "Potencia máxima por frecuencia",
     "peak_power": "Máxima",
     "seconds": "{{value}} s"
+  },
+  "help": {
+    "about": "Acerca de {{topic}}",
+    "mesh": {
+      "title": "Malla de cama",
+      "what": "Sondea una cuadrícula de puntos en la cama y registra cuánto se aleja cada uno de lo plano. Al imprimir, Klipper sube y baja la boquilla para seguirla, así la primera capa queda pareja.",
+      "use": "Hazla con la cama a temperatura de impresión, porque una cama fría cambia de forma al calentarse. Un rango de unas décimas de milímetro es normal. Una esquina muy distinta del resto indica que primero hay que nivelar la cama."
+    },
+    "leveling": {
+      "title": "Nivelación",
+      "what": "Z tilt mueve por separado los motores Z para que la cama quede paralela al pórtico. Tornillos de cama sondea junto a cada tornillo e indica cuánto girarlo.",
+      "use": "Ejecuta Z tilt antes de la malla, y de nuevo si la impresora se movió o un motor Z perdió pasos. Con los tornillos, gira cada uno lo indicado y vuelve a comprobar hasta que todos queden a pocos minutos de vuelta."
+    },
+    "soak": {
+      "title": "Prueba de asentamiento de la cama",
+      "what": "Calienta la cama, y la cámara si se pide, y la sondea una y otra vez para ver cuánto tarda su forma en dejar de cambiar.",
+      "use": "Después de calentar, espera al menos ese tiempo antes de hacer la malla o imprimir, o la primera capa puede salir desigual. Hazla una vez por cada temperatura de cama que uses."
+    },
+    "probe_accuracy": {
+      "title": "Precisión de la sonda",
+      "what": "Sondea el mismo punto muchas veces e indica cuánto varían las lecturas.",
+      "use": "Una desviación estándar menor de unos 0,005 mm es buena. Si es mayor, suele haber suciedad en la boquilla o la cama, o algo flojo en el cabezal. Limpia la punta de la boquilla y repítela."
+    },
+    "z_offset": {
+      "title": "Desfase Z",
+      "what": "Ajusta la distancia entre la boquilla y la cama cuando la sonda se activa, bajando la boquilla sobre una hoja de papel.",
+      "use": "Baja la boquilla hasta que el papel roce un poco, acepta y guarda la configuración. Cámbialo solo si las primeras capas salen siempre demasiado aplastadas o altas, no por una mala impresión."
+    },
+    "load_cell": {
+      "title": "Comprobación de la celda de carga",
+      "what": "Comprueba que la celda de carga de la boquilla nota una presión ligera. No se mueve nada.",
+      "use": "Empuja la boquilla hacia arriba con suavidad cuando se pida. Si no lo detecta, limpia la boquilla y revisa el cable del cabezal antes de sondear, porque el sondeo depende de ella."
+    },
+    "endstops": {
+      "title": "Finales de carrera",
+      "what": "Muestra si cada final de carrera está activado ahora.",
+      "use": "Pulsa un interruptor con la mano y actualiza. Debe marcar activado mientras lo pulsas y abierto al soltarlo. Si nunca cambia, revisa su cableado o el interruptor."
+    },
+    "live": {
+      "title": "Vista en vivo",
+      "what": "El acelerómetro del cabezal, en vivo. El espectro muestra cuánto vibra el cabezal en cada frecuencia, la cascada muestra los últimos 10 segundos, y las trazas la señal de cada eje.",
+      "use": "Los picos son frecuencias en las que resuena el cabezal. Una línea fija en la cascada es algo en marcha, como un ventilador. Nada se mueve mientras miras. La vista se apaga durante las impresiones y se pausa a los 10 minutos."
+    },
+    "shake": {
+      "title": "Agitar",
+      "what": "Agita el cabezal en X o Y a la frecuencia del control deslizante, para encontrar lo que vibra ahí.",
+      "use": "Mueve el control despacio. Donde un pico sube y algo zumba, esa pieza resuena a esa frecuencia, como un panel flojo, la cadena de cables o el portabobinas. Detener lo termina, y se detiene solo a los 2 minutos."
+    },
+    "peaks": {
+      "title": "Picos y prueba de golpe",
+      "what": "Las resonancias más fuertes ahora, cada una con su eje y su factor de amortiguación ζ. Un ζ menor significa que la vibración dura más.",
+      "use": "La prueba de golpe lista las resonancias de un solo golpe, sin mover nada. Iníciala y golpea el cabezal con firmeza una vez. Sus picos principales deberían parecerse a los del modelador de entrada, y un pico bajo nuevo tras un cambio indica que algo se aflojó."
+    },
+    "input_shaper": {
+      "title": "Modelador de entrada",
+      "what": "Recorre X e Y por un rango de frecuencias, encuentra dónde resuena la impresora y elige el modelador que lo cancela con el menor suavizado.",
+      "use": "Aplica el modelador recomendado y guarda la configuración. Rendimiento permite aceleraciones más altas y Bajas vibraciones da las paredes más limpias. Repítelo tras cambiar el cabezal, las correas o algo atornillado a ellos."
+    },
+    "belts": {
+      "title": "Correas",
+      "what": "Agita en la dirección de cada correa y compara las respuestas de las dos.",
+      "use": "Curvas que se superponen indican correas con la misma tensión. Si el pico principal de una correa queda claramente más bajo, esa correa está más floja. Ajusta poco a poco y repítelo. Una salud mecánica baja también indica algo flojo o gastado."
+    },
+    "vibrations": {
+      "title": "Vibraciones",
+      "what": "Mueve el cabezal como al imprimir, a varias velocidades y en muchas direcciones, y mide cuánto vibra en cada una. El modelador de entrada encuentra las resonancias del bastidor con el cabezal agitándose en su sitio. Esto muestra lo que queda mientras se desplaza, como la resonancia de los motores a ciertas velocidades.",
+      "use": "Elige velocidades de impresión dentro de los rangos verdes, donde menos vibra. Evita movimientos largos a la velocidad de resonancia de los motores. Hazlo después de configurar el modelador de entrada."
+    },
+    "axes_map": {
+      "title": "Mapa de ejes",
+      "what": "Mueve X, luego Y y luego Z, y deduce cómo está montado el acelerómetro según qué eje del chip notó cada movimiento.",
+      "use": "Si coincide, no hay nada que hacer. Si no, pon el axes_map sugerido en la sección del acelerómetro de printer.cfg y repite el modelador de entrada. Solo hace falta tras cambiar la placa del cabezal o el acelerómetro."
+    }
   }
 }

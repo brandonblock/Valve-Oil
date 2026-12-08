@@ -426,5 +426,78 @@
     "chart_peak_power": "Highest power by frequency",
     "peak_power": "Highest",
     "seconds": "{{value}} s"
+  },
+  "help": {
+    "about": "About {{topic}}",
+    "mesh": {
+      "title": "Bed mesh",
+      "what": "Probes a grid of points across the bed and records how far each is from flat. While printing, Klipper raises and lowers the nozzle to follow it, so the first layer stays even.",
+      "use": "Take it with the bed at printing temperature, since a cold bed changes shape as it heats. A range of a few tenths of a millimetre is normal. One corner far off the rest means the bed needs leveling first."
+    },
+    "leveling": {
+      "title": "Leveling",
+      "what": "Z tilt moves the bed's Z motors one at a time so the bed sits parallel to the gantry. Bed screws probes beside each screw and says how far to turn it.",
+      "use": "Run Z tilt before a bed mesh, and again after the printer has been moved or a Z motor skipped. For bed screws, turn each screw by the amount shown, then check again until all are within a few minutes of a turn."
+    },
+    "soak": {
+      "title": "Bed soak test",
+      "what": "Heats the bed, and the chamber when asked, then probes the bed again and again to see how long its shape takes to stop changing.",
+      "use": "After heating, wait at least the time it finds before meshing or printing, or the first layer can come out uneven. Run it once for each bed temperature you print at."
+    },
+    "probe_accuracy": {
+      "title": "Probe accuracy",
+      "what": "Probes the same spot many times and reports how much the readings spread.",
+      "use": "A standard deviation under about 0.005 mm is good. A larger spread usually means a dirty nozzle or bed, or something loose on the toolhead. Clean the nozzle tip and run it again."
+    },
+    "z_offset": {
+      "title": "Z offset",
+      "what": "Sets how far the nozzle is from the bed when the probe triggers, by lowering the nozzle onto a sheet of paper.",
+      "use": "Lower the nozzle until the paper drags slightly, accept, then save the config. Change it only when first layers are always too squashed or too high, not for one bad print."
+    },
+    "load_cell": {
+      "title": "Load-cell check",
+      "what": "Checks that the nozzle's load cell feels a light press on the nozzle. Nothing moves.",
+      "use": "Press the nozzle up gently when asked. If it doesn't register, clean the nozzle and check the toolhead's cable before probing, because probing depends on it."
+    },
+    "endstops": {
+      "title": "Endstops",
+      "what": "Shows whether each endstop is triggered right now.",
+      "use": "Press a switch by hand and refresh. It should read triggered while held and open when let go. One that never changes points at its wiring or switch."
+    },
+    "live": {
+      "title": "Live view",
+      "what": "The toolhead's accelerometer, live. The spectrum shows how strongly the toolhead vibrates at each frequency, the waterfall shows the last 10 seconds of it, and the traces show the raw signal of each axis.",
+      "use": "Peaks are frequencies the toolhead rings at. A line that stays in the waterfall is something running, such as a fan. Nothing moves while you watch. The view is off during prints and pauses after 10 minutes."
+    },
+    "shake": {
+      "title": "Shake",
+      "what": "Shakes the toolhead on X or Y at the slider's frequency, to find what rattles there.",
+      "use": "Move the slider slowly. Where a peak jumps up and something buzzes, that part resonates at that frequency, such as a loose panel, cable chain or spool holder. Stop ends it, and it stops by itself after 2 minutes."
+    },
+    "peaks": {
+      "title": "Peaks and tap test",
+      "what": "The strongest resonances right now, each with its axis and damping ratio ζ. A lower ζ means the ringing lasts longer.",
+      "use": "Tap test lists the resonances from one knock, without moving anything. Start it and tap the toolhead firmly once. Its main peaks should be close to what input shaper finds, and a new low peak after a change means something has loosened."
+    },
+    "input_shaper": {
+      "title": "Input shaper",
+      "what": "Sweeps X and Y through a range of frequencies, finds where the printer resonates, and picks the input shaper that cancels it with the least smoothing.",
+      "use": "Apply the recommended shaper, then save the config. Performance allows higher accelerations, and low vibrations gives the cleanest walls. Run it again after changing the toolhead, belts, or anything bolted to them."
+    },
+    "belts": {
+      "title": "Belts",
+      "what": "Shakes along each belt's direction and compares the two belts' responses.",
+      "use": "Curves that overlap mean the belts are tensioned alike. If one belt's main peak sits clearly lower, that belt is looser. Adjust in small steps and run it again. A low mechanical health score points at something loose or worn as well."
+    },
+    "vibrations": {
+      "title": "Vibrations",
+      "what": "Moves the toolhead the way printing does, at a range of speeds in many directions, and measures how much it shakes at each. Input shaper finds the frame's resonances while the toolhead shakes in place. This shows what's left while it travels, such as motor resonance at certain speeds.",
+      "use": "Choose print speeds inside the green ranges, where it shakes least. Avoid long moves at the motor resonance speed. Run it after input shaping is set."
+    },
+    "axes_map": {
+      "title": "Axes map",
+      "what": "Moves X, then Y, then Z, and works out how the accelerometer is mounted from which chip axis felt each move.",
+      "use": "Matches means nothing to do. Otherwise put the suggested axes_map in the accelerometer's section of printer.cfg and run input shaper again. You'd only need it after changing the toolhead board or accelerometer."
+    }
   }
 }

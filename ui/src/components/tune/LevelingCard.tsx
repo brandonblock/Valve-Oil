@@ -5,6 +5,7 @@ import { send } from '../control/common'
 import { tiltScrews, type TiltScrew } from './calibrate'
 import { usePrinterFlags } from './common'
 import { t } from '../../i18n'
+import { HelpTip } from './HelpTip'
 
 /** The leveling tools the printer has: Z tilt, SCREWS_TILT_CALCULATE, and Klipper's by-hand bed screws helper. */
 export function useLeveling() {
@@ -32,7 +33,7 @@ export function LevelingCard() {
     </button>
   )
   return (
-    <Card title={t('tune.calibrate.leveling')} icon={<Scale size={14} />}>
+    <Card title={t('tune.calibrate.leveling')} icon={<Scale size={14} />} help={<HelpTip topic="leveling" />}>
       {zTilt && (
         <div className="grid gap-2">
           <div className="flex flex-wrap items-center gap-2">

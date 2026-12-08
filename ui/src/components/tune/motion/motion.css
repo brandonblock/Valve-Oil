@@ -105,9 +105,8 @@
 .motion-insp { grid-area: insp; display: grid; gap: 12px; align-content: start; padding: 14px; background: var(--canvas); border-top: 1px solid var(--line); min-width: 0; }
 @media (min-width: 64rem) { .motion-insp { border-top: 0; border-left: 1px solid var(--line); } }
 .motion-insp > * { min-width: 0; }
-/* The camera at the inspector's top, in its own shape and no taller than a third of the screen. */
-.motion-cam { display: flex; justify-content: center; --cam-max-h: 33vh; }
-.motion-cam > div { border-radius: 10px; box-shadow: 0 0 0 1px var(--line); }
+.motion-head { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 700; color: var(--ink); }
+.motion-insp .tune-cam > div { box-shadow: 0 0 0 1px var(--line); }
 /* Two buttons side by side wrap a long label (Russian's Простукивание) rather than widen the column. */
 .motion-insp .motion-pair .btn { flex: 1 1 0; min-width: 0; white-space: normal; line-height: 1.2; }
 .motion-insp .motion-pair .btn svg { flex: none; }

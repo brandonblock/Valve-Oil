@@ -3,6 +3,7 @@ import { MeshCard, ProfilesCard } from './BedMesh'
 import { BedSoakCard } from './BedSoakCard'
 import { LevelingCard, useLeveling } from './LevelingCard'
 import { MESH_CARD_ID } from './mesh'
+import { TuneCamera } from './TuneCamera'
 
 /** Whether the printer has anything for the Bed tab: a bed mesh, the bed soak test, or leveling. */
 export function useHasBed() {
@@ -30,6 +31,7 @@ export function BedTab() {
       )}
       {side && (
         <div className={`grid content-start items-start gap-3.5 lg:grid-cols-2 ${wide ? 'xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:grid-cols-1' : ''}`}>
+          <TuneCamera card />
           {mesh && <ProfilesCard />}
           {leveling && <LevelingCard />}
         </div>

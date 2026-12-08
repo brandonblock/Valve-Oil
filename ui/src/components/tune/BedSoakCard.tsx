@@ -8,6 +8,7 @@ import { BedSoakSetup } from './BedSoakSetup'
 import { BedSoakRunView, useChamberTemp } from './BedSoakRun'
 import { BedSoakPastRuns, type BedSoakRunEntry } from './BedSoakPastRuns'
 import { t } from '../../i18n'
+import { HelpTip } from './HelpTip'
 
 type CachedRun = { modified: number; run: BedSoakRun | null }
 
@@ -174,6 +175,7 @@ export function BedSoakCard() {
             { value: 'past', label: t('tune.soak.past_runs', { n: entries.length }) },
           ]}
         />
+        <HelpTip topic="soak" />
         <span className="flex-1" />
         {action}
       </div>

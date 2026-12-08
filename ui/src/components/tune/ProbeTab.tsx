@@ -9,7 +9,9 @@ import { reopenHelper } from './HelperDialogs'
 import { calibrationLog } from './calibration-log'
 import { lastProbeAccuracy } from './calibrate'
 import { Banner, Stat, usePrinterFlags } from './common'
+import { TuneCamera } from './TuneCamera'
 import { locale, t, type MessageKey } from '../../i18n'
+import { HelpTip } from './HelpTip'
 
 /** Tune's Probe tab: probe accuracy, Z offset, the load-cell check and endstops. */
 export function ProbeTab() {
@@ -29,6 +31,7 @@ export function ProbeTab() {
         </div>
       )}
       <div className="grid min-w-0 content-start gap-3.5 lg:col-start-2 lg:row-span-2 lg:row-start-1 2xl:row-span-1">
+        <TuneCamera card />
         {zOffset && <ZOffsetCard />}
         <EndstopsCard />
       </div>
@@ -48,7 +51,7 @@ function ProbeAccuracyCard() {
   const [samples, setSamples] = useState(20)
   const center = useHasCommand('VO_PROBE_ACCURACY_CENTER')
   return (
-    <Card title={t('tune.calibrate.probe_accuracy')} icon={<Ruler size={14} />}>
+    <Card title={t('tune.calibrate.probe_accuracy')} icon={<Ruler size={14} />} help={<HelpTip topic="probe_accuracy" />}>
       <div className="flex flex-wrap items-end gap-2.5">
         <Field label={t('tune.calibrate.samples')} className="w-[150px] gap-1">
           <Stepper value={samples} onChange={setSamples} min={2} max={100} step={5} label={t('tune.calibrate.samples')} />
@@ -98,7 +101,7 @@ function ZOffsetCard() {
   const pendingItems = (cf.save_config_pending_items as Record<string, Record<string, string>> | undefined) ?? {}
   const pending = section && pendingItems[section]?.z_offset != null ? Number(pendingItems[section].z_offset) : null
   return (
-    <Card title={t('tune.calibrate.z_offset')} icon={<Target size={14} />}>
+    <Card title={t('tune.calibrate.z_offset')} icon={<Target size={14} />} help={<HelpTip topic="z_offset" />}>
       {saved != null && (
         <div className="mb-3 grid grid-cols-2 gap-2">
           <Stat label={t('tune.probe.saved')} value={saved.toFixed(3)} unit="mm" />
@@ -142,6 +145,7 @@ function EndstopsCard() {
     <Card
       title={t('tune.calibrate.endstops')}
       icon={<Crosshair size={14} />}
+      help={<HelpTip topic="endstops" />}
       aside={
         <button className="iconbtn" onClick={refresh} disabled={loading} title={t('tune.calibrate.refresh')} aria-label={t('tune.calibrate.refresh_endstops')}>
           {loading ? <Spinner size={15} /> : <RefreshCw size={15} />}
@@ -209,7 +213,7 @@ function LoadCellCard() {
       send('VO_TEST_PROBE CONFIRM=1')
   }
   return (
-    <Card title={t('tune.load_cell.title')} icon={<Hand size={14} />}>
+    <Card title={t('tune.load_cell.title')} icon={<Hand size={14} />} help={<HelpTip topic="load_cell" />}>
       {active ? (
         <div className="grid justify-items-center gap-2 rounded-xl bg-accent-tint px-4 py-5 text-center">
           <Spinner size={20} />

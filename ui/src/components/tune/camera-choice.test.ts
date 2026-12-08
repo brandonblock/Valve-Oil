@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { motionCamera } from './camera-choice'
-import type { Webcam } from '../../../screens/Home'
+import type { Webcam } from '../../screens/Home'
 
 const cam = (name: string) => ({ name, stream_url: `/${name}`, rotation: 0 }) as unknown as Webcam
 

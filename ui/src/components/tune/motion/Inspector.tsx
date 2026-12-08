@@ -14,6 +14,7 @@ import { savedShaper, type HoldBlock, type MotionTool } from './motion-tools'
 import type { RunPlan, RunProgress } from './run-progress'
 import { useResults } from './results'
 import { toolName } from './ToolRail'
+import { HelpTip, type HelpTopic } from '../HelpTip'
 import type { LivePeak } from './live-protocol'
 import { t, type MessageKey } from '../../../i18n'
 
@@ -31,7 +32,19 @@ export type HoldControl = {
   stop(): void
 }
 
-const Label = ({ children }: { children: ReactNode }) => <div className="section-label">{children}</div>
+const Label = ({ children, topic }: { children: ReactNode; topic?: HelpTopic }) => (
+  <div className="section-label flex items-center gap-1">
+    {children}
+    {topic && <HelpTip topic={topic} />}
+  </div>
+)
+/** The inspector's title: the tool's name and its help. */
+const Head = ({ tool }: { tool: MotionTool }) => (
+  <h3 className="motion-head">
+    {toolName(tool)}
+    <HelpTip topic={tool} />
+  </h3>
+)
 const Sep = () => <div className="sep" />
 
 // ---------------------------------------------------------------- live
@@ -41,10 +54,11 @@ export function LiveInspector({ live, loop, hold, tapBlock, opened, onOpen }: { 
   const tapping = tap?.state === 'armed' || tap?.state === 'recording'
   return (
     <>
+      <Head tool="live" />
       <Label>{t('motion.live.level')}</Label>
       <Meters data={live.data} loop={loop} />
       <Sep />
-      <Label>{t('motion.live.shake')}</Label>
+      <Label topic="shake">{t('motion.live.shake')}</Label>
       <div className="flex items-center gap-1.5">
         <Choices
           value={hold.axis}
@@ -110,7 +124,7 @@ export function LiveInspector({ live, loop, hold, tapBlock, opened, onOpen }: { 
         </>
       )}
       <Sep />
-      <Label>{t('motion.live.peaks')}</Label>
+      <Label topic="peaks">{t('motion.live.peaks')}</Label>
       <PeakList peaks={live.peaks} />
       <ExcitationResults opened={opened} onOpen={onOpen} />
     </>
@@ -290,6 +304,7 @@ export function ToolInspector({
   )
   return (
     <>
+      <Head tool={tool} />
       {tool === 'input_shaper' && (
         <>
           <Label>{t('tune.shaketune.axis')}</Label>
