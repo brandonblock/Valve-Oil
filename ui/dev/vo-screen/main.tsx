@@ -22,7 +22,7 @@ import {
 import './mockups.css'
 import { accentCss } from '../../src/lib/identity'
 import { Spool as VoSpool } from '../../src/components/Spool'
-import { BoxDry, BoxDrying, KlipperStopped, SettingsNetwork, SettingsScreen, SettingsUpdates, Standby, WifiJoin, NameEdit } from './system'
+import { BoxHeat, BoxHeating, KlipperStopped, SettingsNetwork, SettingsScreen, SettingsUpdates, Standby, WifiJoin, NameEdit } from './system'
 import { CancelAsk, Objects, Finished, PrintSetup, PrintStart, Runout, TempsChart, Tune } from './flow'
 import { HOME_BOX_FILES } from './home-box-files'
 import { SCREENSAVER } from './screensaver'
@@ -255,8 +255,8 @@ const SCREENS: Record<string, () => ReactNode> = {
   tune: Tune,
   objects: () => <Objects />,
   'objects-ask': () => <Objects ask />,
-  'box-dry': BoxDry,
-  'box-drying': BoxDrying,
+  'box-heat': BoxHeat,
+  'box-heating': BoxHeating,
   'settings-screen': SettingsScreen,
   'settings-updates': SettingsUpdates,
   'settings-network': SettingsNetwork,

@@ -11,11 +11,14 @@ import { qidiBoxExternalAtToolhead, qidiBoxHubSensor, qidiBoxHubSlot, qidiBoxLas
 export type Lists = { legacy: QidiFilamentList | null; database: QidiFilament[] | null; databaseError: boolean }
 
 // ---- derived state ----
-/** A Box's climate. drying is QIDI's timed drying (BOX_START_DRYING); a target without it is a plain heater setting. */
-export type BoxClimate = { box: number; humidity: number | null; temperature: number | null; target: number | null; heater: string | null; drying: boolean }
+/**
+ * A Box's climate. endsAt is when Valve Oil's timed heat (vo_box_heat) turns the heater off, in the printer's epoch
+ * seconds, or null when the heat holds until it's turned off.
+ */
+export type BoxClimate = { box: number; humidity: number | null; temperature: number | null; target: number | null; heater: string | null; endsAt: number | null }
 
-/** Valve Oil's turn spools while heating (vo_box_spool_roll): on, and the slot it's turning now. */
-export type SpoolRoll = { enabled: boolean; rolling: string | null }
+/** Valve Oil's spool turning while a Box heats (vo_box_spool_roll): the slot it's turning now. */
+export type SpoolRoll = { rolling: string | null }
 
 export type BoxState = {
   boxCount: number
@@ -47,10 +50,8 @@ export type BoxState = {
   climates: BoxClimate[]
   printState: string
   canCold: boolean
-  /** QIDI's timed Box drying (BOX_START_DRYING), on firmware that has it. */
-  canDry: boolean
-  /** QIDI's drying turns each slot's motor, and so its spool, every 5 minutes (box_drying_roll_enable, on by default). */
-  dryRolls: boolean
+  /** Valve Oil's timed heat (vo_box_heat), which turns a Box heater off after a number of hours (BOX_START_DRYING). */
+  canTimeHeat: boolean
   canJog: boolean
   /** Valve Oil's slot jog runs: no print printing and no Box task moving; a paused print or a failed Box step waits. */
   jogFree: boolean
@@ -112,14 +113,14 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     const aht = st[`aht20_f heater_box${b}`]
     const heaterName = `heater_generic heater_box${b}`
     const heater = st[heaterName]
-    const dry = st.box_extras?.boxes?.[b - 1]
+    const end = st.vo_box_heat?.end_times?.[b - 1]
     climates.push({
       box: b,
       humidity: num(aht?.humidity) != null ? Math.round(aht.humidity) : null,
       temperature: num(aht?.temperature) ?? num(heater?.temperature),
       target: num(heater?.target),
       heater: heater ? heaterName : null,
-      drying: Number(dry?.dry_state) === 1,
+      endsAt: num(end),
     })
   }
 
@@ -167,8 +168,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     climates,
     printState,
     canCold: commands.includes('VO_CUT_FILAMENT'),
-    canDry: commands.includes('BOX_START_DRYING') && commands.includes('BOX_STOP_DRYING'),
-    dryRolls: Number(variables.box_drying_roll_enable ?? 1) !== 0,
+    canTimeHeat: s.objects.includes('vo_box_heat') && commands.includes('BOX_START_DRYING'),
     canJog: commands.includes('VO_BOX_SLOT_JOG'),
     jogFree: ready && printState !== 'printing' && !st.box_extras?.box_button_state && (task == null || task.paused),
     canCut: commands.includes('VO_CUT_FILAMENT'),
@@ -183,7 +183,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     flowPaused,
     waitingForFilament: (task?.step === 'EXT_BITE' || task?.step === 'EXT_LOAD') && toolheadFilament === false,
     problems: [...new Set([...(lastError ? [lastError.code ? `${lastError.message} (${lastError.code})` : lastError.message] : []), ...warnings])],
-    spoolRoll: roll ? { enabled: roll.enabled === true, rolling: typeof roll.rolling === 'string' ? roll.rolling : null } : null,
+    spoolRoll: roll ? { rolling: typeof roll.rolling === 'string' ? roll.rolling : null } : null,
   }
 }
 
@@ -315,11 +315,13 @@ export function boxSwitch(box: Pick<BoxState, 'boxCount' | 'printState'>, klippy
   return { shown: box.boxCount > 0, locked: !klippyReady || box.printState === 'printing' || box.printState === 'paused' }
 }
 
-// QIDI's Box settings are saved variables its Box modules read; vo_box_spool_roll is Valve Oil's turn spools while heating.
-export type BoxSetting = 'auto_read_rfid' | 'auto_init_detect' | 'auto_reload_detect' | 'enable_box' | 'vo_box_spool_roll'
+// QIDI's Box settings are saved variables its Box modules read.
+export type BoxSetting = 'auto_read_rfid' | 'auto_init_detect' | 'auto_reload_detect' | 'enable_box'
 
 // Unloads and ejects run cold between prints, the external spool's too, wherever Valve Oil can cut cold.
 const cold = (box: BoxState) => (box.canCold && box.printState !== 'paused' ? ' COLD=1' : '')
+
+const heaterCommand = (heater: string, target: number) => gcode`SET_HEATER_TEMPERATURE HEATER=${heater.replace(/^heater_generic /, '')} TARGET=${target}`
 
 export const boxCommands = {
   load: (box: BoxState, slot: number) => (box.hasController ? gcode`LOAD_FILAMENT_CONTROL SLOT=${slot}` : gcode`E_LOAD slot=${slot}`),
@@ -335,34 +337,27 @@ export const boxCommands = {
   // QIDI's SET_ENABLE_AUTO_RELOAD and SET_ENABLE_INIT_READ_RFID only save their variable, so those stay direct saves.
   setting: (name: BoxSetting, on: boolean, box?: Pick<BoxState, 'rfidViaController'>) => (name === 'auto_read_rfid' && box?.rfidViaController ? gcode`SET_ENABLE_RFID_READ ENABLE=${on ? 1 : 0}` : gcode`SAVE_VARIABLE VARIABLE=${name} VALUE=${on ? 1 : 0}`),
   tool: (tool: number) => gcode`T${tool}`,
-  heater: (heater: string, target: number) => gcode`SET_HEATER_TEMPERATURE HEATER=${heater.replace(/^heater_generic /, '')} TARGET=${target}`,
-  // TIME is whole hours.
-  dry: (boxNumber: number, temp: number, hours: number) => gcode`BOX_START_DRYING BOX=${boxNumber} TEMP=${temp} TIME=${hours}`,
-  stopDry: (boxNumber: number) => gcode`BOX_STOP_DRYING BOX=${boxNumber}`,
-}
-
-/** Box slot indexes of a Box: Box 1 holds slots 0-3. */
-const boxSlotIndexes = (boxNumber: number) => [0, 1, 2, 3].map((i) => (boxNumber - 1) * 4 + i)
-
-/**
- * Why a Box can't start drying now, or null. Drying turns every slot's motor, which would drive any filament fed into
- * the Box, so every slot of the Box must be empty: nothing at its inlet sensor (filament parked between the slot and the
- * hub, READY), and nothing loaded through the hub to the toolhead. It never starts during a print.
- */
-export function dryBlocker(box: BoxState, boxNumber: number): string | null {
-  if (box.printState === 'printing' || box.printState === 'paused') return t('box.dry_blocked.printing')
-  if (box.task != null) return t('box.dry_blocked.busy')
-  const inBox = boxSlotIndexes(boxNumber)
-  const fed = new Set(box.slots.filter((sl) => inBox.includes(sl.index) && sl.present).map((sl) => sl.index))
-  for (const i of [box.loadedSlot, box.hubSlot]) if (i != null && inBox.includes(i)) fed.add(i)
-  if (!fed.size) return null
-  const labels = [...fed].sort((x, y) => x - y).map((i) => slotByIndex(box, i)?.label ?? String(i))
-  return t('box.dry_blocked.fed', { slots: listAnd(labels) })
+  heater: heaterCommand,
+  // Valve Oil's timed heat takes over QIDI's drying commands. TIME is whole hours, and starting again on a Box that
+  // already heats replaces its target and its end.
+  heatFor: (boxNumber: number, temp: number, hours: number) => gcode`BOX_START_DRYING BOX=${boxNumber} TEMP=${temp} TIME=${hours}`,
+  // Ending the timer turns the heater off, so the target goes straight back on in the same script, with nothing between.
+  clearTime: (boxNumber: number, heater: string, target: number) => `${gcode`BOX_STOP_DRYING BOX=${boxNumber}`}\n${heaterCommand(heater, target)}`,
 }
 
 /** Names as one list in the language shown: "1A, 1B, and 1C". */
 export function listAnd(items: string[]): string {
   return new Intl.ListFormat(locale(), { type: 'conjunction' }).format(items)
+}
+
+/**
+ * Seconds left in a Box's timed heat, or null while it holds until turned off. It counts down from the end the printer
+ * reports, by this browser's clock, up to the whole minute like a kitchen timer, so a heat for 8 hours shows 8 hours
+ * the moment it starts.
+ */
+export function heatLeft(c: BoxClimate | undefined, now: number): number | null {
+  if (!c?.target || c.endsAt == null) return null
+  return Math.max(0, Math.ceil((c.endsAt - now) / 60) * 60)
 }
 
 /** Highest Box heater target: the lowest Box limit among loaded filaments, capped by the heater's config. */

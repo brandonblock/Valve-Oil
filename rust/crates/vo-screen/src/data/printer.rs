@@ -107,6 +107,7 @@ const SUBSCRIBE: &[&str] = &[
     "vo_start_stages",
     "vo_box_runout_continue",
     "vo_box_rfid",
+    "vo_box_heat",
     "gcode_macro SET_PRINT_STATS_INFO",
 ];
 /// Object types subscribed in full: every object whose name starts with one of these.

@@ -28,7 +28,8 @@
   "box_stepper slot6",
   "box_stepper slot7",
   "aht20_f heater_box2",
-  "heater_generic heater_box2"
+  "heater_generic heater_box2",
+  "vo_box_heat"
  ],
  "settings": {
   "extruder": {
@@ -128,7 +129,7 @@
    "box_button_state": 0,
    "boxes": [
     {
-     "dry_state": 1,
+     "dry_state": 0,
      "filament_info": [
       {
        "index": 0,
@@ -284,6 +285,12 @@
    "temperature": 24.6,
    "target": 0,
    "power": 0
+  },
+  "vo_box_heat": {
+   "end_times": [
+    1796595720.0,
+    null
+   ]
   }
  },
  "temperature_store": {
@@ -4021,13 +4028,6 @@
    "filament_id": "QFB99",
    "type": "PETG",
    "filament_vendor": "Generic"
-  }
- },
- "box_dry": {
-  "1": {
-   "start": 1796566920.0,
-   "hours": 8,
-   "temp": 55
   }
  }
 }

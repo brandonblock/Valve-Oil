@@ -716,8 +716,6 @@
     "vo_step_loss_monitor_sub": "Pauses the print when an X or Y motor slips, and cancels it during print start.",
     "vo_step_loss_recovery": "Correct the position after a slip",
     "vo_step_loss_recovery_sub": "Instead of pausing, moves Klipper's position by the slip and keeps printing, once per print. Needs the step-loss monitor.",
-    "vo_box_spool_roll": "Turn spools while the Box heats",
-    "vo_box_spool_roll_sub": "Turns the spools of empty slots every 5 minutes while the Box heater is on.",
     "vo_box_humidity_warning": "Humidity warning",
     "vo_box_humidity_warning_sub": "Warns when a print takes filament that takes up moisture, such as PETG or nylon, from a humid Box.",
     "vo_box_humidity_threshold": "Warn at",

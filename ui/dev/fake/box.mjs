@@ -1,4 +1,4 @@
-// QIDI Box extras beyond the core fake's Box: Valve Oil's turn spools while heating (vo_box_spool_roll), spool
+// QIDI Box extras beyond the core fake's Box: Valve Oil's spool turning while a Box heats (vo_box_spool_roll), spool
 // tags the Box read (info_from_rfid), the active tool (extrude_state), per-slot load and unload motion
 // (VO_BOX_MOTION SLOT=), and QIDI's filament list (qidi_filament_config/filament-0.4.json) that the Filaments tab
 // reads and writes back whole.
@@ -75,9 +75,8 @@ export function install(fake) {
 
   fake.status((s) => {
     const v = s.save_variables.variables
-    v.vo_box_spool_roll = 1
     v.extrude_state = 1
-    s.vo_box_spool_roll = { enabled: true, rolling: null }
+    s.vo_box_spool_roll = { rolling: null }
     // 1A and 2B were set from their spools' tags.
     for (const [b, i] of [
       [0, 0],
@@ -161,16 +160,15 @@ export function install(fake) {
     },
   })
 
-  // Keep derived status in step with what the core changes: the spool roll follows its saved variable, and while a Box
-  // heats it turns each empty slot's spool in turn; slot motion follows the global settings.
+  // Keep derived status in step with what the core changes: while a Box heater has a target, each of its empty slots
+  // turns its spool in turn; slot motion follows the global settings.
   let tick = 0
   setInterval(() => {
     const s = st()
     if (!s.save_variables) return
     tick++
-    const enabled = Number(vars().vo_box_spool_roll ?? 0) === 1
     let rolling = null
-    if (enabled && tick % 8 < 3) {
+    if (tick % 8 < 3) {
       const empty = []
       for (let b = 1; b <= Number(vars().box_count ?? 0); b++) {
         if (!(s[`heater_generic heater_box${b}`]?.target > 0)) continue
@@ -179,7 +177,7 @@ export function install(fake) {
       if (empty.length) rolling = empty[Math.floor(tick / 8) % empty.length]
     }
     const r = s.vo_box_spool_roll
-    if (r && (r.enabled !== enabled || r.rolling !== rolling)) set('vo_box_spool_roll', { enabled, rolling })
+    if (r && r.rolling !== rolling) set('vo_box_spool_roll', { rolling })
     const m = s.vo_box_feed_motion
     if (m?.slots) {
       const before = JSON.stringify(m.slots)

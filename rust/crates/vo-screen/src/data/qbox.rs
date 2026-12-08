@@ -28,7 +28,7 @@ pub struct Slot {
     pub reading: bool,
 }
 
-/// A Box's humidity and temperature, and its heater while heating or drying.
+/// A Box's humidity and temperature, and its heater while it heats.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Climate {
     pub number: usize,
@@ -37,8 +37,8 @@ pub struct Climate {
     pub target: Option<f64>,
     /// The Box's heater object (`heater_generic heater_boxN`) when Klipper reports one.
     pub heater: Option<String>,
-    /// QIDI's timed drying (BOX_START_DRYING) is running.
-    pub drying: bool,
+    /// When Valve Oil's timed heat (`vo_box_heat`) turns the heater off, in epoch seconds by the printer's clock.
+    pub ends_at: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -246,14 +246,14 @@ pub fn derive(p: &Printer, list: Option<&FilamentList>) -> BoxState {
     for b in 1..=box_count {
         let aht = format!("aht20_f heater_box{b}");
         let heater = format!("heater_generic heater_box{b}");
-        let dry = p.get("box_extras", "boxes").get(b - 1).and_then(|v| v.get("dry_state")).and_then(Value::as_f64);
+        let end = p.get("vo_box_heat", "end_times").get(b - 1).and_then(Value::as_f64);
         climates.push(Climate {
             number: b,
             humidity: p.num(&aht, "humidity").map(f64::round),
             temperature: p.num(&aht, "temperature").or_else(|| p.num(&heater, "temperature")),
             target: p.num(&heater, "target"),
             heater: p.status.contains_key(&heater).then_some(heater.clone()),
-            drying: dry == Some(1.0),
+            ends_at: end,
         });
     }
     let mut tools: HashMap<usize, Vec<String>> = HashMap::new();
@@ -325,12 +325,13 @@ mod tests {
             "box_stepper slot0": {"runout_button": 0},
             "box_stepper slot1": {"runout_button": 0},
             "box_stepper slot2": {"runout_button": 1},
-            "box_extras": {"boxes": [{"dry_state": 1, "filament_info": [
+            "box_extras": {"boxes": [{"filament_info": [
                 {"index": 0, "filament_str": "QIDI PLA Rapido", "filament_type": "PLA", "color_rgb_str": "#2b2f36"},
                 {"index": 1, "filament_str": "QIDI PLA Matte", "filament_type": "PLA", "vendor_str": "QIDI", "color_rgb_str": "F2F2F2"}
             ]}]},
             "aht20_f heater_box1": {"humidity": 14.4, "temperature": 26.1},
-            "heater_generic heater_box1": {"temperature": 55.0, "target": 55.0}
+            "heater_generic heater_box1": {"temperature": 55.0, "target": 55.0},
+            "vo_box_heat": {"end_times": [1796595720.0, null]}
         }));
         let b = derive(&p, None);
         assert_eq!(b.box_count, 1);
@@ -350,7 +351,7 @@ mod tests {
                 temperature: Some(26.1),
                 target: Some(55.0),
                 heater: Some("heater_generic heater_box1".into()),
-                drying: true
+                ends_at: Some(1796595720.0)
             }
         );
     }

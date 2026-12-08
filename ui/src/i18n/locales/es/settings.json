@@ -719,8 +719,6 @@
     "vo_step_loss_monitor_sub": "Pausa la impresión cuando un motor X o Y se salta pasos, y la cancela durante el inicio.",
     "vo_step_loss_recovery": "Corregir la posición tras un salto",
     "vo_step_loss_recovery_sub": "En lugar de pausar, mueve la posición de Klipper según el salto y sigue imprimiendo, una vez por impresión. Necesita el monitor de pérdida de pasos.",
-    "vo_box_spool_roll": "Girar las bobinas al calentar",
-    "vo_box_spool_roll_sub": "Gira las bobinas de las ranuras vacías cada 5 minutos mientras el calentador del Box está encendido.",
     "vo_box_humidity_warning": "Aviso de humedad",
     "vo_box_humidity_warning_sub": "Avisa cuando una impresión toma filamento que absorbe humedad, como PETG o nailon, de un Box húmedo.",
     "vo_box_humidity_threshold": "Avisar a partir de",

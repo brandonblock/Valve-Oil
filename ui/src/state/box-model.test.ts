@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PrinterState } from './printer'
 import { QIDI_BOX_EXTERNAL_SLOT } from '../qidi/qidi-box'
-import { boxCommands, boxHeaterMax, boxSwitch, deriveBox, dryBlocker, externalIdle, shownButtons, slotActions, slotByIndex, slotOverline, type BoxState, type Lists, type SlotActions } from './box-model'
+import { boxCommands, boxHeaterMax, boxSwitch, deriveBox, externalIdle, heatLeft, shownButtons, slotActions, slotByIndex, slotOverline, type BoxState, type Lists, type SlotActions } from './box-model'
 
 type Status = PrinterState['status']
 
@@ -107,7 +107,7 @@ describe('Box commands on firmware before 01.01.07.01', () => {
   })
 })
 
-describe('Box tag, jog, tool, setting, and dryer commands', () => {
+describe('Box tag, jog, tool, setting, and heater commands', () => {
   it('writes a tag with the slot number, the filament ID, and each color as bare upper-case hex', () => {
     expect(boxCommands.writeTag(3, 'QF001', ['#ff8800'])).toBe('VO_BOX_RFID_WRITE SLOT=3 FILAMENT=QF001 COLORS=FF8800')
     expect(boxCommands.writeTag(SLOT_2A, 'QF012', ['#FFFFFF', '#00aa00', '#0000FF', '#101010'])).toBe('VO_BOX_RFID_WRITE SLOT=4 FILAMENT=QF012 COLORS=FFFFFF,00AA00,0000FF,101010')
@@ -125,7 +125,7 @@ describe('Box tag, jog, tool, setting, and dryer commands', () => {
 
   it('saves a Box setting as 1 or 0', () => {
     expect(boxCommands.setting('enable_box', true)).toBe('SAVE_VARIABLE VARIABLE=enable_box VALUE=1')
-    expect(boxCommands.setting('vo_box_spool_roll', false)).toBe('SAVE_VARIABLE VARIABLE=vo_box_spool_roll VALUE=0')
+    expect(boxCommands.setting('auto_reload_detect', false)).toBe('SAVE_VARIABLE VARIABLE=auto_reload_detect VALUE=0')
   })
 
   it("sends detection on insertion through QIDI's command, which also reaches RS-485 Boxes, only where box485 is configured", () => {
@@ -149,16 +149,20 @@ describe('Box tag, jog, tool, setting, and dryer commands', () => {
     expect(boxCommands.tool(15)).toBe('T15')
   })
 
-  it('sets and turns off a Box dryer by the heater’s short name', () => {
+  it('sets and turns off a Box heater by the heater’s short name', () => {
     const b = box({ status: { 'heater_generic heater_box2': { temperature: 31, target: 0 } } })
     const heater = b.climates.find((c) => c.box === 2)!.heater!
     expect(boxCommands.heater(heater, 45)).toBe('SET_HEATER_TEMPERATURE HEATER=heater_box2 TARGET=45')
     expect(boxCommands.heater(heater, 0)).toBe('SET_HEATER_TEMPERATURE HEATER=heater_box2 TARGET=0')
   })
 
-  it('starts and stops QIDI’s timed drying by Box number, in whole hours', () => {
-    expect(boxCommands.dry(2, 45, 12)).toBe('BOX_START_DRYING BOX=2 TEMP=45 TIME=12')
-    expect(boxCommands.stopDry(2)).toBe('BOX_STOP_DRYING BOX=2')
+  it('heats a Box for a number of hours through QIDI’s drying command, which Valve Oil’s timed heat takes over', () => {
+    expect(boxCommands.heatFor(2, 45, 12)).toBe('BOX_START_DRYING BOX=2 TEMP=45 TIME=12')
+    expect(boxCommands.heatFor(1, 50, 1)).toBe('BOX_START_DRYING BOX=1 TEMP=50 TIME=1')
+  })
+
+  it('clears a timed heat’s time and puts the target straight back, in one script', () => {
+    expect(boxCommands.clearTime(2, 'heater_generic heater_box2', 50)).toBe('BOX_STOP_DRYING BOX=2\nSET_HEATER_TEMPERATURE HEATER=heater_box2 TARGET=50')
   })
 
   it('retries or stops a paused flow with QIDI’s commands, and cuts with Valve Oil’s', () => {
@@ -446,29 +450,42 @@ describe('boxHeaterMax', () => {
   })
 })
 
-describe('dryBlocker', () => {
-  // Drying turns every slot's motor, so it must never run with filament fed into the Box, or during a print.
-  it('allows drying a Box with no filament in any slot, whatever the other Box holds', () => {
-    const b = box({ status: inlets(SLOT_2A) })
-    expect(dryBlocker(b, 1)).toBeNull()
+describe('timed Box heat', () => {
+  const heat = (target: number, endTimes?: unknown[], commands = ['BOX_START_DRYING', 'BOX_STOP_DRYING'], objects = ['vo_box_heat']) =>
+    box({ commands, objects, status: { 'heater_generic heater_box1': { temperature: 40, target }, 'heater_generic heater_box2': { temperature: 30, target: 0 }, ...(endTimes ? { vo_box_heat: { end_times: endTimes } } : {}) } })
+
+  it('reads each Box’s end from vo_box_heat, Box 1 first, and none where it reports none', () => {
+    const b = heat(50, [1_000_000.5, null])
+    expect(b.climates.map((c) => c.endsAt)).toEqual([1_000_000.5, null])
+    expect(heat(50, [1_000_000]).climates[1].endsAt).toBeNull()
+    expect(heat(50).climates.map((c) => c.endsAt)).toEqual([null, null])
   })
 
-  it('refuses a Box with filament at a slot’s inlet sensor, naming every such slot', () => {
-    const b = box({ status: inlets(SLOT_2A, SLOT_2B) })
-    const why = dryBlocker(b, 2)
-    expect(why).toMatch(/2A/)
-    expect(why).toMatch(/2B/)
+  it('offers a time only with Valve Oil’s timed heat and QIDI’s drying command', () => {
+    expect(heat(0).canTimeHeat).toBe(true)
+    expect(heat(0, undefined, ['BOX_START_DRYING'], []).canTimeHeat).toBe(false)
+    expect(heat(0, undefined, [], ['vo_box_heat']).canTimeHeat).toBe(false)
   })
 
-  it('refuses a Box with a slot loaded to the toolhead, but not the other Box', () => {
-    const b = box({ variables: { slot_sync: 'slot5' }, status: inlets(SLOT_2B) })
-    expect(dryBlocker(b, 2)).toMatch(/2B/)
-    expect(dryBlocker(b, 1)).toBeNull()
+  it('counts down to the whole minute from the printer’s end', () => {
+    const [c] = heat(50, [1_000_000 + 8 * 3600]).climates
+    expect(heatLeft(c, 1_000_000)).toBe(8 * 3600)
+    expect(heatLeft(c, 1_000_001)).toBe(8 * 3600)
+    expect(heatLeft(c, 1_000_061)).toBe(8 * 3600 - 60)
+    expect(heatLeft(c, 1_000_000 + 8 * 3600 - 1)).toBe(60)
   })
 
-  it.each(['printing', 'paused'])('refuses while a print is %s', (state) => {
-    const b = box({ status: { print_stats: { state } } })
-    expect(dryBlocker(b, 1)).not.toBeNull()
+  it('shows no time past the end, and none without a timer or a target', () => {
+    expect(heatLeft(heat(50, [1_000_000]).climates[0], 1_000_100)).toBe(0)
+    expect(heatLeft(heat(50).climates[0], 1_000_000)).toBeNull()
+    expect(heatLeft(heat(0, [1_000_500]).climates[0], 1_000_000)).toBeNull()
+    expect(heatLeft(undefined, 1_000_000)).toBeNull()
+  })
+
+  it('reads the slot turning its spool', () => {
+    expect(box({ status: { vo_box_spool_roll: { rolling: '1D' } } }).spoolRoll).toEqual({ rolling: '1D' })
+    expect(box({ status: { vo_box_spool_roll: { rolling: null } } }).spoolRoll).toEqual({ rolling: null })
+    expect(box().spoolRoll).toBeNull()
   })
 })
 

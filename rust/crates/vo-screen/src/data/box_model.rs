@@ -1,6 +1,6 @@
-//! The Box as VO UI's Box card runs it (`ui/src/state/box-model.ts`, `qidi/qidi-box-task.ts`, `state/box-dry.ts`):
-//! whether the Box is busy, each slot's actions, the running or failed flow, the heater's limits and drying blockers,
-//! and the commands each control sends.
+//! The Box as VO UI's Box card runs it (`ui/src/state/box-model.ts`, `qidi/qidi-box-task.ts`): whether the Box is
+//! busy, each slot's actions, the running or failed flow, the heater's limits and timed heat, and the commands each
+//! control sends.
 
 use super::printer::{Klippy, Printer};
 use super::qbox::{self, slot_label, slot_number, BoxState, Climate, Slot, EXTERNAL_SLOT};
@@ -47,8 +47,9 @@ pub struct BoxModel {
     pub stranded_slot: Option<usize>,
     pub print_state: String,
     pub can_cold: bool,
-    pub can_dry: bool,
-    pub dry_rolls: bool,
+    /// Valve Oil's timed heat (`vo_box_heat`), which turns a Box heater off after a number of hours
+    /// (`canTimeHeat`).
+    pub can_time_heat: bool,
     pub can_cut: bool,
     /// `VO_BOX_RFID_WRITE` with QIDI's controller and its filament database (`canWriteTag`).
     pub can_write_tag: bool,
@@ -410,11 +411,7 @@ pub fn derive(s: &State) -> BoxModel {
         stranded_recovery,
         stranded_slot: if stranded_recovery { pick } else { None },
         can_cold: has("VO_CUT_FILAMENT"),
-        can_dry: has("BOX_START_DRYING") && has("BOX_STOP_DRYING"),
-        dry_rolls: {
-            let v = p.variable("box_drying_roll_enable");
-            v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).is_none_or(|v| v != 0.0)
-        },
+        can_time_heat: p.has("vo_box_heat") && has("BOX_START_DRYING"),
         can_cut: has("VO_CUT_FILAMENT"),
         can_write_tag: has("VO_BOX_RFID_WRITE") && has_controller && database_ok,
         from_tag,
@@ -632,33 +629,6 @@ fn in_box(number: usize) -> std::ops::Range<usize> {
     (number - 1) * 4..number * 4
 }
 
-/// `dryBlocker`: why the Box can't start drying, or None.
-pub fn dry_blocker(b: &BoxModel, number: usize) -> Option<String> {
-    if b.in_print() {
-        return Some("Drying can't start during a print.".into());
-    }
-    if b.task.is_some() {
-        return Some("Wait for the Box to finish what it is doing.".into());
-    }
-    let range = in_box(number);
-    let mut fed: Vec<usize> =
-        b.base.slots.iter().filter(|s| range.contains(&s.index) && s.present).map(|s| s.index).collect();
-    for i in [b.base.loaded, b.hub_slot].into_iter().flatten() {
-        if range.contains(&i) && !fed.contains(&i) {
-            fed.push(i);
-        }
-    }
-    if fed.is_empty() {
-        return None;
-    }
-    fed.sort();
-    let labels: Vec<String> = fed.iter().map(|i| slot_label(*i)).collect();
-    Some(format!(
-        "Eject {} first. Drying turns every slot's motor, which would move filament fed into the Box. Leave the spools on the rollers.",
-        list_and(&labels)
-    ))
-}
-
 /// "1A", "1A and 1B", "1A, 1B, and 1C", as `Intl.ListFormat` in English.
 pub fn list_and(items: &[String]) -> String {
     match items {
@@ -696,49 +666,13 @@ pub fn heat_limiters(b: &BoxModel, number: usize) -> Vec<&Slot> {
     limited(b, number).filter(|s| s.box_max_temp == Some(low)).collect()
 }
 
-/// A dry Valve Oil started (`valve_oil_ui` `box_dry`): when, for how long, and at what temperature.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DryRun {
-    pub start: f64,
-    pub hours: f64,
-    pub temp: f64,
-}
-
-/// Reads the `box_dry` record: `{"1": {start, hours, temp}}`.
-pub fn dry_runs(v: &Value) -> HashMap<usize, DryRun> {
-    let mut out = HashMap::new();
-    for (k, r) in v.as_object().into_iter().flatten() {
-        let (Ok(n), Some(start), Some(hours), Some(temp)) =
-            (k.parse::<usize>(), r["start"].as_f64(), r["hours"].as_f64(), r["temp"].as_f64())
-        else {
-            continue;
-        };
-        out.insert(n, DryRun { start, hours, temp });
-    }
-    out
-}
-
-/// The record as VO UI writes it.
-pub fn dry_runs_value(runs: &HashMap<usize, DryRun>) -> Value {
-    let mut m = serde_json::Map::new();
-    let mut keys: Vec<&usize> = runs.keys().collect();
-    keys.sort();
-    for k in keys {
-        let r = runs[k];
-        m.insert(k.to_string(), serde_json::json!({"start": r.start, "hours": r.hours, "temp": r.temp}));
-    }
-    Value::Object(m)
-}
-
-/// `dryLeft`: seconds left in a dry Valve Oil started, counted up to the whole minute, and its length in hours.
-pub fn dry_left(run: Option<&DryRun>, c: Option<&Climate>, now: f64) -> Option<(f64, f64)> {
-    let (c, run) = (c?, run?);
-    if !c.drying || Some(run.temp) != c.target {
-        return None;
-    }
-    let total = run.hours * 3600.0;
-    let left = run.start + total - now;
-    (left > -300.0).then(|| (total.min(((left / 60.0).ceil() * 60.0).max(0.0)), run.hours))
+/// `heatLeft`: seconds left in a Box's timed heat, or None while it holds until turned off. It counts down from the
+/// end the printer reports, up to the whole minute like a kitchen timer, so a heat for 8 hours shows 8 hours the
+/// moment it starts.
+pub fn heat_left(c: Option<&Climate>, now: f64) -> Option<f64> {
+    let c = c?;
+    let end = c.ends_at.filter(|_| c.target.is_some_and(|t| t != 0.0))?;
+    Some((((end - now) / 60.0).ceil() * 60.0).max(0.0))
 }
 
 /// QIDI's Box humidity guide: below 40 %RH normal, below 60 slightly high, high above.
@@ -836,12 +770,15 @@ pub mod cmd {
         format!("SET_HEATER_TEMPERATURE HEATER={name} TARGET={}", gnum(target))
     }
 
-    pub fn dry(number: usize, temp: f64, hours: f64) -> String {
-        format!("BOX_START_DRYING BOX={number} TEMP={} TIME={}", gnum(temp), gnum(hours))
+    /// `heatFor`: Valve Oil's timed heat takes over QIDI's drying commands. TIME is whole hours, and starting again
+    /// on a Box that already heats replaces its target and its end.
+    pub fn heat_for(number: usize, temp: f64, hours: u32) -> String {
+        format!("BOX_START_DRYING BOX={number} TEMP={} TIME={hours}", gnum(temp))
     }
 
-    pub fn stop_dry(number: usize) -> String {
-        format!("BOX_STOP_DRYING BOX={number}")
+    /// `clearTime`: ending the timer turns the heater off, so the target goes straight back on in the same script.
+    pub fn clear_time(number: usize, heater: &str, target: f64) -> String {
+        format!("BOX_STOP_DRYING BOX={number}\n{}", self::heater(heater, target))
     }
 }
 
@@ -1008,44 +945,46 @@ mod tests {
     }
 
     #[test]
-    fn drying_rules() {
-        let s = state(one_box(json!({})), &["BOX_START_DRYING", "BOX_STOP_DRYING"]);
-        let b = derive(&s);
-        assert!(b.can_dry);
+    fn heat_commands_match_vo_ui() {
+        // Timed heat needs Valve Oil's module and the command it takes over.
+        assert!(!derive(&state(one_box(json!({})), &["BOX_START_DRYING"])).can_time_heat);
+        let timed = one_box(json!({"vo_box_heat": {"end_times": [null]}}));
+        assert!(!derive(&state(timed.clone(), &[])).can_time_heat);
+        assert!(derive(&state(timed, &["BOX_START_DRYING"])).can_time_heat);
+        assert_eq!(cmd::heat_for(1, 45.0, 4), "BOX_START_DRYING BOX=1 TEMP=45 TIME=4");
         assert_eq!(
-            dry_blocker(&b, 1).unwrap(),
-            "Eject 1A and 1B first. Drying turns every slot's motor, which would move filament fed into the Box. Leave the spools on the rollers."
+            cmd::clear_time(2, "heater_generic heater_box2", 50.0),
+            "BOX_STOP_DRYING BOX=2\nSET_HEATER_TEMPERATURE HEATER=heater_box2 TARGET=50"
         );
-        let printing = derive(&state(one_box(json!({"print_stats": {"state": "paused"}})), &[]));
-        assert_eq!(dry_blocker(&printing, 1).unwrap(), "Drying can't start during a print.");
-        assert_eq!(cmd::dry(1, 55.0, 8.0), "BOX_START_DRYING BOX=1 TEMP=55 TIME=8");
-        assert_eq!(cmd::stop_dry(2), "BOX_STOP_DRYING BOX=2");
         assert_eq!(
             cmd::heater("heater_generic heater_box1", 50.0),
             "SET_HEATER_TEMPERATURE HEATER=heater_box1 TARGET=50"
+        );
+        assert_eq!(
+            cmd::heater("heater_generic heater_box1", 0.0),
+            "SET_HEATER_TEMPERATURE HEATER=heater_box1 TARGET=0"
         );
         assert_eq!(list_and(&["1A".into(), "1B".into(), "1C".into()]), "1A, 1B, and 1C");
     }
 
     #[test]
     fn time_left_counts_up_to_the_minute() {
+        let end = 1000.0 + 8.0 * 3600.0;
         let c = Climate {
             number: 1,
             humidity: None,
             temperature: Some(54.0),
             target: Some(55.0),
             heater: None,
-            drying: true,
+            ends_at: Some(end),
         };
-        let run = DryRun { start: 1000.0, hours: 8.0, temp: 55.0 };
-        assert_eq!(dry_left(Some(&run), Some(&c), 1000.0), Some((8.0 * 3600.0, 8.0)));
-        assert_eq!(dry_left(Some(&run), Some(&c), 1000.0 + 30.0), Some((8.0 * 3600.0, 8.0)));
-        assert_eq!(dry_left(Some(&run), Some(&c), 1000.0 + 61.0), Some((8.0 * 3600.0 - 60.0, 8.0)));
-        let other = DryRun { temp: 50.0, ..run };
-        assert_eq!(dry_left(Some(&other), Some(&c), 1000.0), None);
-        assert_eq!(dry_left(Some(&run), Some(&c), 1000.0 + 8.0 * 3600.0 + 400.0), None);
-        let v = dry_runs_value(&HashMap::from([(1, run)]));
-        assert_eq!(dry_runs(&v)[&1], run);
+        assert_eq!(heat_left(Some(&c), 1000.0), Some(8.0 * 3600.0));
+        assert_eq!(heat_left(Some(&c), 1000.0 + 30.0), Some(8.0 * 3600.0));
+        assert_eq!(heat_left(Some(&c), 1000.0 + 61.0), Some(8.0 * 3600.0 - 60.0));
+        assert_eq!(heat_left(Some(&c), end + 400.0), Some(0.0), "Ending until the printer says it ended");
+        assert_eq!(heat_left(Some(&Climate { ends_at: None, ..c.clone() }), 1000.0), None, "holds until turned off");
+        assert_eq!(heat_left(Some(&Climate { target: Some(0.0), ..c }), 1000.0), None, "off");
+        assert_eq!(heat_left(None, 1000.0), None);
     }
 
     #[test]

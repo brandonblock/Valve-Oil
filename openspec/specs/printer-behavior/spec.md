@@ -1449,34 +1449,44 @@ Valve Oil's configuration SHALL let the saved variable `vo_box_heater_pwm_cycle_
 - **WHEN** `vo_box_heater_pwm_cycle_time` is missing, not a number, or outside 0.01 s to 0.1 s
 - **THEN** Box heaters keep a 0.1 s cycle and `klippy.log` says why for a value that was set
 
-### Requirement: No print start while a QIDI Box dries
-While vendor drying runs on any USB QIDI Box, Valve Oil configuration SHALL refuse every command that starts a print, `SDCARD_PRINT_FILE`, the vendor power-loss resume, and `M24` when no print is paused, with an error naming the drying Boxes, and SHALL leave the print, the drying, and the heater as they were. Resuming a paused print SHALL NOT be refused.
+### Requirement: Timed QIDI Box heat
+On USB QIDI Boxes, Valve Oil configuration SHALL run QIDI's drying start commands (`BOX_START_DRYING`, and `ENABLE_BOX_DRY` where the firmware has it) as timed heat, which sets the Box heater target and turns it off once the time has run. QIDI's drying timer and its slot turns SHALL NOT run. The printer's status SHALL report when each timed heat ends. Prints and timed heat SHALL NOT refuse each other's start.
 
-#### Scenario: Print started while a Box dries
-- **WHEN** a print is started while vendor drying runs on Box 2
-- **THEN** the command fails with `Box 2 is drying. Stop drying before starting a print.` and no print starts
+#### Scenario: Print started during a timed heat
+- **WHEN** a print starts while Box 1 heats with 3 hours left
+- **THEN** the print starts, and Box 1 keeps its target and its end time
 
-#### Scenario: No Box drying
-- **WHEN** a print is started with no vendor drying running, including with a Box heater target set
-- **THEN** the print starts as it would without Valve Oil
+#### Scenario: Timed heat started during a print
+- **WHEN** `BOX_START_DRYING BOX=2 TEMP=50 TIME=8` runs while a print runs or is paused
+- **THEN** Box 2's heater target is 50 °C and its heat ends 8 hours later, and the print carries on
 
-#### Scenario: Paused print resumed
-- **WHEN** `M24` resumes a paused print while a Box dries
-- **THEN** the print resumes
+#### Scenario: Drying stopped
+- **WHEN** `BOX_STOP_DRYING`, or `DISABLE_BOX_DRY` where the firmware has it, runs for a Box on a timer
+- **THEN** that Box's heater target is set to 0 and its timer ends
 
-### Requirement: No QIDI Box drying started during a print
-From a print's start until it ends, including while a 3MF print unpacks and while it is paused, Valve Oil configuration SHALL refuse the vendor commands that start drying (`BOX_START_DRYING`, and `ENABLE_BOX_DRY` where the firmware has it).
+#### Scenario: The time runs out
+- **WHEN** a timed heat's time runs out, with or without a print running
+- **THEN** that Box's heater target is set to 0 and nothing else changes
 
-#### Scenario: Drying started during a print
-- **WHEN** `BOX_START_DRYING` runs while a print runs or is paused
-- **THEN** it fails with `Box drying can't start during a print. Set the Box heater target instead.` and the Box heater target is unchanged
+#### Scenario: The heater set by another command
+- **WHEN** a Box heater target on a timer is set to 0 by any command other than print end, cancel, or Klipper's idle timeout
+- **THEN** its timer ends
+- **AND** a target set to another nonzero value keeps the timer running at the new target
 
-#### Scenario: Drying started between prints
-- **WHEN** `BOX_START_DRYING` runs with no print running, paused, or unpacking
-- **THEN** drying starts as it would without Valve Oil
+#### Scenario: A print ends, is cancelled, or the printer goes idle
+- **WHEN** a print ends or is cancelled, or Klipper's idle timeout runs, while Box 1 heats on a timer and Box 2 heats without one
+- **THEN** Box 2's heater target is 0 afterwards, and Box 1 keeps its target and its end time
+
+#### Scenario: Started again
+- **WHEN** a drying start command runs for a Box that already heats on a timer
+- **THEN** its target and end time are replaced by the new ones
+
+#### Scenario: Klipper restart or power loss
+- **WHEN** Klipper starts again after a restart or a power loss during a timed heat
+- **THEN** no Box heats or turns a spool until an operator starts it again, including when QIDI's saved drying record says a Box was drying
 
 ### Requirement: Turning empty QIDI Box slots' spools while the Box heats
-While a USB QIDI Box heater has a nonzero target and the saved variable `vo_box_spool_roll` is `1`, Valve Oil configuration SHALL turn each empty slot of that Box back 25 mm at 20 mm/s every 300 s, one slot at a time, starting 300 s after the target is set. A slot is empty only when its saved vendor state is `0`, it is neither `slot_sync` nor `last_load_slot`, and its inlet sensor reads no filament. Turns SHALL NOT hold back or reorder toolhead motion.
+While a USB QIDI Box heater has a nonzero target, Valve Oil configuration SHALL turn each empty slot of that Box back 25 mm at 20 mm/s every 300 s, one slot at a time, starting 300 s after the target is set. A slot is empty only when its saved vendor state is `0`, it is neither `slot_sync` nor `last_load_slot`, and its inlet sensor reads no filament. Turns SHALL NOT hold back or reorder toolhead motion.
 
 #### Scenario: Box heat on during a print
 - **WHEN** a print runs from a Box slot with that Box's heater target set, and other slots of the Box hold spools with no filament fed
@@ -1484,7 +1494,7 @@ While a USB QIDI Box heater has a nonzero target and the saved variable `vo_box_
 - **AND** slots with filament at the inlet, parked at the hub, or loaded do not move
 
 #### Scenario: Turning switched off or not due
-- **WHEN** `vo_box_spool_roll` is missing or `0`, the Box heater target is 0, the print is paused, a vendor Box task or tool change is running, or vendor drying runs on the Box
+- **WHEN** the Box heater target is 0, the print is paused, or a vendor Box task or tool change is running
 - **THEN** no slot of that Box starts a turn
 
 #### Scenario: The motor after a turn

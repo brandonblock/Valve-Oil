@@ -20,7 +20,6 @@
 //!   "commands": ["VO_CUT_FILAMENT", "BOX_START_DRYING"],
 //!   "filament_database": {"QIDI PLA Matte": {"filament_id": "QFA02", "type": "PLA", "filament_vendor": "QIDI"}},
 //!   "filament_list": "[fila1]\nfilament = PLA Rapido\n",
-//!   "box_dry": {"1": {"start": 1796890000, "hours": 8, "temp": 55}},
 //!   "console": ["!! Code:QDE_004_006; Message:Extruder loading failure."],
 //!   "vo_status": {"schema": 1, "release": {"installed": "26.12.06.1"}},
 //!   "wifi": {"adapter": true, "scan": {"state": "done", "networks": []}},
@@ -31,7 +30,7 @@
 //! ```
 //!
 //! The Box tab's page goes in `view.box`: `{"selected": 1, "page": "edit", "slot": 1}` or
-//! `{"page": "heater", "box": 1, "temp": 55, "hours": 8}` (see `screens::qbox::view_from_json`).
+//! `{"page": "heater", "box": 1, "temp": 45, "hours": 4}` (see `screens::qbox::view_from_json`).
 //!
 //! `view` may also hold Settings' `pane` (`screen`, `updates`, `network`, `about`), About's Time zone page
 //! (`time_zone`: `{"region": "America", "top": 32}`), an `edit` on the keyboard
@@ -111,7 +110,6 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
         s.filament_db_error = s.filament_db.as_ref().is_none_or(|d| d.is_empty());
     }
     s.filament_list = v["filament_list"].as_str().map(crate::data::qbox::parse_filament_list);
-    s.box_dry = crate::data::box_model::dry_runs(&v["box_dry"]);
     s.console = v["console"]
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())

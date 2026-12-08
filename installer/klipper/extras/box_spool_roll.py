@@ -1,16 +1,16 @@
 # QIDI Box spool rolling for Valve Oil.
 #
 # Each Box slot's motor also drives the roller under that slot's spool. QIDI's
-# drying turns every slot's motor back 50 mm every 300 s so the spools turn in
-# the heat, but it does so with G-code (RUN_STEPPER, then G4 P5000 per slot)
-# that would pause a print, and only while QIDI's drying runs.
+# drying turned every slot's motor back 50 mm every 300 s so the spools turn
+# in the heat, but with G-code (RUN_STEPPER, then G4 P5000 per slot) that
+# would pause a print. vo_box_heat runs QIDI's drying commands as timed Box
+# heat instead, so that never runs.
 #
 # This module turns the spools of empty slots whenever their Box heater has a
 # target, including during prints: every ROLL_INTERVAL seconds each empty slot
 # of a heated Box is turned DISTANCE mm, one slot at a time. A slot counts as
 # empty only when QIDI's saved state for it is 0 (empty) and its inlet sensor
-# sees no filament; a slot with filament anywhere is never moved. Boxes whose
-# QIDI drying is running are left to QIDI's own rolling.
+# sees no filament; a slot with filament anywhere is never moved.
 #
 # The roll never touches the toolhead's queue. The slot motor is moved on this
 # module's own motion queue, starting after every step Klipper has already
@@ -18,9 +18,6 @@
 # reordered. Klipper's toolhead generates the slot motor's steps as it does
 # for any other motor. The motor is handed back once the roll has run; if
 # QIDI's Box code takes it first, the module lets go without switching it off.
-#
-# It is off unless the saved variable vo_box_spool_roll is 1. Changes apply
-# at the next roll.
 
 import logging
 
@@ -33,7 +30,6 @@ try:
 except ImportError:
     _motion_queuing_module = None
 
-ENABLE_VARIABLE = "vo_box_spool_roll"
 ROLL_INTERVAL = 300.
 # Half QIDI's 50 mm drying roll, in the same direction, at a gentler speed.
 DISTANCE = -25.
@@ -106,15 +102,6 @@ class BoxSpoolRoll:
         logging.info("vo_box_spool_roll: active, %d slots", len(slots))
 
     # ----------------------------------------------------------------- state
-    def enabled(self):
-        variables = getattr(self.printer.lookup_object("save_variables", None),
-                            "allVariables", None) or {}
-        value = variables.get(ENABLE_VARIABLE, 0)
-        try:
-            return float(value) != 0.
-        except (TypeError, ValueError):
-            return bool(value)
-
     def _status(self, name, eventtime):
         obj = self.printer.lookup_object(name, None)
         if obj is None or not hasattr(obj, "get_status"):
@@ -140,13 +127,6 @@ class BoxSpoolRoll:
         return set(box for box in set(slot // 4 for slot in self.slots)
                    if self._status("heater_generic heater_box%d" % (box + 1),
                                    eventtime).get("target"))
-
-    def _drying(self, box, eventtime):
-        """Whether QIDI's own drying, which rolls the spools itself, is
-        running on a Box."""
-        boxes = self._status("box_extras", eventtime).get("boxes")
-        return isinstance(boxes, list) and box < len(boxes) \
-            and hasattr(boxes[box], "get") and bool(boxes[box].get("dry_state"))
 
     def _slot_empty(self, slot):
         variables = getattr(self.printer.lookup_object("save_variables", None),
@@ -174,10 +154,6 @@ class BoxSpoolRoll:
         return eventtime + CHECK_TIME
 
     def _roll_next(self, eventtime):
-        if not self.enabled():
-            self.pending = []
-            self.next_roll = {}
-            return
         heated = self._heated_boxes(eventtime)
         for box in list(self.next_roll):
             if box not in heated:
@@ -187,8 +163,6 @@ class BoxSpoolRoll:
             due = self.next_roll.setdefault(box, eventtime + ROLL_INTERVAL)
             if eventtime >= due:
                 self.next_roll[box] = eventtime + ROLL_INTERVAL
-                if self._drying(box, eventtime):
-                    continue
                 self.pending.extend(
                     slot for slot in sorted(self.slots) if slot // 4 == box
                     and slot not in self.pending)
@@ -285,8 +259,8 @@ class BoxSpoolRoll:
 
     def get_status(self, eventtime):
         held = self.held
-        return {"enabled": self.enabled(),
-                "rolling": None if held is None else slot_label(held["slot"])}
+        return {"rolling": None if held is None
+                else slot_label(held["slot"])}
 
 
 def load_config(config):

@@ -34,6 +34,8 @@ The start handler sets `heater_generic heater_box<N>` through Klipper's heater o
 
 The module keeps one end time per Box and checks it from a reactor timer. When the time runs out it sets the target to 0. A target of 0 from any writer ends the timer. Any other target change keeps it, because drying is Heat plus a timer, not a separate mode.
 
+Print end, cancel, and Klipper's idle timeout turn every Box heater off. Those three leave a Box on a timer heating (operator decision, 2026-12-08). QIDI's drying kept itself through the idle timeout because its G4 dwells kept the printer busy, and a dry started during a print should run its full time. The module keeps the timed Boxes' targets across those commands and puts them back afterwards. A Box heating without a time still goes off.
+
 Nothing is saved. Klipper starts every heater target at 0, so after a restart or power loss there's nothing to resume and nothing to clean up. If QIDI's `box_extras` restarts its drying from the saved `box_drying_state` at start, the module stops that before any turn (task 1.3).
 
 The status publishes, per Box, the end time as epoch seconds, or nothing. It changes only when a timer starts or ends, so Moonraker doesn't send an update every second. Clients count down from it.

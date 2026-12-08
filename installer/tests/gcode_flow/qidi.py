@@ -101,8 +101,6 @@ class BoxSetup:
     # An error a Box motor raises during an unload, such as a homing timeout.
     unload_error: str | None = None
     auto_reload_detect: int = 0
-    # Boxes (from 0) QIDI's timed drying is running on.
-    drying: frozenset = frozenset()
 
     def write_config(self, config_root: Path):
         # The touchscreen app writes "# No Box Config" with no Box, and otherwise a [box_config box<i>] per Box,
@@ -265,9 +263,9 @@ class BoxExtras:
 
     def get_status(self, eventtime=None):
         variables = self.vendor.variables()
-        # Each Box's dry_state is 1 while QIDI's timed drying runs on it (runtime, 2026-11-16 and 2026-11-23).
-        boxes = [{"dry_state": 1 if number in self.vendor.setup.drying else 0}
-                 for number in range(self.vendor.setup.boxes)]
+        # Each Box's dry_state is 1 only while QIDI's own timed drying runs on it (runtime, 2026-11-16 and
+        # 2026-11-23), which vo_box_heat never lets start.
+        boxes = [{"dry_state": 0} for number in range(self.vendor.setup.boxes)]
         return {"last_load_slot": variables.get("last_load_slot", EMPTY_SLOT),
                 "loaded_slot": variables.get("last_load_slot", EMPTY_SLOT),
                 "is_tool_change": self.vendor.is_tool_change, "boxes": boxes, "buffer": {}, "auto_refill": 0}
@@ -1029,6 +1027,8 @@ class Vendor:
         self.exclude_tool = False
         self.tool_change = None
         self.codes: list[str] = []
+        # Each QIDI drying command QIDI's own handler ran.
+        self.qidi_drying: list[str] = []
         self.box_extras = None
         self.controller = None
         self.steppers: dict[str, BoxStepper] = {}
@@ -1093,7 +1093,14 @@ class Vendor:
                 gcode.register_command(command, getattr(controller, "cmd_" + command))
             gcode.register_command("TOOL_CHANGE_START", self.cmd_TOOL_CHANGE_START)
             gcode.register_command("TOOL_CHANGE_END", self.cmd_TOOL_CHANGE_END)
+            # Zeroes only the Boxes a print's BOX_TEMP_SET flagged in box_print_heat_state (harness, 2026-12-08, all
+            # three printers' firmware), which no flow here sets.
             gcode.register_command("DISABLE_BOX_HEATER", lambda gcmd: None)
+            # On 01.01.07 and the Plus 5's and Smart 5's 01.01.02 (harness, 2026-12-08). SET_BOX_TEMP_CONTROL, the
+            # touchscreen's plain Box heat, only runs SET_HEATER_TEMPERATURE.
+            gcode.register_command("SET_BOX_TEMP_CONTROL", self.cmd_SET_BOX_TEMP_CONTROL)
+            gcode.register_command("BOX_START_DRYING", self.cmd_BOX_START_DRYING)
+            gcode.register_command("BOX_STOP_DRYING", self.cmd_BOX_STOP_DRYING)
             if printer.slow_ready:
                 reactor = printer.get_reactor()
                 printer.register_event_handler(
@@ -1111,6 +1118,10 @@ class Vendor:
                 self.steppers[slot] = BoxStepper(self, slot, mcu)
                 printer.add_object("box_stepper %s" % (slot,), self.steppers[slot])
             printer.add_object(section, _Status({}))
+            # box_config builds each Box's heater from box.cfg as heater_generic heater_box<n> (runtime, 2026-10-19).
+            heater = "heater_box%d" % (index + 1,)
+            printer.add_object("heater_generic " + heater, printer.lookup_object("heaters").add_heater(
+                _HeaterConfig("heater_generic " + heater), heater, "box"))
         elif module == "box2base":
             printer.add_object(section, object())
         elif module == "box485":
@@ -1128,6 +1139,22 @@ class Vendor:
         else:
             return False
         return True
+
+    def cmd_SET_BOX_TEMP_CONTROL(self, gcmd):
+        self.gcode.run_script_from_command("SET_HEATER_TEMPERATURE HEATER=heater_box%d TARGET=%d"
+                                           % (gcmd.get_int("BOX"), gcmd.get_int("TEMP")))
+
+    def cmd_BOX_START_DRYING(self, gcmd):
+        """QIDI's timed drying (harness, 2026-12-08): BOX, TIME (hours) and TEMP as whole numbers, then
+        SET_HEATER_TEMPERATURE and a 300 s reactor timer that sends RUN_STEPPER and G4 P5000 for each of the Box's
+        slots. vo_box_heat takes the command at klippy:ready, so this records that it ran and sets the heater."""
+        self.qidi_drying.append(gcmd.get_commandline())
+        self.cmd_SET_BOX_TEMP_CONTROL(gcmd)
+
+    def cmd_BOX_STOP_DRYING(self, gcmd):
+        """With no QIDI drying running it responds and leaves the heater alone (harness, 2026-12-08)."""
+        self.qidi_drying.append(gcmd.get_commandline())
+        self.gcode.respond_info("No active heating for BOX %d" % (gcmd.get_int("BOX", -1),))
 
     def cmd_INIT_BOX_STATE(self, gcmd):
         """INIT_BOX_STATE, from stock INIT_GLOBALS 5 s after Klipper is ready with a Box (harness, 2026-11-23,
@@ -1214,6 +1241,19 @@ class _Status:
 
     def get_status(self, eventtime=None):
         return dict(self.status)
+
+
+class _HeaterConfig:
+    """What the stand-in heater reads of a Box heater's config: QIDI's box.cfg limits for it (runtime, 2026-11)."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def get_name(self):
+        return self.name
+
+    def getfloat(self, option, default=None):
+        return {"min_temp": -100., "max_temp": 100.}.get(option, default)
 
 
 class _AiFuncManager:

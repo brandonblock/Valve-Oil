@@ -75,15 +75,11 @@
     "unknown_type": "Unknown",
     "empty_title": "{{slot}} · Empty",
     "reload_group": "Auto-reload group {{group}}",
-    "drying": "Drying at {{temp}} °C",
-    "dry": "Dry",
     "not_set": "Not set",
-    "drying_temp": "Drying {{temp}} °C",
     "heating_temp": "Heating {{temp}} °C",
-    "dry_or_heat": "Dry or heat",
-    "heater_drying_title": "Drying: change or stop",
+    "heating_temp_left": "Heating {{temp}} °C · {{time}}",
     "heater_heating_title": "Heating: change or turn off",
-    "heater_off_title": "Dry the spools, or heat the Box"
+    "heater_off_title": "Heat the Box"
   },
   "settings": {
     "enable_box": "Use QIDI Box",
@@ -93,8 +89,6 @@
     "auto_init_detect_help": "On every startup, the Box reads the filament information of every slot, which takes about 1 minute.",
     "auto_reload_detect": "Automatic reload",
     "auto_reload_detect_help": "When filament runs out, the Box switches to a slot with the same filament, vendor, and color.",
-    "vo_box_spool_roll": "Turn spools while heating",
-    "vo_box_spool_roll_help": "While the Box heater is on, including during a print, each empty slot turns its spool every 5 minutes. Slots with filament fed never turn.",
     "no_reload_groups": "No loaded slots share the same filament, vendor, and color, so none can stand in for another."
   },
   "motion": {
@@ -153,29 +147,17 @@
     "turn_off": "Turn off",
     "temperature": "Temperature",
     "dialog_title": "Box {{n}} heater",
-    "stop_drying": "Stop drying",
     "heat_to": "Heat to {{temp}} °C",
+    "heat_for": "Heat to {{temp}} °C for {{hours}} h",
     "heating_to": "Heating to {{temp}} °C",
-    "spools_turn": "The spools turn every 5 minutes.",
-    "spools_still": "The spools stay still.",
     "holds": "Holds until you turn it off.",
-    "holds_card": "Holds until you turn it off",
     "change_to": "Change to",
-    "dry_for": "Dry {{hours}} h at {{temp}} °C",
-    "mode": "Heater mode",
+    "turn_off_after": "Turn off after",
+    "never": "Never",
     "heat": "Heat",
-    "between_prints": "Between prints",
-    "during_prints": "During prints",
-    "not_during_print": "Not during a print",
-    "dry_rolls": "Set time, turning the spools",
-    "dry_timed": "Runs for a set time",
-    "time": "Time",
     "hours": "{{h}} h",
     "hours_unit": "h",
-    "drying_time": "Drying time",
     "zero_limit": "QIDI's filament settings give {{types}} a Box heating limit of 0 °C, so Heat stays off while it's in {{where}}.",
-    "dry_instead": "To dry it, use Dry.",
-    "dry_after_print": "To dry it, use Dry after the print.",
     "limit": "Up to {{max}} °C, QIDI's limit for {{types}} in {{where}}.",
     "filament": "filament",
     "in_box": "in the Box",
@@ -350,10 +332,5 @@
     "sketch_ab": "A sketch of a QIDI Box with its lid open. Slot {{slot}}'s reader is on the divider between slots A and B, and the tag goes on the side of the spool facing it.",
     "sketch_cd": "A sketch of a QIDI Box with its lid open. Slot {{slot}}'s reader is on the divider between slots C and D, and the tag goes on the side of the spool facing it.",
     "replay": "Play again"
-  },
-  "dry_blocked": {
-    "printing": "Drying can't start during a print.",
-    "busy": "Wait for the Box to finish what it is doing.",
-    "fed": "Eject {{slots}} first. Drying turns every slot's motor, which would move filament fed into the Box. Leave the spools on the rollers."
   }
 }

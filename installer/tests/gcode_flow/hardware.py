@@ -21,8 +21,8 @@ from dataclasses import dataclass, field
 
 NEVER = 9999999999999999.
 # How fast the stand-in heaters heat and cool, in degrees per second, and the room they cool to.
-HEAT_RATE = {"extruder": 4., "heater_bed": 1., "chamber": .2}
-COOL_RATE = {"extruder": 1.5, "heater_bed": .2, "chamber": .05}
+HEAT_RATE = {"extruder": 4., "heater_bed": 1., "chamber": .2, "box": .1}
+COOL_RATE = {"extruder": 1.5, "heater_bed": .2, "chamber": .05, "box": .02}
 AMBIENT = 25.
 # The longest a heater wait may take before the harness reports it would never finish, in seconds.
 LONGEST_WAIT = 3600.

@@ -245,8 +245,8 @@ install:
       - "box_loaded_slot.cfg"
       - "box_slot_jog.cfg"
       - "box_spool_roll.cfg"
+      - "box_heat.cfg"
       - "box_humidity.cfg"
-      - "box_dry_guard.cfg"
       - "box_runout_continue.cfg"
       - "print_guard.cfg"
       - "box_circulation.cfg"
@@ -324,9 +324,9 @@ install:
     - id: box_humidity
       source: "klipper/extras/box_humidity.py"
       destination: "klippy/extras/vo_box_humidity.py"
-    - id: box_dry_guard
-      source: "klipper/extras/box_dry_guard.py"
-      destination: "klippy/extras/vo_box_dry_guard.py"
+    - id: box_heat
+      source: "klipper/extras/box_heat.py"
+      destination: "klippy/extras/vo_box_heat.py"
     - id: box_runout_continue
       source: "klipper/extras/box_runout_continue.py"
       destination: "klippy/extras/vo_box_runout_continue.py"
@@ -968,10 +968,10 @@ system_optimizations:
     service_worker: /home/qidi/fluidd/sw.js
   # The project's Fluidd fork release; the bundle builder downloads and verifies it.
   fluidd_build:
-    version: v1.37.7-vo-2923e25
-    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-2923e25/fluidd.zip
+    version: v1.37.7-vo-b0156d5
+    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-b0156d5/fluidd.zip
     archive: system/fluidd.zip
-    sha256: d1297d277036e46d9428be07c7812d70028fad8e1f8eaa2aacc69be1c1cabbb4
+    sha256: d846cb028cfe09d1409f9acf6f505fd7bc0faba132540ee5957e53049f1bbcbb
   # Valve Oil UI; the bundle builder builds it from source and adds the archive's sha256 to the bundled manifest.
   valve_oil_ui:
     source: ui

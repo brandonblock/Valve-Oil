@@ -91,8 +91,6 @@ enum Req {
     Files(files::FilesReq),
     /// For the print's screens (`print_flow`).
     Print(print_flow::Reply),
-    /// `valve_oil_ui` `box_dry`, the dries Valve Oil started.
-    BoxDry,
     /// The Box heaters' configured limits.
     BoxSettings,
     /// Recent console lines.
@@ -201,8 +199,6 @@ pub struct App {
     trimmed_at: Option<Instant>,
     log: Option<std::fs::File>,
     files: files::Work,
-    /// Which Boxes were drying at the last status, to read Valve Oil's drying records again when one starts.
-    drying: Vec<bool>,
     /// Settings', Klipper stopped's, and standby's timers and requests.
     sys: system::Local,
 }
@@ -242,7 +238,6 @@ impl App {
             trimmed_at: None,
             log,
             files: files::Work::default(),
-            drying: Vec::new(),
             sys: system::Local::new(),
         }
     }
@@ -738,10 +733,6 @@ impl App {
         self.dirty |= self.view.control.settle(&self.state.printer, now);
     }
 
-    fn request_box_dry(&mut self) {
-        self.request("server.database.get_item", json!({"namespace": "valve_oil_ui", "key": "box_dry"}), Req::BoxDry);
-    }
-
     fn moonraker(&mut self, m: Incoming) {
         match m {
             Incoming::Connected => {
@@ -829,7 +820,6 @@ impl App {
                 self.after_status();
                 self.load_filament_list();
                 if self.box_or_controller() {
-                    self.request_box_dry();
                     self.request(
                         "server.gcode_store",
                         json!({"count": crate::data::box_model::CONSOLE_LINES}),
@@ -897,7 +887,6 @@ impl App {
             Req::Files(r) => self.files_reply(r, v),
             Req::Print(why) => self.print_reply(why, Ok(v)),
             Req::Move => self.move_done(),
-            Req::BoxDry => self.state.box_dry = crate::data::box_model::dry_runs(&v["value"]),
             Req::BoxSettings => {
                 self.loading.remove("box-settings");
                 qbox::take_settings(&mut self.state, &v);
@@ -943,7 +932,6 @@ impl App {
                 self.loading.remove(&format!("meta:{name}"));
             }
             Req::Objects | Req::Subscribe | Req::Resubscribe => self.listing = false,
-            Req::BoxDry => self.state.box_dry.clear(),
             Req::BoxSettings => {
                 self.loading.remove("box-settings");
             }
@@ -1002,24 +990,9 @@ impl App {
         }
     }
 
-    /// Reads what a status change makes necessary: the printing file's metadata, and Valve Oil's drying records
-    /// when a Box starts drying (another browser may have started it, as VO UI reads them again then).
+    /// Reads what a status change makes necessary: the printing file's metadata.
     fn after_status(&mut self) {
         self.dirty |= self.view.control.settle(&self.state.printer, Instant::now());
-        let drying: Vec<bool> = self
-            .state
-            .printer
-            .get("box_extras", "boxes")
-            .as_array()
-            .map(|a| a.iter().map(|b| b["dry_state"].as_f64() == Some(1.0)).collect())
-            .unwrap_or_default();
-        if drying != self.drying {
-            let started = drying.iter().enumerate().any(|(i, d)| *d && !self.drying.get(i).copied().unwrap_or(false));
-            self.drying = drying;
-            if started {
-                self.request_box_dry();
-            }
-        }
         let job = Job::read(&self.state.printer);
         if !job.filename.is_empty()
             && !self.state.meta.contains_key(&job.filename)

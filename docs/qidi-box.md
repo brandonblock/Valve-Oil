@@ -43,6 +43,22 @@ T4 not run: QIDI's tool change runs only during a print. To load a slot, use Loa
 
 Box heater targets can be set from Fluidd, up to 65 °C, the Box's advertised maximum.
 
+### Drying
+
+Drying is Box heat that turns off after a time. In Valve Oil UI or on the VO screen, set the Box's temperature and pick how long under **Turn off after**. While it heats you can change the temperature, change the time, or clear it so the heat stays on. Every screen shows the time left, Fluidd's Box card included.
+
+- Setting the Box heater to 0 from anywhere stops the time too.
+- After a Klipper restart or a power cut, no Box heats until you start it again.
+- **Dry** on QIDI's touchscreen app, or `BOX_START_DRYING BOX=1 TEMP=50 TIME=8` in the console (`ENABLE_BOX_DRY BOX=1 TEMP=50 END_TIME=8` on the Max 4's 01.01.06 firmware), starts the same timed heat. QIDI's app shows the heater's temperature but not the time left. `BOX_STOP_DRYING BOX=1` stops it.
+
+The empty slots of a drying Box [turn their spools](#turning-spools-while-the-box-heats) as for any Box heat.
+
+### Printing while a Box dries
+
+A print starts while a Box dries, and a Box can start drying during a print. Neither waits for the other, and the print doesn't pause or slow for the Box.
+
+The print's end, a cancel, and the printer's idle timeout leave a Box heating on a timer alone, so it heats until its time runs out. Heat without a time goes off at the end of a print.
+
 Each Box's processor temperature shows in Fluidd's temperature card as **Box1 MCU** through **Box4 MCU**. These sensors have no limits, so they never stop a print.
 
 ### Box heater switching speed
@@ -58,11 +74,10 @@ Values from `0.01` to `0.1` work, and anything else keeps `0.1`. If you've short
 
 ### Turning spools while the Box heats
 
-With this on, while a Box's heater has a target, each of its empty slots turns its spool back 25 mm every 5 minutes, one slot at a time, so the spool sits in the heat on a different side. A print doesn't pause or slow for it.
+While a Box's heater has a target, each of its empty slots turns its spool back 25 mm every 5 minutes, one slot at a time, so the spool sits in the heat on a different side. A print doesn't pause or slow for it.
 
 - Only empty slots turn. Put the spool on the rollers without feeding its filament. A slot with filament parked at the hub or loaded to the toolhead never turns.
-- Nothing turns while a print is paused, while the Box loads, unloads, or changes tools, or while QIDI's drying runs on that Box.
-- It's off until you turn on **Turn spools while heating** in the QIDI Box card's settings, or run `SAVE_VARIABLE VARIABLE=vo_box_spool_roll VALUE=1`. `VALUE=0` turns it off again.
+- Nothing turns while a print is paused, or while the Box loads, unloads, or changes tools.
 
 ### Box fans on a warm printer
 
@@ -75,12 +90,6 @@ On a printer whose chamber keeps the Box warm, a higher temperature stops the fa
 
 Heating and slot motors still run the fans. RS-485 Boxes are unchanged.
 
-### Printing while a Box dries
-
-A print doesn't start while QIDI's timed drying runs on a USB Box. It stops with `Box 2 is drying. Stop drying before starting a print.` Drying can't start during a print either, and stops with `Box drying can't start during a print. Set the Box heater target instead.` QIDI's drying stops the print for about 20 seconds every 5 minutes to turn the spools, and a turn while the printer homes or probes shuts Klipper down with `Internal error on command:"RUN_STEPPER"`.
-
-To keep the Box warm through a print, set its heater target (Valve Oil UI's **Heat**). [Turning spools while the Box heats](#turning-spools-while-the-box-heats) can turn the empty slots' spools without pausing the print.
-
 ### Box humidity
 
 Each QIDI Box measures its humidity. QIDI calls below 40 % normal, below 60 % high, and anything above that too high.
@@ -91,14 +100,14 @@ When a print takes a Box slot, at print start and at each tool change, Valve Oil
 Box 1 is at 52 % humidity with Generic PETG (PETG) in 1C, at or above the 40 % warning level. PETG takes up moisture, which can cause stringing, bubbles, and weak parts. The print goes on; dry the filament before printing it again.
 ```
 
-Fluidd and Valve Oil UI show **Box 1 is too humid for its filament.** until that Box's humidity falls below the warning level or the next print starts. It only warns. The print never waits or stops for it, and Valve Oil never starts drying by itself. To dry the filament, use **Dry** on the Box card or the touchscreen between prints.
+Fluidd and Valve Oil UI show **Box 1 is too humid for its filament.** until that Box's humidity falls below the warning level or the next print starts. It only warns. The print never waits or stops for it, and Valve Oil never starts drying by itself. To dry the filament, [heat the Box with a time](#drying).
 
 - Filaments that warn: nylon (PA, PA6, PA12, PAHT, PPA, UltraPA), PET and PETG, TPU, TPE, TPEE, PEBA, PVA, BVOH, PC, and PPS, with their `-CF`, `-GF`, and other kinds. PLA, ABS, and ASA don't warn.
 - The external spool and tool changes outside a print aren't checked.
 - `SAVE_VARIABLE VARIABLE=vo_box_humidity_threshold VALUE=50` warns at 50 % instead. From `10` to `90`.
 - `SAVE_VARIABLE VARIABLE=vo_box_humidity_warning VALUE=0` turns the check off, and `VALUE=1` back on.
 
-`VO_BOX_HUMIDITY` shows each Box's humidity and temperature, how long it has been at or above the warning level, whether it's drying, and both settings.
+`VO_BOX_HUMIDITY` shows each Box's humidity and temperature, how long it has been at or above the warning level, whether it heats on a timer, and both settings.
 
 ## Load and unload speed
 

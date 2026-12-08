@@ -1,6 +1,5 @@
 {
  "now": 1796589120.0,
- "box_dry": {"1": {"start": 1796566920.0, "hours": 8, "temp": 55}},
  "objects": [
   "webhooks",
   "print_stats",
@@ -23,7 +22,8 @@
   "aht20_f heater_box1",
   "heater_generic heater_box1",
   "filament_switch_sensor filament_switch_sensor",
-  "vo_pause_timeout"
+  "vo_pause_timeout",
+  "vo_box_heat"
  ],
  "settings": {
   "extruder": {
@@ -124,7 +124,7 @@
   "box_extras": {
    "boxes": [
     {
-     "dry_state": 1,
+     "dry_state": 0,
      "end_time": 1796595720.0,
      "filament_info": [
       {
@@ -183,6 +183,11 @@
   },
   "vo_pause_timeout": {
    "resuming": false
+  },
+  "vo_box_heat": {
+   "end_times": [
+    1796595720.0
+   ]
   }
  },
  "temperature_store": {
