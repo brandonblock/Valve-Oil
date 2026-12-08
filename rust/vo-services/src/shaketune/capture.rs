@@ -3,7 +3,13 @@
 //! A sequence of records, each one line of JSON ending in `\n`, a sample record followed by its samples:
 //! - first: `{"format": "vo-shaketune-capture", "version": 1, "tool": ..., "created": ..., "params": {...}}`
 //! - samples: `{"m": "<measurement>", "n": <count>}` and `count` × (time, x, y, z) as little-endian f64
+//! - a vibrations pass's constant-speed window, in print time: `{"m": "<measurement>", "cruise": [t0, t1]}`, one
+//!   record per pass
+//! - an axes map move's rest windows before and after it, in print time:
+//!   `{"m": "<measurement>", "rest": [[t0, t1], [t2, t3]]}`
 //! - last: `{"end": true}`
+//!
+//! A capture without cruise or rest records analyzes as captures did before they existed.
 //!
 //! Reading indexes the records first and loads one measurement's samples when asked, so an analysis holds only the
 //! measurements it is working on.
@@ -36,10 +42,35 @@ impl Samples {
     }
 }
 
+/// A window of print time, (start, end).
+pub type Window = (f64, f64);
+
 struct Measurement {
     name: String,
     /// (offset of the first sample, sample count) of each record
     chunks: Vec<(u64, u64)>,
+    cruise: Vec<Window>,
+    rest: Vec<Window>,
+}
+
+impl Measurement {
+    fn new(name: &str) -> Measurement {
+        Measurement {
+            name: name.to_string(),
+            chunks: Vec::new(),
+            cruise: Vec::new(),
+            rest: Vec::new(),
+        }
+    }
+}
+
+fn window(value: &Value) -> Option<Window> {
+    let pair = value.as_array()?;
+    let (start, end) = match pair.as_slice() {
+        [a, b] => (a.as_f64()?, b.as_f64()?),
+        _ => return None,
+    };
+    (start.is_finite() && end.is_finite() && start < end).then_some((start, end))
 }
 
 pub struct Capture {
@@ -84,6 +115,27 @@ impl Capture {
                 .get("m")
                 .and_then(Value::as_str)
                 .ok_or("A capture record names no measurement.")?;
+            let index = match measurements.iter().position(|m| m.name == name) {
+                Some(i) => i,
+                None => {
+                    measurements.push(Measurement::new(name));
+                    measurements.len() - 1
+                }
+            };
+            if let Some(cruise) = record.get("cruise") {
+                let cruise = window(cruise).ok_or("A capture's cruise record isn't a window of two times.")?;
+                measurements[index].cruise.push(cruise);
+                continue;
+            }
+            if let Some(rest) = record.get("rest") {
+                let rest = rest
+                    .as_array()
+                    .map(|windows| windows.iter().map(window).collect::<Option<Vec<Window>>>())
+                    .and_then(|w| w.filter(|w| w.len() == 2))
+                    .ok_or("A capture's rest record isn't two windows of two times.")?;
+                measurements[index].rest = rest;
+                continue;
+            }
             let count = record
                 .get("n")
                 .and_then(Value::as_u64)
@@ -96,13 +148,7 @@ impl Capture {
                 return Err("The capture is incomplete: its recording stopped partway.".into());
             }
             reader.seek(SeekFrom::Start(end)).map_err(|e| e.to_string())?;
-            match measurements.iter_mut().find(|m| m.name == name) {
-                Some(m) => m.chunks.push((offset, count)),
-                None => measurements.push(Measurement {
-                    name: name.to_string(),
-                    chunks: vec![(offset, count)],
-                }),
-            }
+            measurements[index].chunks.push((offset, count));
         }
         if !ended {
             return Err("The capture is incomplete: its recording stopped partway.".into());
@@ -116,15 +162,36 @@ impl Capture {
         })
     }
 
-    /// Measurement names in the order they were first recorded.
+    /// Names of the measurements with samples, in the order they were first recorded.
     pub fn names(&self) -> Vec<String> {
-        self.measurements.iter().map(|m| m.name.clone()).collect()
+        self.measurements
+            .iter()
+            .filter(|m| !m.chunks.is_empty())
+            .map(|m| m.name.clone())
+            .collect()
+    }
+
+    fn measurement(&self, name: &str) -> Option<&Measurement> {
+        self.measurements.iter().find(|m| m.name == name)
+    }
+
+    /// The constant-speed windows of a measurement's passes, in the order recorded. Empty when the capture has none.
+    pub fn cruise(&self, name: &str) -> Vec<Window> {
+        self.measurement(name).map(|m| m.cruise.clone()).unwrap_or_default()
+    }
+
+    /// The rest windows before and after a measurement's move, or None when the capture has none.
+    pub fn rest(&self, name: &str) -> Option<[Window; 2]> {
+        match self.measurement(name).map(|m| m.rest.as_slice()) {
+            Some(&[before, after]) => Some([before, after]),
+            _ => None,
+        }
     }
 
     pub fn load(&mut self, name: &str) -> Result<Samples, String> {
-        let chunks = match self.measurements.iter().find(|m| m.name == name) {
-            Some(m) => m.chunks.clone(),
-            None => return Err(format!("The capture has no measurement {name}.")),
+        let chunks = match self.measurement(name) {
+            Some(m) if !m.chunks.is_empty() => m.chunks.clone(),
+            _ => return Err(format!("The capture has no measurement {name}.")),
         };
         let total: u64 = chunks.iter().map(|c| c.1).sum();
         let total = usize::try_from(total).map_err(|_| "A measurement is too long.")?;
@@ -192,6 +259,18 @@ fn read_line(reader: &mut BufReader<Box<dyn Source>>, limit: usize) -> Result<Op
 /// A capture's bytes, for tests and the reference cases.
 #[cfg(test)]
 pub fn write(tool: &str, params: &Value, measurements: &[(String, Samples)], end: bool) -> Vec<u8> {
+    write_with(tool, params, measurements, &[], end)
+}
+
+/// A capture's bytes with `records` (cruise or rest records) after the samples.
+#[cfg(test)]
+pub fn write_with(
+    tool: &str,
+    params: &Value,
+    measurements: &[(String, Samples)],
+    records: &[Value],
+    end: bool,
+) -> Vec<u8> {
     let mut out = Vec::new();
     let header = serde_json::json!({"format": FORMAT, "version": VERSION, "tool": tool,
         "created": "2026-12-06T21:30:00", "params": params});
@@ -209,6 +288,10 @@ pub fn write(tool: &str, params: &Value, measurements: &[(String, Samples)], end
                 }
             }
         }
+    }
+    for record in records {
+        out.extend_from_slice(record.to_string().as_bytes());
+        out.push(b'\n');
     }
     if end {
         out.extend_from_slice(b"{\"end\": true}\n");
@@ -246,6 +329,45 @@ mod tests {
         let b = capture.load("B").unwrap();
         assert_eq!(b.x, [100., 101., 102.]);
         assert_eq!(capture.load("A").unwrap().y, [0., -1., -2., -3., -4.]);
+    }
+
+    #[test]
+    fn reads_cruise_and_rest_windows() {
+        let records = [
+            serde_json::json!({"m": "C", "cruise": [1.0, 2.0]}),
+            serde_json::json!({"m": "A", "cruise": [0.5, 1.5]}),
+            serde_json::json!({"m": "A", "cruise": [2.5, 3.5]}),
+            serde_json::json!({"m": "B", "rest": [[0.0, 0.4], [1.6, 2.0]]}),
+        ];
+        let bytes = write_with(
+            "vibrations",
+            &serde_json::json!({}),
+            &[("A".into(), samples(5, 0.)), ("B".into(), samples(3, 100.))],
+            &records,
+            true,
+        );
+        let mut capture = Capture::open(Box::new(Cursor::new(bytes))).unwrap();
+        // A measurement with windows and no samples isn't one to analyze
+        assert_eq!(capture.names(), ["A", "B"]);
+        assert_eq!(capture.cruise("A"), [(0.5, 1.5), (2.5, 3.5)]);
+        assert!(capture.cruise("B").is_empty());
+        assert_eq!(capture.rest("B"), Some([(0.0, 0.4), (1.6, 2.0)]));
+        assert_eq!(capture.rest("A"), None);
+        assert!(capture.load("C").is_err());
+        assert_eq!(capture.load("A").unwrap().len(), 5);
+    }
+
+    #[test]
+    fn refuses_malformed_windows() {
+        for record in [
+            serde_json::json!({"m": "A", "cruise": [2.0, 1.0]}),
+            serde_json::json!({"m": "A", "cruise": [1.0]}),
+            serde_json::json!({"m": "A", "rest": [[0.0, 1.0]]}),
+        ] {
+            let measurements = [("A".to_string(), samples(5, 0.))];
+            let bytes = write_with("axes_map", &serde_json::json!({}), &measurements, &[record], true);
+            assert!(Capture::open(Box::new(Cursor::new(bytes))).is_err());
+        }
     }
 
     #[test]

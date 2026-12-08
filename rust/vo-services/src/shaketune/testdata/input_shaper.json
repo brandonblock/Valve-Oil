@@ -9,7 +9,7 @@
     "min_freq": 10.0,
     "max_freq": 110.0,
     "accel_per_hz": 60.0,
-    "hz_per_sec": 1.0,
+    "hz_per_sec": 9.0,
     "sweeping_accel": 400.0,
     "sweeping_period": 1.2
    },
@@ -1714,6 +1714,11 @@
     2.187211394118125
    ]
   },
-  "max_smoothing_computed": 0.12581308727135734
+  "max_smoothing_computed": 0.12581308727135734,
+  "max_freq": 200.0,
+  "shaper_search_max_freq": 150.0,
+  "best_at_search_limit": false,
+  "unfitted_shapers": [],
+  "flat": false
  }
 }
