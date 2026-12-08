@@ -18,14 +18,14 @@ import threading
 import time
 from pathlib import Path
 
-from installer.tests.interface.harness import Printer, Service, WebSocketClient, for_each_implementation
+from installer.tests.interface.harness import Printer, Service, WebSocketClient, for_each_implementation, port
 
 try:
     from PIL import Image
 except ImportError:  # The pixel checks need a JPEG decoder; the rest run without one.
     Image = None
 
-PORT = 7130
+PORT = port(7130)
 FRAMEBUFFER = "/dev/fb0"
 TOUCH = "/dev/input/event1"
 FBIOGET_VSCREENINFO = 0x4600

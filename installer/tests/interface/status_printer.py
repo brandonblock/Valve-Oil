@@ -16,9 +16,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from installer.tests.interface.harness import REPO_ROOT, WAIT, FakeMoonraker, Printer, Service
+from installer.tests.interface.harness import REPO_ROOT, WAIT, FakeMoonraker, Printer, Service, port
 
-PORT = 7133
+PORT = port(7133)
 BASE = f"http://127.0.0.1:{PORT}"
 HOME = "/home/qidi"
 PRINTER_DATA = f"{HOME}/printer_data"

@@ -102,6 +102,15 @@ jobs:
       - if: steps.plan.outputs.run == 'true'
         name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
+      # Each test module's time last run, so the slowest start first and slow ones run a test per worker
+      # (scripts/run_installer_core_tests.py). Saved under a new key each run; a run restores the latest.
+      - if: steps.plan.outputs.run == 'true'
+        name: Restore test times
+        uses: actions/cache@v4
+        with:
+          path: build/test-durations.json
+          key: test-durations-${{ github.run_id }}
+          restore-keys: test-durations-
       - if: steps.plan.outputs.run == 'true'
         name: Run core tests
         run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only core-tests
@@ -135,6 +144,18 @@ jobs:
             ~/.cache/valve-oil/cargo
           key: cargo-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: cargo-
+      # The interface tests' times last run (as the core tests'), and the digests of vo-services builds earlier CI runs
+      # made, by a hash of their source: scripts/build_vo_services.py skips the container build when this source was
+      # built before. Saved under a new key each run; a run restores the latest.
+      - if: steps.plan.outputs.run == 'true'
+        name: Restore test times and earlier builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/interface-test-durations.json
+            ~/.cache/valve-oil/vo-services-builds
+          key: rust-runs-${{ github.run_id }}
+          restore-keys: rust-runs-
       - if: steps.plan.outputs.run == 'true'
         name: Run the Rust check
         run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust

@@ -67,7 +67,7 @@ impl Holder {
             if self.lock().cancelled {
                 break;
             }
-            match TcpStream::connect(ADDRESS) {
+            match TcpStream::connect(&*vo_common::net::local(ADDRESS)) {
                 Ok(stream) => self.read(stream),
                 Err(error) => log(&format!("the camera stream couldn't be opened: {error}")),
             }

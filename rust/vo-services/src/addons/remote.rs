@@ -172,7 +172,7 @@ fn check_link(printer_id: String) {
 }
 
 fn octoeverywhere_status() -> Value {
-    let answer = Client::new(OCTOEVERYWHERE_STATUS).get_json("/", Duration::from_secs(2));
+    let answer = Client::new(&vo_common::net::local(OCTOEVERYWHERE_STATUS)).get_json("/", Duration::from_secs(2));
     let Some(data) = answer.ok().and_then(|data| data.as_object().cloned()) else {
         return json!({"unavailable": OCTOEVERYWHERE_UNAVAILABLE});
     };
