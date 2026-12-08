@@ -173,6 +173,8 @@ class Tree:
         # Batch mode can exit before a large output is fully written. A complete one ends with the motor-off commands
         # sent at exit, so a cut one is run again.
         for _ in range(5):
+            # klippy appends to its log, and a run again must not count the cut run's lines.
+            log.unlink(missing_ok=True)
             result = subprocess.run([sys.executable, "klippy/klippy.py", "printer.cfg", "-i", f"{name}.gcode",
                                      "-o", str(serial), "-d", "mcu.dict", "-l", str(log)],
                                     cwd=self.root, capture_output=True, text=True, timeout=600)
@@ -188,12 +190,14 @@ class Tree:
 
 
 def by_oid(dump: str) -> dict:
-    """Each object's commands in order. How commands for different objects interleave depends on host timing in batch
-    mode, so streams are compared per object."""
+    """Each stepper's commands in order: the step output. How different objects' commands interleave, and the clocks
+    of other objects' commands, can depend on host timing in batch mode, so they aren't compared."""
+    steppers = set(int(m) for m in re.findall(r"config_stepper oid=(\d+)", dump))
     out: dict = {}
     for line in dump.splitlines():
         m = re.search(r"\boid=(\d+)", line)
-        out.setdefault(int(m.group(1)) if m else None, []).append(line.strip())
+        if m and int(m.group(1)) in steppers:
+            out.setdefault(int(m.group(1)), []).append(line.strip())
     return out
 
 
