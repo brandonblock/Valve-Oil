@@ -22,8 +22,8 @@
 
 ## 3. vo-status live service
 
-- [ ] 3.1 Move the WebSocket code from `remote_screen/websocket.rs` to `vo-http`, and keep the remote screen's interface tests green.
-- [ ] 3.2 Add `status/accel.rs`:
+- [x] 3.1 Move the WebSocket code from `remote_screen/websocket.rs` to `vo-http`, and keep the remote screen's interface tests green.
+- [x] 3.2 Add `status/accel.rs`:
   - `GET /live` with the `Origin` check
   - the datagram socket bound only while viewers are connected
   - lease renewal, the print check, and the 10-minute idle pause with `resume`
@@ -37,18 +37,18 @@
   - a print state ends the stream
   - the 10-minute pause, using the test time scale
   - a bad `Origin` is refused
-- [ ] 3.3 Add the tap-test state machine. Verify with synthetic knocks (damped sines at ζ 0.05–0.15, 30–120 Hz, on noise): peaks within 1 Hz and ζ within 10 %, and a 15 s timeout with no knock.
-- [ ] 3.4 Measure vo-status's CPU with one and with three viewers on a host build fed 1600 Hz datagrams, and note it in `rust/README.md`'s service notes. One viewer must stay under 3 % of one core on the printers' target estimate.
+- [x] 3.3 Add the tap-test state machine. Verify with synthetic knocks (damped sines at ζ 0.05–0.15, 30–120 Hz, on noise): peaks within 1 Hz and ζ within 10 %, and a 15 s timeout with no knock.
+- [x] 3.4 Measure vo-status's CPU with one and with three viewers on a host build fed 1600 Hz datagrams, and note it in `rust/README.md`'s service notes. One viewer must stay under 3 % of one core on the printers' target estimate.
 - [ ] 3.5 Rebuild the printers' program with `scripts/build_vo_services.py --install` and update the crate notices with `scripts/rust_licenses.py` if dependencies changed.
 
 ## 4. nginx route
 
-- [ ] 4.1 Give `/vo-status/` in `installer/runtime/remote_screen.py` the upgrade headers and a 60 s read timeout. Verify with `installer/tests/host/test_system_optimization_flow.py` updated for the new block, replacing earlier forms whole and keeping CRLF sites intact.
+- [x] 4.1 Give `/vo-status/` in `installer/runtime/remote_screen.py` the upgrade headers and a 60 s read timeout. Verify with `installer/tests/host/test_system_optimization_flow.py` updated for the new block, replacing earlier forms whole and keeping CRLF sites intact.
 
 ## 5. Valve Oil UI
 
 - [x] 5.1 Rework `screens/Tune.tsx` into Bed, Probe and Motion with the homing status in the header and the old links mapped. Move the bed, soak and leveling cards to Bed, and probe, load cell, endstops and helpers to Probe. Remove Klipper's input shaper card and its log parsing. Verify with unit tests of tab selection and the old links, the homing-header scenarios from the spec, and screenshots of each tab at 1600 px, 1024 px and 390 px against the fake Moonraker.
-- [ ] 5.2 Add `components/tune/motion/live-protocol.ts` and `useLiveAccel()`, which decode frames, reconnect, and pause while hidden. Verify with tests that decode frames written by the Rust tests' fixtures, and that the socket closes when Motion is left or the page is hidden.
+- [x] 5.2 Add `components/tune/motion/live-protocol.ts` and `useLiveAccel()`, which decode frames, reconnect, and pause while hidden. Verify with tests that decode frames written by the Rust tests' fixtures, and that the socket closes when Motion is left or the page is hidden.
 - [x] 5.3 Port the mockup's spectrum, waterfall, traces, meters and readout to TypeScript canvas renderers in `components/tune/motion/`. Verify with unit tests of the scales and peak labels, and a screenshot comparison against mockup C in dark and light themes.
 - [x] 5.4 Build `MotionPanel`, `ToolRail` and `Inspector` per mockup C:
   - live tools: levels, Shake with its confirmation and slider, Tap test, peaks, and the paused and printing states
