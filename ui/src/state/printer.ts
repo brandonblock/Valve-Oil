@@ -3,6 +3,7 @@ import { createStore, useStore } from '../lib/store'
 import { readLocal, saveLocal } from '../lib/browser'
 import { misreadGcodeNumber } from '../components/control/gcode'
 import { t } from '../i18n'
+import { START_SPOOL_CHOICE_OBJECT } from './start-spool-choice'
 
 export type KlippyState = 'startup' | 'ready' | 'error' | 'shutdown' | 'disconnected' | 'unknown'
 // Klipper object status: object name -> field -> value. Values are whatever Klipper reports.
@@ -168,6 +169,8 @@ const SUBSCRIBE = [
   'closed_loop ',
   'gcode_macro TIMELAPSE_TAKE_FRAME',
   'gcode_macro VO_LIGHT_EFFECT',
+  // Valve Oil's print start asking to print from the external spool.
+  START_SPOOL_CHOICE_OBJECT,
 ]
 const extraMatchers: ((name: string) => boolean)[] = []
 // Objects subscribed to only some fields: configfile's settings are large and queried once instead.

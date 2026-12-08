@@ -6,7 +6,8 @@ import { Spool } from './Spool'
 import { client, runGcode, usePrinter } from '../state/printer'
 import { PRINT_CHOICE_CLEAR, polarCoolerOffered, printChoiceCommand, printChoiceDefaults, type PrintChoice } from '../state/print-choice'
 import { deleteItem, fetchMeta, thumbnailUrl, type FileMeta } from '../state/files'
-import { boxCommands, filamentLists, loadFilamentLists, useBox, QIDI_BOX_EXTERNAL_SLOT } from '../state/box'
+import { filamentLists, loadFilamentLists, useBox, QIDI_BOX_EXTERNAL_SLOT } from '../state/box'
+import { chooseSource, externalChosen, sourceCommands, sourcesOk, type PrintSources } from '../state/print-sources'
 import { matchQidiBoxSlots, qidiBoxFileTools, qidiBoxSlotsForTool, normalizeQidiColor, qidiTextColor, type QidiBoxFileMetadata } from '../qidi/qidi-box'
 import { displayName, fmtBytes, fmtDuration, fmtAgo } from '../lib/format'
 import { useJob, isActive } from '../state/job'
@@ -21,13 +22,17 @@ function boxMetadata(meta: FileMeta): QidiBoxFileMetadata {
 // Files already rescanned for the filaments they use, so a file Moonraker still can't read is rescanned once.
 const rescanned = new Set<string>()
 
-/** File details and Start print. With a QIDI Box connected, each filament in the file is matched to a loaded slot first. */
+/**
+ * File details and Start print. With a QIDI Box connected and on, each filament in the file is matched to a loaded slot
+ * first, or the external spool prints every filament for this print. With the Box off, every filament prints from the
+ * external spool.
+ */
 export function PrintDialog({ filename, onClose }: { filename: string; onClose: () => void }) {
   const [meta, setMeta] = useState<FileMeta | null>(null)
   const box = useBox()
   const job = useJob()
   const hasBox = box.boxCount > 0
-  const [mapping, setMapping] = useState<Record<number, number | null>>({})
+  const [mapping, setMapping] = useState<PrintSources>({})
   const [starting, setStarting] = useState(false)
   const variables = usePrinter((s) => s.status.save_variables?.variables ?? {})
   const objects = usePrinter((s) => s.objects)
@@ -72,17 +77,17 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
   }, [fileTools, listsReady])
 
   const useBoxForPrint = box.enabled
-  const missing = fileTools ? fileTools.tools.filter((t) => mapping[t.tool] == null) : []
-  const mappingOk = !hasBox || !useBoxForPrint || !fileTools || (fileTools.named ? missing.length === 0 : missing.length < fileTools.tools.length)
+  const sources = { hasBox, enabled: useBoxForPrint, fileTools, sources: mapping }
+  const mappingOk = sourcesOk(sources)
+  // The external spool prints every filament: chosen for this print, or the Box is off.
+  const external = !useBoxForPrint || (fileTools != null && externalChosen(fileTools.tools, mapping))
   const busy = isActive(job.state)
 
   const start = async () => {
     setStarting(true)
     try {
-      if (hasBox && useBoxForPrint && fileTools) {
-        const lines = fileTools.tools.filter((t) => mapping[t.tool] != null).map((t) => boxCommands.mapTool(t.tool, mapping[t.tool]!))
-        if (lines.length) await runGcode(lines.join('\n'))
-      }
+      const lines = sourceCommands(sources)
+      if (lines.length) await runGcode(lines.join('\n'))
       const choice = printChoiceCommand(filename, chosen, defaults)
       if (choice) await runGcode(choice)
       try {
@@ -157,20 +162,14 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
 
       {hasBox && fileTools && (
         <div className="mt-4 grid gap-3">
-          <div className="flex items-center gap-3 rounded-xl bg-inset px-3.5 py-2.5 shadow-[inset_0_0_0_1px_var(--line)]">
-            <div className="min-w-0 flex-1">
-              <div className="font-semibold">{t('app.print.use_box')}</div>
-              <div className="text-[12.5px] text-ink-3">{useBoxForPrint ? t('app.print.use_box_on') : t('app.print.use_box_off')}</div>
-            </div>
-            <Toggle checked={useBoxForPrint} label={t('app.print.use_box')} onChange={(v) => attempt(() => runGcode(boxCommands.setting('enable_box', v)))} />
-          </div>
+          {!useBoxForPrint && <div className="text-ink-2">{t('app.print.box_off')}</div>}
           {useBoxForPrint && fileTools.tools.length > 0 && <div className="text-ink-2">{t('app.print.choose_slots')}</div>}
-          {useBoxForPrint && !fileTools.named && (
-            <div className="text-ink-2">{t('app.print.unnamed')}</div>
-          )}
+          {useBoxForPrint && !fileTools.named && !external && <div className="text-ink-2">{t('app.print.unnamed')}</div>}
           {fileTools.tools.map((tool) => {
             const options = qidiBoxSlotsForTool(tool, box.slots)
             const color = normalizeQidiColor(tool.color)
+            const pick = (slot: number) => setMapping((m) => chooseSource(fileTools.tools, box.slots, m, tool.tool, slot))
+            const on = (slot: number) => mapping[tool.tool] === slot
             return (
               <div key={tool.tool} className="grid gap-2 rounded-xl px-3.5 py-2.5 shadow-[inset_0_0_0_1px_var(--line)]">
                 <div className="flex items-center gap-2.5">
@@ -180,20 +179,23 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
                   <span className="flex-1" />
                   {!useBoxForPrint && <span className="text-ink-3">{t('app.print.external_spool')}</span>}
                 </div>
-                {useBoxForPrint &&
-                  (options.length ? (
+                {useBoxForPrint && (
+                  <>
                     <div className="flex flex-wrap gap-1.5">
                       {options.map((s) => (
-                        <button key={s.index} type="button" className={`choice pl-1.5! ${mapping[tool.tool] === s.index ? 'on' : ''}`} aria-pressed={mapping[tool.tool] === s.index} onClick={() => setMapping((m) => ({ ...m, [tool.tool]: m[tool.tool] === s.index ? null : s.index }))} title={[s.vendor, s.name].filter(Boolean).join(' ')}>
+                        <button key={s.index} type="button" className={`choice pl-1.5! ${on(s.index) ? 'on' : ''}`} aria-pressed={on(s.index)} onClick={() => pick(s.index)} title={[s.vendor, s.name].filter(Boolean).join(' ')}>
                           <Spool slot={s} size={20} label={false} />
                           {s.label}
                           <span className="font-medium text-ink-3">{s.name ?? s.type}</span>
                         </button>
                       ))}
+                      <button type="button" className={`choice ${on(QIDI_BOX_EXTERNAL_SLOT) ? 'on' : ''}`} aria-pressed={on(QIDI_BOX_EXTERNAL_SLOT)} onClick={() => pick(QIDI_BOX_EXTERNAL_SLOT)}>
+                        {t('app.print.external_spool')}
+                      </button>
                     </div>
-                  ) : (
-                    <div className="text-[12.5px] text-ink-3">{tool.type ? t('app.print.none_of_type', { type: tool.type }) : t('app.print.none_matching')}</div>
-                  ))}
+                    {!options.length && !external && <div className="text-[12.5px] text-ink-3">{tool.type ? t('app.print.none_of_type', { type: tool.type }) : t('app.print.none_matching')}</div>}
+                  </>
+                )}
               </div>
             )
           })}
@@ -202,12 +204,12 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
               <TriangleAlert size={15} className="flex-none" /> {t('app.print.map_all')}
             </div>
           )}
-          {!useBoxForPrint && box.toolheadFilament === false && (
+          {external && box.toolheadFilament === false && (
             <div className="tone-warn flex items-center gap-2 rounded-lg px-3 py-2 text-ink">
               <TriangleAlert size={15} className="flex-none" /> {t('app.print.no_toolhead_filament')}
             </div>
           )}
-          {useBoxForPrint && box.slots.every((s) => s.index === QIDI_BOX_EXTERNAL_SLOT || !s.present) && <div className="text-ink-3">{t('app.print.no_slots')}</div>}
+          {useBoxForPrint && !external && box.slots.every((s) => s.index === QIDI_BOX_EXTERNAL_SLOT || !s.present) && <div className="text-ink-3">{t('app.print.no_slots')}</div>}
         </div>
       )}
     </Dialog>

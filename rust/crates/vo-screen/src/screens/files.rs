@@ -105,10 +105,10 @@ pub enum FilesAction {
     File(String),
     /// The print setup's back arrow.
     Back,
-    /// The print setup's Use QIDI Box.
-    UseBox(bool),
-    /// Choose (or, when chosen, clear) a tool's Box slot.
+    /// Choose (or, when chosen, clear) a tool's Box slot; from the external spool, the other tools are matched again.
     Slot(u32, usize),
+    /// Print every filament from the external spool, or, when chosen, go back to the matched Box slots.
+    External,
     MeshMenu,
     Mesh(String),
     PolarCooler(bool),

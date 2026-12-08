@@ -83,6 +83,17 @@ class MacroStatusTest(unittest.TestCase):
         self.assertEqual(self.status({})["loaded_slot"], "")
         self.assertEqual(self.status({})["max_accel"], 20000.)
 
+    def test_hub_clear_only_when_a_usb_box_hub_reads_no_filament(self) -> None:
+        cases = [
+            ("hub clear", {"box_extras": _Status(b_endstop_state=1)}, True),
+            ("filament at the hub", {"box_extras": _Status(b_endstop_state=0)}, False),
+            ("no reading", {"box_extras": _Status()}, False),
+            ("no USB Box", {}, False),
+        ]
+        for label, objects, expected in cases:
+            with self.subTest(label):
+                self.assertIs(self.status(objects)["hub_clear"], expected)
+
     def test_input_shaper_reports_live_and_saved_calibration(self) -> None:
         class FileConfig:
             def __init__(self, options):

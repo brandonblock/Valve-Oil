@@ -303,6 +303,125 @@ class PrintStartTests(checks.FlowTestCase):
                     self.assert_z_homes_after_leveling(printer)
                     checks.assert_rear_moves_around_the_chute(self, printer)
 
+    # QIDI's Box commands that move a slot motor or start its flow.
+    BOX_COMMANDS = {"BOX_PRINT_START", "T_MANAGER", "TRY_RESUME_PRINT", "EXTRUDER_LOAD", "EXTRUDER_UNLOAD",
+                    "LOAD_FILAMENT_CONTROL", "UNLOAD_FILAMENT_CONTROL"}
+    END = "OPTIMIZED_END_PRINT_FILAMENT_PREP T=0\nOPTIMIZED_END_NOZZLE_COOLDOWN_START EXHAUST_SPEED=0\n"
+
+    def external_at_toolhead(self, printer_id, slicer_name, toolchanges, *, hub=None, enable_box=1, end=False):
+        """Issue #553: Use QIDI Box on and T0 on 1A, with the external spool's filament at the toolhead and the Box's
+        tube off the hub, so the hub sensor reads clear (`hub=None`). Print start loaded 1A into the open hub."""
+        box = BoxSetup(boxes=1, enable_box=enable_box, tools={0: "slot0", 1: "slot1"}, loaded_slot="slot0",
+                       current_tool=0, hub=hub)
+        printer = FlowPrinter(printer_id, box=box)
+        printer.set_filament_detected(True)
+        job = slicer.print_from_start(slicer_name, printer_id, filaments=[slicer.Filament()] * 2, tool=0,
+                                      toolchanges=toolchanges)
+        printer.print_file(job.text + ("\n" + self.END if end else ""))
+        return printer, job
+
+    def assert_no_box_commands(self, printer, allowed=()):
+        forbidden = self.BOX_COMMANDS - set(allowed)
+        self.assertFalse(forbidden & {c.name for c in printer.trace},
+                         [c.line for c in printer.trace if c.name in forbidden])
+
+    def test_external_spool_filament_at_the_toolhead_prints_a_one_filament_print_from_it(self):
+        """With the hub clear, the toolhead's filament is the external spool's. A print with no filament changes
+        prints from it with the Box off for that print, without a Box load, and the normal end turns the Box back
+        on."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                printer, job = self.external_at_toolhead(printer_id, "orca", 0, end=True)
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertNotIn("BOX_PRINT_START", [c.name for c in printer.trace])
+                self.assertTrue(any("the QIDI Box hub is empty, so T0 prints from the external spool" in line
+                                    for line in printer.responses.lines))
+                self.assert_primes_only_on_the_prime_line(printer, job)
+                self.assertEqual(printer.variables()["enable_box"], 1)
+                self.assertEqual(printer.variables()["vo_box_off_for_external_tool"], 0)
+                self.assertEqual(printer.status("gcode_macro _VO_START_SPOOL_CHOICE")["pending"], 0)
+
+    def test_external_spool_filament_at_the_toolhead_asks_before_a_print_with_filament_changes(self):
+        """A print that changes filament, or whose start G-code doesn't say (QIDI Studio's pack), pauses before any
+        Box motion and asks. Resume prints every filament from the external spool: print start's prep runs again
+        without the Box and the start carries on to the prime line."""
+        cases = (("orca", 2), ("qidistudio", 0))
+        for printer_id in FIRMWARE:
+            for slicer_name, toolchanges in cases:
+                with self.subTest(printer=printer_id, slicer=slicer_name):
+                    printer, job = self.external_at_toolhead(printer_id, slicer_name, toolchanges)
+                    checks.assert_no_errors(self, printer)
+                    self.assertEqual(printer.status("print_stats")["state"], "paused")
+                    self.assertEqual(printer.status("gcode_macro _VO_START_SPOOL_CHOICE")["pending"], 1)
+                    self.assert_no_box_commands(printer)
+                    self.assertEqual(printer.variables()["enable_box"], 1)
+                    self.assertTrue(any("Resume to print every filament from the external spool" in line
+                                        for line in printer.responses.lines))
+
+                    printer.command("RESUME")
+                    checks.assert_no_errors(self, printer)
+                    self.assertEqual(printer.status("print_stats")["state"], "complete")
+                    # The start G-code's T0 still reaches QIDI's tool change, which does nothing with the Box off.
+                    self.assert_no_box_commands(printer, allowed=("T_MANAGER",))
+                    self.assertEqual(printer.status("gcode_macro _VO_START_SPOOL_CHOICE")["pending"], 0)
+                    self.assertEqual(printer.variables()["enable_box"], 0)
+                    self.assertEqual(printer.variables()["vo_box_off_for_external_tool"], 1)
+                    self.assertTrue(any("Printing every filament from the external spool" in line
+                                        for line in printer.responses.lines))
+                    self.assert_primes_only_on_the_prime_line(printer, job)
+                    checks.assert_rear_moves_around_the_chute(self, printer)
+
+    def test_cancel_while_print_start_asks_moves_no_box_slot(self):
+        """Cancel while print start asks ends the print without a Box step and clears the question, and the next
+        print asks again from scratch."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                printer, _ = self.external_at_toolhead(printer_id, "orca", 2)
+                printer.command("CANCEL_PRINT")
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+                self.assertEqual(printer.status("gcode_macro _VO_START_SPOOL_CHOICE")["pending"], 0)
+                self.assert_no_box_commands(printer)
+                self.assertEqual(printer.variables()["enable_box"], 1)
+
+    def test_other_toolhead_and_hub_readings_keep_the_box_start(self):
+        """Filament at the hub (the Box's own, or left there by a failed load), an empty toolhead, or Use QIDI Box
+        off leave print start as it was."""
+        for printer_id in FIRMWARE:
+            for name, hub, toolhead, enable_box, box_start in (("filament at the hub", "slot0", True, 1, True),
+                                                                ("empty toolhead", None, False, 1, True),
+                                                                ("Use QIDI Box off", None, True, 0, False)):
+                with self.subTest(printer=printer_id, case=name):
+                    box = BoxSetup(boxes=1, enable_box=enable_box, tools={0: "slot0"},
+                                   loaded_slot="slot0" if toolhead else "slot16", current_tool=0, hub=hub)
+                    printer = FlowPrinter(printer_id, box=box)
+                    printer.set_filament_detected(toolhead)
+                    job = slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()] * 2, tool=0,
+                                                  toolchanges=2)
+                    printer.print_file(job.text)
+                    checks.assert_no_errors(self, printer)
+                    self.assertEqual(printer.status("print_stats")["state"], "complete")
+                    self.assertEqual(any(c.name == "BOX_PRINT_START" for c in printer.trace), box_start)
+                    self.assertEqual(printer.status("gcode_macro _VO_START_SPOOL_CHOICE")["pending"], 0)
+
+    def test_a_tool_set_to_the_external_spool_prints_from_it_for_one_print(self):
+        """Valve Oil UI's print dialog and the VO screen save every tool as slot16 for an external spool print. Print
+        start turns the Box off for that print, says the tool is set to the external spool, and the end turns the
+        Box back on."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot16"}, loaded_slot="slot0", current_tool=0)
+                printer = FlowPrinter(printer_id, box=box)
+                printer.set_filament_detected(True)
+                job = slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()], tool=0)
+                printer.print_file(job.text + "\n" + self.END)
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertNotIn("BOX_PRINT_START", [c.name for c in printer.trace])
+                self.assertTrue(any("T0 is set to the external spool" in line for line in printer.responses.lines))
+                self.assertEqual(printer.variables()["enable_box"], 1)
+
     def chosen_start(self, printer_id, slicer_name, choice):
         """A print started as Valve Oil UI's print dialog starts it: the choice for the file, then the file."""
         printer = FlowPrinter(printer_id, box=BoxSetup(), saved_meshes=(SAVED_MESH,))

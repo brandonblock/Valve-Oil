@@ -902,6 +902,28 @@ With a USB Box attached, when the toolhead filament sensor detects filament, the
 - **THEN** `last_load_slot` is unchanged and the vendor command runs as before
 - **AND** the Box cards offer no external spool Unload while a Box is attached
 
+### Requirement: Print start uses external spool filament found at the toolhead
+With a USB Box attached and Use QIDI Box on, when print start finds filament at the toolhead filament sensor while the Box hub sensor reads clear, Valve Oil's configuration SHALL treat that filament as the external spool's. It SHALL do so before any Box motion, whatever the start tool's mapping. A print that uses one filament SHALL print it from the external spool, and a print that uses several SHALL pause and ask.
+
+#### Scenario: One filament prints from the external spool
+- **WHEN** a print that uses one filament starts in that state
+- **THEN** print start turns the Box off for this print, prepares the external spool without loading a Box slot, and the console says the toolhead holds the external spool's filament and the print uses it
+- **AND** normal slicer end G-code turns the Box back on, as after a start tool on no connected Box
+
+#### Scenario: Several filaments pause for the operator
+- **WHEN** a print that uses several filaments, or a print whose start G-code doesn't say how many it uses, starts in that state
+- **THEN** print start pauses the print before any Box motion, and the console says the toolhead holds the external spool's filament and asks to print every filament from it or cancel
+- **AND** VO UI and the VO screen show that question with Print from the external spool and Cancel print
+
+#### Scenario: The operator answers
+- **WHEN** the operator picks Print from the external spool, or resumes the paused start from any client
+- **THEN** print start turns the Box off for this print and continues from the external spool, and every later filament change keeps to it
+- **AND** when the operator picks Cancel print, the print is cancelled with no Box motion
+
+#### Scenario: Filament through the hub or an empty toolhead
+- **WHEN** the hub sensor detects filament or reports nothing, the toolhead sensor detects nothing, Use QIDI Box is off, no Box is attached, or the Box adapter is not the USB adapter
+- **THEN** print start prepares filament as it did before
+
 ### Requirement: QIDI Box tool change only during a print
 Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused. Otherwise it SHALL move nothing and the console SHALL say how to load a slot instead. During a print, a vendor tool-change step that raises an error instead of failing SHALL pause the tool-change flow on that step and pause the print, as a failed step does, unless Klipper has shut down.
 
@@ -1312,6 +1334,21 @@ VO UI's print dialog SHALL let the operator choose, for the print it starts, an 
 #### Scenario: No polar cooler known to be attached
 - **WHEN** the print dialog opens on a printer with no polar cooler known to be attached, including a Max 4 or Plus 5 whose configuration defines the cooler's pin
 - **THEN** the dialog offers no polar cooler choice
+
+### Requirement: Filament source chosen for one print
+VO UI's print dialog SHALL offer each Box slot that suits a filament and the external spool as that filament's source, for the print it starts. With Use QIDI Box on, choosing the external spool for any filament SHALL choose it for every filament, and the print SHALL run from the external spool with the Box back on at its end. With Use QIDI Box off, the dialog SHALL show every filament on the external spool and say the Box is off.
+
+#### Scenario: External spool chosen with the Box on
+- **WHEN** an operator chooses the external spool for a filament and starts the print
+- **THEN** every filament in the dialog shows the external spool, print start prints from the external spool without loading a Box slot, and Use QIDI Box is on again after the print ends normally
+
+#### Scenario: Box slots chosen
+- **WHEN** an operator chooses a Box slot for every filament and starts the print
+- **THEN** each tool's slot is saved before the print starts and Use QIDI Box is unchanged
+
+#### Scenario: Use QIDI Box is off
+- **WHEN** the print dialog opens with Use QIDI Box off and a Box attached
+- **THEN** every filament shows the external spool, the dialog says the Box is off and where to turn it on, and starting the print saves no tool's slot and leaves Use QIDI Box off
 
 ### Requirement: Config saves reach storage before Klipper restarts
 With the root filesystem mounted without `sync`, `SAVE_CONFIG` and `SAVE_CONFIG_QD` SHALL flush the `printer.cfg` they wrote, and its folder, to storage before Klipper restarts or the command finishes, so a power cut after the command leaves either the old or the new file, never an empty one.
