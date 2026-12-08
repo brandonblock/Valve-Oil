@@ -42,6 +42,8 @@ mod files;
 /// screen.
 pub const UNSUPPORTED_PANEL: u8 = 78;
 const SAMPLE: Duration = Duration::from_secs(1);
+/// How long the warning to wait for a move shows at most; it goes as soon as the move finishes.
+const WAIT_SHOWN: Duration = Duration::from_millis(3500);
 /// How often the printer's name, accent, and icon are read again, since Moonraker doesn't announce changes to them.
 const IDENTITY_EVERY: Duration = Duration::from_secs(60);
 
@@ -658,7 +660,13 @@ impl App {
                     }
                 }
                 if let Some(said) = self.view.control.say.take() {
-                    self.toast(Toast::error(said, Instant::now()));
+                    let now = Instant::now();
+                    let mut toast = Toast::error(said, now);
+                    // Waiting for a move is over within seconds, so its warning doesn't stay as long as an error.
+                    if toast.text == control::WAIT {
+                        toast.until = now + WAIT_SHOWN;
+                    }
+                    self.toast(toast);
                 }
             }
             Action::Klipper(a) => self.klipper_act(a),
@@ -721,8 +729,13 @@ impl App {
         self.toast(toast);
     }
 
+    /// A home or a move without homing from Control finished; the warning to wait for it goes with it.
     fn move_done(&mut self) {
-        self.view.control.inflight = self.view.control.inflight.saturating_sub(1);
+        let now = Instant::now();
+        if self.view.control.move_done(now) && self.view.toast.as_ref().is_some_and(|t| t.text == control::WAIT) {
+            self.view.toast = None;
+        }
+        self.dirty |= self.view.control.settle(&self.state.printer, now);
     }
 
     fn request_box_dry(&mut self) {
@@ -735,6 +748,7 @@ impl App {
                 self.state.connected = true;
                 self.pending.clear();
                 self.view.control.inflight = 0;
+                self.view.control.forced = None;
                 self.files_reset();
                 // Klipper's objects first: the subscription is what the first real frame waits for. When Klipper
                 // isn't ready the request fails, and notify_klippy_ready asks again.
@@ -749,6 +763,7 @@ impl App {
                 self.listing = false;
                 self.pending.clear();
                 self.view.control.inflight = 0;
+                self.view.control.forced = None;
                 self.files_reset();
                 self.dirty = true;
             }
@@ -990,6 +1005,7 @@ impl App {
     /// Reads what a status change makes necessary: the printing file's metadata, and Valve Oil's drying records
     /// when a Box starts drying (another browser may have started it, as VO UI reads them again then).
     fn after_status(&mut self) {
+        self.dirty |= self.view.control.settle(&self.state.printer, Instant::now());
         let drying: Vec<bool> = self
             .state
             .printer

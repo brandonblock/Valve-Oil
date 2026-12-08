@@ -38,6 +38,10 @@ use std::time::{Duration, Instant};
 
 /// How long after the last tap on − or + the target is sent.
 pub const SEND_AFTER: Duration = Duration::from_millis(300);
+/// How long after a move without homing ends Move waits for Klipper to report the motors off.
+const SETTLE: Duration = Duration::from_secs(3);
+/// Why a move without homing didn't start, shown until the printer finishes.
+pub const WAIT: &str = "Wait for the printer to finish the last command.";
 /// How long a sent target or fan speed is shown before Klipper reports it, after which Klipper's is shown again.
 const SHOW_SENT: Duration = Duration::from_secs(3);
 
@@ -122,6 +126,10 @@ pub struct ControlView {
     /// Homes and moves without homing sent and not yet finished, which a move without homing waits for (VO UI's
     /// `tracked`), so it can't queue behind a home it would undo.
     pub inflight: u32,
+    /// A move without homing is running (None) or has finished (when) and Klipper hasn't yet reported the motors off.
+    /// QIDI's Klipper marks every axis homed from SET_KINEMATIC_POSITION until the move's M84, so meanwhile Move
+    /// shows every axis as unhomed, as they are once it ends.
+    pub forced: Option<Option<Instant>>,
     pub drafts: Vec<Draft>,
     /// The fan being dragged: its index, its value when the drag began, and its value now.
     pub dragging: Option<(usize, f64, f64)>,
@@ -142,6 +150,7 @@ impl Default for ControlView {
             ask_unhomed: false,
             unhomed_ack: false,
             inflight: 0,
+            forced: None,
             drafts: Vec::new(),
             dragging: None,
             fans_sent: Vec::new(),
@@ -167,7 +176,36 @@ impl ControlView {
 
     /// Whether unhomed axes move: "Move without homing" is on, no print is running or paused, and an axis isn't homed.
     pub fn moving_unhomed(&self, p: &Printer) -> bool {
-        self.unhomed && !p.job_active() && !all_homed(&Toolhead::read(p))
+        self.unhomed && !p.job_active() && !all_homed(&self.toolhead(p))
+    }
+
+    /// The toolhead as Move shows it: with no axis homed while a move without homing hasn't settled.
+    pub fn toolhead(&self, p: &Printer) -> Toolhead {
+        let mut th = Toolhead::read(p);
+        if self.forced.is_some() {
+            th.homed.clear();
+        }
+        th
+    }
+
+    /// A home or a move without homing finished. True when nothing is left running.
+    pub fn move_done(&mut self, now: Instant) -> bool {
+        self.inflight = self.inflight.saturating_sub(1);
+        if self.inflight == 0 && self.forced == Some(None) {
+            self.forced = Some(Some(now));
+        }
+        self.inflight == 0
+    }
+
+    /// Forgets a finished move without homing once Klipper reports an axis unhomed again, or after [`SETTLE`] when
+    /// a home sent meanwhile homed every axis. True when that changed what Move shows.
+    pub fn settle(&mut self, p: &Printer, now: Instant) -> bool {
+        let Some(Some(at)) = self.forced else { return false };
+        if !all_homed(&Toolhead::read(p)) || now.duration_since(at) >= SETTLE {
+            self.forced = None;
+            return true;
+        }
+        false
     }
 
     /// Whether the toolhead's position needs to be subscribed: Move is showing.
@@ -279,7 +317,7 @@ fn keypad_value(p: &Printer, k: &Keypad) -> Option<f64> {
 pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call> {
     let p = &s.printer;
     let busy = p.job_active();
-    let th = Toolhead::read(p);
+    let th = view.toolhead(p);
     let gcode = |g: String| vec![Call::gcode(g)];
     match a {
         Act::Sub(sub) => {
@@ -304,8 +342,9 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
             let step = STEPS[view.step.min(STEPS.len() - 1)];
             let step = if axis == 'Z' { step.min(Z_STEP_MAX) } else { step };
             if view.inflight > 0 || p.text("idle_timeout", "state") == "Printing" {
-                view.say = Some("Wait for the printer to finish the last command.".into());
+                view.say = Some(WAIT.into());
             } else if let Some(g) = control::unhomed_move(&th, axis, dir as f64 * step) {
+                view.forced = Some(None);
                 return gcode(g);
             }
         }
@@ -576,7 +615,7 @@ fn row_button_width(ui: &Ui<Action>, text: &str, size: f32, icon: f32, side: f32
 
 fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let p = &s.printer;
-    let th = Toolhead::read(p);
+    let th = view.toolhead(p);
     let busy = p.job_active();
     // The mockup's area is 412 tall inside the 424 below the bar, so its content ends 12 px above the others'.
     let area = Rect::new(CONTENT.x, CONTENT.y, CONTENT.w, CONTENT.h - 12.0);
@@ -1039,13 +1078,14 @@ mod tests {
         act(&mut v, &s, Act::Unhomed, now);
         act(&mut v, &s, Act::UnhomedNow, now);
         assert!(v.moving_unhomed(&s.printer));
+        let homed_z = act(&mut v, &s, Act::Jog('Z', 1), now);
+        assert!(!waits_for(&homed_z[0]), "a homed axis jogs the usual way");
+        assert!(act(&mut v, &s, Act::ZEnd(true), now).len() == 1);
         assert_eq!(
             scripts(act(&mut v, &s, Act::Jog('X', -1), now)),
             ["SET_KINEMATIC_POSITION X=195.0 Y=195.0\nG91\nG1 X-10 F3000\nG90\nM84"]
         );
-        let homed_z = act(&mut v, &s, Act::Jog('Z', 1), now);
-        assert!(!waits_for(&homed_z[0]), "a homed axis jogs the usual way");
-        assert!(act(&mut v, &s, Act::ZEnd(true), now).len() == 1);
+        v.forced = None;
 
         // Waits for a home or another move without homing, and for Klipper to be idle.
         v.inflight = 1;
@@ -1057,6 +1097,24 @@ mod tests {
         s.printer.merge(&json!({"idle_timeout": {"state": "Ready"}}));
         assert!(waits_for(&act(&mut v, &s, Act::Jog('Y', 1), now)[0]));
         assert!(waits_for(&act(&mut v, &s, Act::Home("G28"), now)[0]));
+
+        // While a move without homing runs, Klipper reports every axis homed until its M84: Move still shows them
+        // unhomed, and refuses another move until it finishes.
+        v.inflight = 1;
+        v.forced = Some(None);
+        s.printer.merge(&json!({"toolhead": {"homed_axes": "xyz"}}));
+        assert!(v.moving_unhomed(&s.printer), "still moving without homing mid-move");
+        assert!(act(&mut v, &s, Act::Jog('Z', 1), now).is_empty(), "Z, homed before, is unhomed after M84");
+        assert_eq!(v.say.take().as_deref(), Some(WAIT));
+        assert!(v.move_done(now));
+        assert!(!v.settle(&s.printer, now), "kept until Klipper reports the motors off");
+        s.printer.merge(&json!({"toolhead": {"homed_axes": ""}}));
+        assert!(v.settle(&s.printer, now) && v.forced.is_none());
+        v.forced = Some(Some(now));
+        s.printer.merge(&json!({"toolhead": {"homed_axes": "xyz"}}));
+        assert!(v.settle(&s.printer, now + SETTLE), "a home sent meanwhile");
+        assert!(!v.moving_unhomed(&s.printer));
+        s.printer.merge(&json!({"toolhead": {"homed_axes": "z"}}));
 
         // Off with the switch, and on again without asking.
         act(&mut v, &s, Act::Unhomed, now);
