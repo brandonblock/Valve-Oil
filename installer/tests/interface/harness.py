@@ -4,7 +4,7 @@ test describes it from outside.
 - `Printer` is the temporary printer: a root directory standing for `/`, with fake `ip`, `systemctl`, `systemd-run`,
   `busctl`, `sudo`, `chpasswd`, `nice`, and `ionice` commands in it and first on `PATH`. Each fake records its calls
   and keeps its state in `.fake/` under the root, so a test reads what the service ran and what that left behind.
-- `FakeMoonraker` stands in for Moonraker's HTTP API on 127.0.0.1:7125 and its Unix socket at
+- `FakeMoonraker` stands in for Moonraker's HTTP API on 127.0.0.1:7125 (`port(7125)`) and its Unix socket at
   `home/qidi/printer_data/comms/moonraker.sock` under the root.
 - `Service` runs one service under the root, with `NOTIFY_SOCKET` pointing at a socket the test reads `READY=1` from.
 - `implementations(name)` lists what can run a service here: the program, when `VO_SERVICES_BIN` names a build of
@@ -16,13 +16,15 @@ answer to an ioctl request is the file beside it named `<device>.ioctl-<request 
 interface's address is the answer to `SIOCGIFADDR` from `/sys/class/net/<interface>.ioctl-00008915`
 (`Printer.set_ipv4`), and an interface without that file has none.
 
+Each test process has free ports of its own standing for the fixed ones (`FIXED_PORTS`), which
+`VO_SERVICES_TEST_PORTS` hands the program, so test processes run side by side; `port(7133)` is where vo-status listens.
+
 `Printer(time_scale=0.05)` sets `VO_SERVICES_TEST_TIME_SCALE`, which multiplies every wait a service makes of its own
 (intervals, retries, settling times, not answers it waits for), so a test of a 40 s wait takes 2 s and still sees the
 order and proportion of what the service does.
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import shutil
@@ -49,9 +51,30 @@ SIOCGIFADDR = 0x8915
 FAKE_COMMANDS = {"ip": "/usr/bin/ip", "systemctl": "/bin/systemctl", "systemd-run": "/usr/bin/systemd-run",
                  "busctl": "/usr/bin/busctl", "sudo": "/usr/bin/sudo", "chpasswd": "/usr/sbin/chpasswd",
                  "nice": "/usr/bin/nice", "ionice": "/usr/bin/ionice", "timedatectl": "/usr/bin/timedatectl"}
+PORTS_ENV = "VO_SERVICES_TEST_PORTS"
+# Moonraker, vo-remote-screen, vo-addons, OctoEverywhere's plugin, vo-status, vo-ssh-console, and the camera stream.
+FIXED_PORTS = (7125, 7130, 7131, 7132, 7133, 7134, 8080)
 WAIT = 10.0
-# Held while a test has Moonraker's fixed HTTP port (FakeMoonraker).
-PORTS_LOCK = Path(tempfile.gettempdir()) / "vo-services-interface-ports.lock"
+
+
+def free_ports(count: int) -> list[int]:
+    """Ports nothing listens on now, each different."""
+    sockets = [socket.socket(socket.AF_INET, socket.SOCK_STREAM) for _ in range(count)]
+    try:
+        for listener in sockets:
+            listener.bind(("127.0.0.1", 0))
+        return [listener.getsockname()[1] for listener in sockets]
+    finally:
+        for listener in sockets:
+            listener.close()
+
+
+PORTS = dict(zip(FIXED_PORTS, free_ports(len(FIXED_PORTS))))
+
+
+def port(fixed: int) -> int:
+    """This process's port standing for a fixed one, such as 7133 for vo-status."""
+    return PORTS[fixed]
 
 
 @dataclass(frozen=True)
@@ -164,6 +187,7 @@ class Printer:
     def environment(self) -> dict[str, str]:
         env = {key: value for key, value in os.environ.items() if key not in ("NOTIFY_SOCKET", "PYTHONPATH")}
         env[ROOT_ENV] = str(self.root)
+        env[PORTS_ENV] = ",".join(f"{fixed}={moved}" for fixed, moved in PORTS.items())
         if self.time_scale is not None:
             env[TIME_SCALE_ENV] = repr(self.time_scale)
         env["PATH"] = f"{self.bin_dir}{os.pathsep}{env.get('PATH', '/usr/bin:/bin')}"
@@ -407,13 +431,8 @@ class FakeMoonraker:
                 self._answer("POST")
 
         self.http = None
-        self._ports = None
         if http:
-            # Moonraker's port, and the services' own, are fixed, and the core tests and the rust check may run interface
-            # tests at once: one test at a time holds them, across processes.
-            self._ports = open(PORTS_LOCK, "a")
-            fcntl.flock(self._ports, fcntl.LOCK_EX)
-            self.http = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            self.http = ThreadingHTTPServer(("127.0.0.1", PORTS[port]), Handler)
             self.http.daemon_threads = True
             threading.Thread(target=self.http.serve_forever, daemon=True).start()
         socket_path = printer.path(self.SOCKET)
@@ -568,6 +587,3 @@ class FakeMoonraker:
             pass
         self.unix.close()
         self.disconnect()
-        if self._ports is not None:
-            self._ports.close()
-            self._ports = None

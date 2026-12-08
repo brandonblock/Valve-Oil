@@ -133,7 +133,7 @@ pub fn main(args: &[String]) -> u8 {
             return 1;
         }
     };
-    let server = match Server::bind(LISTEN) {
+    let server = match Server::bind(&*vo_common::net::local(LISTEN)) {
         Ok(server) => server,
         Err(error) => {
             log(&format!("Couldn't listen on {LISTEN}: {error}"));

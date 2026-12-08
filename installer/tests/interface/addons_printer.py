@@ -17,9 +17,9 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from installer.tests.interface.harness import WAIT, FakeMoonraker, Printer, Service
+from installer.tests.interface.harness import WAIT, FakeMoonraker, Printer, Service, port
 
-PORT = 7131
+PORT = port(7131)
 BASE = f"http://127.0.0.1:{PORT}"
 BUNDLE = "/home/qidi/valve-oil"
 ADDONS_SH = f"{BUNDLE}/addons.sh"

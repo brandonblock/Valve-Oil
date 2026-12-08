@@ -57,7 +57,7 @@ pub fn main(args: &[String]) -> u8 {
             return 1;
         }
     };
-    let listener = match TcpListener::bind(LISTEN) {
+    let listener = match TcpListener::bind(&*vo_common::net::local(LISTEN)) {
         Ok(listener) => listener,
         Err(error) => {
             eprintln!("cannot listen on {LISTEN}: {error}");
