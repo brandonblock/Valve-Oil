@@ -283,3 +283,23 @@ it('takes file changes per root, back-to-back ones at most once a second (issue 
   changed([{}])
   expect(printer.get().fileRevs.gcodes).toBe(2)
 })
+
+it("merges the Box controller's partial updates at every depth and keeps other objects' fields whole", async () => {
+  const { printer } = await load()
+  await answer('server.info', READY_INFO)
+  await answer('printer.objects.list', { objects: ['multi_color_controller', 'box_extras'] })
+  await answer('printer.objects.subscribe', {
+    status: {
+      multi_color_controller: { box: { b_endstop_state: 0, box0_aht20_temp: 25.7 }, extra: { filament_info: { filament_id: 'QFA00', min_temp: 190 } } },
+      box_extras: { buffer: { photo0: true, photo1: false } },
+    },
+  })
+  // As the Max 4 sends once a second: only the keys that changed.
+  fake.handlers.get('notify_status_update')?.([{ multi_color_controller: { box: { box0_aht20_temp: 25.76 }, extra: { filament_info: { min_temp: 200 } } } }])
+  fake.handlers.get('notify_status_update')?.([{ box_extras: { buffer: { photo0: false } } }])
+  await tick()
+  const mc = printer.get().status.multi_color_controller as Record<string, Record<string, unknown>>
+  expect(mc.box).toEqual({ b_endstop_state: 0, box0_aht20_temp: 25.76 })
+  expect(mc.extra.filament_info).toEqual({ filament_id: 'QFA00', min_temp: 200 })
+  expect(printer.get().status.box_extras?.buffer).toEqual({ photo0: false })
+})

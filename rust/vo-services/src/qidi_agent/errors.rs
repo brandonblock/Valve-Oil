@@ -388,7 +388,9 @@ impl Errors {
         self.set(agent, BOARD_FIRMWARE, outdated, "");
     }
 
-    fn rules(&mut self, agent: &Agent, changes: &Map<String, Value>) {
+    /// `task` is the Box task as now known, when this update changed it: QIDI's Klipper sends only the task's fields
+    /// that changed, so a pause can arrive without `current_step`.
+    fn rules(&mut self, agent: &Agent, changes: &Map<String, Value>, task: Option<&Value>) {
         if let Some(Value::Object(webhooks)) = changes.get("webhooks") {
             if webhooks.contains_key("state") || webhooks.contains_key("state_message") {
                 self.klippy(agent, webhooks);
@@ -406,7 +408,7 @@ impl Errors {
         let Some(Value::Object(controller)) = changes.get("multi_color_controller") else {
             return;
         };
-        if let Some(Value::Object(task)) = controller.get("task") {
+        if let Some(Value::Object(task)) = task {
             let paused = task.get("is_paused") == Some(&Value::Bool(true));
             for (step, code) in BOX_TASK_CODES {
                 let listed = paused && task.get("current_step").and_then(Value::as_str) == Some(step);
@@ -425,7 +427,13 @@ impl Errors {
 }
 
 pub fn status_update(agent: &Arc<Agent>, inner: &mut Inner, changes: &Map<String, Value>) {
-    inner.errors.rules(agent, changes);
+    let task = changes
+        .get("multi_color_controller")
+        .and_then(|controller| controller.get("task"))
+        .and(inner.status.get("multi_color_controller"))
+        .and_then(|controller| controller.get("task"))
+        .cloned();
+    inner.errors.rules(agent, changes, task.as_ref());
     inner.errors.boards(agent, changes);
 }
 
