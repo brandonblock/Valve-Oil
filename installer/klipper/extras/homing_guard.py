@@ -205,6 +205,7 @@ class HomingGuard:
             "homing:homing_move_end", self._move_end)
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.home_shift = HomeShift(self.printer)
+        self.homed_axes = HomedAxes(self.printer)
 
     def _ready(self):
         cl = self.printer.lookup_object("cl_interface", None)
@@ -685,6 +686,49 @@ class HomeShift:
                      " %s=%.3f where Klipper had %s=%.3f, %+.3f mm off",
                      axis.upper(), axis.upper(), found, axis.upper(),
                      marked[index], found - marked[index])
+
+
+class HomedAxes:
+    """`_VO_UNHOME AXES=…` makes Klipper count the listed axes as not homed.
+
+    The Max 4's `_VO_PREP_XY_HOME` sets X and Y to 150 with
+    SET_KINEMATIC_POSITION before homing them, and SET_KINEMATIC_POSITION
+    counts X, Y, and Z as homed, on QIDI's Klipper and Valve Oil's. An X/Y
+    home then left Z counted as homed where Klipper last had it, even with
+    the motors turned off since, and an X-only home did the same to Y. The
+    Max 4's homing ends with this command for the axes it didn't home and
+    that weren't homed before. QIDI's Klipper has no command for it."""
+
+    def __init__(self, printer):
+        self.printer = printer
+        printer.lookup_object("gcode").register_command(
+            "_VO_UNHOME", self.cmd_UNHOME,
+            desc="Makes Klipper count the listed axes as not homed")
+
+    def cmd_UNHOME(self, gcmd):
+        axes = gcmd.get("AXES", "").lower()
+        if not set(axes) <= set("xyz"):
+            raise gcmd.error("AXES must be made of X, Y, and Z")
+        if not axes:
+            return
+        kin = self.printer.lookup_object("toolhead").get_kinematics()
+        if callable(getattr(kin, "clear_homing_state", None)):
+            # Valve Oil's Klipper (v0.14).
+            kin.clear_homing_state(axes)
+        elif isinstance(getattr(kin, "limits", None), list):
+            # QIDI's Klipper: an axis whose range is empty isn't homed, as
+            # its own note_z_not_homed() does for Z.
+            for index, axis in enumerate("xyz"):
+                if axis in axes:
+                    kin.limits[index] = (1.0, -1.0)
+        else:
+            # Homing runs this before it restores its acceleration, so it
+            # never raises for the Klipper it runs on.
+            logging.warning("vo_homing_guard: this Klipper can't count %s "
+                            "as not homed", axes.upper())
+            return
+        logging.info("vo_homing_guard: %s counted as not homed",
+                     axes.upper())
 
 
 def load_config(config):

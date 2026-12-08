@@ -81,14 +81,14 @@
 # landing on a part still on the plate. Nothing in QIDI's flows moves Z, so a
 # G28 inside a flow homes only X and Y.
 #
-# An unload between prints with Z not homed drops the bed first. A failed
-# print start can leave the nozzle on the part or the bed with Z not homed,
-# and QIDI's unload then homes X and Y and goes to the cutter and the chute at
-# that height, dragging the nozzle across them (#565). Before a flow with a
-# cut or unload step starts, with no print running or paused and Z not homed,
-# the bed moves 10 mm down from wherever it is and Z stays not homed; the bed
-# is very unlikely to be within 10 mm of the bottom then. With Z homed, Klipper
-# knows where the nozzle is and the bed stays. A paused print's
+# An unload between prints keeps the nozzle 10 mm off the bed. A failed print
+# start can leave the nozzle on the part or the bed, and QIDI's unload then
+# homes X and Y and goes to the cutter and the chute at that height, dragging
+# the nozzle across them (#565). Before a flow with a cut or unload step
+# starts, with no print running or paused, a homed Z below 10 mm goes to 10 mm
+# (or the end of its travel). With Z not homed, nothing knows where the bed
+# is, so it moves 10 mm down from wherever it is and Z stays not homed; the
+# bed is very unlikely to be within 10 mm of the bottom then. A paused print's
 # PAUSE has already lifted the nozzle, and a print's own tool changes don't
 # start a flow here.
 #
@@ -236,9 +236,11 @@ SLOT_STATE_LOADED = 1
 COLD_STEPS = ("BOX_HEAT", "BOX_CUT", "BOX_UNLOAD", "BOX_EJECT",
               "EXT_HEAT", "EXT_CUT", "EXT_UNLOAD")
 # Steps that take filament out of the toolhead; a flow with one drops the bed
-# first between prints when Z isn't homed.
+# first between prints.
 UNLOAD_STEPS = ("BOX_CUT", "BOX_UNLOAD", "EXT_CUT", "EXT_UNLOAD")
-# How far the bed drops before such a flow, mm, and how fast, mm/s.
+# Before such a flow: the least Z with Z homed, and how far the bed drops with
+# Z not homed, mm; and how fast it moves, mm/s.
+UNLOAD_MIN_Z = 10.
 UNLOAD_BED_DROP = 10.
 BED_DROP_SPEED = 8.
 # QIDI's chute wipes in its Box flows, run with the part fan at full speed.
@@ -767,23 +769,29 @@ class BoxFlowRecovery:
 
     # ------------------------------------------------- bed drop on unload
     def _drop_bed_before_unload(self, flow_id):
-        """Drops the bed before flow FLOW_ID when it cuts or unloads, no print
-        is running or paused, and Z isn't homed."""
+        """Drops the bed before flow FLOW_ID when it cuts or unloads and no
+        print is running or paused."""
         steps = (getattr(self.manager, "FLOW_MAP", None) or {}).get(flow_id)
         if not steps or not any(step in UNLOAD_STEPS for step in steps):
             return
         if self._print_state() in ("printing", "paused"):
             return
-        self._drop_bed(UNLOAD_BED_DROP)
+        self._drop_bed(UNLOAD_MIN_Z, UNLOAD_BED_DROP)
 
-    def _drop_bed(self, distance):
-        """Moves the bed DISTANCE mm down from wherever it is when Z isn't
-        homed, leaving Z not homed."""
+    def _drop_bed(self, min_z, distance):
+        """With Z homed, moves the bed down to MIN_Z, or the end of Z's
+        travel, when it is higher. With Z not homed, moves it DISTANCE mm
+        down from wherever it is, leaving Z not homed."""
         toolhead = self.printer.lookup_object("toolhead")
         kin = toolhead.get_kinematics()
         status = toolhead.get_status(self.reactor.monotonic())
         pos = toolhead.get_position()
         if "z" in status["homed_axes"]:
+            target = min(min_z, status["axis_maximum"][2])
+            if pos[2] < target:
+                toolhead.manual_move([None, None, target], BED_DROP_SPEED)
+                logging.info("vo_box_flow_recovery: bed dropped from Z%.2f "
+                             "to Z%.2f before the unload", pos[2], target)
             return
         # Z counts as homed for the move only, where Klipper last had it when
         # that leaves room for the move inside the range Klipper checks.

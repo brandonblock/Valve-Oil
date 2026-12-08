@@ -633,7 +633,7 @@ class BoxUnloadSetup:
         config = types.SimpleNamespace(get_printer=lambda: printer)
         recovery = box_flow_recovery.BoxFlowRecovery(config)
         # The bed drop before an unload is test_box_flows.py's; this toolhead has no Z.
-        recovery._drop_bed = lambda distance: None
+        recovery._drop_bed = lambda min_z, distance: None
         recovery._handle_ready()
         return printer, gcode, manager, stepper
 

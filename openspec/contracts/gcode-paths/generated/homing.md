@@ -90,7 +90,7 @@ Forbidden patterns:
 
 Condition: `the end of every homing request; nothing after it can raise and leave homing acceleration set`
 
-Source: `installer/klipper/printers/max4/homing.cfg:175-176`
+Source: `installer/klipper/printers/max4/homing.cfg:182-183`
 
 Direct visible macro calls in branch slice:
 

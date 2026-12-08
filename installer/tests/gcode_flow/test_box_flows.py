@@ -81,29 +81,30 @@ class BoxFlowTests(checks.FlowTestCase):
         self.assertEqual((moves[0].start[:3], moves[0].end[:3]), ((x, y, z), (x, y, z + drop)))
         self.assertEqual({round(move.end[2], 3) for move in moves}, {round(z + drop, 3)})
 
-    def test_an_unload_between_prints_with_z_not_homed_drops_the_bed_first(self):
+    def test_an_unload_between_prints_drops_the_bed_first(self):
         """Issue #565: after a failed print start the nozzle was down on the bed, and the unload homed X and Y and
-        went to the cutter and the chute at that height, dragging the nozzle across the bed. With Z not homed, an
-        unload or eject that cuts or unloads drops the bed 10 mm before anything else moves and leaves Z not homed.
-        With Z homed Klipper knows where the nozzle is, and the bed stays. (The Max 4's own X/Y home then counts Z
-        as homed, as its SET_KINEMATIC_POSITION does on QIDI's Klipper and Valve Oil's.)"""
-        cases = {"z not homed": ("UNLOAD_FILAMENT_CONTROL SLOT=0", False, UNLOAD_DROP),
-                 "eject, z not homed": ("EJECT_FILAMENT_CONTROL SLOT=0", False, UNLOAD_DROP),
-                 "z homed": ("UNLOAD_FILAMENT_CONTROL SLOT=0", True, 0.)}
+        went to the cutter and the chute at that height, dragging the nozzle across the bed. An unload or eject that
+        cuts or unloads first moves a homed Z below 10 mm to 10 mm, and leaves one at or above it. With Z not homed
+        it drops the bed 10 mm from wherever it is and leaves Z not homed."""
+        cases = {"z not homed": ("UNLOAD_FILAMENT_CONTROL SLOT=0", False, 2., UNLOAD_DROP),
+                 "eject, z not homed": ("EJECT_FILAMENT_CONTROL SLOT=0", False, 2., UNLOAD_DROP),
+                 "z homed, low": ("UNLOAD_FILAMENT_CONTROL SLOT=0", True, 2., 8.),
+                 "eject, z homed, low": ("EJECT_FILAMENT_CONTROL SLOT=0", True, .2, 9.8),
+                 "z homed at 10 mm": ("UNLOAD_FILAMENT_CONTROL SLOT=0", True, 10., 0.),
+                 "z homed, high": ("UNLOAD_FILAMENT_CONTROL SLOT=0", True, 50., 0.)}
         for printer_id in FIRMWARE:
-            for case, (command, homed, drop) in cases.items():
+            for case, (command, homed, z, drop) in cases.items():
                 with self.subTest(printer=printer_id, case=case):
-                    printer = self.printer(printer_id, BoxSetup(**LOADED), at=(150., 150., 2.), homed=homed)
+                    printer = self.printer(printer_id, BoxSetup(**LOADED), at=(150., 150., z), homed=homed)
                     printer.command(command)
                     checks.assert_no_errors(self, printer)
                     self.assert_parked_off(printer)
                     self.assertEqual(checks.cuts(printer), 1)
                     if drop:
-                        self.assert_bed_dropped_first(printer, (150., 150., 2.), drop)
+                        self.assert_bed_dropped_first(printer, (150., 150., z), drop)
                     else:
-                        self.assertEqual({move.end[2] for move in printer.toolhead.moves}, {2.})
-                    if homed or printer_id != "max4":
-                        self.assertEqual("z" in printer.toolhead.homed, homed)
+                        self.assertEqual({move.end[2] for move in printer.toolhead.moves}, {z})
+                    self.assertEqual("z" in printer.toolhead.homed, homed)
 
     def test_only_flows_that_cut_or_unload_drop_the_bed(self):
         """With Z not homed, a load that cuts first, as QIDI's load does, drops the bed like an unload; a flow
