@@ -11,7 +11,7 @@ from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
 
-from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, safety, thr_firmware, touchscreen, update_folder, update_window, valve_oil_status
+from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, safety, startup_rfid_skip, thr_firmware, touchscreen, update_folder, update_window, valve_oil_status
 from .auto_update import (
     KIND_ENV,
     LOCK_HELD_ENV,
@@ -578,9 +578,11 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             update_folder.restore_for_run(paths, manifest, reporter=reporter, environ=env, input_stream=input_stream,
                                           dry_run=args.dry_run)
             if args.mode == "install":
-                firmware = _install(args, paths=paths, manifest=manifest, reporter=reporter, env=env,
-                                    input_stream=input_stream, in_firmware_update=in_firmware_update,
-                                    front_end=front_end)
+                # Each Klipper restart the install waits for would otherwise wait for QIDI's start-up tag read too.
+                with nullcontext() if args.dry_run else startup_rfid_skip.skipped_during(paths):
+                    firmware = _install(args, paths=paths, manifest=manifest, reporter=reporter, env=env,
+                                        input_stream=input_stream, in_firmware_update=in_firmware_update,
+                                        front_end=front_end)
             else:
                 uninstall_result = run_uninstall(
                     paths,
