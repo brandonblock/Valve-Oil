@@ -1,0 +1,110 @@
+{
+  "title": "Movimiento",
+  "tools": "Herramientas de movimiento",
+  "tool": {
+    "live": "En vivo"
+  },
+  "results": "Resultados",
+  "mode": {
+    "live": "En vivo",
+    "connecting": "Conectando",
+    "offline": "Sin conexión",
+    "printing": "Imprimiendo",
+    "idle": "En pausa",
+    "unavailable": "No disponible",
+    "analyzing": "Analizando",
+    "calibrating": "Calibrando",
+    "measuring": "Midiendo",
+    "holding": "Manteniendo",
+    "tap": "Prueba de golpe"
+  },
+  "scope": {
+    "now": "ahora",
+    "seconds_ago": "−{{seconds}} s",
+    "sum": "Suma",
+    "overflows_one": "<b>{{count}}</b> desbordamiento",
+    "overflows_other": "<b>{{count}}</b> desbordamientos",
+    "read_errors_one": "<b>{{count}}</b> error de lectura",
+    "read_errors_other": "<b>{{count}}</b> errores de lectura",
+    "dropped_one": "<b>{{count}}</b> perdido",
+    "dropped_other": "<b>{{count}}</b> perdidos",
+    "peak_hold": "Retener picos",
+    "freeze": "Congelar",
+    "unfreeze": "Descongelar",
+    "spectrum": "Espectro",
+    "waterfall": "Cascada",
+    "traces": "Señal por eje",
+    "strongest": "Más fuerte",
+    "holding": "Manteniendo {{axis}}",
+    "holding_at": "{{axis}} a {{freq}} Hz"
+  },
+  "live": {
+    "level": "Nivel",
+    "shake": "Agitar",
+    "hz": "{{value}} Hz",
+    "frequency": "Frecuencia",
+    "stop": "Detener",
+    "hold": "Mantener",
+    "tap": "Prueba de golpe",
+    "tap_armed": "Golpea el cabezal",
+    "tap_recording": "Grabando",
+    "tap_none": "No se detectó ningún golpe",
+    "peaks": "Picos",
+    "no_peaks": "Sin picos",
+    "rms_unit": "mm/s² RMS",
+    "hold_title": "Agitar {{axis}}",
+    "hold_body": "El cabezal va al punto de prueba y vibra en {{axis}} a {{freq}} Hz hasta que lo detengas, como mucho 2 minutos."
+  },
+  "block": {
+    "printing": "Hay una impresión en curso",
+    "paused": "Hay una impresión en pausa",
+    "busy": "La impresora está ocupada",
+    "running": "Hay una prueba en curso",
+    "not_homed": "Haz home primero",
+    "offline": "La vista en vivo no está activa"
+  },
+  "run": {
+    "measuring": "Midiendo",
+    "shaking": "Agitando {{axis}}",
+    "belt": "Correa {{belt}}",
+    "speed": "{{angle}}° · {{speed}} mm/s",
+    "moving": "Moviendo {{axis}}",
+    "analyzing": "Analizando",
+    "seconds_left": "Quedan {{seconds}} s",
+    "step_of": "{{step}} de {{steps}}"
+  },
+  "tool_options": {
+    "axes_both": "X e Y",
+    "both": "Ambos",
+    "confirm_title": "Ejecutar {{tool}}",
+    "confirm_empty": "Vacía la cama primero. Retira cualquier impresión y todo lo suelto.",
+    "calibrate": "Calibrar",
+    "run": "Ejecutar"
+  },
+  "saved": {
+    "title": "Guardado",
+    "pending": "{{type}} {{freq}} Hz espera a Save config"
+  },
+  "rail": {
+    "stronger": "{{belt}} más fuerte",
+    "stronger_range": "{{belt}} más fuerte {{from}}–{{to}}",
+    "smoothest": "Más suave {{from}}–{{to}} mm/s",
+    "no_smooth_range": "Sin rango suave",
+    "axes_matches": "{{map}} · coincide",
+    "axes_differs": "{{map}} · difiere",
+    "strongest": "{{freq}} Hz · {{axis}}"
+  },
+  "veil": {
+    "connecting": "Conectando",
+    "reconnecting": "Reconectando",
+    "paused": "Vista en vivo en pausa",
+    "resume": "Reanudar",
+    "printing": "La vista en vivo espera a que termine la impresión",
+    "unavailable": "Vista en vivo no disponible"
+  },
+  "result": {
+    "title": "{{tool}} · {{label}}",
+    "stronger": "Correa {{belt}} más fuerte",
+    "range_hz": "{{from}}–{{to}} Hz"
+  }
+}

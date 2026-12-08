@@ -1,0 +1,116 @@
+{
+  "title": "Движение",
+  "tools": "Инструменты движения",
+  "tool": {
+    "live": "Онлайн"
+  },
+  "results": "Результаты",
+  "mode": {
+    "live": "Онлайн",
+    "connecting": "Подключение",
+    "offline": "Нет связи",
+    "printing": "Печать",
+    "idle": "Пауза",
+    "unavailable": "Недоступно",
+    "analyzing": "Анализ",
+    "calibrating": "Калибровка",
+    "measuring": "Измерение",
+    "holding": "Удержание",
+    "tap": "Простукивание"
+  },
+  "scope": {
+    "now": "сейчас",
+    "seconds_ago": "−{{seconds}} с",
+    "sum": "Сумма",
+    "overflows_one": "<b>{{count}}</b> переполнение",
+    "overflows_few": "<b>{{count}}</b> переполнения",
+    "overflows_many": "<b>{{count}}</b> переполнений",
+    "overflows_other": "<b>{{count}}</b> переполнения",
+    "read_errors_one": "<b>{{count}}</b> ошибка чтения",
+    "read_errors_few": "<b>{{count}}</b> ошибки чтения",
+    "read_errors_many": "<b>{{count}}</b> ошибок чтения",
+    "read_errors_other": "<b>{{count}}</b> ошибки чтения",
+    "dropped_one": "<b>{{count}}</b> потерян",
+    "dropped_few": "<b>{{count}}</b> потеряно",
+    "dropped_many": "<b>{{count}}</b> потеряно",
+    "dropped_other": "<b>{{count}}</b> потеряно",
+    "peak_hold": "Удержание пиков",
+    "freeze": "Заморозить",
+    "unfreeze": "Разморозить",
+    "spectrum": "Спектр",
+    "waterfall": "Водопад",
+    "traces": "Сигнал по осям",
+    "strongest": "Сильнейший",
+    "holding": "Удержание {{axis}}",
+    "holding_at": "{{axis}} на {{freq}} Hz"
+  },
+  "live": {
+    "level": "Уровень",
+    "shake": "Тряска",
+    "hz": "{{value}} Hz",
+    "frequency": "Частота",
+    "stop": "Стоп",
+    "hold": "Держать",
+    "tap": "Простукивание",
+    "tap_armed": "Стукните по голове",
+    "tap_recording": "Запись",
+    "tap_none": "Удара не было",
+    "peaks": "Пики",
+    "no_peaks": "Нет пиков",
+    "rms_unit": "mm/s² СКЗ",
+    "hold_title": "Тряска по {{axis}}",
+    "hold_body": "Печатающая головка переместится в точку теста и будет трястись по {{axis}} на {{freq}} Hz, пока вы её не остановите, не дольше 2 минут."
+  },
+  "block": {
+    "printing": "Идёт печать",
+    "paused": "Печать на паузе",
+    "busy": "Принтер занят",
+    "running": "Идёт тест",
+    "not_homed": "Сначала выполните парковку",
+    "offline": "Онлайн-просмотр не работает"
+  },
+  "run": {
+    "measuring": "Измерение",
+    "shaking": "Тряска {{axis}}",
+    "belt": "Ремень {{belt}}",
+    "speed": "{{angle}}° · {{speed}} mm/s",
+    "moving": "Движение по {{axis}}",
+    "analyzing": "Анализ",
+    "seconds_left": "Осталось {{seconds}} с",
+    "step_of": "{{step}} из {{steps}}"
+  },
+  "tool_options": {
+    "axes_both": "X и Y",
+    "both": "Обе",
+    "confirm_title": "Запустить: {{tool}}",
+    "confirm_empty": "Сначала освободите стол. Снимите модель и всё незакреплённое.",
+    "calibrate": "Калибровать",
+    "run": "Запустить"
+  },
+  "saved": {
+    "title": "Сохранено",
+    "pending": "{{type}} {{freq}} Hz ждёт Save config"
+  },
+  "rail": {
+    "stronger": "{{belt}} сильнее",
+    "stronger_range": "{{belt}} сильнее {{from}}–{{to}}",
+    "smoothest": "Плавнее всего {{from}}–{{to}} mm/s",
+    "no_smooth_range": "Нет плавного диапазона",
+    "axes_matches": "{{map}} · совпадает",
+    "axes_differs": "{{map}} · отличается",
+    "strongest": "{{freq}} Hz · {{axis}}"
+  },
+  "veil": {
+    "connecting": "Подключение",
+    "reconnecting": "Переподключение",
+    "paused": "Онлайн-просмотр на паузе",
+    "resume": "Продолжить",
+    "printing": "Онлайн-просмотр ждёт окончания печати",
+    "unavailable": "Онлайн-просмотр недоступен"
+  },
+  "result": {
+    "title": "{{tool}} · {{label}}",
+    "stronger": "Ремень {{belt}} сильнее",
+    "range_hz": "{{from}}–{{to}} Hz"
+  }
+}

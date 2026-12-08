@@ -1,0 +1,110 @@
+{
+  "title": "Motion",
+  "tools": "Motion tools",
+  "tool": {
+    "live": "Live"
+  },
+  "results": "Results",
+  "mode": {
+    "live": "Live",
+    "connecting": "Connecting",
+    "offline": "Offline",
+    "printing": "Printing",
+    "idle": "Paused",
+    "unavailable": "Unavailable",
+    "analyzing": "Analyzing",
+    "calibrating": "Calibrating",
+    "measuring": "Measuring",
+    "holding": "Holding",
+    "tap": "Tap test"
+  },
+  "scope": {
+    "now": "now",
+    "seconds_ago": "−{{seconds}} s",
+    "sum": "Sum",
+    "overflows_one": "<b>{{count}}</b> overflow",
+    "overflows_other": "<b>{{count}}</b> overflows",
+    "read_errors_one": "<b>{{count}}</b> read error",
+    "read_errors_other": "<b>{{count}}</b> read errors",
+    "dropped_one": "<b>{{count}}</b> dropped",
+    "dropped_other": "<b>{{count}}</b> dropped",
+    "peak_hold": "Peak hold",
+    "freeze": "Freeze",
+    "unfreeze": "Unfreeze",
+    "spectrum": "Spectrum",
+    "waterfall": "Waterfall",
+    "traces": "Signal by axis",
+    "strongest": "Strongest",
+    "holding": "Holding {{axis}}",
+    "holding_at": "Holding {{axis}} at {{freq}} Hz"
+  },
+  "live": {
+    "level": "Level",
+    "shake": "Shake",
+    "hz": "{{value}} Hz",
+    "frequency": "Frequency",
+    "stop": "Stop",
+    "hold": "Hold",
+    "tap": "Tap test",
+    "tap_armed": "Knock the toolhead",
+    "tap_recording": "Recording",
+    "tap_none": "No knock heard",
+    "peaks": "Peaks",
+    "no_peaks": "No peaks",
+    "rms_unit": "mm/s² RMS",
+    "hold_title": "Shake {{axis}}",
+    "hold_body": "The toolhead moves to the test point and shakes along {{axis}} at {{freq}} Hz until you stop it, for 2 minutes at most."
+  },
+  "block": {
+    "printing": "A print is running",
+    "paused": "A print is paused",
+    "busy": "The printer is busy",
+    "running": "A test is running",
+    "not_homed": "Home the printer first",
+    "offline": "The live view isn't running"
+  },
+  "run": {
+    "measuring": "Measuring",
+    "shaking": "Shaking {{axis}}",
+    "belt": "Belt {{belt}}",
+    "speed": "{{angle}}° · {{speed}} mm/s",
+    "moving": "Moving {{axis}}",
+    "analyzing": "Analyzing",
+    "seconds_left": "{{seconds}} s left",
+    "step_of": "{{step}} of {{steps}}"
+  },
+  "tool_options": {
+    "axes_both": "X and Y",
+    "both": "Both",
+    "confirm_title": "Run {{tool}}",
+    "confirm_empty": "Empty the bed first. Take off any print and anything loose.",
+    "calibrate": "Calibrate",
+    "run": "Run"
+  },
+  "saved": {
+    "title": "Saved",
+    "pending": "{{type}} {{freq}} Hz waits for Save config"
+  },
+  "rail": {
+    "stronger": "{{belt}} stronger",
+    "stronger_range": "{{belt}} stronger {{from}}–{{to}}",
+    "smoothest": "Smoothest {{from}}–{{to}} mm/s",
+    "no_smooth_range": "No smooth range",
+    "axes_matches": "{{map}} · matches",
+    "axes_differs": "{{map}} · differs",
+    "strongest": "{{freq}} Hz · {{axis}}"
+  },
+  "veil": {
+    "connecting": "Connecting",
+    "reconnecting": "Reconnecting",
+    "paused": "Live view paused",
+    "resume": "Resume",
+    "printing": "The live view waits for the print to end",
+    "unavailable": "Live view unavailable"
+  },
+  "result": {
+    "title": "{{tool}} · {{label}}",
+    "stronger": "Belt {{belt}} stronger",
+    "range_hz": "{{from}}–{{to}} Hz"
+  }
+}

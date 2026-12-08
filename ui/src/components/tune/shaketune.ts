@@ -31,23 +31,57 @@ export const shakeTuneFolder = (tool: ShakeTuneTool) => `${SHAKETUNE_FOLDER}/${t
 
 // ---------------------------------------------------------------- status
 
+export type ShakeTuneHold = { axis: 'x' | 'y'; freq: number; remaining: number | null }
+
 export type ShakeTuneStatus = {
   active: boolean
   tool: ShakeTuneTool | null
   phase: 'moving' | 'analyzing' | null
+  /** The running measurement, such as `X`, `B`, `vib_an45_00sp12_50` or `axesmap_Z`; '' when none. */
+  measurement: string
+  /** The stepped tools' step, from 1, and their step count; 0 when not stepped. */
+  step: number
+  steps: number
+  /** A frequency held by VO_SHAKETUNE_HOLD. */
+  hold: ShakeTuneHold | null
+  /** Whether the live stream is leased. */
+  live: boolean
   message: string
   /** Relative to the config root, such as vo_shaketune/belts/20261206-213000.json */
   lastResult: string | null
   lastError: string | null
 }
 
+const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
+
+function holdOf(v: unknown): ShakeTuneHold | null {
+  if (!v || typeof v !== 'object') return null
+  const h = v as Record<string, unknown>
+  const axis = typeof h.axis === 'string' ? h.axis.toLowerCase() : ''
+  const freq = typeof h.freq === 'number' && Number.isFinite(h.freq) ? h.freq : null
+  if ((axis !== 'x' && axis !== 'y') || freq == null) return null
+  return { axis, freq, remaining: typeof h.remaining === 'number' && Number.isFinite(h.remaining) ? h.remaining : null }
+}
+
+/**
+ * vo_shaketune's status. `stage` is `moving` or `analyzing` while a tool runs; `phase` is the running measurement
+ * (`hold_x` or `hold_y` for a hold). Before the live view's change, `phase` held the stage, so that's taken too.
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function shakeTuneStatus(raw: Record<string, any> | undefined): ShakeTuneStatus {
-  const phase = raw?.phase
+  const active = !!raw?.active
+  const phase = typeof raw?.phase === 'string' ? raw.phase : ''
+  const stage = typeof raw?.stage === 'string' ? raw.stage : phase === 'moving' || phase === 'analyzing' ? phase : ''
+  const measurement = phase === 'moving' || phase === 'analyzing' ? '' : phase
   return {
-    active: !!raw?.active,
+    active,
     tool: isShakeTuneTool(raw?.tool) ? raw.tool : null,
-    phase: phase === 'moving' || phase === 'analyzing' ? phase : null,
+    phase: stage === 'analyzing' ? 'analyzing' : active ? 'moving' : null,
+    measurement: active ? measurement : '',
+    step: count(raw?.step),
+    steps: count(raw?.steps),
+    hold: holdOf(raw?.hold),
+    live: !!raw?.live,
     message: typeof raw?.message === 'string' ? raw.message : '',
     lastResult: typeof raw?.last_result === 'string' && raw.last_result ? raw.last_result : null,
     lastError: typeof raw?.last_error === 'string' && raw.last_error ? raw.last_error : null,
@@ -82,6 +116,9 @@ export const axesMapCommand = (o: AxesMapOptions) => `AXES_MAP_CALIBRATION${opt(
 
 export const staticCommand = (o: StaticOptions) =>
   `EXCITATE_AXIS_AT_FREQ AXIS=${o.axis.toUpperCase()}${opt('FREQUENCY', o.frequency)}${opt('DURATION', Math.round(o.duration))}${opt('ACCEL_PER_HZ', o.accelPerHz)}`
+
+/** Holds one frequency on X or Y until vo-status stops renewing it (LEASE=1); its frequency then follows the live socket. */
+export const holdCommand = (axis: 'x' | 'y', freq: number) => `VO_SHAKETUNE_HOLD AXIS=${axis.toUpperCase()}${gcode` FREQUENCY=${Math.round(freq * 10) / 10}`} LEASE=1`
 
 /** Sets a shaper for the session and stores it for Save config. */
 export const applyShaperCommand = (axis: string, type: string, freq: number, damping?: number | null) =>
@@ -240,7 +277,12 @@ export type BeltsData = {
   similarity: number | null
   mhi: string | null
   maxFreq: number | null
+  /** One belt much stronger than the other over a stretch of the swept range. */
+  imbalance: BeltImbalance | null
 }
+
+/** The stronger belt, how many times stronger, and over which frequencies. */
+export type BeltImbalance = { belt: string; ratio: number | null; from: number | null; to: number | null }
 
 export type VibrationsData = {
   kinematics: string | null
@@ -443,7 +485,23 @@ export function beltsData(d: Obj): BeltsData {
     similarity: num(d.similarity_factor),
     mhi: str(d.mhi),
     maxFreq: num(d.max_freq),
+    imbalance: imbalanceOf(d.imbalance ?? d.belt_imbalance ?? d.strength_imbalance),
   }
+}
+
+/**
+ * The analysis's belt imbalance, `{"belt": "A", "ratio": 1.4, "range": [115, 145]}`, read leniently: `stronger` for the
+ * belt, `from`/`to` or `freqs` for the range, and a list of them (the strongest first) all count.
+ */
+export function imbalanceOf(v: Json): BeltImbalance | null {
+  const o = Array.isArray(v) ? v.find(isObj) : v
+  if (!isObj(o)) return null
+  const belt = str(o.belt) ?? str(o.stronger) ?? str(o.stronger_belt)
+  if (!belt) return null
+  const range = nums(o.range ?? o.freqs ?? o.freq_range)
+  const from = num(o.from ?? o.freq_start) ?? (Number.isFinite(range[0]) ? range[0] : null)
+  const to = num(o.to ?? o.freq_end) ?? (Number.isFinite(range[1]) ? range[1] : null)
+  return { belt: beltName(belt, belt), ratio: num(o.ratio ?? o.factor), from, to }
 }
 
 /** [start, end, energy] index ranges onto the axis's values. */
