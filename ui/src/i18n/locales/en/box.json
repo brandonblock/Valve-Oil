@@ -87,7 +87,6 @@
   },
   "settings": {
     "enable_box": "Use QIDI Box",
-    "enable_box_help": "Prints load each filament from its Box slot, including prints started from Fluidd or a slicer. Off, every print uses the external spool.",
     "auto_read_rfid": "Detection on insertion",
     "auto_read_rfid_help": "When filament is inserted, the Box reads its filament information, which takes about 20 seconds.",
     "auto_init_detect": "Detection on startup",

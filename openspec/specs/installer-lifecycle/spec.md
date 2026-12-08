@@ -653,18 +653,17 @@ The update check SHALL be scheduled on every installation. Installing a release,
 - **AND** the check stays scheduled either way
 
 #### Scenario: An update window limits when enrolled work starts
-- **WHEN** the operator has set an update window of whole hours, which may wrap past midnight, and an enrolled check runs outside it in the window's saved timezone, or in UTC without one
+- **WHEN** the operator has set an update window of whole hours, which may wrap past midnight, and an enrolled check runs outside it in the printer's time zone
 - **THEN** the check publishes what is waiting, with every waiting item blocked by `outside_window` naming the window and timezone, and returns without installing, reconciling, finishing a pending Klipper activation, starting a firmware update, reading or flashing a board, or advancing release state
 - **AND** inside the window, or without one, the check proceeds as before
 - **AND** Update now, direct installs, and a firmware update continuing after a power loss ignore the window
-- **AND** the status service reports the window, its timezone and where that came from, and whether now is inside it, and judges `outside_window` from the saved window and the clock rather than from the last check
+- **AND** the status service reports the window, the printer's time zone, and whether now is inside it, and judges `outside_window` from the saved window and the clock rather than from the last check
 
-#### Scenario: The window's timezone is saved once
-- **WHEN** an install finds no timezone saved for the update window
-- **THEN** it asks a geolocation service for the timezone of the printer's public address, trying a second when the first fails, and saves an answer the printer's zone database knows, recorded as looked up
-- **AND** a failed or unknown answer leaves the timezone unset without failing the install
-- **AND** a saved timezone is never looked up again; a browser's saved with a window in Fluidd or Valve Oil UI, or one given to `auto-update.sh --timezone`, replaces it
-- **AND** the window and timezone are kept outside firmware-cleaned configuration and removed by uninstall
+#### Scenario: The window follows the printer's time zone
+- **WHEN** the operator sets the printer's time zone, or an install sets it once as the printer time zone requirements say
+- **THEN** the update window is read in that zone from the next check on, and keeps no time zone of its own
+- **AND** `auto-update.sh --timezone` sets the printer's time zone, and a time zone posted with a window from Fluidd or Valve Oil UI sets it only while the printer is still on UTC
+- **AND** the window is kept outside firmware-cleaned configuration and removed by uninstall
 
 #### Scenario: An automatic update keeps a chamber light that was off, off
 - **WHEN** an enrolled check is about to install, finish a pending Klipper activation, start a firmware update, or flash boards, and Klipper reports `output_pin caselight` at 0
@@ -1800,7 +1799,7 @@ The status service SHALL report while an update check runs, the timer's included
 - **THEN** the check is refused with every reason
 
 ### Requirement: Valve Oil's services run from one native program
-Normal install and update SHALL run Valve Oil's services `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, and `vo-status` from one package-built native program, each under its own unit name, user, groups, sandboxing, priority, CPU pinning, memory ceiling, and restart policy. Every interface those services offer SHALL stay as the other requirements describe it.
+Normal install and update SHALL run Valve Oil's services `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, `vo-status`, and `vo-ssh-console` from one package-built native program, each under its own unit name, user, groups, sandboxing, priority, CPU pinning, memory ceiling, and restart policy. `vo-ssh-console` SHALL start only when a browser connects to it. Every interface those services offer SHALL stay as the other requirements describe it.
 
 #### Scenario: An update from a release that ran them from Python
 - **WHEN** an install or update replaces services an earlier release ran from Python files, and the operator, VO UI, the Fluidd fork, a Klipper module, or QIDI's Moonraker extension uses them
@@ -1858,3 +1857,20 @@ Install and update SHALL remove Shake&Tune that the operator installed by hand i
 #### Scenario: Something else is at that path
 - **WHEN** `klippy/extras/shaketune` is a regular file or folder, or a link that doesn't lead to an upstream Shake&Tune checkout
 - **THEN** the install leaves it and everything else alone and says so in its summary
+
+### Requirement: Valve Oil's login message
+An install SHALL show Valve Oil's header in the printer's SSH and console login message in place of QIDI's, without editing QIDI's files, and uninstall SHALL bring QIDI's back.
+
+#### Scenario: Logging in after an install
+- **WHEN** someone logs in to a printer with Valve Oil installed
+- **THEN** the message shows the Valve Oil logo, within 80 columns, in place of QIDI's banner and warning
+- **AND** under it the installed release, the printer, its QIDI firmware, the Klipper running, and the addresses of Valve Oil UI and Fluidd, each left out when the file it comes from can't be read
+- **AND** the system figures QIDI's other login scripts print follow it unchanged
+
+#### Scenario: An operator's own setting
+- **WHEN** the setting file that switches QIDI's header off exists and Valve Oil didn't write it
+- **THEN** the install keeps it as it is, and adds only Valve Oil's header
+
+#### Scenario: Uninstall
+- **WHEN** Valve Oil is uninstalled, whether or not the operator undoes the OS optimizations
+- **THEN** the files Valve Oil wrote are removed, so QIDI's header shows again, and a setting file Valve Oil didn't write is left as it is

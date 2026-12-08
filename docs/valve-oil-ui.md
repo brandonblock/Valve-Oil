@@ -9,15 +9,15 @@ Valve Oil UI is this project's own web interface for the printer, and the page t
 The screens are along the left, or along the bottom on a phone with the rest under **More**.
 
 - **Home** has the print in progress with **Pause**, **Tune**, and **Cancel**, the camera or the current layer, the toolhead's moves, temperatures with charts, fans and lights, recent files, macros, and a console. **Cancel** asks first when tapped and cancels straight away when held. On a phone, tapping a card's title folds it, and each card stays folded or open in that browser.
-  - **The Box card**, with a QIDI Box connected, shows each slot's spool and the filament path, and has Load, Unload, Eject, Cut, the Box heater, tool mapping, filament editing, [writing spool tags](qidi-box.md#writing-spool-tags), and the Box settings. **Dry** runs QIDI's timed drying and needs no print running and no filament in that Box's slots or loaded from it, with the spools left on the rollers. **Heat** holds a temperature until it's turned off. A slot shows only the buttons that fit where its filament is. Filament loaded to the toolhead has **Unload**, **Eject**, and **Cut**, and filament waiting at its slot has **Load** and **Eject**. With [Spoolman](spoolman.md) set up, it also shows each slot's spool.
+  - **The Box card**, with a QIDI Box connected, shows each slot's spool and the filament path, and has Load, Unload, Eject, Cut, the [**Use QIDI Box** switch](qidi-box.md#printing-from-the-external-spool-with-a-box-attached), the Box heater, tool mapping, filament editing, [writing spool tags](qidi-box.md#writing-spool-tags), and the Box settings. **Dry** runs QIDI's timed drying and needs no print running and no filament in that Box's slots or loaded from it, with the spools left on the rollers. **Heat** holds a temperature until it's turned off. A slot shows only the buttons that fit where its filament is. Filament loaded to the toolhead has **Unload**, **Eject**, and **Cut**, and filament waiting at its slot has **Load** and **Eject**. With [Spoolman](spoolman.md) set up, it also shows each slot's spool.
   - **The External spool card** takes the Box card's place on a printer with no QIDI Box, with **Load**, **Unload**, and **Cut** for the external spool. While the external spool isn't loaded, here or on the Box card, it reads **Not loaded** and its filament is greyed out.
   - <a id="the-rgb-light"></a>**The Fans and lights card** has the printer's switches and lights, a slider for each fan, and each light's color and brightness. On the Max 4, Plus 5, and Smart 5, **Light control** also picks the RGB light's effect (Solid, Breathe, Flow, Rainbow, Comet, Spread, or Flash), or **Printer status**, QIDI's own light that follows the print's progress. Any other effect lasts until Klipper restarts or you pick **Printer status** again. Slicer G-code can set the same effects with [`VO_LIGHT_EFFECT`](settings.md#commands).
-- **Files** has the G-code files and the printer's configuration, with the editor and the G-code preview. Starting a print with a QIDI Box connected first matches each filament in the file to a loaded slot.
+- **Files** has the G-code files and the printer's configuration, with the editor and the G-code preview. Starting a print with a QIDI Box connected first matches each filament in the file to a loaded slot, or prints every filament from the external spool for that print.
 - **Control** has the toolhead, heaters, fans, lights, macros, and the speed and acceleration limits.
 - **Console** sends G-code and shows Klipper's replies. It works while Klipper is stopped, to read why.
-- **Tune** shows and calibrates the bed mesh, runs the [bed soak test](tools.md#bed-soak-test), and has the printer's calibrations. The mesh's corners are named as you face the printer, and X0 Y0 is the front left on every supported printer.
+- **Tune** has three tabs, with whether the printer is homed and **Home all** above them. **Bed** shows and calibrates the bed mesh, runs the [bed soak test](tools.md#bed-soak-test), and levels the bed. **Probe** has probe accuracy, the Z offset, the [load-cell check](tools.md#nozzle-load-cell-check), and the endstops. **Motion** runs [Shake&Tune](tools.md#shaketune) and shows the toolhead's accelerometer live, on printers with a `[resonance_tester]` section. Each tab shows the camera beside its calibrations. The mesh's corners are named as you face the printer, and X0 Y0 is the front left on every supported printer.
 - **History**, **Queue**, and **Timelapse** are past prints, Moonraker's job queue, and timelapse videos.
-- **System** shows the printer's load, each board's firmware, services (including `qidi-client`, QIDI's touchscreen app), logs, the [Printer screen](fluidd.md#printer-screen), and [Diagnostics](#diagnostics).
+- **System** shows the printer's load, each board's firmware, services (including `qidi-client`, QIDI's touchscreen app), logs, the [Printer screen](fluidd.md#printer-screen), the [SSH console](#ssh-console), and [Diagnostics](#diagnostics).
 - **Settings** has the printer's name, color, and icon, the language, theme, [Printer settings](#printer-settings), cameras, temperature presets, which can also set the auxiliary fan's speed, [Add-ons](addons.md), [Network](#network), and **Klipper**, which chooses [QIDI's Klipper or Valve Oil's](klipper.md).
 - **Updates** is covered [below](#updates).
 
@@ -42,6 +42,10 @@ Each printer is added on its own. The icon opens the address it was added from, 
 
 Browsers don't offer to install it as an app, because the printer serves it over plain HTTP.
 
+## Time zone
+
+**Settings → General → Time zone** sets the printer's [time zone](settings.md#time-zone), which the printer's clock, the VO screen, and the update window use. It shows the printer's time, and offers your browser's zone when the printer is on another. Valve Oil UI itself shows times in your browser's zone.
+
 ## Printer settings
 
 **Settings → Printer** has every Valve Oil [saved setting](settings.md#saved-settings), grouped as **Print start and end**, **Motion safety**, **QIDI Box**, **Calibration**, and **Diagnostics**. Each is saved on the printer as soon as you change it, as `SAVE_VARIABLE` does, so it applies to every browser and the touchscreen. It takes effect at once unless it says it waits for Klipper to restart.
@@ -62,6 +66,18 @@ Browsers don't offer to install it as an app, because the printer serves it over
 ## Password
 
 **Settings → Password** changes the printer's `qidi` password, after you enter the current one. The new one needs at least 8 characters, can't be QIDI's default, and can't have a colon. See [The `qidi` password](install.md#the-qidi-password).
+
+## SSH console
+
+**System → SSH console** is a shell on the printer, as over SSH, signed in with the `qidi` password. The console button at the top of every screen, or Ctrl+\`, opens the same shell in a window over the screen you're on. The window can be moved, docked to the bottom or right, or minimized, and the shell keeps running as you go between screens. On a phone it opens full screen, with a row of Esc, Tab, Ctrl, Alt, and arrow keys above the keyboard.
+
+- Select text and press Ctrl+Shift+C, or Cmd+C on a Mac, to copy it. Ctrl+Shift+V or Cmd+V pastes, and right-clicking has both. Ctrl+C stops the running command. Pasting more than one line shows the lines first, so you can run them, paste them without running, or cancel.
+- As you type at the prompt, the console suggests commands from Valve Oil's list of printer commands and from your shell history. Tab or → takes the suggestion. Bash's own Tab completion works whenever no suggestion is showing.
+- Commands that restart Klipper are marked **Stops a print**. During a print, running one from the suggestions or the quick commands asks first. A command you type yourself runs straight away, as over SSH.
+- The quick commands under the terminal run common commands, such as following `klippy.log` or showing disk use. **Add** saves your own, which every browser then shows.
+- The shell keeps running for 10 minutes after you close or reload the page, and the same browser picks it up again with what it showed. **Disconnect** ends it straight away. After 30 minutes without typing, the console asks for the password again, and whatever you started keeps running meanwhile. Installing a Valve Oil update ends open shells.
+- Three wrong passwords in a row make the console wait 30 seconds before the next try. Up to four shells can run at once.
+- Commands run as `qidi`, as over SSH, and `sudo` asks for the password. During a print, don't run commands that read or copy very large files, which can take the memory Klipper needs.
 
 ## Resuming after a power cut
 

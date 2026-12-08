@@ -63,6 +63,10 @@ Every install, update, and uninstall saves a log in `~/printer_data/logs`, such 
 
 The touchscreen shows the Valve Oil logo at power-on instead of QIDI's, with an oil drop animation until the touchscreen app starts. If the installer doesn't recognize the printer's boot partition, it says `Kept QIDI's boot logo:` and why, and leaves QIDI's logo. [Uninstall](#uninstall) puts QIDI's logo back.
 
+### The SSH login message
+
+When you log in over SSH, the printer shows the Valve Oil logo instead of QIDI's "QIDI TECH" banner and warranty notice. Under the logo are the Valve Oil release, the printer, its QIDI firmware, which Klipper is running, and the addresses of Valve Oil UI and Fluidd. The printer's load, memory, and disk figures follow as before. If you already have your own `/etc/default/armbian-motd`, the installer keeps it, and QIDI's banner shows above Valve Oil's. [Uninstall](#uninstall) puts QIDI's banner back.
+
 ### The touchscreen during an install
 
 While an install or update has Klipper stopped, the touchscreen shows Valve Oil's install screen with the step it's on, and can't be used. **Don't turn the printer off.** The touchscreen app you chose, QIDI's or the [VO screen](vo-screen.md), starts again when the install ends, whether it worked or not. If a board's firmware write can't be verified, the touchscreen stays on the install screen until you run the rescue command the installer printed.
@@ -252,7 +256,7 @@ Turning it off installs nothing older. The development build stays until a stabl
 
 An **Update window** sets the hours automatic updates start in, such as 02:00 to 05:00. Outside it, the hourly check still shows what's waiting but installs nothing. A window can run past midnight, such as 22:00 to 04:00. An update starts within the window's first hour and may run past its end. Each check does one step, so when a release, QIDI firmware, and board firmware are all waiting, a short window can spread them over several nights. **Update now** and `./install.sh` ignore the window.
 
-The window is read in your timezone. The first install looks it up from the printer's public internet address (`ipapi.co`, or `worldtimeapi.org` if that doesn't answer). Setting a window in Fluidd or Valve Oil UI saves your browser's timezone when none is saved yet, and **Use <timezone>** switches to the browser's. Without a timezone, the window is read in UTC.
+The window is read in the [printer's time zone](settings.md#time-zone), which the first install sets while the printer is on UTC. Setting a window in Fluidd or Valve Oil UI while the printer is still on UTC and Valve Oil hasn't set its zone sets it to your browser's.
 
 Set the window under the **Automatic updates** switch in Fluidd's **Valve Oil** settings or on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, or over SSH:
 
@@ -260,7 +264,7 @@ Set the window under the **Automatic updates** switch in Fluidd's **Valve Oil** 
 ~/valve-oil/auto-update.sh --window 2-5                 # 02:00 to 05:00
 ~/valve-oil/auto-update.sh --window 22-4                # 22:00 to 04:00, past midnight
 ~/valve-oil/auto-update.sh --window any                 # any hour
-~/valve-oil/auto-update.sh --timezone America/Chicago   # the timezone the window is read in
+~/valve-oil/auto-update.sh --timezone America/Chicago   # the printer's time zone, which the window is read in
 ```
 
 #### The chamber light
@@ -281,7 +285,7 @@ Or fetch the latest installer and uninstall with it:
 
 Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen also has **Uninstall**, which runs the same uninstall without the questions. It undoes the OS optimizations unless you turn that off, and restarts the printer if that needs it.
 
-Uninstall puts back everything an install changed in QIDI's own files, including QIDI's Fluidd, Moonraker and Klipper files, and touchscreen app, so the touchscreen offers QIDI's firmware updates again. It removes the [VO screen](vo-screen.md) and gives the touchscreen back to QIDI's app. It turns automatic updates off. It asks whether to also undo the [OS optimizations](#os-optimizations) (`--keep-system-optimizations` keeps them without asking), and whether to restart the printer when that needs it (`--reboot-host` answers yes). Every question comes before anything is removed. Files you changed after installing are left alone and listed.
+Uninstall puts back everything an install changed in QIDI's own files, including QIDI's Fluidd, Moonraker and Klipper files, and touchscreen app, so the touchscreen offers QIDI's firmware updates again. It removes the [VO screen](vo-screen.md) and gives the touchscreen back to QIDI's app. It turns automatic updates off, and puts back the [time zone](settings.md#time-zone) the printer had before Valve Oil set it. It asks whether to also undo the [OS optimizations](#os-optimizations) (`--keep-system-optimizations` keeps them without asking), and whether to restart the printer when that needs it (`--reboot-host` answers yes). Every question comes before anything is removed. Files you changed after installing are left alone and listed.
 
 Uninstall also puts QIDI's firmware back on the THR, the Max 4's mainboard, and the USB Boxes, first, before it removes anything else. That can add up to ten minutes. **Keep the printer powered on until it finishes.** A Box on firmware Valve Oil didn't flash keeps it, and the QIDI firmware version stays as it is. A board it can't restore keeps its firmware, and the uninstall names the command to run later. If a write to a board can't be verified, the uninstall stops there and says what to run first. See [Board firmware](firmware.md).
 

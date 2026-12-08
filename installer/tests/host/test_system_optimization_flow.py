@@ -23,7 +23,7 @@ from installer.runtime import fluidd_box_filaments as fluidd_patch
 from installer.runtime import moonraker_allowed_services, moonraker_spoolman, moonraker_used_extruders
 from installer.runtime import moonraker_speedups
 from installer.runtime import addons_service
-from installer.runtime import auto_update, status_service
+from installer.runtime import auto_update, ssh_console, status_service
 from installer.runtime import remote_screen
 from installer.runtime import adb_usb_only
 from installer.runtime import cpu_governor
@@ -88,6 +88,7 @@ from installer.tests.helpers import (
 
 # The Printer screen block in the Fluidd nginx site as each release that changed it wrote it, named for that release.
 # 26.11.22.3's is the block every release since wrote, up to the one that moved the route to /vo-remote-screen/.
+# 26.12.03.2's is the block before /vo-status/ passed WebSockets for the live accelerometer view.
 EARLIER_SCREEN_BLOCKS = sorted((FIXTURES_ROOT / "nginx_screen_blocks").glob("*.conf"))
 # Valve Oil UI's routes as earlier releases wrote them, with the package Fluidd at the site's root.
 EARLIER_UI_BLOCKS = sorted((FIXTURES_ROOT / "nginx_valve_oil_ui_blocks").glob("*.conf"))
@@ -240,6 +241,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 remote_screen.UNIT,
                 addons_service.UNIT,
                 status_service.UNIT,
+                ssh_console.SOCKET,
                 auto_update.TIMER_NAME,
                 box_monitor.UNIT,
                 qidi_agent.UNIT,
@@ -577,6 +579,14 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 b"location /tltg-screen/ {",
             ])
             self.assertIn(b"        auth_request /vo-remote-screen-auth;\r\n", nginx_site.read_bytes())
+            # The status service's route passes the live accelerometer view's WebSocket, and its pings keep it open.
+            self.assertIn(
+                b"    location /vo-status/ {\r\n        auth_request /vo-status-auth;\r\n"
+                b"        proxy_pass http://127.0.0.1:7133/;\r\n        proxy_http_version 1.1;\r\n"
+                b"        proxy_set_header Upgrade $http_upgrade;\r\n        proxy_set_header Connection $connection_upgrade;\r\n"
+                b"        proxy_set_header Host $http_host;\r\n        proxy_read_timeout 60s;\r\n",
+                nginx_site.read_bytes(),
+            )
             for earlier in (b"vo-screen", b"tltg-screen"):
                 self.assertIn(b"        rewrite ^/%s/(.*)$ /vo-remote-screen/$1 last;\r\n" % earlier, nginx_site.read_bytes())
             self.assertNotIn(b"\n", nginx_site.read_bytes().replace(b"\r\n", b""))
@@ -1178,6 +1188,47 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertEqual(probe_helper.read_bytes(), probe_modified)
         self.assertTrue(zram.is_dir())
         self.assertFalse((system_root / zram_swap.UNIT_FILE.lstrip("/")).exists())
+
+    def test_install_sets_the_time_zone_once_and_uninstall_puts_it_back(self):
+        printer_root = copy_base_runtime(homing_patched=True)
+        system_root = fake_system_root()
+        host_run = fake_host_run(system_root)
+        env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        env[SYSTEM_ROOT_ENV] = str(system_root)
+        boot = printer_root / "boot-id"
+        boot.write_text("test-boot\n")
+        env["VO_BOOT_ID_PATH"] = str(boot)
+        paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
+        manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        compatibility = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
+        localtime = system_root / "etc/localtime"
+        localtime.parent.mkdir(parents=True, exist_ok=True)
+        localtime.symlink_to("/usr/share/zoneinfo/Etc/UTC")
+        moonraker = moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg")
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+
+        def urlopen(request, timeout=0):
+            if getattr(request, "full_url", "") == "https://ipapi.co/timezone/":
+                return Answer(b"Europe/Berlin\n")
+            return moonraker(request, timeout=timeout)
+
+        report = io.StringIO()
+        run_install(paths, manifest, PlainReporter(report), input_stream=io.StringIO("yes\nno\n"), urlopen=urlopen,
+                    environ=env, run=host_run)
+        self.assertIn("Time zone: Europe/Berlin, from the printer's internet address.", report.getvalue())
+        self.assertEqual(os.readlink(localtime), "/usr/share/zoneinfo/Europe/Berlin")
+        record = paths.printer_data_root / ".vo_time_zone.json"
+        self.assertEqual(json.loads(record.read_text()), {"original": "Etc/UTC", "zone": "Europe/Berlin",
+                                                          "source": "lookup"})
+        report = io.StringIO()
+        run_uninstall(paths, manifest, compatibility, PlainReporter(report), input_stream=io.StringIO("yes\nyes\nno\n"),
+                      urlopen=moonraker_urlopen(), environ=env, run=host_run)
+        self.assertIn("Time zone put back to Etc/UTC.", report.getvalue())
+        self.assertEqual(os.readlink(localtime), "/usr/share/zoneinfo/Etc/UTC")
+        self.assertFalse(record.exists())
 
     def test_legacy_host_preimages_migrate_and_restore(self):
         printer_root = copy_base_runtime(homing_patched=True)

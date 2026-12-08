@@ -170,6 +170,17 @@ class ErrorList(AgentCase):
             ("remove", "QDC_300_001_010_001"), ("remove", "QDC_200_001_005_001"), ("remove", "QDC_300_002_005_005")])
         self.assertEqual(self.listed(), [])
 
+    def test_a_box_step_pause_sent_without_its_step_is_listed(self) -> None:
+        # QIDI's Klipper sends only the task fields that changed, so the pause comes without current_step.
+        self.start()
+        self.moonraker.status_update({"multi_color_controller": {"task": {"current_step": "EXT_BITE", "is_paused": False}}})
+        self.moonraker.status_update({"multi_color_controller": {"task": {"is_paused": True}}})
+        self.assertEqual([(event, entry["error_code"]) for event, entry in self.events(1)],
+                         [("add", "QDC_200_001_005_001")])
+        self.moonraker.status_update({"multi_color_controller": {"task": {"is_paused": False}}})
+        self.assertEqual([(event, entry["error_code"]) for event, entry in self.events(2)[1:]],
+                         [("remove", "QDC_200_001_005_001")])
+
     def test_new_board_firmware_in_qidis_manifest_is_listed(self) -> None:
         self.printer.write(MANIFEST, manifest(mcu="V1.1.5", thr="V1.0.9"))
         self.status.update({"mcu": {"mcu_version": "V1.1.5-20261020"}, "mcu THR": {"mcu_version": "V1.0.8-20260101"}})

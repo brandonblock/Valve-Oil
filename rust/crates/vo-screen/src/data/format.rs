@@ -69,17 +69,25 @@ pub fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
+/// The printer's zone, followed when it changes (the C library's `localtime_r` reads `/etc/localtime` once and keeps it).
+static LOCAL: std::sync::Mutex<Option<vo_common::tz::Local>> = std::sync::Mutex::new(None);
+
+/// The printer's offset from UTC in seconds at `time`.
+fn local_offset(time: i64) -> i64 {
+    let mut local = LOCAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    local.get_or_insert_with(vo_common::tz::Local::new).offset(time)
+}
+
+/// Look at `/etc/localtime` again at the next local time, as after setting the zone.
+pub fn zone_changed() {
+    *LOCAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+}
+
 /// Local (year, month, day, hour, minute) of an epoch time, by the printer's time zone (`/etc/localtime`).
 pub fn local_time(epoch: f64) -> (i32, u32, u32, u32, u32) {
-    #[allow(deprecated)] // 64-bit on every 64-bit target, musl included.
-    let t = epoch as libc::time_t;
-    // SAFETY: localtime_r only writes the tm it is given; a zeroed tm is a valid starting value.
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let ok = unsafe { !libc::localtime_r(&t, &mut tm).is_null() };
-    if !ok {
-        return (1970, 1, 1, 0, 0);
-    }
-    (tm.tm_year + 1900, tm.tm_mon as u32 + 1, tm.tm_mday as u32, tm.tm_hour as u32, tm.tm_min as u32)
+    let time = epoch.floor() as i64;
+    let (year, month, day, hour, minute, _) = vo_common::tz::civil(time + local_offset(time));
+    (year as i32, month, day, hour, minute)
 }
 
 /// The clock as the mockups show it: 24-hour "14:32".

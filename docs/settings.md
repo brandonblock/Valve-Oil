@@ -45,7 +45,7 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_BOX_RFID_TEST SLOT= ACTION=SCAN\|WRITE`](qidi-box.md#writing-spool-tags) | Diagnostic: lists the tags a QIDI Box reader sees, or writes one with every option. |
 | [`VO_RUNOUT_CONTINUE SLOT=`](qidi-box.md#when-a-slot-runs-out-during-a-print) | Continues a print paused because a QIDI Box slot ran out, loading the given slot for the rest of the print. |
 | [`VO_CUT_FILAMENT`](qidi-box.md#cutting-the-filament) | Cuts the filament at the toolhead, at any nozzle temperature, homing X and Y first if needed. Not during a print. |
-| [`UNLOAD_FILAMENT_CONTROL SLOT= COLD=`, `EJECT_FILAMENT_CONTROL SLOT= COLD=`](qidi-box.md#unloading-and-ejecting-cold) | QIDI's Box unload and eject run without heating the nozzle between prints, the default; `COLD=0` heats as QIDI does. `COLD=1` is refused during a print. |
+| [`UNLOAD_FILAMENT_CONTROL SLOT= COLD=`, `EJECT_FILAMENT_CONTROL SLOT= COLD=`](qidi-box.md#unloading-and-ejecting-cold) | QIDI's Box unload and eject, and the external spool's unload, run without heating the nozzle between prints, the default; `COLD=0` heats as QIDI does. `COLD=1` is refused during a print. |
 | [`VO_LIGHT_EFFECT EFFECT= [RED= GREEN= BLUE=] [BRIGHTNESS=] [SPEED=] [DIRECTION=]`](valve-oil-ui.md#the-rgb-light) | Sets the RGB light's effect on the Max 4, Plus 5, and Smart 5: `solid`, `breathe`, `flow`, `rainbow`, `comet`, `spread`, or `flash`, or `status` for QIDI's status light, `off`, or `on` for the last effect. Colors are 0 to 255, brightness 0 to 100, speed `slow`, `normal`, or `fast`, and direction 0 or 1. What it leaves out stays as it was. |
 | [`VO_FILAMENT_SENSOR ENABLE=0\|1`](tools.md#external-spool-runout-sensor) | Stops or restores external spool runout pauses until Klipper restarts. |
 | [`VO_SPOOLMAN_SLOT SLOT= SPOOL=`](spoolman.md#giving-each-slot-its-spool) | Sets the Spoolman spool for a QIDI Box slot or the external spool, which becomes the active spool whenever that slot is loaded. No parameters lists them. |
@@ -59,6 +59,7 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_CORNER_BED_SCREW_CHECK`](tools.md) | Levels, then shows bed screw adjustments. |
 | [`COMPARE_BELTS_RESPONSES`, `AXES_SHAPER_CALIBRATION`, `CREATE_VIBRATIONS_PROFILE`, `AXES_MAP_CALIBRATION`, `EXCITATE_AXIS_AT_FREQ`](tools.md#shaketune) | Shake&Tune's tools. Results are in `config/vo_shaketune/`. |
 | [`VO_SHAKETUNE_APPLY AXIS= SHAPER= FREQ=`](tools.md#shaketune) | Sets an input shaper for one axis, to save with the pending changes. Valve Oil UI's **Apply** uses it. |
+| [`VO_SHAKETUNE_HOLD AXIS= FREQUENCY= [DURATION=120]`](tools.md#shaketune) | Shakes X or Y at one frequency for up to 2 minutes. Valve Oil UI's **Shake** uses it. |
 | [`SHAPER_CALIBRATE`, `TEST_RESONANCES` with `SWEEPING_PERIOD=`, `SWEEPING_ACCEL=`, `ACCEL_PER_HZ=`](tools.md#input-shaper-calibration) | Klipper's resonance test settings for one run. `SWEEPING_PERIOD=0` runs QIDI's test. |
 
 ## In your slicer
@@ -77,13 +78,21 @@ Fluidd's Settings page has a **Valve Oil** section, and Valve Oil UI an [Updates
 | [`~/valve-oil/auto-update.sh --enable`, `--disable`](install.md#automatic-updates) | Turns automatic updates on or off, without a password. The hourly update check runs either way. |
 | [`~/valve-oil/auto-update.sh --status`](install.md#automatic-updates) | Says whether automatic updates are on, the update window, when the last check ran, and what's waiting. |
 | [`~/valve-oil/auto-update.sh --window 2-5`, `--window any`](install.md#update-window) | Sets the hours automatic updates start in, or any hour. |
-| [`~/valve-oil/auto-update.sh --timezone America/Chicago`](install.md#update-window) | Sets the timezone the update window is read in. |
+| [`~/valve-oil/auto-update.sh --timezone America/Chicago`](#time-zone) | Sets the printer's time zone, which the update window is read in. |
 | [`~/valve-oil/auto-update.sh --run`](install.md#automatic-updates) | Runs the update check now. It installs only with automatic updates on. |
 | [`~/valve-oil/box-firmware.sh status`, `install`, `restore`, `rescue`](firmware.md#qidi-box-firmware) | Shows, flashes, or restores QIDI's firmware on each USB Box. |
 | [`~/valve-oil/mainboard-firmware.sh status`, `install`, `restore`, `rescue`](firmware.md#mainboard-closed-loop-reply-fix) | Shows, flashes, or restores QIDI's firmware on the mainboard. |
 | [`~/valve-oil/thr-firmware.sh status`, `install`, `restore`](firmware.md#toolhead-accelerometer-fix) | Shows, flashes, or restores QIDI's firmware on the toolhead board (THR). |
 
 See [Installing, updating, and uninstalling](install.md) for the dry run and the OS optimizations.
+
+## Time zone
+
+The printer's time zone is the one its clock, the VO screen, and the [update window](install.md#update-window) use. QIDI's firmware leaves every printer on UTC. The first install or update that finds the printer still on UTC sets its zone, from the zone saved with the update window when there is one, else from the printer's public internet address (`ipapi.co`, or `worldtimeapi.org` if that doesn't answer). If neither answers, the printer stays on UTC and the next install or update tries again. Once Valve Oil has set the zone, and on a printer already on another zone, installs and updates leave it alone.
+
+Change it in Valve Oil UI's **Settings → General**, which also offers your browser's zone, on the VO screen's **Settings → About**, or over SSH with `~/valve-oil/auto-update.sh --timezone America/Chicago`. The VO screen's clock follows within a minute. Valve Oil UI shows times in your browser's zone, wherever the printer is.
+
+[Uninstall](install.md#uninstall) puts back the zone the printer had before Valve Oil first set it.
 
 ## Touchscreen
 

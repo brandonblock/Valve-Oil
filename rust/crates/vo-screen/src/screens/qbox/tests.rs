@@ -332,3 +332,46 @@ fn tag_turns_matches_box_rfid_slot_empty() {
     s.printer.merge(&json!({"box_stepper slot3": {"runout_button": 1}}));
     assert!(!tag::turns(&s.printer, 3));
 }
+
+#[test]
+fn use_qidi_box_switch_saves_enable_box_and_waits_out_prints() {
+    let (mut s, mut v) = load("box.json");
+    assert_eq!(use_box_switch(&s), Some((true, true)));
+    assert!(targets(&s, &v).contains(&BoxAction::UseBox(false).into()), "on, so a tap turns it off");
+    let sent = act(&mut v, &mut s, BoxAction::UseBox(false));
+    assert_eq!(sent, vec![Effect::Send(crate::data::commands::use_box(false))]);
+    assert_eq!(scripts(&sent), vec!["SAVE_VARIABLE VARIABLE=enable_box VALUE=0"]);
+
+    let (mut s, mut v) = load("box-off.json");
+    assert_eq!(use_box_switch(&s), Some((false, true)));
+    assert!(targets(&s, &v).contains(&BoxAction::UseBox(true).into()));
+    assert_eq!(
+        scripts(&act(&mut v, &mut s, BoxAction::UseBox(true))),
+        vec!["SAVE_VARIABLE VARIABLE=enable_box VALUE=1"]
+    );
+
+    // Shown with its setting, but not changed, during a print, while paused, or with Klipper stopped.
+    for change in [
+        serde_json::json!({"print_stats": {"state": "printing"}}),
+        serde_json::json!({"print_stats": {"state": "paused"}}),
+        serde_json::json!({"webhooks": {"state": "shutdown"}}),
+    ] {
+        let (mut s, mut v) = load("box-off.json");
+        s.printer.merge(&change);
+        if change.get("webhooks").is_some() {
+            s.printer.klippy = crate::data::printer::Klippy::Shutdown;
+        }
+        assert_eq!(use_box_switch(&s), Some((false, false)), "{change}");
+        assert!(!targets(&s, &v).iter().any(|a| matches!(a, Action::Box(BoxAction::UseBox(_)))), "{change}");
+        assert!(act(&mut v, &mut s, BoxAction::UseBox(true)).is_empty(), "{change}");
+    }
+
+    // Not on a page over the slots, and not without a Box.
+    let (s, mut v) = load("box.json");
+    v.qbox.page = Page::Heater(HeaterSetup::open(&s, &model::derive(&s), 1));
+    assert!(!targets(&s, &v).iter().any(|a| matches!(a, Action::Box(BoxAction::UseBox(_)))));
+    let (mut s, mut v) = load("box-external.json");
+    assert_eq!(use_box_switch(&s), None);
+    assert!(!targets(&s, &v).iter().any(|a| matches!(a, Action::Box(BoxAction::UseBox(_)))));
+    assert!(act(&mut v, &mut s, BoxAction::UseBox(false)).is_empty());
+}

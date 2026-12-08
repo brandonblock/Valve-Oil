@@ -69,6 +69,16 @@ The file is Moonraker `v0.9.3`'s `moonraker/components/mqtt.py`, Copyright (C) 2
 
 Copyright (C) 2024 Félix Boisselier (Frix_x), distributed under GNU GPLv3. Valve Oil ported Shake&Tune's measurement commands to a Klipper module that streams accelerometer samples to a file, and its analysis to Rust, starting 2026-12-06. Each file's header says which upstream files it comes from and what changed.
 
+### WobbleScope
+
+- Source: <https://github.com/mjonuschat/wobblescope> (v0.4.5, commit `eef4b20`)
+- License: GPL-3.0-or-later, used here under GPL-3.0
+- Paths:
+  - `rust/vo-services/src/shaketune/`
+  - `scripts/shaketune_reference.py`
+
+WobbleScope is a port of Shake&Tune by Morton Jonuschat (mjonuschat). Its repository carries no copyright line of its own, and its `LICENSE` and `Cargo.toml` give GPL-3.0-or-later. Valve Oil ported its corrections to Shake&Tune's analysis into the Rust analysis and the reference script on 2026-12-08, as `rust/vo-services/src/shaketune/README.md` lists. Each module's header names the WobbleScope files it ports from.
+
 ### Moonraker Timelapse
 
 - Source: <https://github.com/mainsail-crew/moonraker-timelapse>
@@ -286,7 +296,7 @@ ZeroTier is not carried in release bundles either. When the operator installs th
 
 - `ui/src/qidi/` and `ui/src/workers/` port logic from this project's Fluidd fork, <https://github.com/thelegendtubaguy/fluidd> (GPL-3.0-only), as credited in each file's header: the QIDI Box, printer warnings, Valve Oil status and add-ons, bed soak, and the G-code preview parser.
 - `ui/src/styles.css` keeps component styles adapted from Beautiful UI, <https://github.com/slev12397/beautiful-ui>, Copyright (c) 2026 Shane Levine, under the MIT License, with Valve Oil's own colors. The full text is in [`LICENSES/Beautiful-UI-MIT.txt`](LICENSES/Beautiful-UI-MIT.txt).
-- The build bundles npm packages, chiefly React and React DOM (MIT), lucide-react (ISC), CodeMirror (MIT), and the Montserrat typeface from `@fontsource-variable/montserrat` (SIL Open Font License 1.1). Their versions are pinned in `ui/package-lock.json`, and each build writes their license texts to `licenses.md`, which the installer ships with the build.
+- The build bundles npm packages, chiefly React and React DOM (MIT), lucide-react (ISC), CodeMirror (MIT), xterm.js with its fit, search, and web-links addons (`@xterm/*`, MIT), and the Montserrat typeface from `@fontsource-variable/montserrat` (SIL Open Font License 1.1). Their versions are pinned in `ui/package-lock.json`, and each build writes their license texts to `licenses.md`, which the installer ships with the build.
 
 ## OpenSpec-generated workflow files
 

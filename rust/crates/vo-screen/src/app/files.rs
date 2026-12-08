@@ -1,9 +1,9 @@
 //! What Files and the print setup ask of Moonraker and the file system, with the calls VO UI makes for them: the
 //! folder (`server.files.get_directory`), print history (`server.history.list`), each file's metadata
 //! (`server.files.metadata`, and `server.files.metascan` once for a file that doesn't name its tools), the bed mesh
-//! profiles, the Box switch, and Start print. Metadata is asked for only for files on the screen (or every file of the
-//! folder while sorting by time), a few at a time; pictures are decoded one at a time and only for files on the
-//! screen. Everything is dropped when the operator leaves Files.
+//! profiles, each tool's source, and Start print. Metadata is asked for only for files on the screen (or every file
+//! of the folder while sorting by time), a few at a time; pictures are decoded one at a time and only for files on
+//! the screen. Everything is dropped when the operator leaves Files.
 
 use super::{App, Event, Req};
 use crate::data::commands::{self, Call};
@@ -174,16 +174,7 @@ impl App {
                     self.files_drop();
                 }
             }
-            FilesAction::UseBox(on) => self.send(commands::use_box(on)),
-            FilesAction::Slot(tool, slot) => {
-                if let Some(setup) = self.view.setup.as_mut() {
-                    if setup.mapping.get(&tool) == Some(&slot) {
-                        setup.mapping.remove(&tool);
-                    } else {
-                        setup.mapping.insert(tool, slot);
-                    }
-                }
-            }
+            FilesAction::Slot(_, _) | FilesAction::External => self.choose_source(a),
             FilesAction::MeshMenu => {
                 if let Some(setup) = self.view.setup.as_mut() {
                     setup.choosing_mesh = true;
@@ -204,7 +195,21 @@ impl App {
         }
     }
 
-    /// Start print: each tool's slot, the print's choices, then the print, each after the last succeeded.
+    /// A tool's Box slot or the external spool chosen in the print setup, while Use QIDI Box is on.
+    fn choose_source(&mut self, a: FilesAction) {
+        let Some(setup) = self.view.setup.as_ref() else { return };
+        let i = print_setup::info(&self.state, setup);
+        let (Some((tools, _)), true, true) = (i.tools.clone(), i.has_box, i.use_box) else { return };
+        let slots = i.qbox.slots.clone();
+        let Some(setup) = self.view.setup.as_mut() else { return };
+        match a {
+            FilesAction::Slot(tool, slot) => print_setup::choose_slot(setup, &tools, &slots, tool, slot),
+            FilesAction::External => print_setup::choose_external(setup, &tools, &slots),
+            _ => {}
+        }
+    }
+
+    /// Start print: each tool's source, the print's choices, then the print, each after the last succeeded.
     fn start_print(&mut self) {
         let Some(setup) = self.view.setup.as_ref() else { return };
         if !print_setup::info(&self.state, setup).can_start {
@@ -605,6 +610,37 @@ mod tests {
         assert!(waiting(&app).is_none());
         assert_eq!(app.view.tab, Tab::Home);
         assert!(app.view.setup.is_none());
+    }
+
+    #[test]
+    fn external_spool_saves_slot16_for_every_tool_and_leaves_use_box() {
+        let mut app = app();
+        app.act(Action::Files(FilesAction::External));
+        app.act(Action::Files(FilesAction::Start));
+        let (id, step) = waiting(&app).expect("the sources are saved first");
+        assert_eq!(
+            step,
+            StartStep::Slots(
+                "SAVE_VARIABLE VARIABLE=value_t0 VALUE=\"'slot16'\"\nSAVE_VARIABLE VARIABLE=value_t1 VALUE=\"'slot16'\""
+                    .into()
+            )
+        );
+        assert!(!app.pending.values().any(|r| matches!(r, Req::Action)), "enable_box isn't saved");
+        answer(&mut app, id, Ok(json!("ok")));
+        let (_, step) = waiting(&app).unwrap();
+        assert_eq!(step, StartStep::Print);
+    }
+
+    #[test]
+    fn box_off_starts_without_sources() {
+        let mut app = app();
+        app.state.printer.merge(&json!({"save_variables": {"variables": {"box_count": 1, "enable_box": 0}}}));
+        app.act(Action::Files(FilesAction::External));
+        app.act(Action::Files(FilesAction::Slot(0, 0)));
+        assert_eq!(app.view.setup.as_ref().unwrap().mapping.get(&0), Some(&1), "nothing to choose with the Box off");
+        app.act(Action::Files(FilesAction::Start));
+        let (_, step) = waiting(&app).unwrap();
+        assert_eq!(step, StartStep::Print, "no source saved");
     }
 
     #[test]

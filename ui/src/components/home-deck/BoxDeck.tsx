@@ -1,6 +1,6 @@
-// The Box card for Home, and the only place the Box is run from: every slot, each Box's air and heater, the filament
-// path in one row, the selected slot's details and actions, tool mapping, Box settings, warnings, and a link to the
-// filament library.
+// The Box card for Home, and the only place the Box is run from: Use QIDI Box, every slot, each Box's air and heater,
+// the filament path in one row, the selected slot's details and actions, tool mapping, Box settings, warnings, and a
+// link to the filament library.
 import { useEffect, useState } from 'react'
 import { Box as BoxIcon, CircleAlert, Disc3, Pencil, Settings2 } from 'lucide-react'
 import { BoxUnits } from '../box/BoxUnits'
@@ -10,7 +10,10 @@ import { SlotPanel } from '../box/SlotPanel'
 import { ToolMapDialog } from '../box/ToolMapDialog'
 import { FilamentRail } from '../box/FilamentRail'
 import { Operation } from '../box/Operation'
-import { slotByIndex, useBox, QIDI_BOX_EXTERNAL_SLOT } from '../../state/box'
+import { Toggle } from '../ui'
+import { attempt } from '../toast'
+import { boxCommands, slotByIndex, useBox, boxSwitch, QIDI_BOX_EXTERNAL_SLOT, type BoxState } from '../../state/box'
+import { runGcode, usePrinter } from '../../state/printer'
 import { href } from '../../lib/router'
 import { t } from '../../i18n'
 import { PhoneFoldTitle, usePhoneFold } from './fold'
@@ -38,6 +41,7 @@ export function BoxDeck() {
         </PhoneFoldTitle>
         {fold.open && (
           <span className="aside flex items-center gap-0.5">
+            <UseBoxSwitch box={box} />
             <button className="iconbtn h-7 w-7" disabled={box.mappingLocked} onClick={() => setMapOpen(true)} title={box.mappingLocked ? t('home.box.tools_locked') : t('box.screen.tool_mapping')} aria-label={t('box.screen.tool_mapping')}>
               <Pencil size={14} />
             </button>
@@ -77,5 +81,22 @@ export function BoxDeck() {
       <BoxSettingsDialog box={box} open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       {heater != null && <HeaterDialog box={box} boxNumber={heater} onClose={() => setHeater(null)} />}
     </section>
+  )
+}
+
+/**
+ * Use QIDI Box (enable_box), for every later print whichever client starts it. Shown with a Box attached, and fixed
+ * while Klipper isn't ready or a print is running or paused, showing what the print uses.
+ */
+function UseBoxSwitch({ box }: { box: BoxState }) {
+  const ready = usePrinter((s) => s.klippy === 'ready')
+  const { shown, locked } = boxSwitch(box, ready)
+  if (!shown) return null
+  const label = t('box.settings.enable_box')
+  return (
+    <label className="mr-1.5 flex items-center gap-2 text-[12.5px] font-semibold text-ink-2" title={locked && ready ? t('home.box.use_box_locked') : undefined}>
+      {label}
+      <Toggle checked={box.enabled} label={label} disabled={locked} onChange={(v) => attempt(() => runGcode(boxCommands.setting('enable_box', v, box)))} />
+    </label>
   )
 }

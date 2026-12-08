@@ -3,6 +3,7 @@ import { createStore, useStore } from '../lib/store'
 import { readLocal, saveLocal } from '../lib/browser'
 import { misreadGcodeNumber } from '../components/control/gcode'
 import { t } from '../i18n'
+import { START_SPOOL_CHOICE_OBJECT } from './start-spool-choice'
 
 export type KlippyState = 'startup' | 'ready' | 'error' | 'shutdown' | 'disconnected' | 'unknown'
 // Klipper object status: object name -> field -> value. Values are whatever Klipper reports.
@@ -168,6 +169,8 @@ const SUBSCRIBE = [
   'closed_loop ',
   'gcode_macro TIMELAPSE_TAKE_FRAME',
   'gcode_macro VO_LIGHT_EFFECT',
+  // Valve Oil's print start asking to print from the external spool.
+  START_SPOOL_CHOICE_OBJECT,
 ]
 const extraMatchers: ((name: string) => boolean)[] = []
 // Objects subscribed to only some fields: configfile's settings are large and queried once instead.
@@ -210,17 +213,22 @@ function flushStatus() {
   })
 }
 
-// QIDI's multi_color_controller sends only the changed keys of its nested objects (task, box, operation, extra),
-// so those merge one level deeper. Every other object's fields arrive whole.
+// QIDI's Klipper sends only what changed inside multi_color_controller's objects, at any depth
+// (DEEP_COMPARISON_MODULES in its webhooks.py), so they merge all the way down, as extra.filament_info needs.
+// Every other object's fields arrive whole.
 const DEEP_MERGE = new Set(['multi_color_controller'])
-function mergeFields(obj: string, prev: Record<string, unknown> | undefined, next: Record<string, unknown>) {
-  if (!DEEP_MERGE.has(obj) || !prev) return { ...prev, ...next }
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+function mergeChanges(prev: Record<string, unknown>, next: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...prev }
   for (const [k, v] of Object.entries(next)) {
     const old = out[k]
-    out[k] = v && old && typeof v === 'object' && typeof old === 'object' && !Array.isArray(v) && !Array.isArray(old) ? { ...old, ...v } : v
+    out[k] = isRecord(v) && isRecord(old) ? mergeChanges(old, v) : v
   }
   return out
+}
+function mergeFields(obj: string, prev: Record<string, unknown> | undefined, next: Record<string, unknown>) {
+  if (!DEEP_MERGE.has(obj) || !prev) return { ...prev, ...next }
+  return mergeChanges(prev, next)
 }
 
 // ---- temperature history: Moonraker keeps 20 min at 1 s; we append once a second ----

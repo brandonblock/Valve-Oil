@@ -1,6 +1,6 @@
-//! Settings → About: the versions VO UI's Settings → About lists that the printer reports, Valve Oil's release (with
-//! its dev build) and the QIDI firmware from the status service, and Klipper's, Moonraker's, and the host name from
-//! Moonraker.
+//! Settings → About: the printer's time zone (`time_zone`), then the versions VO UI's Settings → About lists that the
+//! printer reports, Valve Oil's release (with its dev build) and the QIDI firmware from the status service, and
+//! Klipper's, Moonraker's, and the host name from Moonraker.
 
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
@@ -39,7 +39,9 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let t = ui.theme;
     let (line, ink, ink_2, ink_3) = (t.line, t.ink, t.ink_2, t.ink_3);
     let rows = rows(s);
-    let r = Rect::new(c.x, c.y, c.w, rows.len() as f32 * ROW);
+    super::time_zone::row(ui, s, Rect::new(c.x, c.y, c.w, super::time_zone::ROW_CARD));
+    let top = c.y + super::time_zone::ROW_CARD + 12.0;
+    let r = Rect::new(c.x, top, c.w, rows.len() as f32 * ROW);
     widgets::card(ui, r);
     // Before the status service has answered, Valve Oil's own versions are still coming.
     let waiting = s.system.updates.status.is_none() && !s.system.updates.unavailable;

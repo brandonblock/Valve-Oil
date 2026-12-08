@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Cpu,
   Ellipsis,
@@ -43,6 +43,7 @@ import { useTheme } from './lib/theme'
 import { useApplyIdentity } from './state/identity'
 import { t, type MessageKey } from './i18n'
 import { confirmAndSaveConfig } from './components/save-config'
+import { launcher, togglePopOut } from './components/ssh-console/launcher'
 
 // Screens other than Home and Updates load when first opened, so the first page a tablet shows is small.
 const FilesScreen = lazy(() => import('./screens/Files').then((m) => ({ default: m.FilesScreen })))
@@ -53,6 +54,8 @@ const HistoryScreen = lazy(() => import('./screens/History').then((m) => ({ defa
 const SystemScreen = lazy(() => import('./screens/System').then((m) => ({ default: m.SystemScreen })))
 const FilamentsScreen = lazy(() => import('./screens/Filaments').then((m) => ({ default: m.FilamentsScreen })))
 const SettingsScreen = lazy(() => import('./screens/Settings').then((m) => ({ default: m.SettingsScreen })))
+// The SSH console's pop-out window and questions, once the console has opened on this page.
+const ConsoleHost = lazy(() => import('./components/ssh-console/Host'))
 
 // Labels are message keys, looked up while rendering.
 type NavItem = { route: Route; labelKey: MessageKey; icon: ReactNode; mobile?: boolean }
@@ -135,7 +138,7 @@ export function App() {
         <Warnings />
         {klippy !== 'ready' && klippy !== 'unknown' && conn === 'open' && shown !== 'updates' && <KlippyStrip />}
         <div className="min-h-0 flex-1 overflow-auto">
-          <div className={cockpit ? 'h-full p-3.5 pb-24 md:p-[18px] md:pb-[18px]' : `mx-auto grid grid-cols-1 content-start gap-3.5 p-3.5 pb-24 md:p-[18px] md:pb-[18px] ${shown === 'system' ? '' : 'max-w-[1500px]'}`}>{body}</div>
+          <div className={cockpit ? 'h-full p-3.5 pb-24 md:p-[18px] md:pb-[18px]' : `mx-auto grid grid-cols-1 content-start gap-3.5 p-3.5 pb-24 md:p-[18px] md:pb-[18px] ${shown === 'system' || shown === 'tune' ? '' : 'max-w-[1500px]'}`}>{body}</div>
         </div>
         <MobileNav nav={NAV} route={shown} />
       </main>
@@ -150,7 +153,40 @@ export function App() {
         </>
       )}
       <AskHost />
+      <SshConsoleHost />
     </div>
+  )
+}
+
+/** The SSH console's window and questions, loaded the first time the console opens; Ctrl+` opens or closes the window. */
+function SshConsoleHost() {
+  const loaded = useStore(launcher, (l) => l.loaded)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '`' || e.code === 'Backquote')) {
+        e.preventDefault()
+        e.stopPropagation()
+        togglePopOut()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+  if (!loaded) return null
+  return (
+    <Suspense fallback={null}>
+      <ConsoleHost />
+    </Suspense>
+  )
+}
+
+/** The top bar's button for the SSH console's pop-out window. */
+function ConsoleButton() {
+  const popped = useStore(launcher, (l) => l.popped)
+  return (
+    <button className={`iconbtn ${popped ? 'ssh-on' : ''}`} onClick={togglePopOut} aria-label={t('app.topbar.ssh_console')} title={t('app.topbar.ssh_console')} aria-pressed={popped}>
+      <SquareTerminal size={17} />
+    </button>
   )
 }
 
@@ -379,6 +415,7 @@ function TopBar() {
       </div>
       <div className="flex-1" />
       <MiniTemps />
+      <ConsoleButton />
       <HealthButton />
       <NotificationsButton />
       <button className="iconbtn" onClick={toggleTheme} aria-label={t('app.topbar.switch_theme')} title={t('app.topbar.switch_theme')}>

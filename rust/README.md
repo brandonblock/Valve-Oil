@@ -1,10 +1,10 @@
 # Valve Oil's Rust workspace
 
-`vo-services` is the program Valve Oil's background services run from, one subcommand per service, each as its own systemd unit. The installer puts it at `/usr/local/lib/valve-oil/vo-services` (`installer/runtime/vo_services.py`). It runs all five, `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, and `vo-status`, which were Python files before the OpenSpec change `vo-services-in-rust`. The `screen` subcommand is the VO screen, Valve Oil's touchscreen app (`crates/vo-screen/`), whose unit the OpenSpec change `add-vo-screen` adds.
+`vo-services` is the program Valve Oil's background services run from, one subcommand per service, each as its own systemd unit. The installer puts it at `/usr/local/lib/valve-oil/vo-services` (`installer/runtime/vo_services.py`). It runs all five, `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, and `vo-status`, which were Python files before the OpenSpec change `vo-services-in-rust`. The `screen` subcommand is the VO screen, Valve Oil's touchscreen app (`crates/vo-screen/`), whose unit the OpenSpec change `add-vo-screen` adds. The `ssh-console` subcommand runs the shells of Valve Oil UI's SSH console (`vo-ssh-console`), which systemd starts only when a page connects.
 
 | Crate | What it is |
 |---|---|
-| `vo-services/` | The program. `main.rs` dispatches subcommands; each service is a module (`qidi_block.rs`, `remote_screen/`, `qidi_agent/`, `addons/`, `status/`). |
+| `vo-services/` | The program. `main.rs` dispatches subcommands; each service is a module (`qidi_block.rs`, `remote_screen/`, `qidi_agent/`, `addons/`, `status/`, `ssh_console/`). `websocket.rs` is the WebSocket the remote screen and the SSH console share. |
 | `crates/vo-common/` | What every service shares: host paths, test-scaled waits, device ioctls, interface addresses, signals, readiness, commands, the root helper, job files, Python-style JSON. |
 | `crates/vo-http/` | The HTTP server for the services that listen, and the `X-Valve-Oil` check. |
 | `crates/vo-moonraker/` | Moonraker's Unix socket (JSON-RPC) and its HTTP API. |
@@ -31,9 +31,25 @@ There is no async runtime. Each service is a few threads with blocking I/O, as t
 - `agent_printer.AgentCase`: a printer for vo-qidi-agent with QIDI's manifest, the CPU serial number, and Moonraker's answers kept in attributes a test changes (`klippy_state`, `status`, `config`, `timelapse`).
 - `addons_printer.AddonsCase`: a printer for vo-addons with the bundle's `addons.sh`, and `StandIn(routes, tls=True)`, an HTTP or HTTPS server that stands in for OctoEverywhere or a Spoolman. `trust_stand_ins()` puts its test CA in the printer's trust store, and `start(resolve={"octoeverywhere.com:443": "127.0.0.1:<port>"})` leads the service's name lookups to it (`VO_SERVICES_TEST_RESOLVE`).
 - `status_printer.StatusCase`: a printer for vo-status with the bundle's `bootstrap.py`, `wifi_scan.py`, and `wifi_join.py` as fakes (`set_fake_state("bootstrap", {"hold": True})` holds an update, check, or uninstall), Klipper's Python answering the launcher's `--check`, `install_diagnostics()` for the repository's Diagnostics checker, the boot's ID and uptime, and the zone files. `FakeKlipper(path, status, state)` is Klipper's API socket, and `FakeMoonraker.drop` makes Moonraker close connections without answering, for the socket fallback.
+- `WebSocketClient`: a browser's WebSocket client for a service's route; a subclass sets its `port`. `message()`, `json()`, `send(opcode, payload)`, and `closed()`.
 - `Service(implementation, printer, *args)`: `start()`, `wait_ready()` for `READY=1`, `stop()` with SIGTERM, or `run()` for a one-shot command.
 
 The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common::paths::host`), so it needs no change to be tested. A fake device is a regular file under the root. Its answer to an ioctl is the file beside it named `<device>.ioctl-<request as 8 hex digits>` (`vo_common::device::ioctl`), as `test_remote_screen.py` stands in a framebuffer and a touchscreen.
+
+## Service notes
+
+### vo-status's live accelerometer
+
+`GET /live` (`vo-services/src/status/accel.rs`) costs nothing without a viewer. With one, it analyzes 1600 samples a second into ten spectra (three real FFTs of 2048 points each), ten traces, and two peak lists a second, shared by every viewer. Measured on a host build fed 1600 Hz datagrams for 30 s (2026-12-08, an M5 Pro):
+
+| Viewers | Batches | Instructions a second | CPU on the host |
+|---|---|---|---|
+| 1 | 0.1 s | 9.1 M | 0.13% of one core |
+| 1 | 0.5 s | 9.0 M | 0.13% |
+| 3 | 0.1 s | 10.1 M | 0.23% |
+| 3 | 0.5 s | 10.2 M | 0.20% |
+
+About 8 M of those are the analysis, and each further viewer adds about 0.5 M. The printers' Cortex-A35 ran the VO screen's drawing at 0.7 to 1 G instructions a second, so one viewer was estimated at 1.1% of one core at 1104 MHz. On the printers it measured more. With one viewer (2026-12-08, the Max 4, Plus 5 and Smart 5 at 1104 MHz with the `performance` governor), vo-status used 3.2 to 3.6% of one core, about half of it in the kernel. musl's allocator mapped and unmapped a buffer of a few kilobytes on each allocation and free, about 24 times a second, so the stream now reuses its buffers: the datagram, the 0.1 s pieces, the spectrum's levels, the traces and each WebSocket frame. With that the Max 4 measured 2.7% of one core over 120 s and 3.2 MB resident, against 0.0% and 2.9 MB without a viewer. The `analysis_cost` test (ignored, `cargo test --release -- --ignored analysis_cost`) runs the analysis alone over 600 s of samples.
 
 ## Shared APIs
 
@@ -44,6 +60,7 @@ The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common:
 - `net::ipv4_address("wlan0") -> io::Result<Ipv4Addr>`: an interface's address from `SIOCGIFADDR`, answered from `/sys/class/net/<interface>.ioctl-00008915` under the test root in the interface tests.
 - `net::resolve(host, port) -> io::Result<Vec<SocketAddr>>`: a name lookup as `getaddrinfo(host, port, type=SOCK_STREAM)`, answered from `VO_SERVICES_TEST_RESOLVE` in the interface tests (`name:port=address:port`, or `=wait` for one that never finishes).
 - `device::ioctl(&file, path, request, &mut buffer)`: an ioctl that fills a buffer, answered from the file beside a fake device in the interface tests. `device::strerror(&error)`: an OS error's text as Python's `strerror` gave it on the printer, glibc's wording, without std's " (os error N)".
+- `listen::tcp(address) -> io::Result<TcpListener>`: the listening socket systemd passed a socket-activated service (`LISTEN_PID`, `LISTEN_FDS`), else `address` bound here, as in the interface tests.
 - `signals::Stop::install()`: catches SIGTERM and SIGINT. `stop.wait(duration)` sleeps until the timeout or a stop and returns whether a stop came; `stop.requested()`.
 - `notify::ready()`: sends `READY=1` for a `Type=notify` unit; does nothing outside one.
 - `command::run(program, args, timeout) -> io::Result<Output>`: runs to completion with output captured, killed after the timeout. `command::run_in(program, args, cwd, input, timeout)` also takes a folder and standard input, as `subprocess.run(..., cwd=..., input=...)`. `Output { status, stdout, stderr, timed_out }`. `command::run_merged` puts the error output among the rest in `stdout`, as `stderr=STDOUT` did.
@@ -58,6 +75,8 @@ The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common:
 - `Request`: `method()`, `path()`, `query()`, `header(name)`, `body(limit)`.
 - `Reply::json(status, &value)` (with `Cache-Control: no-store`; every reply of known length sends `Content-Length`, never chunked), `Reply::error(status, message)` for `{"error": message}`, `Reply::bytes`, `Reply::stream`, `Reply::empty`, `.header(name, value)`.
 - `ActionCheck { service: "status", max_body, refuse_transfer_encoding, bad_length_status }.check(&mut request)`: the POST check the Python services made, in their order, returning the JSON object or an `HttpError { status, message }`.
+- `request.websocket()`: a GET handshake from the same origin answered `101` and its `websocket::Connection` returned, or the request refused with 400 (403 for another origin) and None. The connection is a `TcpStream` of the socket, so one thread reads it while another writes a `try_clone` and timeouts work.
+- `websocket`: RFC 6455 for the services that serve one, `read_message`, `frame`, `accept_key`, `is_handshake`, and `same_origin`. The remote screen reads its own request heads with `Connection::read_head` and `parse_head`.
 
 ### `vo_moonraker`
 

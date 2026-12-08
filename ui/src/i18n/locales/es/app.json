@@ -59,7 +59,8 @@
     "estop_short": "Parar",
     "estop_title": "Parada de emergencia: detiene la impresora al instante. Después hay que reiniciar Klipper.",
     "estop_confirm_title": "¿Parada de emergencia?",
-    "estop_confirm_body": "Klipper detiene la impresora al instante y después hay que reiniciarlo."
+    "estop_confirm_body": "Klipper detiene la impresora al instante y después hay que reiniciarlo.",
+    "ssh_console": "Consola SSH"
   },
   "warnings": {
     "support_issue": "Abrir una incidencia de soporte"
@@ -142,15 +143,13 @@
     "layers": "Capas de {{n}} mm",
     "modified": "modificado {{ago}}",
     "busy": "Hay una impresión en curso. Inicia esta cuando termine.",
-    "use_box": "Usar QIDI Box",
-    "use_box_on": "Cada filamento se imprime desde la ranura del Box elegida abajo.",
-    "use_box_off": "Imprime desde la bobina externa.",
-    "choose_slots": "Elige la ranura del Box para cada filamento del archivo. Solo aparecen las ranuras cargadas con el mismo tipo de filamento; se emparejan por el color más parecido.",
+    "box_off": "El QIDI Box está desactivado. Actívalo desde la tarjeta del Box.",
+    "choose_slots": "Elige la ranura del Box para cada filamento del archivo, o la bobina externa para todos. Solo aparecen las ranuras cargadas con el mismo tipo de filamento; se emparejan por el color más parecido.",
     "unnamed": "Este archivo no indica qué filamentos usa, así que aparecen todos los filamentos de su proyecto del slicer. Los que queden sin ranura mantienen la última ranura asignada.",
     "external_spool": "Bobina externa",
     "none_of_type": "No hay filamento {{type}} cargado en el Box.",
     "none_matching": "No hay filamento compatible cargado en el Box.",
-    "map_all": "Elige una ranura del Box para cada filamento, o desactiva el QIDI Box para imprimir desde la bobina externa.",
+    "map_all": "Elige una ranura del Box o la bobina externa para cada filamento.",
     "no_toolhead_filament": "No se detecta filamento en el cabezal. Carga la bobina externa antes de imprimir.",
     "no_slots": "Ninguna ranura del Box tiene filamento cargado.",
     "options_sub": "Solo para esta impresión. Las siguientes, y las que se inician desde un laminador, usan los ajustes de la impresora.",

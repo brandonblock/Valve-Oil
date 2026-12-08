@@ -1,7 +1,7 @@
 //! The Box tab (mockups `box`, `box-slot-edit`, `box-dry`, `box-drying`, approved 2026-12-06): each Box's slots and
 //! the selected slot's filament and actions, setting a slot's material, brand, and color, and the Box heater's Dry and
 //! Heat. Everything does what VO UI's Box card does (`components/home-deck/BoxDeck.tsx`, `components/box/*`), with its
-//! commands and guards.
+//! commands and guards. Use QIDI Box, which every later print follows, sits in the top bar over the slots.
 //!
 //! The Box tab's own state (which Box, which slot, and a page over the slots) lives in [`BoxView`], part of the
 //! screens' `View`; [`act`] carries out a [`BoxAction`] and returns what the app sends.
@@ -14,12 +14,16 @@ pub mod tag;
 
 use super::{Action, Tab, View};
 use crate::data::box_model::{self as model, cmd, BoxModel, DryRun};
-use crate::data::commands::Call;
+use crate::data::commands::{self, Call};
 use crate::data::filaments;
-use crate::data::qbox::EXTERNAL_SLOT;
+use crate::data::qbox::{self, EXTERNAL_SLOT};
 use crate::data::state::State;
 use crate::gfx::color::Color;
+use crate::gfx::geom::Rect;
+use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
+use crate::ui::toggle;
+use crate::ui::widgets::{self, lh, SEMIBOLD};
 use serde_json::{json, Value};
 
 pub use edit::Edit;
@@ -73,6 +77,8 @@ pub enum BoxAction {
     OpenTagWrite(usize),
     /// Box N's heater page.
     Heater(usize),
+    /// Use QIDI Box on or off, for every later print.
+    UseBox(bool),
     Back,
     // The filament page.
     Material(String),
@@ -174,6 +180,37 @@ pub fn title(v: &BoxView) -> Option<String> {
     }
 }
 
+const SWITCH_LABEL: &str = "Use QIDI Box";
+const SWITCH_STYLE: TextStyle = TextStyle::new(15.0, SEMIBOLD);
+
+/// Use QIDI Box in the top bar, (on, changeable), shown with a Box attached. It can't be changed while Klipper isn't
+/// ready or a print is running or paused, as VO UI's Box card.
+pub fn use_box_switch(s: &State) -> Option<(bool, bool)> {
+    let p = &s.printer;
+    if qbox::derive(p, None).box_count == 0 {
+        return None;
+    }
+    let ready = s.connected && p.klippy == crate::data::printer::Klippy::Ready;
+    let printing = matches!(p.text("print_stats", "state"), "printing" | "paused");
+    Some((qbox::box_enabled(p), ready && !printing))
+}
+
+/// How wide Use QIDI Box is in the top bar.
+pub fn switch_width(ui: &Ui<Action>) -> f32 {
+    ui.measure(SWITCH_LABEL, &SWITCH_STYLE) + 10.0 + toggle::WIDTH
+}
+
+/// Draws Use QIDI Box in the top bar, ending at `right` and centred on `mid`; the label and the switch are one target.
+pub fn draw_switch(ui: &mut Ui<Action>, right: f32, mid: f32, on: bool, enabled: bool) {
+    let w = switch_width(ui);
+    let x = right - w;
+    let ink = if enabled { ui.theme.ink } else { ui.theme.ink_3 };
+    widgets::text(ui, x, mid - lh(15.0) / 2.0, lh(15.0), SWITCH_LABEL, SWITCH_STYLE, ink);
+    let target = Rect::new(x - 8.0, mid - 22.0, w + 16.0, 44.0);
+    let tx = right - toggle::WIDTH;
+    toggle::toggle(ui, tx, mid - toggle::HEIGHT / 2.0, on, target, BoxAction::UseBox(!on).into(), enabled);
+}
+
 /// What opening the Box tab needs: the heaters' limits, once Klipper has said what they are.
 pub fn on_show(s: &State) -> Vec<Effect> {
     let has_heater = s.printer.objects.iter().any(|o| o.starts_with("heater_generic heater_box"));
@@ -216,6 +253,11 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
             v.selected = None;
         }
         BoxAction::Select(i) => v.selected = Some(i),
+        BoxAction::UseBox(on) => {
+            if matches!(use_box_switch(s), Some((_, true))) {
+                return vec![Effect::Send(commands::use_box(on))];
+            }
+        }
         BoxAction::Load(i) => {
             if slot_of(i).is_some_and(|sl| model::slot_actions(&b, &sl).load) {
                 return vec![gcode(cmd::load(&b, i))];

@@ -773,8 +773,8 @@ pub fn gnum(v: f64) -> String {
 pub mod cmd {
     use super::*;
 
-    fn cold(b: &BoxModel, slot: usize) -> &'static str {
-        if b.can_cold && b.print_state != "paused" && slot != EXTERNAL_SLOT {
+    fn cold(b: &BoxModel) -> &'static str {
+        if b.can_cold && b.print_state != "paused" {
             " COLD=1"
         } else {
             ""
@@ -791,7 +791,7 @@ pub mod cmd {
 
     pub fn unload(b: &BoxModel, slot: usize) -> String {
         if b.has_controller {
-            format!("UNLOAD_FILAMENT_CONTROL SLOT={slot}{}", cold(b, slot))
+            format!("UNLOAD_FILAMENT_CONTROL SLOT={slot}{}", cold(b))
         } else {
             format!("E_UNLOAD slot={slot}")
         }
@@ -799,7 +799,7 @@ pub mod cmd {
 
     pub fn eject(b: &BoxModel, slot: usize) -> String {
         if b.has_controller {
-            format!("EJECT_FILAMENT_CONTROL SLOT={slot}{}", cold(b, slot))
+            format!("EJECT_FILAMENT_CONTROL SLOT={slot}{}", cold(b))
         } else {
             format!("E_BOX slot={slot}")
         }

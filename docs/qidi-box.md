@@ -10,6 +10,19 @@ This page covers what Valve Oil changes for the Box.
 
 A normal print end restores the default tool mapping, T0 → 1A, T1 → 1B, and so on. `VO_RESET_TOOL_MAPPINGS` restores it while the printer is idle.
 
+### Printing from the external spool with a Box attached
+
+**Use QIDI Box** decides whether prints load filament from the Box. Switch it on the QIDI Box card in Valve Oil UI or on the VO screen's Box tab. It applies to every later print, including prints sent straight from a slicer, until you switch it back. It can't be changed during a print.
+
+For one print, choose **External spool** for a filament in Valve Oil UI's print dialog or on the VO screen before starting. Every filament in the file then prints from the external spool, and **Use QIDI Box** is on again after the print ends.
+
+When a print starts with **Use QIDI Box** on, filament at the toolhead, and the Box hub empty, the filament can only be the external spool's, so the Box doesn't try to load a slot:
+
+- A print from Valve Oil's OrcaSlicer G-code that uses one filament prints it from the external spool, and the console says so. **Use QIDI Box** is on again after the print ends.
+- A print that uses more than one filament, and every print from Valve Oil's QIDI Studio G-code, pauses before the Box moves. Valve Oil UI and the VO screen ask whether to print every filament from the external spool or cancel. **Resume** from Fluidd or the touchscreen prints from the external spool too.
+
+If filament from a Box slot is still at the hub, for example after a load that failed, print start loads from the Box as usual. Unload that slot first.
+
 ### Printing from the external spool by tool number
 
 A print that starts on a tool with no slot on your connected USB Boxes prints from the external spool. With one Box that's T4 and up, and a tool mapped to the external spool counts too. Print start turns **Use QIDI Box** off for that print, as QIDI's touchscreen does when you choose the external spool. A normal print end turns it back on. After a cancelled or failed print, the next print that starts on a Box slot turns it back on, unless you set **Use QIDI Box** yourself in between. A tool change during a print to a tool with no Box slot still fails and pauses the print.
@@ -163,17 +176,19 @@ Every other cut, by hand, while paused, or in a filament change, also moves the 
 
 ### Unloading and ejecting cold
 
-QIDI's Box unload and eject first heat the nozzle to the top of the filament's range, 280 °C for some ASA. Between prints, Valve Oil runs the same steps without heating, from the touchscreen, Valve Oil UI, Fluidd, or the console:
+QIDI's Box unload and eject, and its external spool unload, first heat the nozzle to the top of the filament's range, 280 °C for some ASA. Between prints, Valve Oil runs the same steps without heating, from the touchscreen, Valve Oil UI, Fluidd, or the console:
 
 ```gcode
 UNLOAD_FILAMENT_CONTROL SLOT=1
 EJECT_FILAMENT_CONTROL SLOT=1
+UNLOAD_FILAMENT_CONTROL SLOT=16
 ```
 
-`COLD=1` asks for a cold unload and says why when it can't be one. `COLD=0` heats the nozzle as QIDI does. **Unload** and **Eject** on the QIDI Box card send `COLD=1` unless a print is paused. With no heat there's no ooze, so QIDI's wait and nozzle wipe at the end are skipped.
+Slot 16 is the external spool. You can unload while a finished print cools on the bed. QIDI's loads and unloads home only X and Y, never Z, so the nozzle doesn't come down onto the part.
+
+`COLD=1` asks for a cold unload and says why when it can't be one. `COLD=0` heats the nozzle as QIDI does. **Unload** and **Eject** on the QIDI Box card, and the external spool's **Unload**, send `COLD=1` unless a print is paused. With no heat there's no ooze, so QIDI's wait and nozzle wipe at the end of a Box unload are skipped.
 
 - While a print is running or paused, unloads heat as QIDI's do.
-- The external spool's unload still heats.
 - If a cold unload keeps failing, for example because the cut didn't go all the way through, **Stop** it, then unload from the console with `COLD=0`.
 
 ## Nozzle wipes after loads and unloads
@@ -339,7 +354,7 @@ If the printer can't tell which slot's filament is at the hub, nothing moves and
 
 ### Unloading the external spool with a Box attached
 
-With a Box attached, the external spool's **Unload**, in Fluidd's and Valve Oil UI's Box cards, is there while the toolhead sensor detects filament, the hub sensor detects none, and no print is running or paused. It heats the nozzle, cuts the filament, and pulls it out of the extruder, as the touchscreen's external spool unload does.
+With a Box attached, the external spool's **Unload**, in Fluidd's and Valve Oil UI's Box cards, is there while the toolhead sensor detects filament, the hub sensor detects none, and no print is running or paused. It cuts the filament and pulls it out of the extruder, as the touchscreen's external spool unload does, without heating the nozzle between prints. See [Unloading and ejecting cold](#unloading-and-ejecting-cold).
 
 When the external spool was fed by hand after a Box load, QIDI's unload did nothing and said `传感器状态错误，请先清理耗材。` ("sensor state error, clear the filament first"). The unload now records the external spool as loaded first. This needs a USB Box.
 

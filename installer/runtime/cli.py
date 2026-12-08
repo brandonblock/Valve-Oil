@@ -6,6 +6,7 @@ import signal
 import sys
 import threading
 import traceback
+import uuid
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
@@ -200,12 +201,16 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             reporter.debug(event="cli.earlier_names.moved")
 
         if args.mode in AUTO_UPDATE_SWITCH_MODES:
-            # Only the enrollment marker and the window's settings change: no sudo, no lock, and the check reads them at
-            # its next run.
+            # Only the enrollment marker, the window, and the printer's time zone change: no sudo, no lock, and the check
+            # reads them at its next run. The zone is set as root through systemd-run, as the status service sets it.
             if args.window is not _UNCHANGED:
                 update_window.set_window(paths, args.window)
             if args.timezone is not None:
-                update_window.set_timezone(paths, args.timezone, source="operator")
+                try:
+                    update_window.set_timezone(paths, args.timezone, source="operator")
+                except (OSError, update_window.UpdateWindowError) as exc:
+                    reporter.line(f"The time zone wasn't set: {exc}")
+                    return 1
             if args.mode == "enable-auto-updates":
                 enable_auto_updates(paths=paths, reporter=reporter, environ=env)
             elif args.mode == "disable-auto-updates":
@@ -694,6 +699,7 @@ def _install(args, *, paths, manifest, reporter, env, input_stream, in_firmware_
     install is done; a firmware update started here takes it over (install_screen.py). A front end that holds the
     screen itself (usb_install.py) has it from its first screen."""
     firmware = None
+    started_at = valve_oil_status.now()
     if not args.dry_run:
         # First of all: a printer QIDI's app left unable to start can also leave Klipper in error (boot_path.py).
         boot_path.protect(paths, reporter=reporter, environ=env, dry_run=False, input_stream=input_stream)
@@ -719,6 +725,8 @@ def _install(args, *, paths, manifest, reporter, env, input_stream, in_firmware_
         progress.end()
     if not args.dry_run and (firmware is None or not firmware.handled):
         _settle_waiting_release(paths, manifest.package.version)
+        if not in_firmware_update:
+            _supersede_stopped_update(paths, manifest.package.version, started_at)
     return firmware
 
 
@@ -915,6 +923,30 @@ def _settle_waiting_release(paths, version: str) -> None:
         pass
 
 
+def _supersede_stopped_update(paths, version: str, started_at: str) -> None:
+    """An update that failed or stopped before this install is past once the install finishes: the install's result
+    replaces it, so Valve Oil UI, Fluidd, and the VO screen stop showing the old failure. A run still going, such as
+    the automatic update or Update now this install runs under, stays. A QIDI firmware update left to continue never
+    gets here: the install continues it, drops it when nothing of it was installed, or stops."""
+
+    def past(run: valve_oil_status.RunInfo | None) -> bool:
+        return run is not None and run.state != valve_oil_status.SUCCEEDED and not valve_oil_status.run_active(run)
+
+    def change(current: valve_oil_status.ValveOilStatus) -> valve_oil_status.ValveOilStatus:
+        if not past(current.run):
+            return current
+        return replace(current, run=valve_oil_status.RunInfo(
+            id=uuid.uuid4().hex, kind="install", state=valve_oil_status.SUCCEEDED, started_at=started_at,
+            finished_at=valve_oil_status.now(), message=messages.INSTALL_SUPERSEDED_UPDATE.format(version=version)))
+
+    if not past(valve_oil_status.load_status(paths).run):
+        return
+    try:
+        valve_oil_status.update_status(paths, change)
+    except OSError:
+        pass
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Valve Oil installer runtime")
     parser.add_argument(
@@ -974,7 +1006,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         auto_update_actions.add_argument(*flags, dest="auto_update_action", action="store_const", const=action,
                                          help=text + " (auto-update mode only).")
     parser.add_argument("--window", metavar="HOURS", help="Limit automatic updates to these hours, such as 2-5 or 22-4 (up to, not including, the end hour), or any (auto-update mode only).")
-    parser.add_argument("--timezone", metavar="ZONE", help="The IANA timezone the update window is read in, such as America/Chicago (auto-update mode only).")
+    parser.add_argument("--timezone", metavar="ZONE", help="Set the printer's time zone, which the update window is read in, to this IANA name, such as America/Chicago (auto-update mode only).")
     args = parser.parse_args(_normalize_command_aliases(argv))
     if args.uninstall:
         if args.mode != "install":

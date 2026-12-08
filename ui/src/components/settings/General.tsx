@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Monitor, Moon, RotateCcw, SlidersHorizontal, Sun, TriangleAlert, Upload, X } from 'lucide-react'
+import { Globe, Monitor, Moon, RotateCcw, SlidersHorizontal, Sun, TriangleAlert, Upload, X } from 'lucide-react'
 import { confirm, Segmented } from '../ui'
 import { attempt, toast } from '../toast'
 import { setTheme, useThemePreference } from '../../lib/theme'
@@ -8,7 +8,10 @@ import { Row, SettingsCard, TextField, UiToggleRow } from './common'
 import { useUiSetting } from './fluidd'
 import { browserLanguage, LANGUAGES, languageStore, setLanguage, t, type LangChoice } from '../../i18n'
 import { useStore } from '../../lib/store'
-import { valveOil } from '../../state/valve-oil'
+import { poll, statusRequest, valveOil } from '../../state/valve-oil'
+import { voBrowserTimezone, VoStatusRequestError } from '../../qidi/vo-status'
+import { errorText } from '../../lib/browser'
+import { parseTimeZone, zoneClock, zoneGroups, zoneLabel, type TimeZoneStatus } from './time-zone'
 import { ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon, PALETTE } from '../../lib/identity'
 import type { MessageKey } from '../../i18n'
 import { previewColor, useAccentColor, useCurrentIcon, useIcon } from '../../state/identity'
@@ -25,6 +28,7 @@ export function GeneralSettings() {
         <Row title={t('settings.general.printer_name')} sub={t('settings.general.printer_name_sub')} wide>
           <TextField value={name} onSave={setName} placeholder={model} label={t('settings.general.printer_name')} />
         </Row>
+        <TimeZoneRow />
         <ColorRow />
         <IconRow />
         <LanguageRow />
@@ -56,6 +60,72 @@ export function GeneralSettings() {
         </Row>
       </SettingsCard>
     </>
+  )
+}
+
+/** How often the printer's time beside its zone is read again. */
+const CLOCK_MS = 15_000
+
+/** The printer's system time zone, which its clock, the VO screen, and the update window use. Set as root by the status
+ * service; this browser's zone is offered when it differs. */
+function TimeZoneRow() {
+  const [status, setStatus] = useState<TimeZoneStatus | null>(null)
+  // An older Valve Oil, whose status service doesn't set the zone.
+  const [absent, setAbsent] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [now, setNow] = useState(() => new Date())
+  const [browser] = useState(voBrowserTimezone)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    statusRequest('/time-zone', 'GET', controller.signal)
+      .then((v) => setStatus(parseTimeZone(v)))
+      .catch((e) => {
+        if (e instanceof VoStatusRequestError && e.status === 404) setAbsent(true)
+      })
+    const timer = setInterval(() => setNow(new Date()), CLOCK_MS)
+    return () => (controller.abort(), clearInterval(timer))
+  }, [])
+
+  if (absent) return null
+  const set = async (zone: string) => {
+    if (!status || zone === status.zone || saving) return
+    setSaving(true)
+    try {
+      const parsed = parseTimeZone(await statusRequest('/time-zone', 'POST', undefined, { zone }))
+      if (parsed) setStatus(parsed)
+      setNow(new Date())
+      // The Updates screen reads its window in this zone.
+      void poll()
+    } catch (e) {
+      toast(t('settings.general.time_zone_error', { error: errorText(e) }), 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+  const clock = status && zoneClock(status.zone, now)
+  const offered = status && browser && browser !== status.zone && status.zones.includes(browser) ? browser : null
+  return (
+    <Row id="time-zone" title={t('settings.general.time_zone')} sub={clock ? t('settings.general.time_zone_sub_clock', { time: clock }) : t('settings.general.time_zone_sub')}>
+      <select className="field w-auto max-w-full" aria-label={t('settings.general.time_zone')} value={status?.zone ?? ''} disabled={!status || saving} onChange={(e) => void set(e.target.value)}>
+        {!status && <option value="">…</option>}
+        {status &&
+          zoneGroups(status.zones, status.zone).map((group) => (
+            <optgroup key={group.region} label={group.region}>
+              {group.zones.map((zone) => (
+                <option key={zone} value={zone}>
+                  {zoneLabel(zone)}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+      </select>
+      {offered && (
+        <button className="btn btn-sm" disabled={saving} onClick={() => void set(offered)}>
+          <Globe size={13} /> {t('settings.general.time_zone_use', { zone: zoneLabel(offered) })}
+        </button>
+      )}
+    </Row>
   )
 }
 

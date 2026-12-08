@@ -42,6 +42,8 @@ mod files;
 /// screen.
 pub const UNSUPPORTED_PANEL: u8 = 78;
 const SAMPLE: Duration = Duration::from_secs(1);
+/// How long the warning to wait for a move shows at most; it goes as soon as the move finishes.
+const WAIT_SHOWN: Duration = Duration::from_millis(3500);
 /// How often the printer's name, accent, and icon are read again, since Moonraker doesn't announce changes to them.
 const IDENTITY_EVERY: Duration = Duration::from_secs(60);
 
@@ -82,6 +84,8 @@ enum Req {
     SpoolId,
     Spool,
     Action,
+    /// A home or a move without homing from Control, counted until Klipper finishes it.
+    Move,
     /// A spool tag write, with its slot and filament for the toast when its card was closed.
     TagWrite(usize, String),
     Files(files::FilesReq),
@@ -526,6 +530,7 @@ impl App {
             Gesture::Press(x, y) => {
                 self.pressed = hit(&self.hits, x, y);
                 self.print_press();
+                self.time_zone_press();
                 self.dirty = true;
                 self.files_drag_end();
             }
@@ -551,6 +556,7 @@ impl App {
                 }
                 self.view.print.cancel_hold = None;
                 self.print_drag(from, to);
+                self.time_zone_drag(from, to);
                 if self.pressed.take().is_some() {
                     self.dirty = true;
                 }
@@ -580,6 +586,7 @@ impl App {
             Action::Tab(tab) => {
                 if tab != self.view.tab {
                     self.trim_at = Some(Instant::now() + TRIM_AFTER);
+                    self.view.control.leave_move();
                 }
                 self.view.tab = tab;
                 self.view.dialog = None;
@@ -621,6 +628,9 @@ impl App {
             }
             Action::ControlTab(sub) => {
                 self.act(Action::Tab(Tab::Control));
+                if sub != self.view.control.sub {
+                    self.view.control.leave_move();
+                }
                 self.view.control.sub = sub;
             }
             Action::Preheat(a) => {
@@ -642,10 +652,21 @@ impl App {
             Action::Print(a) => self.print_act(a),
             Action::Control(a) => {
                 for call in control::act(&mut self.view.control, &self.state, a, Instant::now()) {
-                    self.send(call);
+                    if control::waits_for(&call) {
+                        self.view.control.inflight += 1;
+                        self.request(call.method, call.params, Req::Move);
+                    } else {
+                        self.send(call);
+                    }
                 }
                 if let Some(said) = self.view.control.say.take() {
-                    self.toast(Toast::error(said, Instant::now()));
+                    let now = Instant::now();
+                    let mut toast = Toast::error(said, now);
+                    // Waiting for a move is over within seconds, so its warning doesn't stay as long as an error.
+                    if toast.text == control::WAIT {
+                        toast.until = now + WAIT_SHOWN;
+                    }
+                    self.toast(toast);
                 }
             }
             Action::Klipper(a) => self.klipper_act(a),
@@ -708,6 +729,15 @@ impl App {
         self.toast(toast);
     }
 
+    /// A home or a move without homing from Control finished; the warning to wait for it goes with it.
+    fn move_done(&mut self) {
+        let now = Instant::now();
+        if self.view.control.move_done(now) && self.view.toast.as_ref().is_some_and(|t| t.text == control::WAIT) {
+            self.view.toast = None;
+        }
+        self.dirty |= self.view.control.settle(&self.state.printer, now);
+    }
+
     fn request_box_dry(&mut self) {
         self.request("server.database.get_item", json!({"namespace": "valve_oil_ui", "key": "box_dry"}), Req::BoxDry);
     }
@@ -717,6 +747,8 @@ impl App {
             Incoming::Connected => {
                 self.state.connected = true;
                 self.pending.clear();
+                self.view.control.inflight = 0;
+                self.view.control.forced = None;
                 self.files_reset();
                 // Klipper's objects first: the subscription is what the first real frame waits for. When Klipper
                 // isn't ready the request fails, and notify_klippy_ready asks again.
@@ -730,6 +762,8 @@ impl App {
                 self.state.connected = false;
                 self.listing = false;
                 self.pending.clear();
+                self.view.control.inflight = 0;
+                self.view.control.forced = None;
                 self.files_reset();
                 self.dirty = true;
             }
@@ -862,6 +896,7 @@ impl App {
             Req::TagWrite(slot, filament) => self.tag_ended(slot, &filament, None),
             Req::Files(r) => self.files_reply(r, v),
             Req::Print(why) => self.print_reply(why, Ok(v)),
+            Req::Move => self.move_done(),
             Req::BoxDry => self.state.box_dry = crate::data::box_model::dry_runs(&v["value"]),
             Req::BoxSettings => {
                 self.loading.remove("box-settings");
@@ -913,7 +948,10 @@ impl App {
                 self.loading.remove("box-settings");
             }
             Req::TagWrite(slot, filament) => self.tag_ended(slot, &filament, Some(message.to_string())),
-            Req::Action => {
+            Req::Action | Req::Move => {
+                if matches!(why, Req::Move) {
+                    self.move_done();
+                }
                 // As VO UI's `attempt` reports a command that failed.
                 self.note(format_args!("refused: {message}"));
                 self.toast(Toast::error(message, Instant::now()));
@@ -967,6 +1005,7 @@ impl App {
     /// Reads what a status change makes necessary: the printing file's metadata, and Valve Oil's drying records
     /// when a Box starts drying (another browser may have started it, as VO UI reads them again then).
     fn after_status(&mut self) {
+        self.dirty |= self.view.control.settle(&self.state.printer, Instant::now());
         let drying: Vec<bool> = self
             .state
             .printer

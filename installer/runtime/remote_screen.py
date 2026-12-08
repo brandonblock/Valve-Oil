@@ -68,9 +68,10 @@ WantedBy=multi-user.target
 
 NGINX_START = "    # vo:remote-screen\n"
 NGINX_END = "    # /vo:remote-screen\n"
-# The package's routes in the Fluidd site: the Printer screen card, the Add-ons settings, and the Valve Oil status
-# service (status_service). Moonraker authorizes each connection: trusted client addresses, or the card's one-shot
-# token. Each earlier form of the block sits between the same markers, or their earlier names, and is replaced whole.
+# The package's routes in the Fluidd site: the Printer screen card, the Add-ons settings, the Valve Oil status service
+# (status_service), and the SSH console (ssh_console). Moonraker authorizes each connection: trusted client addresses,
+# or the card's one-shot token. Each earlier form of the block sits between the same markers, or their earlier names,
+# and is replaced whole.
 NGINX_BLOCK = NGINX_START + """\
     location /vo-remote-screen/ {
         set $vo_remote_screen_token $arg_token;
@@ -119,13 +120,16 @@ NGINX_BLOCK = NGINX_START + """\
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 
-    # The Valve Oil section of Fluidd and Valve Oil UI, authorized as the Add-ons settings are.
+    # The Valve Oil section of Fluidd and Valve Oil UI, authorized as the Add-ons settings are, and Valve Oil UI's live
+    # accelerometer view, a WebSocket that pings within the read timeout.
     location /vo-status/ {
         auth_request /vo-status-auth;
         proxy_pass http://127.0.0.1:7133/;
         proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
         proxy_set_header Host $http_host;
-        proxy_read_timeout 30s;
+        proxy_read_timeout 60s;
         client_max_body_size 1k;
         access_log off;
     }
@@ -137,6 +141,32 @@ NGINX_BLOCK = NGINX_START + """\
         proxy_pass http://apiserver/access/user?token=$arg_token;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
+        proxy_set_header Upgrade "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    # Valve Oil UI's SSH console (ssh_console), authorized as the Printer screen is; the service asks for the password.
+    location /vo-ssh-console/ {
+        set $vo_ssh_console_token $arg_token;
+        auth_request /vo-ssh-console-auth;
+        proxy_pass http://127.0.0.1:7134/;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $http_host;
+        proxy_buffering off;
+        proxy_read_timeout 60s;
+        access_log off;
+    }
+
+    location = /vo-ssh-console-auth {
+        internal;
+        proxy_pass http://apiserver/access/user?token=$vo_ssh_console_token;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Upgrade "";
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

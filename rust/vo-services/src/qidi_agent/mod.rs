@@ -243,9 +243,7 @@ impl Agent {
                         *entry = Value::Object(Map::new());
                     }
                     let entry = entry.as_object_mut().expect("an object");
-                    for (field, value) in fields {
-                        entry.insert(field.clone(), value.clone());
-                    }
+                    vo_moonraker::status::merge_fields(name, entry, fields);
                 }
                 other => {
                     inner.status.insert(name.clone(), other.clone());

@@ -115,12 +115,18 @@ const SUBSCRIBE_TYPES: &[&str] = &["heater_generic ", "fan_generic ", "box_stepp
 const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("motion_report", &["live_velocity", "live_extruder_velocity"]),
     ("exclude_object", &["objects", "excluded_objects"]),
+    // The print start's question about the external spool, without the start's saved parameters.
+    (crate::screens::print_flow::spool_choice::MACRO, &["pending"]),
 ];
 /// Configuration sections kept from `configfile.settings`: heater limits and the bed's size.
 const SETTINGS: &[&str] = &["extruder", "heater_bed", "stepper_x", "stepper_y"];
 /// Objects subscribed only while Control's Move tab shows them, since the toolhead's position changes with every move.
-const SUBSCRIBE_MOVES: &[(&str, &[&str])] =
-    &[("toolhead", &["position", "homed_axes", "axis_minimum", "axis_maximum"]), ("stepper_enable", &["steppers"])];
+/// `idle_timeout` says whether Klipper is busy, which a move without homing waits out.
+const SUBSCRIBE_MOVES: &[(&str, &[&str])] = &[
+    ("toolhead", &["position", "homed_axes", "axis_minimum", "axis_maximum"]),
+    ("stepper_enable", &["steppers"]),
+    ("idle_timeout", &["state"]),
+];
 
 impl Printer {
     /// The `printer.objects.subscribe` objects for what this printer has: what the screens read and nothing else.
@@ -163,17 +169,15 @@ impl Printer {
         self.status.retain(|k, _| self.objects.contains(k) || k == "webhooks");
     }
 
-    /// Merges a status (`printer.objects.subscribe`'s `status`, or a `notify_status_update`'s first param). Klipper
-    /// sends whole field values, so each field replaces the last.
+    /// Merges a status (`printer.objects.subscribe`'s `status`, or a `notify_status_update`'s first param), as
+    /// [`vo_moonraker::status::merge_fields`] does: whole fields, but `multi_color_controller`'s changes merged in.
     pub fn merge(&mut self, status: &Value) {
         let Some(objects) = status.as_object() else { return };
         for (name, fields) in objects {
             let Some(fields) = fields.as_object() else { continue };
             let entry = self.status.entry(name.clone()).or_insert_with(|| Value::Object(Map::new()));
             if let Some(target) = entry.as_object_mut() {
-                for (k, v) in fields {
-                    target.insert(k.clone(), v.clone());
-                }
+                vo_moonraker::status::merge_fields(name, target, fields);
             }
             if name == "webhooks" {
                 if let Some(state) = fields.get("state").and_then(Value::as_str) {
@@ -409,7 +413,7 @@ mod tests {
 
     fn max4() -> Printer {
         let mut p = Printer::default();
-        p.set_objects(&json!({"objects": ["webhooks", "heater_generic heater_box1", "extruder", "heater_bed", "heater_generic chamber", "fan_generic auxiliary_cooling_fan", "motion_report", "box_stepper slot0", "gcode_macro T0", "toolhead"]}));
+        p.set_objects(&json!({"objects": ["webhooks", "heater_generic heater_box1", "extruder", "heater_bed", "heater_generic chamber", "fan_generic auxiliary_cooling_fan", "motion_report", "box_stepper slot0", "gcode_macro T0", "toolhead", "idle_timeout"]}));
         p
     }
 
@@ -432,11 +436,13 @@ mod tests {
         assert!(objects.contains_key("box_stepper slot0") && objects.contains_key("fan_generic auxiliary_cooling_fan"));
         assert_eq!(objects["motion_report"], json!(["live_velocity", "live_extruder_velocity"]));
         assert!(!objects.contains_key("gcode_macro T0") && !objects.contains_key("toolhead"));
+        assert!(!objects.contains_key("idle_timeout"));
         assert!(!objects.contains_key("print_stats"), "only objects the printer has");
         let mut moving = max4();
         moving.watch_moves = true;
         let sub = moving.subscription();
         assert_eq!(sub["objects"]["toolhead"], json!(["position", "homed_axes", "axis_minimum", "axis_maximum"]));
+        assert_eq!(sub["objects"]["idle_timeout"], json!(["state"]));
     }
 
     #[test]
@@ -482,6 +488,31 @@ mod tests {
         p.merge(&json!({"webhooks": {"state": "shutdown", "state_message": "MCU 'mcu' shutdown: Timer too close"}}));
         assert_eq!(p.klippy, Klippy::Shutdown);
         assert!(p.klippy_message.contains("Timer too close"));
+    }
+
+    #[test]
+    fn box_controller_updates_keep_the_nested_keys_they_leave_out() {
+        // The Max 4 sends `box` with only the changed keys once a second (box0_aht20_temp and the like).
+        let mut p = max4();
+        p.merge(&json!({"multi_color_controller": {"box": {"b_endstop_state": 0, "last_load_slot": "slot4", "box0_aht20_temp": 25.7}, "task": {"flow_id": null, "is_paused": false}}}));
+        p.merge(&json!({"multi_color_controller": {"box": {"box0_aht20_temp": 25.76}}}));
+        let b = p.get("multi_color_controller", "box");
+        assert_eq!(b["b_endstop_state"], json!(0));
+        assert_eq!(b["box0_aht20_temp"], json!(25.76));
+        assert_eq!(p.get("multi_color_controller", "task")["is_paused"], json!(false));
+        // A level further down, as `extra.filament_info`.
+        p.merge(
+            &json!({"multi_color_controller": {"extra": {"filament_info": {"filament_id": "QFA00", "min_temp": 190}}}}),
+        );
+        p.merge(&json!({"multi_color_controller": {"extra": {"filament_info": {"min_temp": 200}}}}));
+        assert_eq!(
+            p.get("multi_color_controller", "extra")["filament_info"],
+            json!({"filament_id": "QFA00", "min_temp": 200})
+        );
+        // Other objects' fields still arrive whole.
+        p.merge(&json!({"box_extras": {"buffer": {"photo0": true, "photo1": false}}}));
+        p.merge(&json!({"box_extras": {"buffer": {"photo0": false}}}));
+        assert_eq!(p.get("box_extras", "buffer"), &json!({"photo0": false}));
     }
 
     #[test]

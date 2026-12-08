@@ -38,8 +38,9 @@ export type VoRunKind = 'update_now' | 'automatic' | 'install' | 'other'
 export type VoJobKind = 'update_now' | 'uninstall' | 'screen'
 
 /**
- * Where the update window's timezone came from: looked up from the printer's public address by the installer, this or
- * another browser's when a window was set, or set over SSH.
+ * Where the printer's time zone came from, while it's still the zone Valve Oil set: looked up from the printer's public
+ * address by the installer, a browser's saved with an update window, or picked in Valve Oil UI, on the VO screen, or
+ * with `auto-update.sh --timezone`.
  */
 export type VoTimezoneSource = 'lookup' | 'browser' | 'operator'
 
@@ -52,7 +53,7 @@ export interface VoUpdateWindowHours {
 export interface VoStatusUpdateWindow {
   /** null: any time. */
   hours: VoUpdateWindowHours | null;
-  /** The IANA timezone the hours are read in; null reads them in UTC. */
+  /** The printer's IANA time zone, which the hours are read in: Etc/UTC when it has none. */
   timezone: string | null;
   timezone_source: VoTimezoneSource | null;
   /** Whether it's within the hours now; true when any time. */

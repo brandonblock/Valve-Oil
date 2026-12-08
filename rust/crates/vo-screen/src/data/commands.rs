@@ -5,7 +5,6 @@ use super::files::PrintChoice;
 pub mod print;
 
 use super::printer::Printer;
-use super::qbox::EXTERNAL_SLOT;
 use serde_json::{json, Value};
 
 /// A Moonraker method and its params.
@@ -42,8 +41,8 @@ pub fn print(action: &'static str) -> Call {
 }
 
 /// A Box slot's unload (`state/box-model.ts` `boxCommands.unload`): QIDI's controller unloads with
-/// `UNLOAD_FILAMENT_CONTROL`, cold when Valve Oil can cut without heating and the print isn't paused (never for the
-/// external spool); a USB Box with `E_UNLOAD`.
+/// `UNLOAD_FILAMENT_CONTROL`, cold when Valve Oil can cut without heating and the print isn't paused, the external
+/// spool's too; a USB Box with `E_UNLOAD`.
 pub fn unload(p: &Printer, commands: &[String], slot: usize) -> Call {
     let controller = p.status.contains_key("multi_color_controller") || p.has("multi_color_controller");
     if !controller {
@@ -51,16 +50,17 @@ pub fn unload(p: &Printer, commands: &[String], slot: usize) -> Call {
     }
     let can_cold = commands.iter().any(|c| c == "VO_CUT_FILAMENT");
     let paused = p.text("print_stats", "state") == "paused";
-    let cold = if can_cold && !paused && slot != EXTERNAL_SLOT { " COLD=1" } else { "" };
+    let cold = if can_cold && !paused { " COLD=1" } else { "" };
     Call::gcode(format!("UNLOAD_FILAMENT_CONTROL SLOT={slot}{cold}"))
 }
 
-/// A tool's Box slot for the print (`state/box-model.ts` `boxCommands.mapTool`).
+/// A tool's source for the print (`state/box-model.ts` `boxCommands.mapTool`): a Box slot, or the external spool's
+/// slot 16, which Valve Oil's print start prints from for that print with the Box off until it ends.
 pub fn map_tool(tool: u32, slot: usize) -> String {
     format!("SAVE_VARIABLE VARIABLE=value_t{tool} VALUE=\"'slot{slot}'\"")
 }
 
-/// The print setup's Use QIDI Box (`boxCommands.setting('enable_box', on)`), saved at once.
+/// The Box tab's Use QIDI Box (`boxCommands.setting('enable_box', on)`), saved at once, for every later print.
 pub fn use_box(on: bool) -> Call {
     Call::gcode(format!("SAVE_VARIABLE VARIABLE=enable_box VALUE={}", on as u8))
 }
@@ -129,11 +129,13 @@ pub fn screensaver(saver: crate::data::system::Saver) -> Call {
 
 #[cfg(test)]
 mod tests {
+    use super::super::qbox::EXTERNAL_SLOT;
     use super::*;
 
     #[test]
     fn print_setup_matches_vo_ui() {
         assert_eq!(map_tool(1, 2), "SAVE_VARIABLE VARIABLE=value_t1 VALUE=\"'slot2'\"");
+        assert_eq!(map_tool(0, EXTERNAL_SLOT), "SAVE_VARIABLE VARIABLE=value_t0 VALUE=\"'slot16'\"");
         assert_eq!(use_box(true), Call::gcode("SAVE_VARIABLE VARIABLE=enable_box VALUE=1".into()));
         assert_eq!(use_box(false), Call::gcode("SAVE_VARIABLE VARIABLE=enable_box VALUE=0".into()));
         let defaults = PrintChoice { mesh: String::new(), polar_cooler: Some(true) };
@@ -179,7 +181,7 @@ mod tests {
         p.set_objects(&json!({"objects": ["multi_color_controller", "print_stats"]}));
         let cut = vec!["VO_CUT_FILAMENT".to_string()];
         assert_eq!(unload(&p, &cut, 1), Call::gcode("UNLOAD_FILAMENT_CONTROL SLOT=1 COLD=1".into()));
-        assert_eq!(unload(&p, &cut, EXTERNAL_SLOT), Call::gcode("UNLOAD_FILAMENT_CONTROL SLOT=16".into()));
+        assert_eq!(unload(&p, &cut, EXTERNAL_SLOT), Call::gcode("UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=1".into()));
         assert_eq!(unload(&p, &[], 1), Call::gcode("UNLOAD_FILAMENT_CONTROL SLOT=1".into()));
         p.merge(&json!({"print_stats": {"state": "paused"}}));
         assert_eq!(unload(&p, &cut, 1), Call::gcode("UNLOAD_FILAMENT_CONTROL SLOT=1".into()));

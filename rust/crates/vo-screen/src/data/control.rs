@@ -18,6 +18,10 @@ pub const DEFAULT_STEP: usize = 2;
 pub const Z_STEP_MAX: f64 = 25.0;
 /// How far short of each end of Z travel Top and Bottom stop.
 pub const Z_END_MARGIN: f64 = 10.0;
+/// How fast "Move without homing" moves an unhomed X or Y (VO UI's `UNHOMED_XY_SPEED`); Z moves at [`Z_SPEED`].
+pub const UNHOMED_XY_SPEED: f64 = 50.0;
+/// The command "Move without homing" needs, which Klipper has when `[force_move]` enables it.
+pub const FORCE_MOVE_COMMAND: &str = "SET_KINEMATIC_POSITION";
 /// Klipper's macro for client moves, used when the printer has it.
 const CLIENT_MACRO: &str = "_CLIENT_LINEAR_MOVE";
 
@@ -110,6 +114,27 @@ pub fn jog(p: &Printer, axis: char, distance: f64) -> Option<String> {
     }
     let rate = if axis == 'Z' { Z_SPEED } else { XY_SPEED };
     Some(move_gcode(&[(axis, d)], rate, false, client_macro(p)))
+}
+
+/// VO UI's `unhomedMove`: a relative move on an unhomed axis. Klipper refuses moves before homing, so this tells it
+/// the unhomed axes sit mid-travel (homed axes keep their real position), makes the move, then turns the motors off.
+/// On QIDI's Klipper SET_KINEMATIC_POSITION marks every axis homed and only a motors-off clears that again, so the
+/// printer never keeps the made-up position. None when Klipper reports no axis limits.
+pub fn unhomed_move(th: &Toolhead, axis: char, distance: f64) -> Option<String> {
+    let mut set = Vec::new();
+    for (i, a) in ['X', 'Y', 'Z'].into_iter().enumerate() {
+        if !th.homed(a) {
+            let (lo, hi) = (th.min[i]?, th.max[i]?);
+            set.push(format!("{a}={:.1}", (lo + hi) / 2.0));
+        }
+    }
+    let rate = if axis == 'Z' { Z_SPEED } else { UNHOMED_XY_SPEED };
+    Some(format!(
+        "SET_KINEMATIC_POSITION {}\nG91\nG1 {axis}{} F{}\nG90\nM84",
+        set.join(" "),
+        gcode_number(distance),
+        gcode_number(rate * 60.0)
+    ))
 }
 
 /// Whether any stepper is powered (VO UI's `useSteppersOn`). Printers without `stepper_enable` status count as on.
@@ -344,6 +369,28 @@ mod tests {
         assert!(steppers_on(&p), "no stepper_enable status counts as on");
         p.merge(&json!({"stepper_enable": {"steppers": {"stepper_x": false, "stepper_y": false}}}));
         assert!(!steppers_on(&p));
+    }
+
+    // VO UI's `unhomedMove` in ToolheadCard.tsx.
+    #[test]
+    fn unhomed_moves_as_vo_ui_does() {
+        let mut p = Printer::default();
+        p.set_objects(&json!({"objects": ["toolhead"]}));
+        p.merge(&json!({"toolhead": {"position": [0.0, 0.0, 0.0, 0.0], "axis_minimum": [-2.0, -2.0, 0.0, 0.0], "axis_maximum": [392.0, 392.0, 342.0, 0.0], "homed_axes": ""}}));
+        let th = Toolhead::read(&p);
+        assert_eq!(
+            unhomed_move(&th, 'X', -10.0).as_deref(),
+            Some("SET_KINEMATIC_POSITION X=195.0 Y=195.0 Z=171.0\nG91\nG1 X-10 F3000\nG90\nM84")
+        );
+        p.merge(&json!({"toolhead": {"homed_axes": "xy"}}));
+        let th = Toolhead::read(&p);
+        assert_eq!(
+            unhomed_move(&th, 'Z', 0.1).as_deref(),
+            Some("SET_KINEMATIC_POSITION Z=171.0\nG91\nG1 Z0.1 F600\nG90\nM84"),
+            "homed axes keep their position"
+        );
+        p.merge(&json!({"toolhead": {"axis_maximum": null}}));
+        assert_eq!(unhomed_move(&Toolhead::read(&p), 'Z', 1.0), None);
     }
 
     // VO UI's preset-gcode.test.ts.

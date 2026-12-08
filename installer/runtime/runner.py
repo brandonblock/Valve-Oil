@@ -10,7 +10,7 @@ from dataclasses import replace
 from . import earlier_names
 from .addons_cli import maybe_update_installed_addons
 from . import (boot_logo, boot_path, camera, errors, klipper_cfg, klipper_tree, messages, patches, printer_disruption,
-               progress, safety, shaketune_takeover, update_window)
+               printer_time_zone, progress, safety, shaketune_takeover)
 from .auto_update import (
     LOCK_HELD_ENV,
     adopt_legacy_enrollment,
@@ -116,6 +116,7 @@ from .system_optimizations import (
     record_unfinished_host_rollback,
     recover_pending_legacy_system_ledger_migration,
     system_ledger_needs_migration,
+    system_root_allowed,
     validate_legacy_system_ledger,
     validate_system_ledger,
 )
@@ -737,8 +738,9 @@ def _execute_install(
 
         # Units an earlier release wrote only for automatic updates mean they are on, before this install replaces them.
         adopt_legacy_enrollment(paths, environ)
-        # The printer's clock runs in UTC: the update window needs the operator's timezone (update_window.py).
-        update_window.ensure_timezone(paths, reporter=reporter, urlopen=urlopen)
+        # QIDI leaves the printer on UTC: set its time zone once, never over one an operator chose (printer_time_zone.py).
+        if system_root_allowed(paths=paths, environ=environ):
+            printer_time_zone.settle_at_install(paths, reporter=reporter, environ=environ, run=run, urlopen=urlopen)
         progress.step(progress.SYSTEM_CHANGES, reporter)
         host_started = True
         # The configuration commits only with the host changes. Valve Oil's Klipper and QIDI's Klipper files the host

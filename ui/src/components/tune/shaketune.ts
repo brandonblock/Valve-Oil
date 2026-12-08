@@ -4,7 +4,7 @@
 // Each result is a JSON file in the config root's vo_shaketune/<tool>/ folder, written by `vo-services shaketune
 // analyze`: an envelope (tool, name, created, params, summary, warnings) and `data`, upstream Shake&Tune's
 // get_plot_data() for the tool with numpy arrays as arrays, tuples as arrays, and a dict keyed by numbers as
-// [key, value] pairs (openspec/changes/add-shaketune/design.md, rust/vo-services/src/shaketune/README.md).
+// [key, value] pairs (openspec/changes/archive/2026-12-06-add-shaketune/design.md, rust/vo-services/src/shaketune/README.md).
 // Everything here reads missing or misshapen fields as absent, so a field named differently costs a chart, not the card.
 import { gcode } from '../control/gcode'
 
@@ -31,23 +31,57 @@ export const shakeTuneFolder = (tool: ShakeTuneTool) => `${SHAKETUNE_FOLDER}/${t
 
 // ---------------------------------------------------------------- status
 
+export type ShakeTuneHold = { axis: 'x' | 'y'; freq: number; remaining: number | null }
+
 export type ShakeTuneStatus = {
   active: boolean
   tool: ShakeTuneTool | null
   phase: 'moving' | 'analyzing' | null
+  /** The running measurement, such as `X`, `B`, `vib_an45_00sp12_50` or `axesmap_Z`; '' when none. */
+  measurement: string
+  /** The stepped tools' step, from 1, and their step count; 0 when not stepped. */
+  step: number
+  steps: number
+  /** A frequency held by VO_SHAKETUNE_HOLD. */
+  hold: ShakeTuneHold | null
+  /** Whether the live stream is leased. */
+  live: boolean
   message: string
   /** Relative to the config root, such as vo_shaketune/belts/20261206-213000.json */
   lastResult: string | null
   lastError: string | null
 }
 
+const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
+
+function holdOf(v: unknown): ShakeTuneHold | null {
+  if (!v || typeof v !== 'object') return null
+  const h = v as Record<string, unknown>
+  const axis = typeof h.axis === 'string' ? h.axis.toLowerCase() : ''
+  const freq = typeof h.freq === 'number' && Number.isFinite(h.freq) ? h.freq : null
+  if ((axis !== 'x' && axis !== 'y') || freq == null) return null
+  return { axis, freq, remaining: typeof h.remaining === 'number' && Number.isFinite(h.remaining) ? h.remaining : null }
+}
+
+/**
+ * vo_shaketune's status. `stage` is `moving` or `analyzing` while a tool runs; `phase` is the running measurement
+ * (`hold_x` or `hold_y` for a hold). Before the live view's change, `phase` held the stage, so that's taken too.
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function shakeTuneStatus(raw: Record<string, any> | undefined): ShakeTuneStatus {
-  const phase = raw?.phase
+  const active = !!raw?.active
+  const phase = typeof raw?.phase === 'string' ? raw.phase : ''
+  const stage = typeof raw?.stage === 'string' ? raw.stage : phase === 'moving' || phase === 'analyzing' ? phase : ''
+  const measurement = phase === 'moving' || phase === 'analyzing' ? '' : phase
   return {
-    active: !!raw?.active,
+    active,
     tool: isShakeTuneTool(raw?.tool) ? raw.tool : null,
-    phase: phase === 'moving' || phase === 'analyzing' ? phase : null,
+    phase: stage === 'analyzing' ? 'analyzing' : active ? 'moving' : null,
+    measurement: active ? measurement : '',
+    step: count(raw?.step),
+    steps: count(raw?.steps),
+    hold: holdOf(raw?.hold),
+    live: !!raw?.live,
     message: typeof raw?.message === 'string' ? raw.message : '',
     lastResult: typeof raw?.last_result === 'string' && raw.last_result ? raw.last_result : null,
     lastError: typeof raw?.last_error === 'string' && raw.last_error ? raw.last_error : null,
@@ -82,6 +116,9 @@ export const axesMapCommand = (o: AxesMapOptions) => `AXES_MAP_CALIBRATION${opt(
 
 export const staticCommand = (o: StaticOptions) =>
   `EXCITATE_AXIS_AT_FREQ AXIS=${o.axis.toUpperCase()}${opt('FREQUENCY', o.frequency)}${opt('DURATION', Math.round(o.duration))}${opt('ACCEL_PER_HZ', o.accelPerHz)}`
+
+/** Holds one frequency on X or Y until vo-status stops renewing it (LEASE=1); its frequency then follows the live socket. */
+export const holdCommand = (axis: 'x' | 'y', freq: number) => `VO_SHAKETUNE_HOLD AXIS=${axis.toUpperCase()}${gcode` FREQUENCY=${Math.round(freq * 10) / 10}`} LEASE=1`
 
 /** Sets a shaper for the session and stores it for Save config. */
 export const applyShaperCommand = (axis: string, type: string, freq: number, damping?: number | null) =>
@@ -127,6 +164,10 @@ const str = (v: Json): string | null => (typeof v === 'string' ? v : null)
 /** An array of numbers; null where an entry isn't a finite number. */
 const nums = (v: Json): number[] => (Array.isArray(v) ? v.map((x) => (typeof x === 'number' && Number.isFinite(x) ? x : NaN)) : [])
 const matrix = (v: Json): number[][] => (Array.isArray(v) && v.every(Array.isArray) ? v.map(nums) : [])
+const pair = (v: Json): [number, number] | null => {
+  const p = nums(v)
+  return p.length === 2 && p.every(Number.isFinite) ? [p[0], p[1]] : null
+}
 const strings = (v: Json): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
 
 /** A dict keyed by numbers, written as [key, value] pairs, or as an object. */
@@ -222,6 +263,10 @@ export type InputShaperData = {
   maxSmoothing: number | null
   maxFreq: number | null
   spectrogram: Spectrogram | null
+  /** A recording with no signal: no shapers, no peaks. */
+  flat: boolean
+  /** Klipper's choice is the highest frequency the search tried. */
+  bestAtLimit: boolean
 }
 
 export type BeltSignal = { belt: string; psd: number[]; peaks: (FreqPoint & { index: number })[] }
@@ -240,7 +285,14 @@ export type BeltsData = {
   similarity: number | null
   mhi: string | null
   maxFreq: number | null
+  /** One belt much stronger than the other over a stretch of the swept range. */
+  imbalance: BeltImbalance | null
+  /** The swept band the figures read, in Hz. */
+  band: [number, number] | null
 }
+
+/** The stronger belt, how many times stronger, and over which frequencies; `lowersHealth` when it lowered the MHI. */
+export type BeltImbalance = { belt: string; ratio: number | null; from: number | null; to: number | null; lowersHealth: boolean }
 
 export type VibrationsData = {
   kinematics: string | null
@@ -273,6 +325,11 @@ export type VibrationsData = {
 export type AxesMapAxis = { name: string; direction: number[] | null; angleError: number | null; confidence: number | null; extrapolated: boolean }
 
 export type AxesMapData = {
+  /** `complete`, or `ambiguous` and `no_motion`, which suggest no map; null in a result from before they were reported. */
+  mapState: 'complete' | 'ambiguous' | 'no_motion' | null
+  /** Z was taken from gravity, as X and Y agreed with it. */
+  zFromGravity: boolean
+  mirrored: boolean
   axesMap: string | null
   current: string | null
   gravity: number | null
@@ -383,6 +440,8 @@ export function inputShaperData(d: Obj, params: Obj = {}, name = ''): InputShape
     maxSmoothing: num(d.max_smoothing ?? params.max_smoothing),
     maxFreq: num(d.max_freq ?? params.max_freq),
     spectrogram: spectrogram(d),
+    flat: d.flat === true,
+    bestAtLimit: d.best_at_search_limit === true,
   }
 }
 
@@ -443,7 +502,27 @@ export function beltsData(d: Obj): BeltsData {
     similarity: num(d.similarity_factor),
     mhi: str(d.mhi),
     maxFreq: num(d.max_freq),
+    imbalance: imbalanceOf(d.imbalance),
+    band: pair(d.band),
   }
+}
+
+/**
+ * The analysis's belt imbalance (rust/vo-services/src/shaketune/README.md): `{"state": "found", "stronger": "B",
+ * "ratio": 1.42, "from_hz": 115, "to_hz": 145, "lowers_health": true}`, or another state with no imbalance found. An
+ * earlier shape, `{"belt", "ratio", "range": [from, to]}`, is read too.
+ */
+export function imbalanceOf(v: Json): BeltImbalance | null {
+  const o = Array.isArray(v) ? v.find(isObj) : v
+  if (!isObj(o)) return null
+  if (o.state != null && o.state !== 'found') return null
+  const belt = str(o.stronger) ?? str(o.belt)
+  if (!belt) return null
+  const range = nums(o.range)
+  const from = num(o.from_hz ?? o.from) ?? (Number.isFinite(range[0]) ? range[0] : null)
+  const to = num(o.to_hz ?? o.to) ?? (Number.isFinite(range[1]) ? range[1] : null)
+  const ratio = num(o.ratio)
+  return { belt: beltName(belt, belt), ratio, from, to, lowersHealth: o.lowers_health === true || (o.lowers_health == null && ratio != null && ratio > 1.25) }
 }
 
 /** [start, end, energy] index ranges onto the axis's values. */
@@ -550,7 +629,11 @@ export function axesMapData(d: Obj, params: Obj = {}): AxesMapData {
   const q = d.quality_status
   const euler = nums(d.euler_angles)
   const formatted = str(d.formatted_direction_vector)
+  const state = d.map_state
   return {
+    mapState: state === 'complete' || state === 'ambiguous' || state === 'no_motion' ? state : formatted === 'no motion seen' ? 'no_motion' : null,
+    zFromGravity: d.z_from_gravity === true,
+    mirrored: d.mirrored === true,
     axesMap: formatted,
     current: str(d.current_axes_map ?? params.current_axes_map),
     gravity: num(d.gravity),

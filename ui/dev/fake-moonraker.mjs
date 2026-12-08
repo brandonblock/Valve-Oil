@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A fake Moonraker for developing Valve Oil UI without a printer.
 //
-//   node dev/fake-moonraker.mjs [--port 7125] [--scenario printing|idle|box-busy|box-failed|stranded|external-box|no-box|runout]
+//   node dev/fake-moonraker.mjs [--port 7125] [--scenario printing|idle|box-busy|box-failed|stranded|external-box|external-start|no-box|runout]
 //                               [--updates none|release-off|firmware-printing|boards|running|failed|interrupted|refused|
 //                                          firmware-failed|firmware-rescue|closed-loop|thr-waiting|reinstall|dev|absent|
 //                                          uninstall-fails]
@@ -879,7 +879,7 @@ function applyUpdates(name) {
     experimental: false,
     // The feed the last check read, as status/settings.rs update_builds' source_checked compares it with the switch.
     checkedExperimental: false,
-    // status/body.rs: the update window and its timezone, as the install looked it up.
+    // status/time_zone.rs: the printer's time zone, as the install looked it up; the update window is read in it.
     window: null,
     timezone: 'America/Chicago',
     timezoneSource: 'lookup',
@@ -1281,6 +1281,13 @@ function startUpdate() {
   return vo.job
 }
 
+// vo_common::tz::zone_names: the zones in zone.tab's regions, and Etc/UTC.
+const TIME_ZONES = [
+  ...Intl.supportedValuesOf('timeZone').filter((z) => /^(Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)\//.test(z)),
+  'Etc/UTC',
+]
+const timeZoneBody = () => ({ source: vo.timezoneSource, zone: vo.timezone ?? 'Etc/UTC', zones: TIME_ZONES })
+
 async function statusApi(req, res, path) {
   const send = (code, body) => res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(body))
   // nginx answers for the service while Moonraker (its authorizer) or the service is down.
@@ -1293,6 +1300,7 @@ async function statusApi(req, res, path) {
     const name = `valve-oil-support-max4-${iso().replace(/[-:]/g, '')}.zip`
     return res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' }).end(SUPPORT_BUNDLE)
   }
+  if (req.method === 'GET' && route === 'time-zone') return send(200, timeZoneBody())
   if (req.method === 'GET') return route === 'status' ? send(200, voStatus()) : send(404, { error: 'Not found.' })
   if (req.method !== 'POST') return send(405, { error: 'Use GET.' })
   if (req.headers['x-valve-oil'] !== 'status') return send(403, { error: 'Missing X-Valve-Oil header.' })
@@ -1325,10 +1333,20 @@ async function statusApi(req, res, path) {
       }
     }
     if ('window' in body) vo.window = body.window && { start: body.window.start, end: body.window.end }
-    if ('timezone' in body) [vo.timezone, vo.timezoneSource] = [body.timezone, 'browser']
+    // A browser's zone sent with a window sets the printer's only while nothing has set it.
+    if ('timezone' in body && (vo.timezone ?? 'Etc/UTC') === 'Etc/UTC' && vo.timezoneSource == null)
+      [vo.timezone, vo.timezoneSource] = [body.timezone, 'browser']
     if ('enabled' in body) vo.auto = body.enabled
     if ('experimental' in body) vo.experimental = body.experimental
     return send(200, voStatus())
+  }
+  if (route === 'time-zone') {
+    const keys = Object.keys(body)
+    if (keys.length !== 1 || typeof body.zone !== 'string')
+      return send(400, { error: 'Expected {"zone": "<IANA name>"}, such as {"zone": "America/Chicago"}.' })
+    if (!TIME_ZONES.includes(body.zone)) return send(400, { error: `${body.zone} isn't a time zone this printer knows.` })
+    ;[vo.timezone, vo.timezoneSource] = [body.zone, 'operator']
+    return send(200, timeZoneBody())
   }
   if (route === 'update-now') {
     if (vo.refuseNext) {

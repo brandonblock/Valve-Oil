@@ -6,6 +6,7 @@ flowchart TD
   branch_runout_pause_then_recovery --> pause["pause"]
   RESUME --> branch_resume_by_filament_source["resume_by_filament_source"]
   branch_resume_by_filament_source --> g28["g28"]
+  branch_resume_by_filament_source --> _VO_START_SPOOL_CHOICE["_VO_START_SPOOL_CHOICE"]
   branch_resume_by_filament_source --> OPTIMIZED_MOVE_TO_TRASH["OPTIMIZED_MOVE_TO_TRASH"]
   branch_resume_by_filament_source --> m109["m109"]
   branch_resume_by_filament_source --> RESUME_PRINT["RESUME_PRINT"]

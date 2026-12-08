@@ -6,16 +6,19 @@
 //! automatic updates and saves the update window ([`settings`]); starts Update now, Uninstall, and Check now from the
 //! installed bundle and runs the Diagnostics check ([`jobs`]); says which Klipper runs and switches it ([`klipper`]);
 //! says which app owns the touchscreen and switches it ([`screen`]); scans for and joins Wi-Fi networks, and changes
-//! the qidi password ([`wifi`]); and makes the support bundle ([`support`]).
+//! the qidi password ([`wifi`]); shows and sets the printer's time zone ([`time_zone`]); makes the support bundle
+//! ([`support`]); and streams the toolhead accelerometer to Valve Oil UI's Motion tab ([`accel`]).
 //!
 //! API, under nginx's /vo-status/ prefix:
-//! - `GET api/status`, `GET api/wifi`, `GET api/diagnostics`, `GET api/support-bundle`
+//! - `GET api/status`, `GET api/wifi`, `GET api/diagnostics`, `GET api/support-bundle`, `GET api/time-zone`
 //! - `POST api/auto-update`, `api/update-now`, `api/uninstall`, `api/klipper`, `api/screen`, `api/check-now`,
-//!   `api/diagnostics`, `api/wifi-scan`, `api/wifi-join`, `api/password`
+//!   `api/diagnostics`, `api/wifi-scan`, `api/wifi-join`, `api/password`, `api/time-zone`
+//! - `GET live`, a WebSocket from the same origin
 //!
 //! POSTs need the `X-Valve-Oil: status` header and a JSON body, and a same-origin Origin when a browser sends one.
 //! Each request runs on a thread of its own, as `ThreadingHTTPServer` ran them.
 
+mod accel;
 mod body;
 mod jobs;
 mod klipper;
@@ -23,8 +26,8 @@ mod live;
 mod screen;
 mod settings;
 mod support;
+mod time_zone;
 mod timer;
-mod tz;
 mod util;
 mod wifi;
 mod zip;
@@ -48,7 +51,7 @@ const ACTION_CHECK: ActionCheck = ActionCheck {
     refuse_transfer_encoding: true,
     bad_length_status: 400,
 };
-const ROUTES: [&str; 13] = [
+const ROUTES: [&str; 14] = [
     "status",
     "auto-update",
     "update-now",
@@ -62,6 +65,7 @@ const ROUTES: [&str; 13] = [
     "wifi-scan",
     "wifi-join",
     "password",
+    "time-zone",
 ];
 const GET_ONLY: [&str; 3] = ["status", "support-bundle", "wifi"];
 
@@ -143,7 +147,13 @@ pub fn main(args: &[String]) -> u8 {
         checks,
         wifi: Wifi::new(),
     });
-    server.serve_replies(move |request| service.answer(request));
+    server.serve(move |mut request| {
+        if request.method() == "GET" && request.path() == "/live" {
+            return accel::serve(request);
+        }
+        let reply = service.answer(&mut request);
+        request.respond(reply);
+    });
     0
 }
 
@@ -177,6 +187,7 @@ impl Service {
             Some("support-bundle") => self.support_bundle(),
             Some("diagnostics") => Reply::json(200, &self.diagnostics.current()),
             Some("wifi") => Reply::json(200, &self.wifi.body(None)),
+            Some("time-zone") => Reply::json(200, &time_zone::body()),
             Some(_) => Reply::error(405, "Use POST.").header("Allow", "POST"),
             None => Reply::error(404, "Not found."),
         }
@@ -296,6 +307,7 @@ impl Service {
                 Ok(Reply::json(202, &self.wifi.start()?))
             }
             Some("wifi-join") => Ok(Reply::json(202, &self.wifi.join(&body)?)),
+            Some("time-zone") => Ok(Reply::json(200, &time_zone::post(&body)?)),
             Some("password") => {
                 let (Some(Value::String(current)), Some(Value::String(new))) = (body.get("current"), body.get("new"))
                 else {
@@ -405,15 +417,23 @@ fn auto_update(body: &Object) -> Result<(), Refusal> {
     if body.contains_key("window") {
         settings.window = settings::window_from(body.get("window")).map_err(|error| Refusal::request(400, error))?;
     }
-    if let Some(timezone) = body.get("timezone") {
-        let Some(name) = timezone.as_str().filter(|name| tz::zone(name).is_some()) else {
-            return Err(Refusal::request(400, "The timezone isn't one this printer knows."));
+    // A browser's zone sent with a window sets the printer's only while nothing has set it.
+    let timezone = match body.get("timezone") {
+        None => None,
+        Some(timezone) => match timezone.as_str().filter(|name| vo_common::tz::zone(name).is_some()) {
+            Some(name) => Some(name),
+            None => return Err(Refusal::request(400, "The timezone isn't one this printer knows.")),
+        },
+    };
+    if let Some(name) = timezone.filter(|_| time_zone::unset()) {
+        time_zone::set(name, "browser")?;
+        settings = UpdateSettings {
+            window: settings.window,
+            ..UpdateSettings::read()
         };
-        settings.timezone = Some(name.to_string());
-        settings.timezone_source = Some("browser".into());
     }
     let saved = (|| -> std::io::Result<()> {
-        if body.contains_key("window") || body.contains_key("timezone") {
+        if body.contains_key("window") {
             settings.save()?;
             log(&format!(
                 "Update window {} in {}",

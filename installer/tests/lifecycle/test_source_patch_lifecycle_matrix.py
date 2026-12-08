@@ -30,7 +30,7 @@ from installer.runtime.box_enablement import (
     maybe_write_required_tool_slot_variables,
     saved_variable_verify_marker_path,
 )
-from installer.runtime import auto_update, firmware_update, update_window, valve_oil_status
+from installer.runtime import auto_update, firmware_update, printer_time_zone, update_window, valve_oil_status
 from installer.runtime.board_images import load_board_manifest, pinned_board_image
 from installer.runtime.errors import InstallerError
 from installer.runtime.safety import THR_RECOVERY_MARKER
@@ -1962,7 +1962,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                          [("automatic", False, None)])
 
     def test_enrolled_check_waits_for_the_update_window_and_keeps_the_light_off(self):
-        # The printer's clock runs in UTC; the install looked the operator's timezone up, and the window is read in it.
+        # The window is read in the printer's time zone, which the install set from a lookup.
         printer_root, paths, urlopen, forbidden, _ = self._waiting_printer(latest=None)
         paths.restart_marker_path.unlink()
         enrollment_path(paths).write_text("1\n", encoding="utf-8")
@@ -1972,20 +1972,13 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             "firmware": "01.01.06.05", "target_firmware": "01.01.07.01", "new_install": False,
             "boards": [{"board": board, "state": "current"} for board in ("thr", "mcu")]}))
 
-        def lookups(answers):
-            def lookup(request, timeout=0):
-                answer = answers[request.full_url]
-                if isinstance(answer, Exception):
-                    raise answer
-                return _BytesResponse(answer.encode())
-            return lookup
-
-        update_window.ensure_timezone(paths, reporter=PlainReporter(io.StringIO()), urlopen=lookups({
-            "https://ipapi.co/timezone/": OSError("unreachable"),
-            "https://worldtimeapi.org/api/ip": '{"timezone": "America/Chicago", "utc_offset": "-06:00"}'}))
-        # A saved timezone is kept at the next install.
-        update_window.ensure_timezone(paths, reporter=PlainReporter(io.StringIO()),
-                                      urlopen=lookups({"https://ipapi.co/timezone/": "Europe/Berlin"}))
+        # The printer's own zone, which the install set from a lookup.
+        system = printer_root / "system"
+        (system / "etc").mkdir(parents=True)
+        zone_environ = mock.patch.dict(os.environ, {"VO_SYSTEM_ROOT": str(system)})
+        zone_environ.start()
+        self.addCleanup(zone_environ.stop)
+        printer_time_zone.set_zone(paths, "America/Chicago", source="lookup", run=forbidden)
         settings = update_window.load_settings(paths)
         self.assertEqual((settings.timezone, settings.timezone_source), ("America/Chicago", "lookup"))
 
