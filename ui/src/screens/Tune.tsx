@@ -1,10 +1,11 @@
 import { useEffect } from 'react'
 import { Segmented } from '../components/ui'
 import { href, useSubPath } from '../lib/router'
-import { registerObjects, usePrinter } from '../state/printer'
+import { registerObjects, useHasCommand, usePrinter } from '../state/printer'
 import { BedTab, useHasBed } from '../components/tune/BedTab'
 import { ProbeTab } from '../components/tune/ProbeTab'
 import { MotionPanel } from '../components/tune/motion/MotionPanel'
+import { PhaseCorrectionCard } from '../components/tune/PhaseCorrectionCard'
 import { HomingStatus } from '../components/tune/HomingStatus'
 import { SaveConfigNotice } from '../components/tune/SaveConfigNotice'
 import { meshPreview } from '../components/tune/mesh'
@@ -18,6 +19,7 @@ export function TuneScreen() {
   const sub = useSubPath()[0]
   const has = { bed: useHasBed(), motion: usePrinter((s) => !!s.settings.resonance_tester) }
   const tab = tuneTab(sub, has)
+  const phase = useHasCommand('VO_PHASE_CORRECTION_CALIBRATE')
   const labels: Record<TuneTab, string> = { bed: t('tune.screen.tab_bed'), probe: t('tune.screen.tab_probe'), motion: t('tune.screen.tab_motion') }
 
   // A bed soak mesh shown in the Bed mesh card belongs to this screen.
@@ -40,6 +42,7 @@ export function TuneScreen() {
       {tab === 'bed' && <BedTab />}
       {tab === 'probe' && <ProbeTab />}
       {tab === 'motion' && <MotionPanel />}
+      {tab === 'motion' && phase && <PhaseCorrectionCard />}
     </div>
   )
 }

@@ -69,6 +69,18 @@ The file is Moonraker `v0.9.3`'s `moonraker/components/mqtt.py`, Copyright (C) 2
 
 Copyright (C) 2024 Félix Boisselier (Frix_x), distributed under GNU GPLv3. Valve Oil ported Shake&Tune's measurement commands to a Klipper module that streams accelerometer samples to a file, and its analysis to Rust, starting 2026-12-06. Each file's header says which upstream files it comes from and what changed.
 
+### klipper-phase-correction
+
+- Source: <https://github.com/tetsu97/klipper-phase-correction> (`f1fda5617af3b0f7cf6e26de6681c8fa03c2d6b7`, plugin 0.14.0)
+- License: GPL-3.0
+- Paths:
+  - `klipper/klippy/chelper/phase_shift.c`
+  - `installer/klipper/extras/phase_correction.py`
+  - `rust/vo-services/src/phase_correction/`
+  - `ui/src/components/tune/phase-math.ts`
+
+Copyright (C) tetsu97, distributed under GNU GPLv3. Its correction model and calibration follow Prusa Research's Buddy firmware (<https://github.com/prusa3d/Prusa-Firmware-Buddy>, GPL-3.0). Valve Oil ported its step-timing correction to a filter in Valve Oil's Klipper step generator, its measurement commands to a Klipper module that streams accelerometer samples to a file, and its analysis to Rust, starting 2026-12-08. Each file's header says which upstream files it comes from and what changed.
+
 ### WobbleScope
 
 - Source: <https://github.com/mjonuschat/wobblescope> (v0.4.5, commit `eef4b20`)

@@ -4,7 +4,7 @@
 //
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
-#include <math.h> // fabs
+#include <math.h> // fabs, fmax
 #include <stddef.h> // offsetof
 #include <string.h> // memset
 #include "compiler.h" // __visible
@@ -24,12 +24,52 @@ struct timepos {
 
 #define SEEK_TIME_RESET 0.000100
 
+
+/****************************************************************
+ * Position filter (Valve Oil phase correction)
+ ****************************************************************/
+
+// The stepper's position 't' seconds from the start of 'm' with t < 0. It
+// walks back over the queued moves and stops at the list's head sentinel.
+static double
+filter_position_before(struct stepper_kinematics *sk, struct move *m, double t)
+{
+    const struct list_node *head = &sk->tq->moves.root;
+    while (t < 0. && m->node.prev != head) {
+        struct move *prev = list_prev_entry(m, node);
+        if (prev->node.prev == head && prev->move_t <= 0.)
+            break; // head sentinel
+        m = prev;
+        t += fmax(0., m->move_t);
+    }
+    return sk->calc_position_cb(sk, m, fmax(0., t));
+}
+
+// The stepper's position with the filter's shift added. The velocity is a
+// backward difference over the filter's window on the stepper's own
+// trajectory, so both sides of a move junction see the same two instants.
+static double
+filter_calc_position(struct stepper_kinematics *sk, struct move *m
+                     , double move_time)
+{
+    double pos = sk->calc_position_cb(sk, m, move_time);
+    double dt = sk->filter.velocity_dt, back = move_time - dt, prev;
+    if (back >= 0.)
+        prev = sk->calc_position_cb(sk, m, back);
+    else
+        prev = filter_position_before(sk, m, back);
+    return pos + sk->filter.cb(sk->filter.data, pos + sk->filter.offset
+                               , (pos - prev) / dt);
+}
+
 // Generate step times for a portion of a move
 static int32_t
 itersolve_gen_steps_range(struct stepper_kinematics *sk, struct stepcompress *sc
                           , struct move *m, double abs_start, double abs_end)
 {
     sk_calc_callback calc_position_cb = sk->calc_position_cb;
+    if (sk->filter.cb)
+        calc_position_cb = filter_calc_position;
     double half_step = .5 * sk->step_dist;
     double start = abs_start - m->print_time, end = abs_end - m->print_time;
     if (start < 0.)
@@ -154,7 +194,10 @@ itersolve_generate_steps(struct stepper_kinematics *sk, struct stepcompress *sc
     struct move *m = list_first_entry(&sk->tq->moves, struct move, node);
     while (last_flush_time >= m->print_time + m->move_t)
         m = list_next_entry(m, node);
-    double force_steps_time = sk->last_move_time + sk->gen_steps_post_active;
+    double post_active = sk->gen_steps_post_active;
+    if (sk->filter.cb)
+        post_active += sk->filter.velocity_dt;
+    double force_steps_time = sk->last_move_time + post_active;
     int skip_count = 0;
     for (;;) {
         double move_start = m->print_time, move_end = move_start + m->move_t;
@@ -188,7 +231,7 @@ itersolve_generate_steps(struct stepper_kinematics *sk, struct stepcompress *sc
             }
             skip_count = 0;
             sk->last_move_time = move_end;
-            force_steps_time = sk->last_move_time + sk->gen_steps_post_active;
+            force_steps_time = sk->last_move_time + post_active;
         } else {
             if (move_start < force_steps_time) {
                 // Must generates steps just past stepper activity
@@ -288,5 +331,52 @@ itersolve_get_gen_steps_pre_active(struct stepper_kinematics *sk)
 double __visible
 itersolve_get_gen_steps_post_active(struct stepper_kinematics *sk)
 {
+    if (sk->filter.cb)
+        return sk->gen_steps_post_active + sk->filter.velocity_dt;
     return sk->gen_steps_post_active;
+}
+
+// Install a position filter (cb NULL removes it). Call it only while step
+// generation stands still, and rescan the step generation windows after it,
+// since the filter extends the post-active window by 'velocity_dt'.
+void __visible
+itersolve_set_position_filter(struct stepper_kinematics *sk
+                              , sk_filter_callback cb, void *data
+                              , double velocity_dt)
+{
+    if (!cb || !(velocity_dt > 0.)) {
+        cb = NULL;
+        data = NULL;
+        velocity_dt = 0.;
+    }
+    sk->filter.cb = cb;
+    sk->filter.data = data;
+    sk->filter.velocity_dt = velocity_dt;
+}
+
+// The offset added to the stepper's position before the filter sees it
+// (MCU_stepper keeps it equal to its MCU position offset)
+void __visible
+itersolve_set_position_filter_offset(struct stepper_kinematics *sk
+                                     , double offset)
+{
+    sk->filter.offset = offset;
+}
+
+int __visible
+itersolve_has_position_filter(struct stepper_kinematics *sk)
+{
+    return sk->filter.cb != NULL;
+}
+
+// Hand the filter to the stepper's next stepper_kinematics. The filter
+// belongs to the stepper, not to one kinematics object.
+void
+itersolve_move_position_filter(struct stepper_kinematics *dest
+                               , struct stepper_kinematics *src)
+{
+    if (dest == src)
+        return;
+    dest->filter = src->filter;
+    memset(&src->filter, 0, sizeof(src->filter));
 }

@@ -12,6 +12,15 @@ struct move;
 typedef double (*sk_calc_callback)(struct stepper_kinematics *sk, struct move *m
                                    , double move_time);
 typedef void (*sk_post_callback)(struct stepper_kinematics *sk);
+// Valve Oil: a per-stepper position filter (phase correction). It gets the
+// filter position (the stepper's position plus 'offset') and the stepper's
+// signed velocity, and returns the shift to add to the stepper's position.
+typedef double (*sk_filter_callback)(void *data, double pos, double velocity);
+struct sk_position_filter {
+    sk_filter_callback cb;
+    void *data;
+    double offset, velocity_dt;
+};
 struct stepper_kinematics {
     double step_dist, commanded_pos;
     struct stepcompress *sc;
@@ -23,6 +32,8 @@ struct stepper_kinematics {
 
     sk_calc_callback calc_position_cb;
     sk_post_callback post_cb;
+
+    struct sk_position_filter filter;
 };
 
 int32_t itersolve_generate_steps(struct stepper_kinematics *sk
@@ -39,5 +50,13 @@ void itersolve_set_position(struct stepper_kinematics *sk
 double itersolve_get_commanded_pos(struct stepper_kinematics *sk);
 double itersolve_get_gen_steps_pre_active(struct stepper_kinematics *sk);
 double itersolve_get_gen_steps_post_active(struct stepper_kinematics *sk);
+void itersolve_set_position_filter(struct stepper_kinematics *sk
+                                   , sk_filter_callback cb, void *data
+                                   , double velocity_dt);
+void itersolve_set_position_filter_offset(struct stepper_kinematics *sk
+                                          , double offset);
+int itersolve_has_position_filter(struct stepper_kinematics *sk);
+void itersolve_move_position_filter(struct stepper_kinematics *dest
+                                    , struct stepper_kinematics *src);
 
 #endif // itersolve.h

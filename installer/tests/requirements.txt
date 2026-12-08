@@ -4,3 +4,9 @@
 Jinja2==3.1.6
 MarkupSafe==3.0.2
 greenlet==3.2.4
+# Klipper's C helper interface and serial module, for the batch-mode step stream tests (test_phase_shift_steps.py),
+# which need Linux.
+cffi==2.0.0; sys_platform == "linux"
+pyserial==3.5; sys_platform == "linux"
+# QIDI's save_variables imports requests, for test_phase_correction_steps.py.
+requests==2.32.3; sys_platform == "linux"
