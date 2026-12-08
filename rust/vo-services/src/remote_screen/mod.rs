@@ -9,7 +9,6 @@
 
 mod framebuffer;
 mod touch;
-mod websocket;
 
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,10 +17,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use vo_common::{paths, pyjson, signals::Stop};
+use vo_http::websocket::{self, Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 
 use framebuffer::{Encoder, Framebuffer, Unavailable};
 use touch::Touchscreen;
-use websocket::{Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 
 const LISTEN: &str = "127.0.0.1:7130";
 const FRAMEBUFFER: &str = "/dev/fb0";
@@ -124,24 +123,19 @@ impl Server {
             return websocket::reject(stream, 404, "Not Found");
         }
         let key = request.header("sec-websocket-key");
-        if request.header("upgrade").to_lowercase() != "websocket"
-            || !request
-                .header("connection")
-                .to_lowercase()
-                .split(',')
-                .any(|item| item.trim() == "upgrade")
-            || request.header("sec-websocket-version") != "13"
-            || key.is_empty()
-        {
+        if !websocket::is_handshake(
+            request.header("upgrade"),
+            request.header("connection"),
+            request.header("sec-websocket-version"),
+            key,
+        ) {
             return websocket::reject(stream, 400, "Bad Request");
         }
         if !key.is_ascii() {
             return;
         }
-        // Browsers always send Origin; refusing other origins keeps unrelated pages from driving the screen.
-        let origin = request.header("origin");
-        if !origin.is_empty() && websocket::split_url(origin).0.to_lowercase() != request.header("host").to_lowercase()
-        {
+        // Refusing other origins keeps unrelated pages from driving the screen.
+        if !websocket::same_origin(request.header("origin"), request.header("host")) {
             return websocket::reject(stream, 403, "Forbidden");
         }
         {

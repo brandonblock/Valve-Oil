@@ -6,17 +6,19 @@
 //! automatic updates and saves the update window ([`settings`]); starts Update now, Uninstall, and Check now from the
 //! installed bundle and runs the Diagnostics check ([`jobs`]); says which Klipper runs and switches it ([`klipper`]);
 //! says which app owns the touchscreen and switches it ([`screen`]); scans for and joins Wi-Fi networks, and changes
-//! the qidi password ([`wifi`]); shows and sets the printer's time zone ([`time_zone`]); and makes the support bundle
-//! ([`support`]).
+//! the qidi password ([`wifi`]); shows and sets the printer's time zone ([`time_zone`]); makes the support bundle
+//! ([`support`]); and streams the toolhead accelerometer to Valve Oil UI's Motion tab ([`accel`]).
 //!
 //! API, under nginx's /vo-status/ prefix:
 //! - `GET api/status`, `GET api/wifi`, `GET api/diagnostics`, `GET api/support-bundle`, `GET api/time-zone`
 //! - `POST api/auto-update`, `api/update-now`, `api/uninstall`, `api/klipper`, `api/screen`, `api/check-now`,
 //!   `api/diagnostics`, `api/wifi-scan`, `api/wifi-join`, `api/password`, `api/time-zone`
+//! - `GET live`, a WebSocket from the same origin
 //!
 //! POSTs need the `X-Valve-Oil: status` header and a JSON body, and a same-origin Origin when a browser sends one.
 //! Each request runs on a thread of its own, as `ThreadingHTTPServer` ran them.
 
+mod accel;
 mod body;
 mod jobs;
 mod klipper;
@@ -145,7 +147,13 @@ pub fn main(args: &[String]) -> u8 {
         checks,
         wifi: Wifi::new(),
     });
-    server.serve_replies(move |request| service.answer(request));
+    server.serve(move |mut request| {
+        if request.method() == "GET" && request.path() == "/live" {
+            return accel::serve(request);
+        }
+        let reply = service.answer(&mut request);
+        request.respond(reply);
+    });
     0
 }
 

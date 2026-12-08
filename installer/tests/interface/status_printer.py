@@ -57,12 +57,21 @@ IDLE = {"print_stats": {"state": "standby"}, "virtual_sdcard": {"is_active": Fal
         "heater_bed": {"target": 0.0}, "pause_resume": {"is_paused": False}}
 
 
-class FakeKlipper:
-    """Klipper's API socket: answers `objects/query` from `status` and `info` with `state`, each request recorded."""
+class KlipperError(Exception):
+    """A `methods` answer that Klipper sends as an error with this message."""
 
-    def __init__(self, path: Path, status: dict, state: str = "ready") -> None:
+
+class FakeKlipper:
+    """Klipper's API socket: answers `objects/query` from `status` and `info` with `state`, and each method in
+    `methods` with its function of the params (raising KlipperError for an error), each request recorded with its
+    time.monotonic() in `times`."""
+
+    def __init__(self, path: Path, status: dict, state: str = "ready", methods: dict | None = None) -> None:
         self.status, self.state = status, state
+        self.methods = methods or {}
         self.requests: list[dict] = []
+        self.times: list[float] = []
+        self.lock = threading.Lock()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.unlink(missing_ok=True)
         self.path = path
@@ -88,13 +97,21 @@ class FakeKlipper:
                     return
                 buffer += chunk
             request = json.loads(buffer.split(b"\x03", 1)[0])
-            self.requests.append(request)
-            if request["method"] == "info":
-                result = {"state": self.state}
+            with self.lock:
+                self.times.append(time.monotonic())
+                self.requests.append(request)
+            answer = {"id": request["id"]}
+            if request["method"] in self.methods:
+                try:
+                    answer["result"] = self.methods[request["method"]](request["params"])
+                except KlipperError as error:
+                    answer["error"] = {"error": "WebRequestError", "message": str(error)}
+            elif request["method"] == "info":
+                answer["result"] = {"state": self.state}
             else:
-                result = {"eventtime": 1.0, "status": {name: self.status.get(name, {})
-                                                       for name in request["params"]["objects"]}}
-            client.sendall(json.dumps({"id": request["id"], "result": result}).encode() + b"\x03")
+                answer["result"] = {"eventtime": 1.0, "status": {name: self.status.get(name, {})
+                                                                 for name in request["params"]["objects"]}}
+            client.sendall(json.dumps(answer).encode() + b"\x03")
 
     def close(self) -> None:
         # On Linux a listener closed while a thread waits in accept() keeps listening until that accept returns.

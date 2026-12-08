@@ -88,6 +88,7 @@ from installer.tests.helpers import (
 
 # The Printer screen block in the Fluidd nginx site as each release that changed it wrote it, named for that release.
 # 26.11.22.3's is the block every release since wrote, up to the one that moved the route to /vo-remote-screen/.
+# 26.12.03.2's is the block before /vo-status/ passed WebSockets for the live accelerometer view.
 EARLIER_SCREEN_BLOCKS = sorted((FIXTURES_ROOT / "nginx_screen_blocks").glob("*.conf"))
 # Valve Oil UI's routes as earlier releases wrote them, with the package Fluidd at the site's root.
 EARLIER_UI_BLOCKS = sorted((FIXTURES_ROOT / "nginx_valve_oil_ui_blocks").glob("*.conf"))
@@ -577,6 +578,14 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 b"location /tltg-screen/ {",
             ])
             self.assertIn(b"        auth_request /vo-remote-screen-auth;\r\n", nginx_site.read_bytes())
+            # The status service's route passes the live accelerometer view's WebSocket, and its pings keep it open.
+            self.assertIn(
+                b"    location /vo-status/ {\r\n        auth_request /vo-status-auth;\r\n"
+                b"        proxy_pass http://127.0.0.1:7133/;\r\n        proxy_http_version 1.1;\r\n"
+                b"        proxy_set_header Upgrade $http_upgrade;\r\n        proxy_set_header Connection $connection_upgrade;\r\n"
+                b"        proxy_set_header Host $http_host;\r\n        proxy_read_timeout 60s;\r\n",
+                nginx_site.read_bytes(),
+            )
             for earlier in (b"vo-screen", b"tltg-screen"):
                 self.assertIn(b"        rewrite ^/%s/(.*)$ /vo-remote-screen/$1 last;\r\n" % earlier, nginx_site.read_bytes())
             self.assertNotIn(b"\n", nginx_site.read_bytes().replace(b"\r\n", b""))

@@ -119,13 +119,16 @@ NGINX_BLOCK = NGINX_START + """\
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 
-    # The Valve Oil section of Fluidd and Valve Oil UI, authorized as the Add-ons settings are.
+    # The Valve Oil section of Fluidd and Valve Oil UI, authorized as the Add-ons settings are, and Valve Oil UI's live
+    # accelerometer view, a WebSocket that pings within the read timeout.
     location /vo-status/ {
         auth_request /vo-status-auth;
         proxy_pass http://127.0.0.1:7133/;
         proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
         proxy_set_header Host $http_host;
-        proxy_read_timeout 30s;
+        proxy_read_timeout 60s;
         client_max_body_size 1k;
         access_log off;
     }
@@ -137,6 +140,7 @@ NGINX_BLOCK = NGINX_START + """\
         proxy_pass http://apiserver/access/user?token=$arg_token;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
+        proxy_set_header Upgrade "";
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
