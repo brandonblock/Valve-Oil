@@ -168,3 +168,5 @@ QIDI's `CLEAR_NOZZLE` heats the nozzle, purges at the chute, and wipes it. Run o
 ## Z offset
 
 Your Z offset, including adjustments made on the touchscreen during a print, is kept through the start's homing, leveling, and mesh. Cancelling a print during its start no longer wipes the saved offset to `0`. The console shows `Z offset not saved` instead.
+
+At the end of a print, finished or cancelled, the printer saves your Z offset with the adjustments made during the print from the touchscreen, Valve Oil UI, Fluidd, or the console. Adjustments the print file makes itself, such as `SET_GCODE_OFFSET Z_ADJUST=` in a filament profile's start G-code, aren't saved. They apply to that print only, and a cancelled print no longer adds them to the saved offset each time. A filament profile that takes its adjustment back in its end G-code works as before.

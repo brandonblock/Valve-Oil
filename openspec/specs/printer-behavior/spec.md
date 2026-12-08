@@ -54,6 +54,12 @@ Valve Oil's configuration SHALL reduce homing, probing, mesh, and filament-trans
 - **THEN** end-of-print handling leaves the saved `z_offset` unchanged and reports that it was not saved
 - **AND** a print that ends after reapplication saves the runtime offset, including touchscreen adjustments, as before
 
+#### Scenario: The print file's own Z adjustments are not saved
+- **WHEN** the print file, or a macro one of its lines calls, adjusts the runtime Z offset by `Z_ADJUST`, such as a filament profile's start G-code
+- **THEN** the offset saved at the print's end, finished or cancelled, leaves those adjustments out, so a cancel that skips the profile's end G-code doesn't add them to the saved offset
+- **AND** adjustments from the touchscreen, Valve Oil UI, Fluidd, or the console during the print are still saved
+- **AND** an absolute Z offset set from anywhere replaces the earlier adjustments, so only the file's adjustments after it are left out
+
 ### Requirement: Motion-free nozzle load-cell signal check
 Valve Oil's configuration SHALL provide an operator-invoked load-cell response check with console prompts and an automatic signal assessment, without homing, movement, heating, calibration changes, or homing-safety certification.
 

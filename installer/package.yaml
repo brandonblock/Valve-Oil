@@ -408,6 +408,9 @@ install:
     - id: start_stages
       source: "klipper/extras/start_stages.py"
       destination: "klippy/extras/vo_start_stages.py"
+    - id: print_offset
+      source: "klipper/extras/print_offset.py"
+      destination: "klippy/extras/vo_print_offset.py"
     - id: accel_capture
       source: "klipper/extras/accel_capture.py"
       destination: "klippy/extras/vo_accel_capture.py"
