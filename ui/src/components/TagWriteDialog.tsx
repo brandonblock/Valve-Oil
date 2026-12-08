@@ -81,12 +81,17 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
 
   const filament = database.find((f) => f.id === id)
   // The Box turns a spool sitting on an empty slot's rollers; with filament fed, it's turned by hand.
-  const turns = !slot.present && Number(variables[`slot${slot.index}`] ?? 0) === 0
+  const slotName = `slot${slot.index}`
+  const turns =
+    !slot.present &&
+    Number(variables[slotName]) === 0 &&
+    variables.slot_sync !== slotName &&
+    variables.last_load_slot !== slotName
 
   const setColor = (c: string) => setColors((cs) => cs.map((x, i) => (i === picked ? c.toUpperCase() : x)))
 
   const write = async () => {
-    if (!filament) return
+    if (!filament || box.busy || !box.canWriteTag) return
     startRun.current = job?.run ?? 0
     setPhase('running')
     try {
@@ -121,7 +126,14 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
           phase === 'running' ? (
             <button className="btn" onClick={close}>{t('box.tag.hide')}</button>
           ) : phase === 'done' ? (
-            <button className="btn btn-primary" onClick={close}>{t('common.done')}</button>
+            <>
+              <button className="btn" disabled={!filament || box.busy || !box.canWriteTag} onClick={write}>
+                {t('box.tag.write_again')}
+              </button>
+              <button className="btn btn-primary" onClick={close}>
+                {t('common.done')}
+              </button>
+            </>
           ) : (
             <>
               <button className="btn" onClick={close}>
@@ -143,9 +155,12 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
         </div>
         {phase === 'running' && <Progress job={mine} turns={turns} />}
         {phase === 'done' && (
-          <Outcome tone="tone-good" icon={<CircleCheck size={17} className="mt-px flex-none" />}>
-            {tr('box.tag.done', { filament: filament?.name ?? '' }, BOLD)}
-          </Outcome>
+          <>
+            <Outcome tone="tone-good" icon={<CircleCheck size={17} className="mt-px flex-none" />}>
+              {tr('box.tag.done', { filament: filament?.name ?? '' }, BOLD)}
+            </Outcome>
+            <p className="mt-2.5 text-[12.5px] text-ink-3">{t('box.tag.flip_hint')}</p>
+          </>
         )}
         {phase === 'failed' && (
           <Outcome tone="tone-bad" icon={<CircleAlert size={17} className="mt-px flex-none" />}>
@@ -166,7 +181,7 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
           <button className="btn" onClick={close}>
             {t('common.cancel')}
           </button>
-          <button className="btn btn-primary" disabled={!filament || !box.canWriteTag} onClick={write}>
+          <button className="btn btn-primary" disabled={!filament || box.busy || !box.canWriteTag} onClick={write}>
             {t('box.tag.write')}
           </button>
         </>

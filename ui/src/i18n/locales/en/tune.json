@@ -1,9 +1,9 @@
 {
   "screen": {
     "title": "Tune",
-    "tab_mesh": "Bed mesh",
-    "tab_soak": "Bed soak",
-    "tab_calibrate": "Calibrate"
+    "tab_bed": "Bed",
+    "tab_probe": "Probe",
+    "tab_motion": "Motion"
   },
   "shared": {
     "home_all": "Home all",
@@ -32,7 +32,6 @@
     "confirm_button": "Save and restart",
     "waiting": "Waiting for Save config",
     "changed": "{{list}} not yet saved to printer.cfg.",
-    "changed_more": "{{list}}, and {{more}} more, not yet saved to printer.cfg.",
     "unconfirmed": "The last save to printer.cfg couldn't be confirmed. Save config again to make sure it's stored.",
     "not_printing": "Not during a print",
     "runs_save_config": "Runs SAVE_CONFIG, which restarts Klipper"
@@ -133,7 +132,6 @@
     "open": "OPEN",
     "endstops_empty": "Use the refresh button to update endstop status.",
     "endstops_note": "The nozzle is the Z probe. QUERY_PROBE can't check its load cell; use the load-cell check instead.",
-    "probe": "Probe",
     "probe_accuracy": "Probe accuracy",
     "samples": "Samples",
     "run_center": "Run at bed center",
@@ -146,6 +144,10 @@
     "z_offset_hint": "PROBE_CALIBRATE probes the bed, then you lower the nozzle onto a sheet of paper. The difference becomes the probe's Z offset, saved with Save config.",
     "probe_calibrate": "Probe calibrate",
     "z_endstop_calibrate": "Z endstop calibrate"
+  },
+  "probe": {
+    "saved": "Saved",
+    "new": "New"
   },
   "load_cell": {
     "title": "Nozzle load-cell check",
@@ -164,24 +166,6 @@
     "caution": "A detected response does not verify the homing trigger. For any other result, don't press harder, and don't home or probe until the cause is understood."
   },
   "shaper": {
-    "title": "Input shaper",
-    "axes_both": "X and Y",
-    "confirm_title": "Calibrate input shaper, {{axes}}",
-    "confirm_empty": "Empty the bed first: take off any print and anything loose.",
-    "confirm_body": "The toolhead shakes hard at the test point for about two minutes per axis, moving up to about 20 mm either side. Then Klipper picks a shaper for each axis and applies it until it restarts; Save config keeps it.",
-    "confirm_body_home": "The printer homes first. The toolhead shakes hard at the test point for about two minutes per axis, moving up to about 20 mm either side. Then Klipper picks a shaper for each axis and applies it until it restarts; Save config keeps it.",
-    "start": "Start calibration",
-    "axis": "{{axis}} axis",
-    "damping": "damping {{value}}",
-    "pending": "New: {{type}} {{freq}}, waiting for Save config",
-    "unshaped": "Input shaping is off for this axis now",
-    "from_config": "From printer.cfg when Klipper started.",
-    "not_saved": "No input shaper calibration is saved. Until there is, homing keeps acceleration at QIDI's 10000 mm/s² for leveling and mesh moves.",
-    "both_axes": "Both axes",
-    "empty_bed": "Empty the bed before calibrating. The toolhead shakes hard during the test.",
-    "last_calibration": "Last calibration",
-    "recommended": "Recommended {{type}} at {{freq}} Hz",
-    "calculating": "Calculating",
     "col_shaper": "Shaper",
     "col_frequency": "Frequency",
     "col_vibrations": "Vibrations",
@@ -347,8 +331,6 @@
     "compare_hint": "Tick up to three runs to compare them."
   },
   "shaketune": {
-    "title": "Shake&Tune",
-    "tools": "Shake&Tune tools",
     "tool": {
       "input_shaper": "Input shaper",
       "belts": "Belts",
@@ -356,26 +338,14 @@
       "axes_map": "Axes map",
       "static_freq": "Excitation"
     },
-    "about": {
-      "input_shaper": "Shakes each axis through a range of frequencies, then shows its resonances, the damping ratio, and the shapers that suit it.",
-      "belts": "Shakes along each belt of a CoreXY printer and compares their responses. Belts with even tension give matching curves.",
-      "vibrations": "Moves back and forth at a series of speeds along each motor's direction to find the speeds and angles that vibrate least.",
-      "axes_map": "Moves X, Y, and Z in turn to find how the accelerometer is mounted, and the axes_map that matches it.",
-      "static_freq": "Holds one frequency for a while, so you can find what rattles at it by touch or ear."
-    },
     "read_failed": "Couldn't read the result ({{status}})",
     "not_a_result": "This file isn't a Shake&Tune result.",
-    "phase_moving": "Measuring",
-    "phase_analyzing": "Analyzing",
     "moves_input_shaper": "The toolhead shakes hard at the test point, about two minutes per axis ({{axes}}). Then the analysis runs for up to a minute.",
     "moves_belts": "The toolhead shakes hard at the test point, along one belt and then the other, about two minutes each.",
     "moves_vibrations_one": "The toolhead rises to Z {{z}} mm and moves back and forth across {{size}} mm at the bed center, at {{count}} speed for each motor direction.",
     "moves_vibrations_other": "The toolhead rises to Z {{z}} mm and moves back and forth across {{size}} mm at the bed center, at {{count}} speeds for each motor direction. This takes several minutes.",
     "moves_axes_map": "The toolhead moves to the bed center at Z {{z}} mm, then 30 mm along X, Y, and Z in turn.",
-    "moves_static": "The toolhead shakes along {{axis}} at {{freq}} Hz for {{seconds}} s at the test point.",
     "homes_first": "The printer homes first. {{moves}}",
-    "confirm_title": "Run Shake&Tune: {{tool}}",
-    "start": "Start",
     "freq_start": "From",
     "freq_end": "To",
     "accel_per_hz": "Accel per Hz",
@@ -390,15 +360,11 @@
     "belt": "Belt {{name}}",
     "frequency": "Frequency",
     "duration": "Duration",
-    "results": "{{tool}} results",
     "no_results": "No results yet.",
-    "open": "Open",
-    "open_named": "Open {{name}}",
     "download_named": "Download {{name}}",
     "delete_named": "Delete {{name}}",
     "delete_title": "Delete result",
     "delete_body": "Delete {{name}}? It can't be brought back.",
-    "back": "Results",
     "console_output": "Console output",
     "psd_sum": "Combined",
     "apply_title": "Use this shaper on {{axis}}",
@@ -460,5 +426,78 @@
     "chart_peak_power": "Highest power by frequency",
     "peak_power": "Highest",
     "seconds": "{{value}} s"
+  },
+  "help": {
+    "about": "About {{topic}}",
+    "mesh": {
+      "title": "Bed mesh",
+      "what": "Probes a grid of points across the bed and records how far each is from flat. While printing, Klipper raises and lowers the nozzle to follow it, so the first layer stays even.",
+      "use": "Take it with the bed at printing temperature, since a cold bed changes shape as it heats. A range of a few tenths of a millimetre is normal. One corner far off the rest means the bed needs leveling first."
+    },
+    "leveling": {
+      "title": "Leveling",
+      "what": "Z tilt moves the bed's Z motors one at a time so the bed sits parallel to the gantry. Bed screws probes beside each screw and says how far to turn it.",
+      "use": "Run Z tilt before a bed mesh, and again after the printer has been moved or a Z motor skipped. For bed screws, turn each screw by the amount shown, then check again until all are within a few minutes of a turn."
+    },
+    "soak": {
+      "title": "Bed soak test",
+      "what": "Heats the bed, and the chamber when asked, then probes the bed again and again to see how long its shape takes to stop changing.",
+      "use": "After heating, wait at least the time it finds before meshing or printing, or the first layer can come out uneven. Run it once for each bed temperature you print at."
+    },
+    "probe_accuracy": {
+      "title": "Probe accuracy",
+      "what": "Probes the same spot many times and reports how much the readings spread.",
+      "use": "A standard deviation under about 0.005 mm is good. A larger spread usually means a dirty nozzle or bed, or something loose on the toolhead. Clean the nozzle tip and run it again."
+    },
+    "z_offset": {
+      "title": "Z offset",
+      "what": "Sets how far the nozzle is from the bed when the probe triggers, by lowering the nozzle onto a sheet of paper.",
+      "use": "Lower the nozzle until the paper drags slightly, accept, then save the config. Change it only when first layers are always too squashed or too high, not for one bad print."
+    },
+    "load_cell": {
+      "title": "Load-cell check",
+      "what": "Checks that the nozzle's load cell feels a light press on the nozzle. Nothing moves.",
+      "use": "Press the nozzle up gently when asked. If it doesn't register, clean the nozzle and check the toolhead's cable before probing, because probing depends on it."
+    },
+    "endstops": {
+      "title": "Endstops",
+      "what": "Shows whether each endstop is triggered right now.",
+      "use": "Press a switch by hand and refresh. It should read triggered while held and open when let go. One that never changes points at its wiring or switch."
+    },
+    "live": {
+      "title": "Live view",
+      "what": "The toolhead's accelerometer, live. The spectrum shows how strongly the toolhead vibrates at each frequency, the waterfall shows the last 10 seconds of it, and the traces show the raw signal of each axis.",
+      "use": "Peaks are frequencies the toolhead rings at. A line that stays in the waterfall is something running, such as a fan. Nothing moves while you watch. The view is off during prints and pauses after 10 minutes."
+    },
+    "shake": {
+      "title": "Shake",
+      "what": "Shakes the toolhead on X or Y at the slider's frequency, to find what rattles there.",
+      "use": "Move the slider slowly. Where a peak jumps up and something buzzes, that part resonates at that frequency, such as a loose panel, cable chain or spool holder. Stop ends it, and it stops by itself after 2 minutes."
+    },
+    "peaks": {
+      "title": "Peaks and tap test",
+      "what": "The strongest resonances right now, each with its axis and damping ratio ζ. A lower ζ means the ringing lasts longer.",
+      "use": "Tap test lists the resonances from one knock, without moving anything. Start it and tap the toolhead firmly once. Its main peaks should be close to what input shaper finds, and a new low peak after a change means something has loosened."
+    },
+    "input_shaper": {
+      "title": "Input shaper",
+      "what": "Sweeps X and Y through a range of frequencies, finds where the printer resonates, and picks the input shaper that cancels it with the least smoothing.",
+      "use": "Apply the recommended shaper, then save the config. Performance allows higher accelerations, and low vibrations gives the cleanest walls. Run it again after changing the toolhead, belts, or anything bolted to them."
+    },
+    "belts": {
+      "title": "Belts",
+      "what": "Shakes along each belt's direction and compares the two belts' responses.",
+      "use": "Curves that overlap mean the belts are tensioned alike. If one belt's main peak sits clearly lower, that belt is looser. Adjust in small steps and run it again. A low mechanical health score points at something loose or worn as well."
+    },
+    "vibrations": {
+      "title": "Vibrations",
+      "what": "Moves the toolhead the way printing does, at a range of speeds in many directions, and measures how much it shakes at each. Input shaper finds the frame's resonances while the toolhead shakes in place. This shows what's left while it travels, such as motor resonance at certain speeds.",
+      "use": "Choose print speeds inside the green ranges, where it shakes least. Avoid long moves at the motor resonance speed. Run it after input shaping is set."
+    },
+    "axes_map": {
+      "title": "Axes map",
+      "what": "Moves X, then Y, then Z, and works out how the accelerometer is mounted from which chip axis felt each move.",
+      "use": "Matches means nothing to do. Otherwise put the suggested axes_map in the accelerometer's section of printer.cfg and run input shaper again. You'd only need it after changing the toolhead board or accelerometer."
+    }
   }
 }

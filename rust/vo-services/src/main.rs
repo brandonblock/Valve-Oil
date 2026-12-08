@@ -17,7 +17,6 @@ mod remote_screen;
 mod shaketune;
 mod ssh_console;
 mod status;
-mod websocket;
 
 use std::process::ExitCode;
 

@@ -36,6 +36,21 @@ There is no async runtime. Each service is a few threads with blocking I/O, as t
 
 The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common::paths::host`), so it needs no change to be tested. A fake device is a regular file under the root. Its answer to an ioctl is the file beside it named `<device>.ioctl-<request as 8 hex digits>` (`vo_common::device::ioctl`), as `test_remote_screen.py` stands in a framebuffer and a touchscreen.
 
+## Service notes
+
+### vo-status's live accelerometer
+
+`GET /live` (`vo-services/src/status/accel.rs`) costs nothing without a viewer. With one, it analyzes 1600 samples a second into ten spectra (three real FFTs of 2048 points each), ten traces, and two peak lists a second, shared by every viewer. Measured on a host build fed 1600 Hz datagrams for 30 s (2026-12-08, an M5 Pro):
+
+| Viewers | Batches | Instructions a second | CPU on the host |
+|---|---|---|---|
+| 1 | 0.1 s | 9.1 M | 0.13% of one core |
+| 1 | 0.5 s | 9.0 M | 0.13% |
+| 3 | 0.1 s | 10.1 M | 0.23% |
+| 3 | 0.5 s | 10.2 M | 0.20% |
+
+About 8 M of those are the analysis, and each further viewer adds about 0.5 M. The printers' Cortex-A35 ran the VO screen's drawing at 0.7 to 1 G instructions a second, so one viewer was estimated at 1.1% of one core at 1104 MHz. On the printers it measured more. With one viewer (2026-12-08, the Max 4, Plus 5 and Smart 5 at 1104 MHz with the `performance` governor), vo-status used 3.2 to 3.6% of one core, about half of it in the kernel. musl's allocator mapped and unmapped a buffer of a few kilobytes on each allocation and free, about 24 times a second, so the stream now reuses its buffers: the datagram, the 0.1 s pieces, the spectrum's levels, the traces and each WebSocket frame. With that the Max 4 measured 2.7% of one core over 120 s and 3.2 MB resident, against 0.0% and 2.9 MB without a viewer. The `analysis_cost` test (ignored, `cargo test --release -- --ignored analysis_cost`) runs the analysis alone over 600 s of samples.
+
 ## Shared APIs
 
 ### `vo_common`
@@ -60,6 +75,8 @@ The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common:
 - `Request`: `method()`, `path()`, `query()`, `header(name)`, `body(limit)`.
 - `Reply::json(status, &value)` (with `Cache-Control: no-store`; every reply of known length sends `Content-Length`, never chunked), `Reply::error(status, message)` for `{"error": message}`, `Reply::bytes`, `Reply::stream`, `Reply::empty`, `.header(name, value)`.
 - `ActionCheck { service: "status", max_body, refuse_transfer_encoding, bad_length_status }.check(&mut request)`: the POST check the Python services made, in their order, returning the JSON object or an `HttpError { status, message }`.
+- `request.websocket()`: a GET handshake from the same origin answered `101` and its `websocket::Connection` returned, or the request refused with 400 (403 for another origin) and None. The connection is a `TcpStream` of the socket, so one thread reads it while another writes a `try_clone` and timeouts work.
+- `websocket`: RFC 6455 for the services that serve one, `read_message`, `frame`, `accept_key`, `is_handshake`, and `same_origin`. The remote screen reads its own request heads with `Connection::read_head` and `parse_head`.
 
 ### `vo_moonraker`
 

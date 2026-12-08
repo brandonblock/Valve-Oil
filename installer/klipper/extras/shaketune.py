@@ -28,16 +28,31 @@
 #   shaping are restored however a test ends.
 # - Requirements are checked before the toolhead moves: homed axes, the
 #   resonance tester, the accelerometer and the kinematics.
+# - The vibrations profile records each stroke's constant-speed window, and
+#   from 100 mm/s lengthens strokes to one analysis window of constant speed
+#   where the bed allows. The axes map records the rest before and after
+#   each move. Both are capture records the analysis reads.
+#
+# Valve Oil adds a live view (vo_shaketune/live): while vo-status holds a
+# lease, each accelerometer batch goes as one datagram to vo-status's socket,
+# tagged with the running measurement and the test's frequency, and is
+# dropped when the socket can't take it. It never runs during a print.
+# VO_SHAKETUNE_HOLD holds one frequency that vo_shaketune/hold can change
+# while it runs. The live view, the hold and the vibrations corrections take
+# their ideas from WobbleScope (mjonuschat/wobblescope), GPL-3.0-or-later.
 #
 # Results are JSON files in the config folder's vo_shaketune/<tool> folder,
 # which Valve Oil UI reads. See docs/tools.md.
 
 import array
+import bisect
 import datetime
 import json
 import logging
 import math
 import os
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -75,6 +90,40 @@ TRINAMIC_DRIVERS = ("tmc2130", "tmc2208", "tmc2209", "tmc2240", "tmc2660",
 RELEVANT_TMC_REGISTERS = ("CHOPCONF", "PWMCONF", "COOLCONF", "TPWMTHRS",
                           "TCOOLTHRS")
 SHAPERS = ("zv", "mzv", "zvd", "ei", "2hump_ei", "3hump_ei")
+PRINTING_STATES = ("printing", "paused")
+# The live view: vo-status's datagram socket in Klipper's comms folder, the
+# longest lease it may take, and how often a chip without the bulk helper is
+# drained.
+LIVE_SOCKET = "vo_accel.sock"
+LIVE_LEASE = 5.
+LIVE_POLL = .1
+LIVE_MAGIC = b"VOA1"
+LIVE_SNDBUF = 1 << 18
+LIVE_HEADER = struct.Struct("<4sIdIIH")
+LIVE_COUNT = struct.Struct("<I")
+LIVE_SAMPLE = struct.Struct("<dfff")
+U32 = 0xffffffff
+# Phases a live stream has passed are dropped after this many seconds, and
+# no more than this many are kept.
+TIMELINE_KEEP = 2.
+TIMELINE_MAX = 4096
+# VO_SHAKETUNE_HOLD: the lowest frequency, the longest hold, how long a
+# leased hold runs without renewal, and how far ahead of the MCU it queues
+# moves, refilled this much at a time.
+HOLD_MIN_FREQ = 5.
+HOLD_MAX_SECONDS = 120.
+HOLD_LEASE_SECONDS = 3.
+HOLD_AHEAD = .5
+HOLD_REFILL = .1
+HOLD_MIN_WAIT = .005
+# The vibrations profile: from this speed a stroke lengthens to hold its
+# speed for one analysis window (1024 samples at 1600 Hz, 0.64 s, with a
+# margin), plus a guard each side for input shaping's smoothing, within the
+# bed less a margin.
+LONG_STROKE_SPEED = 100.
+CRUISE_SECONDS = .7
+CRUISE_GUARD = .05
+BED_MARGIN = 10.
 DESCRIPTIONS = {
     "EXCITATE_AXIS_AT_FREQ": (
         "Hold one excitation frequency for a while to find what vibrates"),
@@ -199,6 +248,12 @@ class Capture:
             values = array.array("d", values)
             values.byteswap()
         self._record({"m": name, "n": count}, values.tobytes())
+    def cruise(self, name, start, end):
+        """A vibrations stroke's constant-speed window, in print time."""
+        self._record({"m": name, "cruise": [start, end]})
+    def rest(self, name, windows):
+        """An axes map move's rest windows before and after it."""
+        self._record({"m": name, "rest": [list(w) for w in windows]})
     def finish(self):
         self._record({"end": True})
         self.file.close()
@@ -216,6 +271,170 @@ def _remove(path):
         os.remove(path)
     except OSError:
         pass
+
+
+def _queue_time(toolhead):
+    """A one-item list that gets the print time at which the moves queued so
+    far end, once the toolhead plans them."""
+    box = [None]
+    register = getattr(toolhead, 'register_lookahead_callback', None)
+    if register is not None:
+        register(lambda print_time: box.__setitem__(0, print_time))
+    return box
+
+
+# --------------------------------------------------------------- live view
+class Phase:
+    """A stretch of print time the live stream tags with a measurement's name
+    and a frequency: a fixed one, or the test sequence's from its start."""
+    __slots__ = ("name", "start", "end", "freq", "seq", "offset", "times")
+
+    def __init__(self, name, start, freq=None, seq=None, offset=0.):
+        self.name = name
+        self.start = start
+        self.end = None
+        self.freq = freq
+        self.seq = seq
+        self.offset = offset
+        self.times = None
+
+    def freq_at(self, t):
+        if self.freq is not None:
+            return self.freq
+        if not self.seq:
+            return float("nan")
+        if self.times is None:
+            self.times = array.array("d", (entry[0] for entry in self.seq))
+        tau = t - self.start - self.offset
+        if tau < 0. or tau > self.times[-1]:
+            return float("nan")
+        return float(self.seq[bisect.bisect_left(self.times, tau)][2])
+
+
+def _u32(value):
+    try:
+        value = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return min(max(value, 0), U32)
+
+
+def live_datagram(sequence, freq, errors, overflows, phase, data):
+    """One batch as vo-status reads it, little-endian: magic, sequence, the
+    excitation frequency (NaN when none), read errors, overflows, the phase
+    name, then each sample's print time and x, y and z."""
+    name = phase.encode("utf-8")[:0xffff]
+    offset = LIVE_HEADER.size + len(name)
+    buf = bytearray(offset + LIVE_COUNT.size + LIVE_SAMPLE.size * len(data))
+    LIVE_HEADER.pack_into(buf, 0, LIVE_MAGIC, sequence & U32, freq,
+                          _u32(errors), _u32(overflows), len(name))
+    buf[LIVE_HEADER.size:offset] = name
+    LIVE_COUNT.pack_into(buf, offset, len(data))
+    offset += LIVE_COUNT.size
+    pack, size = LIVE_SAMPLE.pack_into, LIVE_SAMPLE.size
+    for sample in data:
+        pack(buf, offset, sample[0], sample[1], sample[2], sample[3])
+        offset += size
+    return buf
+
+
+class LiveStream:
+    """The live view's own client on an accelerometer. Each batch goes to
+    vo-status's socket as one datagram, without waiting, and is dropped when
+    the socket can't take it; nothing is kept. The client unregisters on the
+    first batch after the lease runs out, the stream is ended, or a print
+    starts."""
+    def __init__(self, module, chip, path):
+        self.module = module
+        self.reactor = module.reactor
+        self.chip = chip
+        self.path = path
+        self.lease_until = 0.
+        self.stopped = False
+        self.sequence = 0
+        self.dropped = 0
+        self.helper = self.timer = None
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.sock.setblocking(False)
+        try:
+            # Room for a batch of half a second, the bulk helper's interval.
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF,
+                                 LIVE_SNDBUF)
+        except OSError:
+            pass
+    def start(self):
+        bulk = getattr(self.chip, 'batch_bulk', None)
+        if bulk is not None and hasattr(bulk, 'add_client'):
+            bulk.add_client(self._client)
+        else:
+            self.helper = self.chip.start_internal_client()
+            self.timer = self.reactor.register_timer(
+                self._drain, self.reactor.monotonic() + LIVE_POLL)
+    def renew(self, seconds, now):
+        self.lease_until = now + seconds
+    def active(self, now):
+        return not self.stopped and now <= self.lease_until
+    def _wanted(self):
+        now = self.reactor.monotonic()
+        return self.active(now) and not self.module._printing(now)
+    def _client(self, msg):
+        if not self._wanted():
+            self.stop()
+            return False
+        self._send(msg)
+        return True
+    def _drain(self, eventtime):
+        msgs, self.helper.msgs = self.helper.msgs, []
+        for msg in msgs:
+            if not self._wanted():
+                break
+            self._send(msg)
+        if not self._wanted():
+            self.stop()
+            return self.reactor.NEVER
+        return eventtime + LIVE_POLL
+    def _send(self, msg):
+        data = msg.get('data') if isinstance(msg, dict) else None
+        if not data:
+            return
+        sequence = self.sequence
+        self.sequence = (sequence + 1) & U32
+        try:
+            phase, freq = self.module._tag(data[-1][0])
+            self.sock.sendto(live_datagram(
+                sequence, freq, msg.get('errors', 0), msg.get('overflows', 0),
+                phase, data), self.path)
+        except Exception:
+            # A full or missing socket, or anything else: drop the batch.
+            self.dropped += 1
+    def stop(self):
+        if self.stopped:
+            return
+        self.stopped = True
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+        if self.helper is not None:
+            self.helper.is_finished = True
+            self.helper.msgs = []
+            if self.timer is not None:
+                self.reactor.unregister_timer(self.timer)
+                self.timer = None
+
+
+class Hold:
+    """A running VO_SHAKETUNE_HOLD: the target vo_shaketune/hold last set,
+    and when it was last renewed."""
+    def __init__(self, axis, freq, top, lease, duration, now):
+        self.axis = axis
+        self.freq = freq
+        self.top = top
+        self.lease = lease
+        self.duration = duration
+        self.renewed = now
+        self.stopping = False
+        self.stop_at = None
 
 
 class Stream:
@@ -494,16 +713,42 @@ class ShakeTune:
         self.results_root = os.path.join(self.config_dir, RESULTS_FOLDER)
         self.popen = subprocess.Popen
         self.upstream = False
-        self.status = {"active": False, "tool": None, "phase": None,
+        start_args = printer.get_start_args()
+        api_socket = start_args.get('apiserver')
+        comms = (os.path.dirname(api_socket) if api_socket else os.path.join(
+            os.path.dirname(self.config_dir), "comms"))
+        self.live_path = os.path.join(comms, LIVE_SOCKET)
+        self.live = None
+        self.hold = None
+        # Stretches of print time the live stream tags: each measurement of
+        # the running tool, or each frequency a hold has held.
+        self.timeline = []
+        # stage: "moving" or "analyzing" while a tool runs. phase: the
+        # measurement running, step and steps: its place in a stepped tool.
+        self.status = {"active": False, "tool": None, "stage": None,
+                       "phase": "", "step": 0, "steps": 0,
                        "message": "", "last_result": None,
                        "last_error": None}
         printer.register_event_handler("klippy:connect", self._connect)
         self.gcode.register_command(
             "VO_SHAKETUNE_APPLY", self.cmd_VO_SHAKETUNE_APPLY,
             desc="Use a recommended input shaper and offer it for saving")
+        self.gcode.register_command(
+            "VO_SHAKETUNE_HOLD", self.cmd_VO_SHAKETUNE_HOLD,
+            desc="Shake the toolhead at one frequency, which Valve Oil UI can"
+                 " change while it runs")
+        webhooks = printer.lookup_object('webhooks')
+        webhooks.register_endpoint("vo_shaketune/live", self._handle_live)
+        webhooks.register_endpoint("vo_shaketune/hold", self._handle_hold)
 
     def get_status(self, eventtime):
-        return dict(self.status)
+        status = dict(self.status)
+        status["live"] = self.live is not None and self.live.active(eventtime)
+        hold = self.hold
+        status["hold"] = None if hold is None else {
+            "axis": hold.axis, "freq": hold.freq,
+            "remaining": self._hold_remaining(hold, eventtime)}
+        return status
 
     def _connect(self):
         # Upstream Shake&Tune, installed again by hand after Valve Oil's
@@ -576,11 +821,154 @@ class ShakeTune:
                                "" if damping is None
                                else ", damping %.3f" % damping))
 
+    # ------------------------------------------------------------ the hold
+    def cmd_VO_SHAKETUNE_HOLD(self, gcmd):
+        axis = (gcmd.get('AXIS', None) or "").strip().lower()
+        if axis not in ('x', 'y'):
+            raise gcmd.error("AXIS must be X or Y.")
+        tester = self._tester(gcmd)
+        defaults, points = self._test_defaults(tester)
+        top = float(defaults['max_freq'])
+        freq = gcmd.get_float('FREQUENCY', None, minval=HOLD_MIN_FREQ,
+                              maxval=top)
+        if freq is None:
+            raise gcmd.error("FREQUENCY is needed.")
+        duration = gcmd.get_float('DURATION', HOLD_MAX_SECONDS, above=0.,
+                                  maxval=HOLD_MAX_SECONDS)
+        lease = gcmd.get_int('LEASE', 0, minval=0, maxval=1)
+        accel_per_hz = self._float_or_none(gcmd, 'ACCEL_PER_HZ', above=0.)
+        travel = gcmd.get_float('TRAVEL_SPEED', 120., minval=20.)
+        x_pos = gcmd.get_float('X_POS', None)
+        y_pos = gcmd.get_float('Y_POS', None)
+        z_height = gcmd.get_float('Z_HEIGHT', None, minval=1.)
+        now = self.reactor.monotonic()
+        if self.status["active"] or self.hold is not None:
+            raise gcmd.error("Another Shake&Tune tool is running.")
+        if self._printing(now):
+            raise gcmd.error("A frequency can't be held during a print.")
+        explicit = accel_per_hz is not None
+        if accel_per_hz is None:
+            accel_per_hz = defaults['accel_per_hz']
+        # Fitted to the highest frequency the hold may be moved to.
+        accel_per_hz = self._fit_accel_per_hz(gcmd, accel_per_hz, top, 0.,
+                                              explicit)
+        point = self._test_point(gcmd, points, z_height, x_pos, y_pos)
+        self._require_homed(gcmd)
+        hold = Hold(axis, freq, top, bool(lease), duration, now)
+        limits = Limits(self.printer, disable_shaping=True)
+        try:
+            self.hold = hold
+            self.timeline = []
+            self._hold_moves(gcmd, hold, point, travel, accel_per_hz, limits)
+        finally:
+            self.hold = None
+            self._close_phases()
+            limits.restore()
+        gcmd.respond_info("Hold ended.")
+
+    def _est_print_time(self, eventtime):
+        return self.printer.lookup_object('mcu').estimated_print_time(
+            eventtime)
+
+    def _hold_remaining(self, hold, eventtime):
+        if hold.stop_at is None:
+            return hold.duration
+        try:
+            left = hold.stop_at - self._est_print_time(eventtime)
+        except Exception:
+            return hold.duration
+        return min(hold.duration, max(0., float(math.ceil(left))))
+
+    def _hold_moves(self, gcmd, hold, point, travel, accel_per_hz, limits):
+        """Static-test pulses, one period at a time, at most HOLD_AHEAD s
+        ahead of the MCU. Each half period is one move that speeds up and
+        slows down to a stop at the same acceleration, so every move starts
+        and ends at rest, and each period ends back at the test point."""
+        toolhead = self.printer.lookup_object('toolhead')
+        reactor = self.reactor
+        toolhead.manual_move(point, travel)
+        center = toolhead.get_position()
+        end = toolhead.get_last_move_time()
+        hold.stop_at = end + hold.duration
+        current = phase = None
+        gcmd.respond_info("Holding %s at %.1f Hz for up to %.0f s"
+                          % (hold.axis.upper(), hold.freq, hold.duration))
+        while True:
+            now = reactor.monotonic()
+            is_shutdown = getattr(self.printer, 'is_shutdown', None)
+            if is_shutdown is not None and is_shutdown():
+                raise gcmd.error("Klipper shut down during the hold.")
+            if hold.stopping or end >= hold.stop_at \
+                    or (hold.lease
+                        and now - hold.renewed > HOLD_LEASE_SECONDS):
+                break
+            # A period boundary: the toolhead is at the test point, at rest.
+            target = (hold.axis, hold.freq)
+            period = 1. / target[1]
+            ahead = end - self._est_print_time(now)
+            if ahead + period > HOLD_AHEAD:
+                # Wait for room, then refill HOLD_REFILL s at a time.
+                wait = max(ahead + period - HOLD_AHEAD,
+                           ahead - (HOLD_AHEAD - HOLD_REFILL), HOLD_MIN_WAIT)
+                reactor.pause(now + wait)
+                end = toolhead.get_last_move_time()
+                continue
+            if target != current:
+                if current is not None and target[0] != current[0] \
+                        and toolhead.get_position()[:3] != center[:3]:
+                    # A new axis starts from the test point.
+                    toolhead.move(list(center), travel)
+                limits.set(accel_per_hz * target[1])
+                if phase is not None:
+                    phase.end = end
+                phase = self._add_phase(Phase("hold_" + target[0], end,
+                                              freq=target[1]))
+                current = target
+            axis, freq = current
+            accel = accel_per_hz * freq
+            reach = accel / (16. * freq * freq)
+            speed = accel / (4. * freq)
+            far = list(center)
+            far['xy'.index(axis)] += reach
+            toolhead.move(far, speed)
+            toolhead.move(list(center), speed)
+            end += period
+        if phase is not None:
+            phase.end = end
+        toolhead.wait_moves()
+
+    def _handle_hold(self, web_request):
+        hold = self.hold
+        axis = web_request.get('axis', None)
+        freq = web_request.get('freq', None)
+        if axis is not None or freq is not None:
+            if not isinstance(axis, str) or axis.lower() not in ('x', 'y'):
+                raise web_request.error("axis must be x or y.")
+            if isinstance(freq, bool) or not isinstance(freq, (int, float)) \
+                    or not freq >= HOLD_MIN_FREQ \
+                    or (hold is not None and freq > hold.top):
+                raise web_request.error(
+                    "freq must be from %g Hz to the test's highest frequency."
+                    % (HOLD_MIN_FREQ,))
+        if hold is not None and not hold.stopping:
+            if web_request.get('stop', False):
+                hold.stopping = True
+            elif axis is not None:
+                hold.axis, hold.freq = axis.lower(), float(freq)
+                hold.renewed = self.reactor.monotonic()
+            elif web_request.get('renew', False):
+                hold.renewed = self.reactor.monotonic()
+        web_request.send({"running": self.hold is not None
+                          and not self.hold.stopping})
+
     def _run(self, gcmd, tool, work):
         if self.status["active"]:
             raise gcmd.error("A Shake&Tune test is already running.")
-        self.status.update(active=True, tool=tool, phase="moving",
-                           message="", last_error=None)
+        if self.hold is not None:
+            raise gcmd.error("A frequency is being held. Stop it first.")
+        self.timeline = []
+        self.status.update(active=True, tool=tool, stage="moving", phase="",
+                           step=0, steps=0, message="", last_error=None)
         try:
             results = work(gcmd)
         except Exception as e:
@@ -592,7 +980,9 @@ class ShakeTune:
                                  % (e,))
             raise
         finally:
-            self.status.update(active=False, phase=None, message="")
+            self._close_phases()
+            self.status.update(active=False, stage=None, phase="", step=0,
+                               steps=0, message="")
         if results:
             self.status["last_result"] = results[-1]
 
@@ -818,7 +1208,7 @@ class ShakeTune:
         under the config folder."""
         folder, stem = stem_info
         result_path = os.path.join(folder, stem + ".json")
-        self.status["phase"] = "analyzing"
+        self.status.update(stage="analyzing", phase="")
         self._message("Analyzing %s" % (stem,))
         gcmd.respond_info("Analyzing the measurements...")
         try:
@@ -894,22 +1284,123 @@ class ShakeTune:
             _remove(os.path.join(folder, name[:-len(".json")] + ".vost"))
 
     def _measure(self, gcmd, chip, capture, steps):
-        """Record a chip through steps of (name, before, moves). Each step's
-        moves are one measurement; its before moves, such as travel to the
-        start, are not."""
+        """Record a chip through steps of (name, before, moves), or (name,
+        before, moves, (seq, offset)) for a test sequence that starts offset
+        seconds into the measurement. Each step's moves are one measurement;
+        its before moves, such as travel to the start, are not."""
         stream = Stream(self.printer, chip, capture)
         stream.start()
         try:
-            for name, before, moves in steps:
+            for step in steps:
+                name, before, moves = step[:3]
+                seq, offset = step[3] if len(step) > 3 else (None, 0.)
                 if before is not None:
                     before()
                 stream.begin(name)
+                phase = self._add_phase(Phase(name, stream.windows[-1][1],
+                                              seq=seq, offset=offset))
+                self.status["phase"] = name
+                if self.status["steps"]:
+                    self.status["step"] += 1
                 moves()
                 stream.end()
+                phase.end = stream.windows[-1][2]
             stream.finish(gcmd)
         except BaseException:
             stream.stop()
             raise
+
+    # ----------------------------------------------------------- live view
+    def _printing(self, eventtime):
+        stats = self.printer.lookup_object('print_stats', None)
+        if stats is None:
+            return False
+        try:
+            state = stats.get_status(eventtime).get('state')
+        except Exception:
+            return False
+        return state in PRINTING_STATES
+
+    def _live_chip(self):
+        tester = self.printer.lookup_object('resonance_tester', None)
+        if tester is None:
+            return None
+        names = dict((axis, name) for axis, name in getattr(
+            tester, 'accel_chip_names', ()) if name)
+        for axis in ('xy', 'x', 'xyz'):
+            chip = self.printer.lookup_object(names.get(axis) or "", None)
+            if chip is not None and hasattr(chip, 'start_internal_client'):
+                return chip
+        return None
+
+    def _add_phase(self, phase):
+        self.timeline.append(phase)
+        if len(self.timeline) > TIMELINE_MAX:
+            del self.timeline[0]
+        return phase
+
+    def _close_phases(self):
+        for phase in self.timeline:
+            if phase.end is None:
+                phase.end = phase.start
+
+    def _tag(self, print_time):
+        """The measurement name and the frequency at a print time."""
+        timeline = self.timeline
+        while timeline and timeline[0].end is not None \
+                and timeline[0].end < print_time - TIMELINE_KEEP:
+            del timeline[0]
+        for phase in timeline:
+            if phase.start <= print_time and (phase.end is None
+                                              or print_time <= phase.end):
+                return phase.name, phase.freq_at(print_time)
+        return "", float("nan")
+
+    def _stop_live(self):
+        if self.live is not None:
+            self.live.stop()
+            self.live = None
+
+    def _not_ready(self):
+        state_message = getattr(self.printer, 'get_state_message', None)
+        if state_message is None:
+            return False
+        return state_message()[1] != 'ready'
+
+    def _handle_live(self, web_request):
+        lease = web_request.get('lease', LIVE_LEASE)
+        if isinstance(lease, bool) or not isinstance(lease, (int, float)) \
+                or not lease >= 0.:
+            raise web_request.error("lease must be a number of seconds.")
+        if not lease:
+            self._stop_live()
+            web_request.send({"streaming": False})
+            return
+        now = self.reactor.monotonic()
+        if self._printing(now):
+            self._stop_live()
+            raise web_request.error("The live view waits for the print to"
+                                    " end.")
+        if self._not_ready():
+            raise web_request.error("Klipper isn't ready.")
+        chip = self._live_chip()
+        if chip is None:
+            raise web_request.error("This printer has no accelerometer for"
+                                    " the live view.")
+        live = self.live
+        if live is None or not live.active(now) or live.chip is not chip:
+            self._stop_live()
+            live = LiveStream(self, chip, self.live_path)
+            try:
+                live.start()
+            except Exception as e:
+                live.stop()
+                logging.exception("vo_shaketune: starting the live view")
+                raise web_request.error("The accelerometer didn't start: %s"
+                                        % (e,))
+            self.live = live
+        live.renew(min(float(lease), LIVE_LEASE), now)
+        web_request.send({"streaming": True})
 
     # -------------------------------------------------------------- tools
     def _input_shaper(self, gcmd):
@@ -950,7 +1441,8 @@ class ShakeTune:
                 self._message("Measuring %s" % (label,))
                 gcmd.respond_info("Measuring %s..." % (label,))
                 self._measure(gcmd, chip, capture,
-                              [(label, None, lambda d=vib_dir: run(seq, d))])
+                              [(label, None, lambda d=vib_dir: run(seq, d),
+                                (seq, 0.))])
                 capture.finish()
         except BaseException:
             for capture, _ in captures:
@@ -999,7 +1491,7 @@ class ShakeTune:
                     toolhead.wait_moves()
                     self._message("Measuring belt %s" % (label,))
                     gcmd.respond_info("Measuring belt %s..." % (label,))
-                return label, before, lambda: run(seq, vib_dir)
+                return label, before, lambda: run(seq, vib_dir), (seq, 0.)
             self._measure(gcmd, chip, capture, [belt(t) for t in tests])
             capture.finish()
         except BaseException:
@@ -1060,10 +1552,17 @@ class ShakeTune:
                     "accel_per_hz": accel_per_hz,
                     "max_freq": self.settings['max_freq'],
                     "accel_chip": chip_name})
-                self._measure(gcmd, chip, capture, [("static", None, moves)])
+                self._measure(gcmd, chip, capture,
+                              [("static", None, moves, (seq, .5))])
                 capture.finish()
             else:
+                # Not recorded, but tagged for the live view.
+                phase = self._add_phase(Phase(
+                    "static", toolhead.get_last_move_time(), seq=seq,
+                    offset=.5))
+                self.status["phase"] = "static"
                 moves()
+                phase.end = toolhead.get_last_move_time()
                 toolhead.wait_moves()
         except BaseException:
             if capture is not None:
@@ -1114,6 +1613,10 @@ class ShakeTune:
         self._require_homed(gcmd)
         count = int((max_speed - min_speed) / increment + 1)
         speeds = [min_speed + i * increment for i in range(count)]
+        # The last speed is the highest asked for, as WobbleScope measures.
+        if speeds[-1] < max_speed - 1e-6:
+            speeds.append(max_speed)
+        box = self._stroke_box()
         motors = _motors(self.printer, ("stepper_x", "stepper_y"))
         mid_x, mid_y = self._center()
         stem_info = self._stem("vibrations")
@@ -1131,16 +1634,26 @@ class ShakeTune:
             toolhead.move([x, y, z_height, e], travel / 10.)
             toolhead.move([mid_x - 15., mid_y - 15., z_height, e], travel)
             toolhead.dwell(.5)
+            self.status["steps"] = len(main_angles) * len(speeds)
             for angle in main_angles:
                 radians = math.radians(angle)
                 gcmd.respond_info("Measuring angle %d..." % (angle,))
+                strokes = []
 
-                def step(speed, angle=angle, radians=radians):
+                def step(speed, angle=angle, radians=radians, strokes=strokes):
                     # Upstream's lengths: shorter below 100 mm/s, and fewer
                     # back and forth moves below 250 mm/s, to save time.
+                    # From 100 mm/s a stroke holds its speed for one
+                    # analysis window where the bed allows.
                     scale = 1. if speed >= 100. else .2 + .8 * speed / 100.
-                    dx = size / 2. * math.cos(radians) * scale
-                    dy = size / 2. * math.sin(radians) * scale
+                    half = size / 2. * scale
+                    if speed >= LONG_STROKE_SPEED:
+                        wanted = (speed * (CRUISE_SECONDS + 2. * CRUISE_GUARD)
+                                  + speed * speed / accel) / 2.
+                        half = max(half, min(wanted, self._room(
+                            box, mid_x, mid_y, radians)))
+                    dx = half * math.cos(radians)
+                    dy = half * math.sin(radians)
                     passes = 1 if speed < 150. else 2 if speed < 250. else 3
                     name = ("vib_an%.2fsp%.2f" % (angle, speed)).replace(
                         ".", "_")
@@ -1152,13 +1665,17 @@ class ShakeTune:
 
                     def moves():
                         for _ in range(passes):
-                            toolhead.move([mid_x + dx, mid_y + dy, z_height,
-                                           e], speed)
-                            toolhead.move([mid_x - dx, mid_y - dy, z_height,
-                                           e], speed)
+                            for sign in (1., -1.):
+                                start = _queue_time(toolhead)
+                                toolhead.move([mid_x + sign * dx,
+                                               mid_y + sign * dy,
+                                               z_height, e], speed)
+                                strokes.append((name, speed, start,
+                                                _queue_time(toolhead)))
                     return name, before, moves
                 self._measure(gcmd, chips[angle][1], capture,
                               [step(speed) for speed in speeds])
+                self._write_cruise(capture, strokes, accel)
             capture.finish()
         except BaseException:
             if capture is not None:
@@ -1167,6 +1684,50 @@ class ShakeTune:
         finally:
             limits.restore()
         return [self._analyze(gcmd, "vibrations", capture, stem_info)]
+
+    def _stroke_box(self):
+        """Where vibrations strokes may reach: the axis limits, within the
+        bed when the printer profile gives its center, less BED_MARGIN."""
+        status = self._toolhead_status()
+        low, high = status['axis_minimum'], status['axis_maximum']
+        box = [low[0], high[0], low[1], high[1]]
+        macro = self.printer.lookup_object("gcode_macro _vo_printer", None)
+        for i, key in ((0, "bed_center_x"), (2, "bed_center_y")):
+            try:
+                center = float(macro.variables[key])
+            except Exception:
+                continue
+            if center > 0.:
+                box[i] = max(box[i], 0.)
+                box[i + 1] = min(box[i + 1], 2. * center)
+        return (box[0] + BED_MARGIN, box[1] - BED_MARGIN,
+                box[2] + BED_MARGIN, box[3] - BED_MARGIN)
+
+    @staticmethod
+    def _room(box, mid_x, mid_y, radians):
+        """Half the longest stroke through the middle at an angle that stays
+        in the box."""
+        room = float("inf")
+        for component, mid, low, high in (
+                (math.cos(radians), mid_x, box[0], box[1]),
+                (math.sin(radians), mid_y, box[2], box[3])):
+            if abs(component) > 1e-9:
+                room = min(room, (high - mid) / abs(component),
+                           (mid - low) / abs(component))
+        return max(room, 0.)
+
+    @staticmethod
+    def _write_cruise(capture, strokes, accel):
+        """Each stroke's constant-speed window: its print time less the
+        longest speed-up and slow-down at accel, and a guard for input
+        shaping. A stroke too short to hold its speed gets none."""
+        for name, speed, start, end in strokes:
+            if start[0] is None or end[0] is None:
+                continue
+            ramp = speed / accel + CRUISE_GUARD
+            t0, t1 = start[0] + ramp, end[0] - ramp
+            if t1 > t0:
+                capture.cruise(name, t0, t1)
 
     def _axes_map(self, gcmd):
         toolhead = self.printer.lookup_object('toolhead')
@@ -1189,7 +1750,8 @@ class ShakeTune:
             limits.set(accel, scv=5.)
             capture = self._capture("axes_map", stem_info, {
                 "accel": accel, "current_axes_map": current,
-                "segment_length": SEGMENT_LENGTH, "accel_chip": chip_name})
+                "segment_length": SEGMENT_LENGTH, "accel_chip": chip_name,
+                "speed": speed})
             e = toolhead.get_position()[3]
             toolhead.move([mid_x - half, mid_y - half, z_height, e], travel)
             toolhead.dwell(.5)
@@ -1198,19 +1760,31 @@ class ShakeTune:
                     ("axesmap_Z", [mid_x + half, mid_y + half,
                                    z_height + SEGMENT_LENGTH, e]))
 
+            rests = []
+
             def step(name, end):
                 def before():
                     toolhead.dwell(.5)
                     self._message("Moving along %s" % (name[-1],))
 
                 def moves():
+                    # The rest windows before and after the move, for the
+                    # analysis's gravity readings.
+                    t0 = toolhead.get_last_move_time()
                     toolhead.dwell(.5)
+                    t1 = toolhead.get_last_move_time()
                     toolhead.move(end, speed)
+                    t2 = toolhead.get_last_move_time()
                     toolhead.dwell(.5)
+                    t3 = toolhead.get_last_move_time()
+                    rests.append((name, ((t0, t1), (t2, t3))))
                 return name, before, moves
             gcmd.respond_info("Moving along X, Y and Z...")
+            self.status["steps"] = len(ends)
             self._measure(gcmd, chip, capture,
                           [step(name, end) for name, end in ends])
+            for name, windows in rests:
+                capture.rest(name, windows)
             capture.finish()
         except BaseException:
             if capture is not None:

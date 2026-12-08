@@ -8,6 +8,7 @@ import { BedSoakSetup } from './BedSoakSetup'
 import { BedSoakRunView, useChamberTemp } from './BedSoakRun'
 import { BedSoakPastRuns, type BedSoakRunEntry } from './BedSoakPastRuns'
 import { t } from '../../i18n'
+import { HelpTip } from './HelpTip'
 
 type CachedRun = { modified: number; run: BedSoakRun | null }
 
@@ -31,7 +32,7 @@ async function readRun(path: string): Promise<BedSoakRun | null> {
 }
 
 /** The fork's Bed soak card: setup or the run in progress, and past runs. */
-export function BedSoakTab() {
+export function BedSoakCard() {
   const status = useObject('vo_bed_soak') as unknown as VoBedSoakState
   const filesRev = useFilesRev(BED_SOAK_ROOT)
   const bedNow = usePrinter((s) => s.status.heater_bed?.temperature as number | undefined)
@@ -174,6 +175,7 @@ export function BedSoakTab() {
             { value: 'past', label: t('tune.soak.past_runs', { n: entries.length }) },
           ]}
         />
+        <HelpTip topic="soak" />
         <span className="flex-1" />
         {action}
       </div>

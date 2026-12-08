@@ -8,7 +8,7 @@ const dialogStack: HTMLElement[] = []
 const FOCUSABLE = 'a[href], area[href], button, input, select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"]), [tabindex]'
 
 /** A card with a title. With `fold` (a Home card's usePhoneFold), the title folds it on a phone. */
-export function Card({ title, icon, aside, children, className = '', fold }: { title?: ReactNode; icon?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string; fold?: PhoneFold }) {
+export function Card({ title, icon, aside, help, children, className = '', fold }: { title?: ReactNode; icon?: ReactNode; aside?: ReactNode; help?: ReactNode; children: ReactNode; className?: string; fold?: PhoneFold }) {
   const open = fold?.open ?? true
   const heading = (
     <>
@@ -21,6 +21,7 @@ export function Card({ title, icon, aside, children, className = '', fold }: { t
       {title && (
         <h3 className="card-title">
           {fold ? <PhoneFoldTitle fold={fold}>{heading}</PhoneFoldTitle> : heading}
+          {help}
           {aside && open && <span className="aside">{aside}</span>}
         </h3>
       )}
