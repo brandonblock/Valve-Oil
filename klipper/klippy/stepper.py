@@ -43,6 +43,10 @@ class MCU_stepper:
         self._step_both_edge = self._req_step_both_edge = False
         self._mcu_position_offset = 0.
         self._reset_cmd_tag = self._get_position_cmd = None
+        # Valve Oil: per-stepper position filter and step compression error
+        self._position_filter = None
+        self._max_error = MAX_STEPCOMPRESS_ERROR
+        self._step_cmd_tag = self._dir_cmd_tag = None
         self._active_callbacks = []
         motion_queuing = printer.load_object(config, 'motion_queuing')
         self._syncemitter = motion_queuing.allocate_syncemitter(mcu, self._name)
@@ -125,10 +129,34 @@ class MCU_stepper:
         self._get_position_cmd = self._mcu.lookup_query_command(
             "stepper_get_position oid=%c",
             "stepper_position oid=%c pos=%i", oid=self._oid)
-        max_error_ticks = self._mcu.seconds_to_clock(MAX_STEPCOMPRESS_ERROR)
+        self._step_cmd_tag, self._dir_cmd_tag = step_cmd_tag, dir_cmd_tag
+        self._fill_stepcompress()
+    def _fill_stepcompress(self):
+        max_error_ticks = self._mcu.seconds_to_clock(self._max_error)
         ffi_main, ffi_lib = chelper.get_ffi()
         ffi_lib.stepcompress_fill(self._stepqueue, self._oid, max_error_ticks,
-                                  step_cmd_tag, dir_cmd_tag)
+                                  self._step_cmd_tag, self._dir_cmd_tag)
+    def set_max_error(self, max_error=None):
+        """Set this stepper's step compression tolerance in seconds.
+
+        None restores the default (MAX_STEPCOMPRESS_ERROR, 25 us). Phase
+        correction uses 2 us on the corrected motors, since a larger
+        tolerance compresses the correction away. The new tolerance applies
+        to every step compressed after the call, so it can be changed at any
+        time outside step generation (from the main thread). Before the MCU
+        is configured, the value is kept and applied at configuration.
+        """
+        if max_error is None:
+            max_error = MAX_STEPCOMPRESS_ERROR
+        max_error = float(max_error)
+        if not max_error > 0.:
+            raise error("Step compression error must be positive")
+        self._max_error = max_error
+        if self._step_cmd_tag is not None:
+            self._fill_stepcompress()
+    def get_max_error(self):
+        """This stepper's step compression tolerance in seconds."""
+        return self._max_error
     def get_oid(self):
         return self._oid
     def get_step_dist(self):
@@ -201,6 +229,64 @@ class MCU_stepper:
     def _set_mcu_position(self, mcu_pos):
         mcu_pos_dist = mcu_pos * self._step_dist
         self._mcu_position_offset = mcu_pos_dist - self.get_commanded_position()
+        if self._position_filter is not None:
+            ffi_main, ffi_lib = chelper.get_ffi()
+            ffi_lib.itersolve_set_position_filter_offset(
+                self._stepper_kinematics, self._mcu_position_offset)
+    def get_position_filter(self):
+        return self._position_filter
+    def set_position_filter(self, position_filter):
+        """Install a phase_shift filter on this stepper (None removes it).
+
+        position_filter is a cffi pointer from chelper's
+        phase_shift_alloc(). The caller keeps it allocated, and this stepper
+        holds a reference while it is installed. itersolve adds the
+        filter's shift to the stepper's position before it generates steps,
+        with the stepper's signed velocity taken as a backward difference
+        over phase_shift_velocity_window() seconds. The filter position it
+        evaluates is the stepper's MCU position in mm (mcu_position *
+        step_dist, continuous), so a phase_shift origin given as
+        mcu_position * step_dist stays valid across set_position(), homing,
+        FORCE_MOVE and input shaping. The filter belongs to the stepper and
+        moves with set_stepper_kinematics(). With no filter, step generation
+        runs its unfiltered path unchanged.
+
+        This call flushes step generation itself and rescans the step
+        generation windows (the filter extends the post-active window). Call
+        it from the main thread outside a flush callback.
+
+        When to change a phase_shift. Step generation runs ahead of the
+        commands, so a change applies to every step not yet generated,
+        including those of moves already queued. Change the filter's params,
+        tables, harmonics and mute only after
+        toolhead.flush_step_generation(), which leaves step generation at
+        rest at the end of the queued moves, where the shift is zero. A
+        change at any other time can make the position jump and break step
+        compression. In this tree homing.py sends homing:homing_move_begin
+        before its own flush, so a module muting at homing_move_begin must
+        call toolhead.flush_step_generation() first and then mute. The mute
+        then covers exactly the homing or probing move, and unmuting at
+        homing:homing_move_end (sent after homing's closing flush) leaves
+        the moves after it corrected.
+        """
+        sk = self._stepper_kinematics
+        if sk is None:
+            raise error("Stepper %s has no kinematics" % (self._name,))
+        printer = self._mcu.get_printer()
+        toolhead = printer.lookup_object('toolhead', None)
+        if toolhead is not None:
+            toolhead.flush_step_generation()
+        ffi_main, ffi_lib = chelper.get_ffi()
+        if position_filter is None:
+            ffi_lib.phase_shift_install(sk, ffi_main.NULL)
+        else:
+            ffi_lib.phase_shift_install(sk, position_filter)
+            ffi_lib.itersolve_set_position_filter_offset(
+                sk, self._mcu_position_offset)
+        self._position_filter = position_filter
+        motion_queuing = printer.lookup_object('motion_queuing', None)
+        if motion_queuing is not None:
+            motion_queuing.check_step_generation_scan_windows()
     def get_past_mcu_position(self, print_time):
         clock = self._mcu.print_time_to_clock(print_time)
         ffi_main, ffi_lib = chelper.get_ffi()

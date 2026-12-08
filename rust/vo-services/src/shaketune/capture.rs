@@ -83,10 +83,15 @@ pub struct Capture {
 
 impl Capture {
     pub fn open(source: Box<dyn Source>) -> Result<Capture, String> {
+        Capture::open_as(source, FORMAT, "a Shake&Tune capture")
+    }
+
+    /// A capture in this record format with another `format` (and version 1), such as phase correction's.
+    pub fn open_as(source: Box<dyn Source>, format: &str, what: &str) -> Result<Capture, String> {
         let mut reader = BufReader::new(source);
         let header = read_line(&mut reader, MAX_HEADER)?.ok_or("The capture is empty.")?;
-        if header.get("format").and_then(Value::as_str) != Some(FORMAT) {
-            return Err("The file isn't a Shake&Tune capture.".into());
+        if header.get("format").and_then(Value::as_str) != Some(format) {
+            return Err(format!("The file isn't {what}."));
         }
         if header.get("version").and_then(Value::as_u64) != Some(VERSION) {
             return Err("The capture's version isn't one this analysis reads.".into());

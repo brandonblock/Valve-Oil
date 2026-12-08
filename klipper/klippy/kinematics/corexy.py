@@ -61,34 +61,34 @@ class CoreXYKinematics:
             else:
                 forcepos[axis] += 1.5 * (position_max - hi.position_endstop)
             # Perform homing
-        if axis == 2:
-            retry_count = 0
-            max_retries = 5
-            success = False
+            if axis == 2:
+                retry_count = 0
+                max_retries = 5
+                success = False
             
-            while retry_count <= max_retries and not success:
-                try:
-                    homing_state.home_rails([rail], forcepos, homepos)
-                    success = True  # 如果成功标记为成功
+                while retry_count <= max_retries and not success:
+                    try:
+                        homing_state.home_rails([rail], forcepos, homepos)
+                        success = True  # 如果成功标记为成功
                     
-                except self.printer.command_error as e:
-                    reason = str(e)
-                    if "No trigger on" in reason:
-                        # 再最后一次重试后仍然失败
-                        if retry_count >= max_retries:
-                            self.gcode.respond_raw("!! Homing failed after %d retries: %s" % (max_retries, reason))
-                            raise  # 重试次数用完，抛出原始异常
+                    except self.printer.command_error as e:
+                        reason = str(e)
+                        if "No trigger on" in reason:
+                            # 再最后一次重试后仍然失败
+                            if retry_count >= max_retries:
+                                self.gcode.respond_raw("!! Homing failed after %d retries: %s" % (max_retries, reason))
+                                raise  # 重试次数用完，抛出原始异常
+                            else:
+                                # 记录重试信息
+                                retry_count += 1
+                                retry_msg = "Retrying homing (%d/%d) after error: %s" % (retry_count, max_retries, reason)
+                                self.gcode.respond_raw(retry_msg)
                         else:
-                            # 记录重试信息
-                            retry_count += 1
-                            retry_msg = "Retrying homing (%d/%d) after error: %s" % (retry_count, max_retries, reason)
-                            self.gcode.respond_raw(retry_msg)
-                    else:
-                        raise
+                            raise
 
-        else:
-            # 对于其他轴，正常执行
-            homing_state.home_rails([rail], forcepos, homepos)
+            else:
+                # 对于其他轴，正常执行
+                homing_state.home_rails([rail], forcepos, homepos)
     def _check_endstops(self, move):
         end_pos = move.end_pos
         for i in (0, 1, 2):

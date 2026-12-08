@@ -142,6 +142,7 @@ class CarryTests(unittest.TestCase):
         (self.config / "my_macros.cfg").write_text("[gcode_macro HELLO]\ngcode:\n  M117 hi\n", encoding="utf-8")
         for name, data in (("ShakeTune_results/belts/belts_20261201_101010.png", b"png"),
                            ("vo_shaketune/belts/20261201-101010.json", b"{}"),
+                           ("vo_phase_correction/profile.json", b"{}"),
                            ("printer-20261201_101010.cfg", b"[printer]\n")):
             (self.config / name).parent.mkdir(parents=True, exist_ok=True)
             (self.config / name).write_bytes(data)
@@ -149,7 +150,7 @@ class CarryTests(unittest.TestCase):
         kept, restored, backup = self.update()
 
         self.assertEqual(kept.files, ["ShakeTune_results/belts/belts_20261201_101010.png", "my_macros.cfg",
-                                      "vo_shaketune/belts/20261201-101010.json"])
+                                      "vo_phase_correction/profile.json", "vo_shaketune/belts/20261201-101010.json"])
         self.assertEqual(sorted(kept.carried), sorted([
             "klipper-macros-qd/globals.cfg [gcode_macro _km_globals] variable_load_length",
             "moonraker.conf [spoolman]", "printer.cfg [gcode_macro MY_PARK]", "printer.cfg [input_shaper]",

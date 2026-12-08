@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { bedCorners, gridX, gridY, meshColor, nearestCell, niceStep, type BedBounds, type MeshGrid, type MeshMarker } from './mesh'
 import { useWidth } from './common'
+import { orbitProject, type Projected } from './orbit'
 import { saveUrl } from '../../lib/browser'
 import { t } from '../../i18n'
 
@@ -26,7 +27,6 @@ const DEFAULT_VIEW = { az: -32, el: 32, zoom: 1 }
 // The Z axis box is this tall relative to the bed's longer side, like ECharts' default 3D grid.
 const BOX_HEIGHT = 0.55
 
-type Projected = { sx: number; sy: number; depth: number }
 type Point = { sx: number; sy: number }
 
 /** A line from a to b in the current stroke style. */
@@ -63,17 +63,7 @@ export const MeshSurface3D = forwardRef<MeshSurfaceHandle, Props>(function MeshS
       const xn = (x - (bed.minX + bed.maxX) / 2) / span
       const yn = (y - (bed.minY + bed.maxY) / 2) / span
       const zn = ((z - (zBoxMin + zBoxMax) / 2) / (zBoxMax - zBoxMin || 1)) * BOX_HEIGHT
-      const a = (view.az * Math.PI) / 180
-      const e = (view.el * Math.PI) / 180
-      const x1 = xn * Math.cos(a) - yn * Math.sin(a)
-      const y1 = xn * Math.sin(a) + yn * Math.cos(a)
-      const up = zn * Math.cos(e) + y1 * Math.sin(e)
-      const depth = zn * Math.sin(e) - y1 * Math.cos(e)
-      // A little perspective, so the box doesn't look inside out.
-      const p = 3.2 / (3.2 - depth)
-      // Fits the box's bounding sphere, so it stays the same size as it turns, with room for the axis labels.
-      const scale = ((Math.min(width, height * 1.3) - 56) / 2 / 0.86) * view.zoom * p
-      return { sx: width / 2 + x1 * scale, sy: height / 2 + 6 - up * scale, depth }
+      return orbitProject(xn, yn, zn, view, width, height)
     },
     [bed, zBoxMin, zBoxMax, view, width, height],
   )
