@@ -51,6 +51,12 @@
     "unknown_filament": "Unknown filament",
     "none_loaded": "No Box slot holds filament. Load a spool to continue."
   },
+  "spool_choice": {
+    "title": "Filament is loaded from the external spool",
+    "body": "The toolhead has filament and the Box hub is empty. Print every filament from the external spool, or cancel the print.",
+    "external": "Print from the external spool",
+    "cancel": "Cancel print"
+  },
   "ready": {
     "title": "Ready to print",
     "last_finished": "Last print, finished {{ago}}",
@@ -86,6 +92,7 @@
   },
   "box": {
     "tools_locked": "Tool mapping can be changed while the printer is idle",
+    "use_box_locked": "Use QIDI Box can be changed while the printer is idle",
     "filament_library": "Filament library"
   },
   "exclude": {

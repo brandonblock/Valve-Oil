@@ -1,16 +1,20 @@
 //! The print setup (mockup `print-setup`, approved 2026-12-06): VO UI's print dialog (`components/PrintDialog.tsx`)
-//! for the panel. The file's picture, time, filament, layer, and slicer beside Start print; Use QIDI Box with a
-//! loaded slot of the matching type for each tool, matched by nearest color; the bed mesh; and the polar cooler where
-//! one is attached. The mesh and cooler are for this print only, sent with Valve Oil's VO_PRINT_CHOICE.
+//! for the panel. The file's picture, time, filament, layer, and slicer beside Start print; each tool's source, a
+//! loaded slot of the matching type matched by nearest color or the external spool; the bed mesh; and the polar cooler
+//! where one is attached. All of them are for this print only. The sources are saved as each tool's `value_t<n>`, the
+//! external spool's as slot 16 for every tool, which Valve Oil's print start prints from with the Box off until the
+//! print ends. The mesh and cooler are sent with Valve Oil's VO_PRINT_CHOICE. Use QIDI Box itself is the Box tab's.
 
 use super::files::{mask, FilesAction};
 use super::frame::CONTENT;
 use super::{Action, Tab};
-use crate::data::files::{choice_defaults, file_tools, slicer_name, slots_for_tool, FileTool, PrintChoice};
+use crate::data::files::{
+    choice_defaults, file_tools, match_slots, slicer_name, slots_for_tool, FileTool, PrintChoice,
+};
 use crate::data::format;
 use crate::data::job::FileMeta;
 use crate::data::printer::Klippy;
-use crate::data::qbox::{self, BoxState, Slot};
+use crate::data::qbox::{self, BoxState, Slot, EXTERNAL_SLOT};
 use crate::data::state::State;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
@@ -27,7 +31,8 @@ use std::collections::BTreeMap;
 pub const THUMB: u32 = 140;
 const LEFT_W: f32 = 220.0;
 const GAP: f32 = 12.0;
-/// A row with a toggle: the 32 px switch sits on its text's baseline, which makes the row 38 tall in the mockup.
+/// A row with a toggle: the 32 px switch sits on its text's baseline, which makes the row 38 tall in the mockup. The
+/// filament source card's title row keeps that height.
 const TOGGLE_ROW: f32 = 38.0;
 const SLOT_H: f32 = 52.0;
 const LABEL_W: f32 = 92.0;
@@ -38,7 +43,7 @@ const FOOTNOTE: &str = "For this print only. The printer's settings stay as they
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Setup {
     pub filename: String,
-    /// Each tool's chosen Box slot.
+    /// Each tool's chosen source: a Box slot, or [`EXTERNAL_SLOT`] for every tool when the external spool is chosen.
     pub mapping: BTreeMap<u32, usize>,
     /// The slots were matched to the file's tools once its metadata came.
     pub matched: bool,
@@ -71,6 +76,8 @@ pub struct Info<'a> {
     pub has_box: bool,
     /// QIDI's `enable_box`.
     pub use_box: bool,
+    /// The external spool is chosen for this print.
+    pub external: bool,
     /// The file's tools and whether it named them; None until its metadata is read.
     pub tools: Option<(Vec<FileTool>, bool)>,
     pub defaults: PrintChoice,
@@ -84,9 +91,8 @@ pub fn info<'a>(s: &'a State, setup: &Setup) -> Info<'a> {
     let meta = s.files.meta(&setup.filename);
     let qbox = qbox::derive(&s.printer, s.filament_list.as_ref());
     let has_box = qbox.box_count > 0;
-    let use_box =
-        s.printer.variable("enable_box").as_f64().or_else(|| s.printer.variable("enable_box").as_str()?.parse().ok())
-            == Some(1.0);
+    let use_box = qbox::box_enabled(&s.printer);
+    let external = has_box && use_box && external_chosen(setup);
     let tools = meta.map(file_tools);
     let defaults = choice_defaults(&s.printer, meta.and_then(|m| m.slicer.as_deref()));
     let chosen = PrintChoice {
@@ -107,11 +113,12 @@ pub fn info<'a>(s: &'a State, setup: &Setup) -> Info<'a> {
     let busy = s.printer.job_active();
     let ready = s.connected && s.printer.klippy == Klippy::Ready;
     let can_start = ready && !busy && mapping_ok && !setup.starting && meta.is_some();
-    Info { meta, qbox, has_box, use_box, tools, defaults, chosen, mapping_ok, busy, can_start }
+    Info { meta, qbox, has_box, use_box, external, tools, defaults, chosen, mapping_ok, busy, can_start }
 }
 
-/// The Klipper scripts and Moonraker call Start print sends, in order (`PrintDialog`'s `start`): each tool's slot when
-/// the print uses the Box, the print's choices when they differ from the printer's, then the print.
+/// The Klipper scripts and Moonraker call Start print sends, in order (`PrintDialog`'s `start`): each tool's source
+/// while Use QIDI Box is on (slot 16 for every tool on the external spool), the print's choices when they differ from
+/// the printer's, then the print. With Use QIDI Box off no source is saved. `enable_box` is never saved here.
 pub fn start_scripts(s: &State, setup: &Setup) -> (Option<String>, Option<String>) {
     let i = info(s, setup);
     let mapping = match &i.tools {
@@ -125,6 +132,35 @@ pub fn start_scripts(s: &State, setup: &Setup) -> (Option<String>, Option<String
         _ => None,
     };
     (mapping, crate::data::commands::print_choice(&setup.filename, &i.chosen, &i.defaults))
+}
+
+/// The external spool is chosen: every tool is on it, since one spool feeds the whole print.
+pub fn external_chosen(setup: &Setup) -> bool {
+    setup.mapping.values().any(|slot| *slot == EXTERNAL_SLOT)
+}
+
+/// A Box slot touched for a tool: chosen, or cleared when it was. From the external spool, every tool leaves it, and
+/// the others are matched again to the Box slots left, as the print setup first matched them.
+pub fn choose_slot(setup: &mut Setup, tools: &[FileTool], slots: &[Slot], tool: u32, slot: usize) {
+    if external_chosen(setup) {
+        let others: Vec<FileTool> = tools.iter().filter(|t| t.tool != tool).cloned().collect();
+        let left: Vec<Slot> = slots.iter().filter(|s| s.index != slot).cloned().collect();
+        setup.mapping = match_slots(&others, &left);
+        setup.mapping.insert(tool, slot);
+    } else if setup.mapping.get(&tool) == Some(&slot) {
+        setup.mapping.remove(&tool);
+    } else {
+        setup.mapping.insert(tool, slot);
+    }
+}
+
+/// The external spool touched: every tool on it, or, when it was chosen, every tool back on its matched Box slot.
+pub fn choose_external(setup: &mut Setup, tools: &[FileTool], slots: &[Slot]) {
+    setup.mapping = if external_chosen(setup) {
+        match_slots(tools, slots)
+    } else {
+        tools.iter().map(|t| (t.tool, EXTERNAL_SLOT)).collect()
+    };
 }
 
 fn act(a: FilesAction) -> Action {
@@ -237,22 +273,29 @@ fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
     );
 }
 
-/// A tinted note with an icon: a warning or an error, wrapped to `r.w`. Returns its height.
-fn note(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, text: &str, bad: bool, draw: bool) -> f32 {
+/// How a note reads: an error, a warning, or something to know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tone {
+    Bad,
+    Warn,
+    Info,
+}
+
+/// A tinted note with an icon, wrapped to `w`. Returns its height.
+fn note(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, text: &str, tone: Tone, draw: bool) -> f32 {
     let t = ui.theme;
-    let (fill, icon_color, ink) = if bad { (t.bad_tint, t.bad, t.ink) } else { (t.warn_tint, t.warn, t.ink) };
+    let (fill, icon, icon_color) = match tone {
+        Tone::Bad => (t.bad_tint, Icon::TriangleAlert, t.bad),
+        Tone::Warn => (t.warn_tint, Icon::TriangleAlert, t.warn),
+        Tone::Info => (t.inset, Icon::Info, t.info),
+    };
+    let ink = t.ink;
     let style = TextStyle::new(13.0, 400);
     let lines = widgets::wrap(ui, text, &style, w - 24.0 - 16.0 - 8.0, 3);
     let h = 8.0 + lines.len() as f32 * lh(13.0) + 8.0;
     if draw {
         ui.push(Step::Box { r: Rect::new(x, y, w, h), radius: 8.0, fill, ring: None });
-        ui.push(Step::Icon {
-            icon: Icon::TriangleAlert,
-            x: x + 12.0,
-            y: y + 8.0 + (lh(13.0) - 16.0) / 2.0,
-            size: 16.0,
-            color: icon_color,
-        });
+        ui.push(Step::Icon { icon, x: x + 12.0, y: y + 8.0 + (lh(13.0) - 16.0) / 2.0, size: 16.0, color: icon_color });
         let mut ly = y + 8.0;
         for line in lines {
             widgets::text(ui, x + 12.0 + 16.0 + 8.0, ly, lh(13.0), &line, style, ink);
@@ -266,7 +309,7 @@ fn note(ui: &mut Ui<Action>, x: f32, y: f32, w: f32, text: &str, bad: bool, draw
 fn right_column(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect, scroll: f32, draw: bool) -> f32 {
     let mut y = r.y - scroll;
     if let Some(e) = &setup.error {
-        y += note(ui, r.x, y, r.w, e, true, draw) + GAP;
+        y += note(ui, r.x, y, r.w, e, Tone::Bad, draw) + GAP;
     }
     if let (true, Some((tools, _))) = (i.has_box, &i.tools) {
         y += box_card(ui, s, setup, i, tools, Rect::new(r.x, y, r.w, 0.0), draw) + GAP;
@@ -285,16 +328,18 @@ fn right_column(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
     y - (r.y - scroll)
 }
 
-/// Use QIDI Box and each tool's slot. Returns the card's height.
+/// Each tool's source: its matching Box slots and the external spool, or, with Use QIDI Box off, the external spool
+/// with a note saying where the Box is turned on. Returns the card's height.
 fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[FileTool], r: Rect, draw: bool) -> f32 {
     let t = ui.theme;
-    let (ink, ink_3) = (t.ink, t.ink_3);
+    let ink = t.ink;
     let inner_x = r.x + 12.0;
     let inner_w = r.w - 24.0;
     let mut rows: Vec<(f32, Box<dyn Fn(&mut Ui<Action>, f32)>)> = Vec::new();
     let enabled = !setup.starting;
     let slot_w = inner_w - LABEL_W - 8.0;
     let per_row = 2usize;
+    let external = i.qbox.slot(EXTERNAL_SLOT).cloned().unwrap_or_default();
     for tool in tools {
         let label = format!("T{} · {}", tool.tool, if tool.kind.is_empty() { "?" } else { &tool.kind });
         let color = tool.color;
@@ -302,6 +347,7 @@ fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[Fi
         let chosen = setup.mapping.get(&tool.tool).copied();
         let tool_n = tool.tool;
         let kind = tool.kind.clone();
+        let external = external.clone();
         let (h, body): (f32, Box<dyn Fn(&mut Ui<Action>, f32)>) = if !i.use_box {
             (
                 28.0,
@@ -318,50 +364,45 @@ fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[Fi
                     );
                 }),
             )
-        } else if options.is_empty() {
-            (
-                28.0,
-                Box::new(move |ui: &mut Ui<Action>, y: f32| {
-                    let ink_3 = ui.theme.ink_3;
-                    let msg = if kind.is_empty() {
-                        "No matching filament is loaded in the Box.".to_string()
-                    } else {
-                        format!("No {kind} filament is loaded in the Box.")
-                    };
-                    widgets::text_fit(
-                        ui,
-                        inner_x + LABEL_W + 8.0,
-                        y + (28.0 - lh(13.0)) / 2.0,
-                        lh(13.0),
-                        &msg,
-                        TextStyle::new(13.0, 400),
-                        ink_3,
-                        slot_w,
-                    );
-                }),
-            )
         } else {
-            let n_rows = options.len().div_ceil(per_row);
+            // The Box slots, then the external spool; with no Box slot to offer, why beside it.
+            let cells = options.len() + 1 + options.is_empty() as usize;
+            let n_rows = cells.div_ceil(per_row);
             let h = n_rows as f32 * SLOT_H + (n_rows as f32 - 1.0) * 8.0;
             (
                 h,
                 Box::new(move |ui: &mut Ui<Action>, y: f32| {
                     let w = (slot_w - 8.0 * (per_row as f32 - 1.0)) / per_row as f32;
-                    for (n, slot) in options.iter().enumerate() {
-                        let b = Rect::new(
+                    let cell = |n: usize| {
+                        Rect::new(
                             inner_x + LABEL_W + 8.0 + (n % per_row) as f32 * (w + 8.0),
                             y + (n / per_row) as f32 * (SLOT_H + 8.0),
                             w,
                             SLOT_H,
-                        );
-                        slot_choice(
-                            ui,
-                            b,
-                            slot,
-                            chosen == Some(slot.index),
-                            act(FilesAction::Slot(tool_n, slot.index)),
-                            enabled,
-                        );
+                        )
+                    };
+                    for (n, slot) in options.iter().enumerate() {
+                        let on = chosen == Some(slot.index);
+                        slot_choice(ui, cell(n), slot, on, act(FilesAction::Slot(tool_n, slot.index)), enabled);
+                    }
+                    let ext = cell(options.len());
+                    let on = chosen == Some(EXTERNAL_SLOT);
+                    external_choice(ui, ext, &external, on, act(FilesAction::External), enabled);
+                    if options.is_empty() {
+                        let ink_3 = ui.theme.ink_3;
+                        let msg = if kind.is_empty() {
+                            "No matching filament is loaded in the Box.".to_string()
+                        } else {
+                            format!("No {kind} filament is loaded in the Box.")
+                        };
+                        let r = cell(1);
+                        let style = TextStyle::new(13.0, 400);
+                        let lines = widgets::wrap(ui, &msg, &style, r.w, 2);
+                        let mut ly = r.center_y() - lines.len() as f32 * lh(13.0) / 2.0;
+                        for line in lines {
+                            widgets::text(ui, r.x, ly, lh(13.0), &line, style, ink_3);
+                            ly += lh(13.0);
+                        }
                     }
                 }),
             )
@@ -392,20 +433,23 @@ fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[Fi
     }
     let toolhead_empty =
         s.printer.get("filament_switch_sensor filament_switch_sensor", "filament_detected").as_bool() == Some(false);
-    let warning = if i.use_box && !i.mapping_ok {
-        Some("Choose a Box slot for every filament, or turn off the QIDI Box to print from the external spool.")
-    } else if !i.use_box && toolhead_empty {
-        Some("No filament is detected at the toolhead. Load the external spool before printing.")
-    } else {
-        None
-    };
+    let mut notes: Vec<(&str, Tone)> = Vec::new();
+    if !i.use_box {
+        notes.push(("The QIDI Box is off. Turn it on from the Box tab.", Tone::Info));
+    } else if !i.mapping_ok {
+        notes.push(("Choose a Box slot or the external spool for every filament.", Tone::Warn));
+    }
+    if (!i.use_box || i.external) && toolhead_empty {
+        notes.push(("No filament is detected at the toolhead. Load the external spool before printing.", Tone::Warn));
+    }
     let mut h = 12.0 + TOGGLE_ROW;
     for (rh, _) in &rows {
         h += 10.0 + rh;
     }
-    let warn_h = warning.map(|w| note(ui, inner_x, 0.0, inner_w, w, false, false));
-    if let Some(wh) = warn_h {
-        h += 10.0 + wh;
+    let note_h: Vec<f32> =
+        notes.iter().map(|(text, tone)| note(ui, inner_x, 0.0, inner_w, text, *tone, false)).collect();
+    for nh in &note_h {
+        h += 10.0 + nh;
     }
     h += 12.0;
     if !draw {
@@ -418,20 +462,9 @@ fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[Fi
         inner_x,
         top + (TOGGLE_ROW - lh(16.0)) / 2.0,
         lh(16.0),
-        "Use QIDI Box",
+        "Filament source",
         TextStyle::new(16.0, BOLD),
         ink,
-    );
-    let _ = ink_3;
-    let header = Rect::new(r.x, r.y, r.w, 12.0 + TOGGLE_ROW);
-    toggle::toggle(
-        ui,
-        inner_x + inner_w - toggle::WIDTH,
-        top,
-        i.use_box,
-        header,
-        act(FilesAction::UseBox(!i.use_box)),
-        enabled,
     );
     let mut y = top + TOGGLE_ROW;
     for (rh, row) in &rows {
@@ -439,10 +472,23 @@ fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[Fi
         row(ui, y);
         y += rh;
     }
-    if let Some(w) = warning {
-        note(ui, inner_x, y + 10.0, inner_w, w, false, true);
+    for ((text, tone), nh) in notes.iter().zip(note_h) {
+        y += 10.0;
+        note(ui, inner_x, y, inner_w, text, *tone, true);
+        y += nh;
     }
     h
+}
+
+/// The external spool as a choice beside the Box slots: its spool, "External", and its filament when set.
+fn external_choice(ui: &mut Ui<Action>, r: Rect, ext: &Slot, on: bool, action: Action, enabled: bool) {
+    let shown = Slot {
+        label: "External".into(),
+        name: ext.name.clone().or_else(|| ext.kind.clone()).or_else(|| Some("Not set".into())),
+        present: true,
+        ..ext.clone()
+    };
+    slot_choice(ui, r, &shown, on, action, enabled);
 }
 
 /// The mockups' `SlotChoice`: the slot's spool, its label, and its filament's name.
@@ -592,6 +638,79 @@ mod tests {
         setup.starting = false;
         s.files.meta.clear();
         assert!(!info(&s, &setup).can_start, "metadata not read yet");
+    }
+
+    #[test]
+    fn external_spool_is_every_tool_for_this_print() {
+        let s = state();
+        let mut setup = Setup::new("a.gcode");
+        let i = info(&s, &setup);
+        let (tools, _) = i.tools.clone().unwrap();
+        let slots = i.qbox.slots.clone();
+        setup.mapping = crate::data::files::match_slots(&tools, &slots);
+        choose_external(&mut setup, &tools, &slots);
+        assert!(external_chosen(&setup));
+        assert_eq!(
+            setup.mapping,
+            BTreeMap::from([(0, EXTERNAL_SLOT), (1, EXTERNAL_SLOT)]),
+            "one spool feeds every tool"
+        );
+        let i = info(&s, &setup);
+        assert!(i.external && i.mapping_ok && i.can_start);
+        let (mapping, _) = start_scripts(&s, &setup);
+        assert_eq!(
+            mapping.as_deref(),
+            Some(
+                "SAVE_VARIABLE VARIABLE=value_t0 VALUE=\"'slot16'\"\nSAVE_VARIABLE VARIABLE=value_t1 VALUE=\"'slot16'\""
+            ),
+            "slot 16 for every tool, and never enable_box"
+        );
+        // A Box slot takes every tool off the external spool; the others are matched again.
+        choose_slot(&mut setup, &tools, &slots, 1, 1);
+        assert!(!external_chosen(&setup));
+        assert_eq!(setup.mapping, BTreeMap::from([(0, 0), (1, 1)]));
+        // Touching the chosen external spool goes back to the matched slots.
+        choose_external(&mut setup, &tools, &slots);
+        choose_external(&mut setup, &tools, &slots);
+        assert_eq!(setup.mapping, BTreeMap::from([(0, 0), (1, 1)]));
+        // Off it, a slot touched twice is cleared, and the start waits for it.
+        choose_slot(&mut setup, &tools, &slots, 0, 0);
+        assert_eq!(setup.mapping, BTreeMap::from([(1, 1)]));
+        assert!(!info(&s, &setup).can_start);
+    }
+
+    #[test]
+    fn box_off_saves_no_source() {
+        let mut s = state();
+        s.printer.merge(&json!({"save_variables": {"variables": {"box_count": 1, "enable_box": 0}}}));
+        let mut setup = Setup::new("a.gcode");
+        let i = info(&s, &setup);
+        assert!(!i.use_box && !i.external && i.can_start, "every filament on the external spool");
+        assert_eq!(start_scripts(&s, &setup).0, None);
+        // A source left from before the Box went off isn't saved either.
+        setup.mapping = BTreeMap::from([(0, EXTERNAL_SLOT), (1, EXTERNAL_SLOT)]);
+        assert_eq!(start_scripts(&s, &setup).0, None);
+    }
+
+    #[test]
+    fn the_card_offers_the_external_spool_and_says_when_the_box_is_off() {
+        use crate::gfx::color::Theme;
+        use crate::gfx::text::Fonts;
+        let fonts = Fonts::new();
+        let theme = Theme::dark(None);
+        let offered = |s: &State, setup: &Setup| -> Vec<Action> {
+            let mut ui: Ui<Action> = Ui::new(&fonts, &theme, None);
+            draw(&mut ui, s, setup);
+            ui.finish().hits.into_iter().map(|(_, a)| a).collect()
+        };
+        let mut s = state();
+        let setup = Setup::new("a.gcode");
+        let hits = offered(&s, &setup);
+        assert!(hits.contains(&act(FilesAction::External)));
+        assert!(hits.contains(&act(FilesAction::Slot(0, 0))) && hits.contains(&act(FilesAction::Slot(1, 1))));
+        s.printer.merge(&json!({"save_variables": {"variables": {"box_count": 1, "enable_box": 0}}}));
+        let hits = offered(&s, &setup);
+        assert!(!hits.iter().any(|a| matches!(a, Action::Files(FilesAction::External | FilesAction::Slot(..)))));
     }
 
     #[test]

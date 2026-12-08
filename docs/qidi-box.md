@@ -10,6 +10,19 @@ This page covers what Valve Oil changes for the Box.
 
 A normal print end restores the default tool mapping, T0 → 1A, T1 → 1B, and so on. `VO_RESET_TOOL_MAPPINGS` restores it while the printer is idle.
 
+### Printing from the external spool with a Box attached
+
+**Use QIDI Box** decides whether prints load filament from the Box. Switch it on the QIDI Box card in Valve Oil UI or on the VO screen's Box tab. It applies to every later print, including prints sent straight from a slicer, until you switch it back. It can't be changed during a print.
+
+For one print, choose **External spool** for a filament in Valve Oil UI's print dialog or on the VO screen before starting. Every filament in the file then prints from the external spool, and **Use QIDI Box** is on again after the print ends.
+
+When a print starts with **Use QIDI Box** on, filament at the toolhead, and the Box hub empty, the filament can only be the external spool's, so the Box doesn't try to load a slot:
+
+- A print from Valve Oil's OrcaSlicer G-code that uses one filament prints it from the external spool, and the console says so. **Use QIDI Box** is on again after the print ends.
+- A print that uses more than one filament, and every print from Valve Oil's QIDI Studio G-code, pauses before the Box moves. Valve Oil UI and the VO screen ask whether to print every filament from the external spool or cancel. **Resume** from Fluidd or the touchscreen prints from the external spool too.
+
+If filament from a Box slot is still at the hub, for example after a load that failed, print start loads from the Box as usual. Unload that slot first.
+
 ### Printing from the external spool by tool number
 
 A print that starts on a tool with no slot on your connected USB Boxes prints from the external spool. With one Box that's T4 and up, and a tool mapped to the external spool counts too. Print start turns **Use QIDI Box** off for that print, as QIDI's touchscreen does when you choose the external spool. A normal print end turns it back on. After a cancelled or failed print, the next print that starts on a Box slot turns it back on, unless you set **Use QIDI Box** yourself in between. A tool change during a print to a tool with no Box slot still fails and pauses the print.

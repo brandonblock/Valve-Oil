@@ -112,7 +112,7 @@ Before starting a file, the VO screen SHALL offer the same one-print choices as 
 
 #### Scenario: Box slots or the external spool
 - **WHEN** an operator starts a file from the VO screen with each filament matched to a Box slot or the external spool
-- **THEN** the screen saves each tool's slot and whether the print uses the Box before the print starts, as QIDI's app does, and shows VO UI's warning when a filament is matched to an external spool with no filament detected at the toolhead, still allowing the start as VO UI does
+- **THEN** the screen offers and saves each filament's source as VO UI's print dialog does, so an external spool choice lasts one print and leaves Use QIDI Box as it was, and shows VO UI's warning when the external spool is chosen with no filament detected at the toolhead, still allowing the start as VO UI does
 
 #### Scenario: Mesh chosen for one print
 - **WHEN** an operator picks a saved mesh on the VO screen and starts the print

@@ -54,12 +54,13 @@ pub fn unload(p: &Printer, commands: &[String], slot: usize) -> Call {
     Call::gcode(format!("UNLOAD_FILAMENT_CONTROL SLOT={slot}{cold}"))
 }
 
-/// A tool's Box slot for the print (`state/box-model.ts` `boxCommands.mapTool`).
+/// A tool's source for the print (`state/box-model.ts` `boxCommands.mapTool`): a Box slot, or the external spool's
+/// slot 16, which Valve Oil's print start prints from for that print with the Box off until it ends.
 pub fn map_tool(tool: u32, slot: usize) -> String {
     format!("SAVE_VARIABLE VARIABLE=value_t{tool} VALUE=\"'slot{slot}'\"")
 }
 
-/// The print setup's Use QIDI Box (`boxCommands.setting('enable_box', on)`), saved at once.
+/// The Box tab's Use QIDI Box (`boxCommands.setting('enable_box', on)`), saved at once, for every later print.
 pub fn use_box(on: bool) -> Call {
     Call::gcode(format!("SAVE_VARIABLE VARIABLE=enable_box VALUE={}", on as u8))
 }
@@ -134,6 +135,7 @@ mod tests {
     #[test]
     fn print_setup_matches_vo_ui() {
         assert_eq!(map_tool(1, 2), "SAVE_VARIABLE VARIABLE=value_t1 VALUE=\"'slot2'\"");
+        assert_eq!(map_tool(0, EXTERNAL_SLOT), "SAVE_VARIABLE VARIABLE=value_t0 VALUE=\"'slot16'\"");
         assert_eq!(use_box(true), Call::gcode("SAVE_VARIABLE VARIABLE=enable_box VALUE=1".into()));
         assert_eq!(use_box(false), Call::gcode("SAVE_VARIABLE VARIABLE=enable_box VALUE=0".into()));
         let defaults = PrintChoice { mesh: String::new(), polar_cooler: Some(true) };

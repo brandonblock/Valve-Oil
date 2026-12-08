@@ -97,7 +97,13 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
     let clock_x =
         widgets::text_right(ui, clock_right(ui, s), mid - lh(15.0) / 2.0, lh(15.0), &clock, clock_style, ink_2);
     let title_x = RAIL + 16.0;
-    let title_w = clock_x - 12.0 - title_x;
+    // The Box tab's Use QIDI Box sits left of the clock over the slots, and the title keeps clear of it.
+    let use_box = (view.tab == Tab::Box && bar.back.is_none()).then(|| super::qbox::use_box_switch(s)).flatten();
+    let reserved = use_box.map_or(0.0, |_| super::qbox::switch_width(ui) + 24.0);
+    let title_w = clock_x - 12.0 - reserved - title_x;
+    if let Some((on, enabled)) = use_box {
+        super::qbox::draw_switch(ui, clock_x - 24.0, mid, on, enabled);
+    }
     let name_h = 17.0 * 1.25;
     let name = s.identity.title();
     // Klipper stopped is said in red, as the Klipper stopped mockup has it, and a runout in the warning color.

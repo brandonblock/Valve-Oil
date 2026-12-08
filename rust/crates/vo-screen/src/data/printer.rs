@@ -115,6 +115,8 @@ const SUBSCRIBE_TYPES: &[&str] = &["heater_generic ", "fan_generic ", "box_stepp
 const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("motion_report", &["live_velocity", "live_extruder_velocity"]),
     ("exclude_object", &["objects", "excluded_objects"]),
+    // The print start's question about the external spool, without the start's saved parameters.
+    (crate::screens::print_flow::spool_choice::MACRO, &["pending"]),
 ];
 /// Configuration sections kept from `configfile.settings`: heater limits and the bed's size.
 const SETTINGS: &[&str] = &["extruder", "heater_bed", "stepper_x", "stepper_y"];

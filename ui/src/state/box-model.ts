@@ -307,6 +307,14 @@ export function slotStatus(box: BoxState, slot: QidiBoxSlot): 'loaded' | 'hub' |
   return slot.present ? 'ready' : 'empty'
 }
 
+/**
+ * The Box card's Use QIDI Box switch (enable_box), which sets every later print's filament source: shown with a Box
+ * attached, and fixed, showing what the print uses, while Klipper isn't ready or a print is running or paused.
+ */
+export function boxSwitch(box: Pick<BoxState, 'boxCount' | 'printState'>, klippyReady: boolean): { shown: boolean; locked: boolean } {
+  return { shown: box.boxCount > 0, locked: !klippyReady || box.printState === 'printing' || box.printState === 'paused' }
+}
+
 // QIDI's Box settings are saved variables its Box modules read; vo_box_spool_roll is Valve Oil's turn spools while heating.
 export type BoxSetting = 'auto_read_rfid' | 'auto_init_detect' | 'auto_reload_detect' | 'enable_box' | 'vo_box_spool_roll'
 

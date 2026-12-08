@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PrinterState } from './printer'
 import { QIDI_BOX_EXTERNAL_SLOT } from '../qidi/qidi-box'
-import { boxCommands, boxHeaterMax, deriveBox, dryBlocker, externalIdle, shownButtons, slotActions, slotByIndex, slotOverline, type BoxState, type Lists, type SlotActions } from './box-model'
+import { boxCommands, boxHeaterMax, boxSwitch, deriveBox, dryBlocker, externalIdle, shownButtons, slotActions, slotByIndex, slotOverline, type BoxState, type Lists, type SlotActions } from './box-model'
 
 type Status = PrinterState['status']
 
@@ -469,5 +469,23 @@ describe('dryBlocker', () => {
   it.each(['printing', 'paused'])('refuses while a print is %s', (state) => {
     const b = box({ status: { print_stats: { state } } })
     expect(dryBlocker(b, 1)).not.toBeNull()
+  })
+})
+
+describe('Use QIDI Box on the Box card', () => {
+  it('is shown with a Box attached and switched while the printer is idle', () => {
+    expect(boxSwitch(box(), true)).toEqual({ shown: true, locked: false })
+    expect(boxSwitch(box({ variables: { box_count: 0 } }), true).shown).toBe(false)
+  })
+
+  it('shows the setting but is fixed while a print runs or is paused, or Klipper is not ready', () => {
+    for (const state of ['printing', 'paused']) expect(boxSwitch(box({ status: { print_stats: { state } } }), true)).toEqual({ shown: true, locked: true })
+    for (const state of ['complete', 'cancelled', 'error']) expect(boxSwitch(box({ status: { print_stats: { state } } }), true).locked).toBe(false)
+    expect(boxSwitch(box({ klippy: 'startup' }), false).locked).toBe(true)
+  })
+
+  it('saves enable_box for every later print', () => {
+    expect(boxCommands.setting('enable_box', false, box())).toBe('SAVE_VARIABLE VARIABLE=enable_box VALUE=0')
+    expect(boxCommands.setting('enable_box', true, box())).toBe('SAVE_VARIABLE VARIABLE=enable_box VALUE=1')
   })
 })

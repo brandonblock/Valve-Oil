@@ -51,6 +51,12 @@
     "unknown_filament": "Filamento desconocido",
     "none_loaded": "Ninguna ranura del Box tiene filamento. Carga una bobina para continuar."
   },
+  "spool_choice": {
+    "title": "Hay filamento cargado desde la bobina externa",
+    "body": "El cabezal tiene filamento y el hub del Box está vacío. Imprime todos los filamentos desde la bobina externa o cancela la impresión.",
+    "external": "Imprimir desde la bobina externa",
+    "cancel": "Cancelar impresión"
+  },
   "ready": {
     "title": "Lista para imprimir",
     "last_finished": "Última impresión, terminada {{ago}}",
@@ -86,6 +92,7 @@
   },
   "box": {
     "tools_locked": "La asignación de herramientas se puede cambiar con la impresora inactiva",
+    "use_box_locked": "Usar QIDI Box se puede cambiar con la impresora inactiva",
     "filament_library": "Biblioteca de filamentos"
   },
   "exclude": {
