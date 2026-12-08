@@ -182,7 +182,7 @@ export function MotionPanel() {
         <Scope live={live} loop={loop} tag={tag} tagMuted={tagMuted} chip={chip} hud={hud} fmax={200} showResponse={tracking} veil={veil} />
         <div className="motion-insp">
           {tool === 'live' ? (
-            <LiveInspector live={live} loop={loop} hold={hold} tapBlock={!streaming ? t('motion.block.offline') : holding || running ? t('motion.block.running') : null} />
+            <LiveInspector live={live} loop={loop} hold={hold} tapBlock={!streaming ? t('motion.block.offline') : holding || running ? t('motion.block.running') : null} opened={opened} onOpen={setOpened} />
           ) : (
             <ToolInspector
               tool={tool}
@@ -252,7 +252,7 @@ function OpenedResult({ path, busy, onClose }: { path: string; busy: boolean; on
   return (
     <section id="motion-result" className="card motion-fade scroll-mt-4">
       <div className="card-title">
-        {tool && isMotionTool(tool) && TOOL_ICONS[tool]}
+        {tool && (isMotionTool(tool) ? TOOL_ICONS[tool] : tool === 'static_freq' ? TOOL_ICONS.live : null)}
         {label ? t('motion.result.title', { tool: title, label }) : title}
         <span className="aside flex items-center gap-1">
           {time != null && <span className="mr-1">{fmtDateTime(time / 1000)}</span>}

@@ -36,7 +36,7 @@ const Sep = () => <div className="sep" />
 
 // ---------------------------------------------------------------- live
 
-export function LiveInspector({ live, loop, hold, tapBlock }: { live: LiveAccel; loop: FrameLoop; hold: HoldControl; tapBlock: string | null }) {
+export function LiveInspector({ live, loop, hold, tapBlock, opened, onOpen }: { live: LiveAccel; loop: FrameLoop; hold: HoldControl; tapBlock: string | null; opened: string | null; onOpen: (path: string) => void }) {
   const tap = live.tap
   const tapping = tap?.state === 'armed' || tap?.state === 'recording'
   return (
@@ -112,6 +112,7 @@ export function LiveInspector({ live, loop, hold, tapBlock }: { live: LiveAccel;
       <Sep />
       <Label>{t('motion.live.peaks')}</Label>
       <PeakList peaks={live.peaks} />
+      <ExcitationResults opened={opened} onOpen={onOpen} />
     </>
   )
 }
@@ -404,20 +405,36 @@ function ResultList({ tool, opened, onOpen, onNewest }: { tool: ToolId; opened: 
     <>
       <Sep />
       <Label>{t('motion.results')}</Label>
-      {loading ? (
-        <Spinner />
-      ) : entries.length ? (
-        <div className="grid gap-1">
-          {entries.map((e: ResultEntry) => (
-            <button key={e.path} type="button" className={`motion-result-row ${opened === e.path ? 'on' : ''}`} onClick={() => onOpen(e.path)}>
-              <span className="num">{fmtDateTime(e.time / 1000)}</span>
-              {e.label && <small>{e.label}</small>}
-            </button>
-          ))}
-        </div>
-      ) : (
-        <div className="text-[12.5px] text-ink-3">{t('tune.shaketune.no_results')}</div>
-      )}
+      {loading ? <Spinner /> : entries.length ? <ResultRows entries={entries} opened={opened} onOpen={onOpen} /> : <div className="text-[12.5px] text-ink-3">{t('tune.shaketune.no_results')}</div>}
+    </>
+  )
+}
+
+function ResultRows({ entries, opened, onOpen }: { entries: ResultEntry[]; opened: string | null; onOpen: (path: string) => void }) {
+  return (
+    <div className="grid gap-1">
+      {entries.map((e) => (
+        <button key={e.path} type="button" className={`motion-result-row ${opened === e.path ? 'on' : ''}`} onClick={() => onOpen(e.path)}>
+          <span className="num">{fmtDateTime(e.time / 1000)}</span>
+          {e.label && <small>{e.label}</small>}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * EXCITATE_AXIS_AT_FREQ's past results. Shake replaces the tool, so it has no place on the rail, but what it saved
+ * stays readable from Live; the section shows only when there are some.
+ */
+function ExcitationResults({ opened, onOpen }: { opened: string | null; onOpen: (path: string) => void }) {
+  const { entries } = useResults('static_freq')
+  if (!entries.length) return null
+  return (
+    <>
+      <Sep />
+      <Label>{t('tune.shaketune.tool.static_freq')}</Label>
+      <ResultRows entries={entries} opened={opened} onOpen={onOpen} />
     </>
   )
 }
