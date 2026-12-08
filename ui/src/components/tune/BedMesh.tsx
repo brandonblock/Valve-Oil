@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { Download, FolderOpen, Grid3x3, House, RotateCcw, Trash2, TriangleAlert } from 'lucide-react'
+import { Download, FolderOpen, Grid3x3, RotateCcw, Trash2, TriangleAlert } from 'lucide-react'
 import { CancelButton, Card, Dialog, Field, Segmented, Choices, Toggle, Empty, confirm } from '../ui'
 import { useObject } from '../../state/printer'
 import { send } from '../control/common'
@@ -8,7 +8,6 @@ import { useStore } from '../../lib/store'
 import voProbeReportPoints, { type VoProbeReportPoint } from '../../qidi/vo-probe-report'
 import { MeshSurface3D, type MeshSurfaceHandle } from './MeshSurface3D'
 import { MeshHeatmap } from './MeshHeatmap'
-import { SaveConfigNotice } from './SaveConfigNotice'
 import { bedBounds, fmtMm, MESH_GRADIENT, meshGrid, meshPreview, meshProfiles, meshScale, meshStats, meshView, type BedMeshStatus, type MeshMarker, type MeshView } from './mesh'
 import { Stat, usePrinterFlags } from './common'
 import { bedSoakPointName } from './bed-soak-format'
@@ -18,23 +17,11 @@ import { tr } from '../../i18n/rich'
 
 const bold = (c: ReactNode) => <b className="text-ink-2">{c}</b>
 
-export function BedMeshTab() {
-  return (
-    <div className="grid items-start gap-3.5 xl:grid-cols-[minmax(0,1fr)_380px]">
-      <MeshCard />
-      <div className="grid content-start gap-3.5">
-        <SaveConfigNotice only={(s) => s.startsWith('bed_mesh')} />
-        <ProfilesCard />
-      </div>
-    </div>
-  )
-}
-
 function useProblemPoints() {
   return voProbeReportPoints(useObject('vo_probe_report'))
 }
 
-function MeshCard() {
+export function MeshCard() {
   const bedMesh = useObject('bed_mesh') as BedMeshStatus
   const toolhead = useObject('toolhead')
   const report = useObject('vo_probe_report')
@@ -202,7 +189,7 @@ function ProblemPoints({ points, measured }: { points: VoProbeReportPoint[]; mea
   )
 }
 
-function ProfilesCard() {
+export function ProfilesCard() {
   const bedMesh = useObject('bed_mesh') as BedMeshStatus
   const report = useObject('vo_probe_report')
   const problems = useProblemPoints()
@@ -272,10 +259,7 @@ function ProfilesCard() {
         <Empty>{t('tune.mesh.no_profiles')}</Empty>
       )}
       <div className="mt-3 grid grid-cols-2 gap-2">
-        <button className={`btn ${homed ? '' : 'btn-primary'}`} disabled={busy} onClick={() => send('G28')}>
-          <House size={15} /> {t('tune.shared.home_all')}
-        </button>
-        <button className="btn" disabled={busy || !homed} onClick={() => send('BED_MESH_CALIBRATE')} title={homed ? undefined : t('tune.shared.home_first')}>
+        <button className="btn col-span-2" disabled={busy || !homed} onClick={() => send('BED_MESH_CALIBRATE')} title={homed ? undefined : t('tune.shared.home_first')}>
           {t('tune.shared.calibrate')}
         </button>
         <button className="btn" disabled={!loaded} onClick={clear}>

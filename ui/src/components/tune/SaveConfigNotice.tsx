@@ -16,16 +16,14 @@ export function pendingLabel(section: string) {
 }
 
 /**
- * Calibration Klipper holds until SAVE_CONFIG writes it to printer.cfg, which restarts Klipper. `only` keeps the
- * notice to the sections a tab is about. Pending with no sections means the last save couldn't be confirmed on
- * storage, which every tab shows.
+ * Calibration Klipper holds until SAVE_CONFIG writes it to printer.cfg, which restarts Klipper. Every Tune tab shows
+ * it. Pending with no sections means the last save couldn't be confirmed on storage.
  */
-export function SaveConfigNotice({ only }: { only?: (section: string) => boolean }) {
+export function SaveConfigNotice() {
   const cf = useObject('configfile')
   const printing = useJobActive()
   const items = Object.keys((cf.save_config_pending_items as Record<string, unknown> | undefined) ?? {})
-  const shown = only ? items.filter(only) : items
-  if (!cf.save_config_pending || (only && items.length > 0 && shown.length === 0)) return null
+  if (!cf.save_config_pending) return null
   const save = () => confirmAndSaveConfig({ title: t('tune.save_config.button'), body: t('tune.save_config.confirm_body'), confirm: t('tune.save_config.confirm_button') })
   return (
     <div className="tone-warn flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-3.5 py-2.5">
@@ -34,11 +32,7 @@ export function SaveConfigNotice({ only }: { only?: (section: string) => boolean
         <span>{t('tune.save_config.waiting')}</span>
       </div>
       <div className="min-w-0 flex-1 text-[12.5px] text-ink-2">
-        {shown.length
-          ? only && items.length > shown.length
-            ? t('tune.save_config.changed_more', { list: shown.map(pendingLabel).join(', '), more: items.length - shown.length })
-            : t('tune.save_config.changed', { list: shown.map(pendingLabel).join(', ') })
-          : t('tune.save_config.unconfirmed')}
+        {items.length ? t('tune.save_config.changed', { list: items.map(pendingLabel).join(', ') }) : t('tune.save_config.unconfirmed')}
       </div>
       <button className="btn btn-sm btn-primary" disabled={printing} onClick={save} title={printing ? t('tune.save_config.not_printing') : t('tune.save_config.runs_save_config')}>
         {t('tune.save_config.button')}
