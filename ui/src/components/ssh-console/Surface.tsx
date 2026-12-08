@@ -12,7 +12,6 @@ import {
   Eraser,
   KeyRound,
   Lock,
-  PictureInPicture2,
   Search,
   Server,
   Sparkles,
@@ -48,7 +47,6 @@ import {
   selectAll,
   sendKey,
   setLatch,
-  setPopped,
   signIn,
   start,
   useSession,
@@ -106,17 +104,6 @@ export function ConsoleSurface({ slot, className = '', compact = false }: { slot
           setMenu({ x: Math.min(e.clientX - r.left, r.width - 240), y: Math.min(e.clientY - r.top, r.height - 270) })
         }}
       >
-        {!mine && owner === 'window' && slot === 'tab' && (
-          <Panel>
-            <PictureInPicture2 size={22} className="text-accent-ink" />
-            <div className="font-semibold">{t('system.ssh.window.in_window')}</div>
-            <div>
-              <button className="btn" onClick={() => setPopped(false)}>
-                {t('system.ssh.window.bring_back')}
-              </button>
-            </div>
-          </Panel>
-        )}
         {mine && <StatePanel />}
         {mine && attached && !coarse && <Suggestions />}
         {mine && attached && findOpen && <FindBar onClose={() => (setFindOpen(false), clearSearch(), focusTerminal())} />}
@@ -139,9 +126,11 @@ function Panel({ children }: { children: ReactNode }) {
 function StatePanel() {
   const phase = useSession((s) => s.console.phase)
   const ended = useSession((s) => s.console.ended)
+  // Signing in with QIDI's default password shows as connecting; the form shows only when the password is needed.
+  const signingIn = useSession((s) => s.console.auto && s.console.pending)
   if (phase === 'attached') return null
-  if (phase === 'sign_in' || phase === 'locked') return <SignIn />
-  if (phase === 'connecting')
+  if ((phase === 'sign_in' || phase === 'locked') && !signingIn) return <SignIn />
+  if (phase === 'connecting' || signingIn)
     return (
       <Panel>
         <Spinner size={22} />

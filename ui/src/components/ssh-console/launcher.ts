@@ -1,6 +1,6 @@
 // The part of the SSH console the app shell carries: whether the console has been opened on this page, and whether
-// its pop-out window is open, for the top-bar button and Ctrl+`. Everything else, xterm.js included, loads when the
-// console first opens.
+// its window is open, for the top-bar button and Ctrl+`. Everything else, xterm.js included, loads when the console
+// first opens.
 import { createStore } from '../../lib/store'
 
 export const launcher = createStore({ loaded: false, popped: false })
@@ -11,7 +11,8 @@ export function togglePopOut() {
   void import('./session').then(({ session, setPopped }) => setPopped(!session.get().popped))
 }
 
-/** The System tab shows the console, so the app mounts its window and dialogs. */
-export function markLoaded() {
-  if (!launcher.get().loaded) launcher.set((l) => ({ ...l, loaded: true }))
+/** Opens the pop-out window, loading the console the first time. */
+export function openPopOut() {
+  launcher.set((l) => ({ ...l, loaded: true }))
+  void import('./session').then(({ setPopped }) => setPopped(true))
 }

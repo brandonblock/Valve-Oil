@@ -15,6 +15,7 @@ import {
   mergeHistory,
   onMessage,
   onOpen,
+  autoSignIn,
   parseMessage,
   pasteLines,
   startedCommand,
@@ -628,6 +629,7 @@ async function connect() {
       })
     }
     setConsole(next)
+    if (autoSignIn(next)) signIn(null)
     if (m.type === 'elsewhere' || m.type === 'ended') close()
   }
   ws.onclose = () => {
@@ -652,11 +654,13 @@ function close() {
   }
 }
 
-export function signIn(password: string) {
+/** Signs in with `password`, or with QIDI's default for null, which the service checks is still the password. */
+export function signIn(password: string | null) {
   const s = session.get().console
-  if (!x || !password) return
+  if (!x || password === '') return
   setConsole({ ...s, pending: true, notice: s.notice === 'session_ended' ? null : s.notice })
-  sendJson({ type: 'sign_in', password, cols: x.term.cols, rows: x.term.rows, ...(s.phase === 'locked' && s.key ? { session: s.key } : {}) })
+  const size = { cols: x.term.cols, rows: x.term.rows, ...(s.phase === 'locked' && s.key ? { session: s.key } : {}) }
+  sendJson(password === null ? { type: 'sign_in', default: true, ...size } : { type: 'sign_in', password, ...size })
 }
 
 /** Disconnect: ends the shell, and connects again for the next sign-in. */
