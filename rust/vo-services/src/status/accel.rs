@@ -416,6 +416,8 @@ impl Hub {
         let mut paused = false;
         let mut activity = Instant::now();
         let mut checked: Option<Instant> = None;
+        // Klipper's answers missed in a row. One is ridden over, since the lease outlasts a missed renewal.
+        let mut missed = 0u32;
         loop {
             let (active, resume, stop_hold, hold) = {
                 let shared = self.lock();
@@ -473,7 +475,9 @@ impl Hub {
                 continue;
             }
             checked = Some(Instant::now());
-            let state = self.check(&mut leased, &mut paused, &mut activity);
+            let Some(state) = self.check(&mut leased, &mut paused, &mut activity, &mut missed) else {
+                continue;
+            };
             let mut shared = self.lock();
             if shared.session == session && shared.state.as_ref() != Some(&state) {
                 for viewer in &shared.viewers {
@@ -488,7 +492,29 @@ impl Hub {
     }
 
     /// Read the printer, and renew the lease or end it: the state the viewers are told.
-    fn check(&self, leased: &mut bool, paused: &mut bool, activity: &mut Instant) -> State {
+    /// The stream's state, or None to keep the last one when Klipper missed one answer: a busy moment in Klipper
+    /// shouldn't flash "Klipper isn't running" while the lease still holds.
+    fn check(&self, leased: &mut bool, paused: &mut bool, activity: &mut Instant, missed: &mut u32) -> Option<State> {
+        let state = self.check_once(leased, paused, activity);
+        match state {
+            Err(_) if *missed == 0 && *leased => {
+                *missed += 1;
+                None
+            }
+            Err(state) => {
+                *missed += 1;
+                *leased = false;
+                Some(state)
+            }
+            Ok(state) => {
+                *missed = 0;
+                Some(state)
+            }
+        }
+    }
+
+    /// One check: Err for Klipper not answering at all.
+    fn check_once(&self, leased: &mut bool, paused: &mut bool, activity: &mut Instant) -> Result<State, State> {
         let end = |leased: &mut bool| {
             if std::mem::take(leased) {
                 let _ = klipper("vo_shaketune/live", json!({"lease": 0}));
@@ -500,21 +526,18 @@ impl Hub {
             Ok(answer) => record(answer.get("status")),
             Err(Error::Rpc(_)) => {
                 end(leased);
-                return State::new("unavailable", Some(NOT_READY));
+                return Ok(State::new("unavailable", Some(NOT_READY)));
             }
-            Err(_) => {
-                *leased = false;
-                return State::new("unavailable", Some(NO_KLIPPER));
-            }
+            Err(_) => return Err(State::new("unavailable", Some(NO_KLIPPER))),
         };
         if text(record(status.get("webhooks")).get("state")).as_deref() != Some("ready") {
             end(leased);
-            return State::new("unavailable", Some(NOT_READY));
+            return Ok(State::new("unavailable", Some(NOT_READY)));
         }
         let print = text(record(status.get("print_stats")).get("state"));
         if matches!(print.as_deref(), Some("printing" | "paused")) {
             end(leased);
-            return State::new("printing", Some(PRINTING));
+            return Ok(State::new("printing", Some(PRINTING)));
         }
         let shaketune = record(status.get("vo_shaketune"));
         let testing = text(shaketune.get("phase")).is_some_and(|phase| !phase.is_empty());
@@ -532,21 +555,18 @@ impl Hub {
         }
         if *paused {
             end(leased);
-            return State::new("idle", Some(IDLE));
+            return Ok(State::new("idle", Some(IDLE)));
         }
         match klipper("vo_shaketune/live", json!({"lease": LEASE})) {
             Ok(_) => {
                 *leased = true;
-                State::new("streaming", None)
+                Ok(State::new("streaming", None))
             }
             Err(Error::Rpc(error)) => {
                 *leased = false;
-                State::new("unavailable", Some(&error.message))
+                Ok(State::new("unavailable", Some(&error.message)))
             }
-            Err(_) => {
-                *leased = false;
-                State::new("unavailable", Some(NO_KLIPPER))
-            }
+            Err(_) => Err(State::new("unavailable", Some(NO_KLIPPER))),
         }
     }
 }

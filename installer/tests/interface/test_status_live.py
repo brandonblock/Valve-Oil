@@ -361,6 +361,29 @@ class LiveStream(LiveCase):
         self.klipper.close()
         self.assertEqual(viewer.text("state", state="unavailable")["reason"], "Klipper isn't running.")
 
+    def test_one_missed_answer_from_klipper_keeps_the_stream(self) -> None:
+        # vo-status waits 2 s for each answer. Klipper busy past that once mustn't flash "Klipper isn't running",
+        # since the lease outlasts one missed renewal. Twice in a row is reported.
+        stalls = {"left": 0}
+
+        def query(params: dict) -> dict:
+            if stalls["left"]:
+                stalls["left"] -= 1
+                time.sleep(2.5)
+            return {"eventtime": 1.0, "status": {name: self.klipper.status.get(name, {}) for name in params["objects"]}}
+
+        self.klipper.methods["objects/query"] = query
+        self.start()
+        viewer = self.viewer()
+        viewer.text("state", state="streaming")
+        stalls["left"] = 1
+        time.sleep(4)
+        self.assertEqual(stalls["left"], 0)
+        self.assertEqual([message for message in viewer.drain() if message[0] == OP_TEXT], [])
+        stalls["left"] = 2
+        viewer.text("state", state="unavailable", reason="Klipper isn't running.")
+        viewer.text("state", state="streaming")
+
     def test_a_hold_is_renewed_while_its_viewer_stays_and_stopped_when_it_leaves(self) -> None:
         self.start()
         owner, other = self.viewer(), self.viewer()
