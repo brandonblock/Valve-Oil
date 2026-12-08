@@ -4,8 +4,8 @@
 Run by .github/workflows/support-bundle-reminder.yml on issue and comment events. A bug report (label `bug`: the Bug
 report and QIDI Box problem forms) from someone outside the project gets one reminder comment and the
 `needs-support-bundle` label until a `valve-oil-support-….zip` is attached to the issue or one of its comments. Once
-it is, the label comes off and the reminder is deleted. The reminder isn't posted twice, so taking the label off by
-hand keeps it off.
+it is, the label comes off and the reminder is deleted. The reminder isn't posted twice, and it isn't posted again
+after anyone but the workflow takes the label off, even if the reminder was deleted too.
 
 Reports from before Valve Oil was installed (`Not installed yet`) can't have a bundle and are left alone.
 
@@ -57,7 +57,7 @@ def has_bundle(texts: list[str]) -> bool:
     return any(BUNDLE.search(t or "") for t in texts)
 
 
-def decide(issue: dict, comments: list[dict]) -> str:
+def decide(issue: dict, comments: list[dict], events: list[dict]) -> str:
     """What to do: 'remind', 'resolve', or 'none'."""
     if issue.get("pull_request") or issue.get("state") != "open":
         return "none"
@@ -69,11 +69,18 @@ def decide(issue: dict, comments: list[dict]) -> str:
         return "none"
     if NOT_INSTALLED.search(issue.get("body") or ""):
         return "none"
-    return "none" if reminded else "remind"
+    if reminded or any(_removed_by_hand(e) for e in events):
+        return "none"
+    return "remind"
 
 
 def _is_reminder(comment: dict) -> bool:
     return (comment.get("user") or {}).get("login") == BOT and MARKER in (comment.get("body") or "")
+
+
+def _removed_by_hand(event: dict) -> bool:
+    return (event.get("event") == "unlabeled" and (event.get("label") or {}).get("name") == LABEL
+            and (event.get("actor") or {}).get("login") != BOT)
 
 
 class GitHub:
@@ -97,10 +104,16 @@ class GitHub:
         return json.loads(data) if data else None
 
     def comments(self, number: int) -> list[dict]:
+        return self._pages(f"/repos/{REPOSITORY}/issues/{number}/comments")
+
+    def events(self, number: int) -> list[dict]:
+        return self._pages(f"/repos/{REPOSITORY}/issues/{number}/events")
+
+    def _pages(self, path: str) -> list[dict]:
         found: list[dict] = []
         page = 1
         while True:
-            batch = self.call("GET", f"/repos/{REPOSITORY}/issues/{number}/comments?per_page=100&page={page}")
+            batch = self.call("GET", f"{path}?per_page=100&page={page}")
             found += batch
             if len(batch) < 100:
                 return found
@@ -135,7 +148,7 @@ def main() -> int:
 
     if args.issue is not None:
         issue = gh.call("GET", f"/repos/{REPOSITORY}/issues/{args.issue}")
-        print(f"#{args.issue}: {decide(issue, gh.comments(args.issue))}")
+        print(f"#{args.issue}: {decide(issue, gh.comments(args.issue), gh.events(args.issue))}")
         return 0
 
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
@@ -144,7 +157,7 @@ def main() -> int:
     # The event's copy of the issue can be stale by the time a queued run starts; read it again.
     issue = gh.call("GET", f"/repos/{REPOSITORY}/issues/{issue['number']}")
     comments = gh.comments(issue["number"])
-    action = decide(issue, comments)
+    action = decide(issue, comments, gh.events(issue["number"]))
     print(f"#{issue['number']}: {action}")
     apply(gh, issue, comments, action)
     return 0
