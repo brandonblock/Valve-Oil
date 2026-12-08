@@ -38,7 +38,7 @@
   - the 10-minute pause, using the test time scale
   - a bad `Origin` is refused
 - [x] 3.3 Add the tap-test state machine. Verify with synthetic knocks (damped sines at ζ 0.05–0.15, 30–120 Hz, on noise): peaks within 1 Hz and ζ within 10 %, and a 15 s timeout with no knock.
-- [x] 3.4 Measure vo-status's CPU with one and with three viewers on a host build fed 1600 Hz datagrams, and note it in `rust/README.md`'s service notes. One viewer must stay under 3 % of one core on the printers' target estimate.
+- [ ] 3.4 Measure vo-status's CPU with one and with three viewers on a host build fed 1600 Hz datagrams, and note it in `rust/README.md`'s service notes. One viewer must stay under 3 % of one core on the printers' target estimate.
 - [x] 3.5 Rebuild the printers' program with `scripts/build_vo_services.py --install` and update the crate notices with `scripts/rust_licenses.py` if dependencies changed.
 
 ## 4. nginx route
@@ -77,7 +77,7 @@
 ## 7. Integration
 
 - [x] 7.1 Run `.venv-thr/bin/python scripts/check_changed.py`. It must pass.
-- [ ] 7.2 Install the branch on one printer of each model with `scripts/build_copy_dry_run.sh --host <ip> --install`, coordinating with other sessions. With no motion:
+- [x] 7.2 Install the branch on one printer of each model with `scripts/build_copy_dry_run.sh --host <ip> --install`, coordinating with other sessions. With no motion:
   - open Motion and see the live view
   - check that it refuses during a print
   - check that it stops within 10 s of closing the page

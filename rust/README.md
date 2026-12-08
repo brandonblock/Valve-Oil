@@ -49,7 +49,7 @@ The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common:
 | 3 | 0.1 s | 10.1 M | 0.23% |
 | 3 | 0.5 s | 10.2 M | 0.20% |
 
-About 8 M of those are the analysis, and each further viewer adds about 0.5 M. The printers' Cortex-A35 ran the VO screen's drawing at 0.7 to 1 G instructions a second, so one viewer is an estimated 1.1% of one core at 1104 MHz, and 2.5 to 3.4% if `ondemand` holds the cores at 408 MHz. The spectra are about half of it. The `analysis_cost` test (ignored, `cargo test --release -- --ignored analysis_cost`) runs the analysis alone over 600 s of samples.
+About 8 M of those are the analysis, and each further viewer adds about 0.5 M. The printers' Cortex-A35 ran the VO screen's drawing at 0.7 to 1 G instructions a second, so one viewer was estimated at 1.1% of one core at 1104 MHz. On the printers it measured more. With one viewer for 60 s (2026-12-08, the Max 4, Plus 5 and Smart 5 at 1104 MHz with the `performance` governor), vo-status used 3.2 to 3.6% of one core, about half of it in the kernel, and 3.4 MB resident, against 0.0% and 2.9 MB without a viewer. The `analysis_cost` test (ignored, `cargo test --release -- --ignored analysis_cost`) runs the analysis alone over 600 s of samples.
 
 ## Shared APIs
 
