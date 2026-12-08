@@ -1,7 +1,7 @@
 // The SSH console's one shell for this page: the socket to Valve Oil's vo-ssh-console service, the xterm.js terminal,
 // and its element, kept here at the app's level so the System tab and the pop-out window show the same terminal and
 // the shell keeps running while the operator moves between screens. xterm.js can open only once, so its element moves
-// into whichever slot shows it. The protocol is in openspec/changes/add-ssh-console/design.md.
+// into whichever slot shows it. The protocol is in openspec/changes/archive/2026-12-08-add-ssh-console/design.md.
 import type { IMarker } from '@xterm/xterm'
 import { createStore, useStore } from '../../lib/store'
 import { client, printer } from '../../state/printer'

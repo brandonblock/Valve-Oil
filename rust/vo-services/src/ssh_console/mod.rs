@@ -3,7 +3,7 @@
 //! systemd listens on 127.0.0.1:7134 (vo-ssh-console.socket) and starts the service when a page first connects;
 //! nginx proxies `/vo-ssh-console/` to it once Moonraker authorizes the client. The one route, `GET /ws`, is a
 //! WebSocket: JSON text messages with a `type` for control, binary messages for what the terminal shows and what the
-//! operator types (openspec/changes/add-ssh-console/design.md has the messages).
+//! operator types (openspec/changes/archive/2026-12-08-add-ssh-console/design.md has the messages).
 //!
 //! A page signs in with the user's password, which `sudo -k -S -v` checks as Settings → Password's check does, and
 //! gets a new shell on a pseudo-terminal with a key that attaches it again from the same browser. A shell keeps running

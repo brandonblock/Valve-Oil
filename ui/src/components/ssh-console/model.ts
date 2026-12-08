@@ -1,6 +1,6 @@
 // The SSH console's logic that needs no terminal or socket, so it can be tested: reading the command line from the
 // terminal's buffer between the shell's prompt marks, ranking suggestions, checking a paste, and the page's state as
-// the service's messages arrive (openspec/changes/add-ssh-console/design.md has the protocol).
+// the service's messages arrive (openspec/changes/archive/2026-12-08-add-ssh-console/design.md has the protocol).
 import { COMMANDS, stopsPrint, type ConsoleCommand } from './commands'
 
 // ---- The command line ----
