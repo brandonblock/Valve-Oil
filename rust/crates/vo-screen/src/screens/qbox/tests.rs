@@ -224,3 +224,57 @@ fn write_tag_saves_the_slot_then_writes_its_tag() {
     act(&mut v, &mut s, BoxAction::TagClose);
     assert_eq!(v.qbox.page, Page::Slots);
 }
+
+#[test]
+fn empty_slot_writes_a_tag_without_saving_and_can_write_again() {
+    // Without VO_BOX_RFID_WRITE, an empty slot (1D / slot 3) offers neither Filament nor Write tag.
+    let (mut s, mut v) = load("box.json");
+    act(&mut v, &mut s, BoxAction::Select(3));
+    let offered = targets(&s, &v);
+    assert!(!offered.contains(&BoxAction::OpenTagWrite(3).into()));
+    assert!(!offered.contains(&BoxAction::Edit(3).into()));
+
+    // With VO_BOX_RFID_WRITE, an empty slot offers Write tag, not Filament.
+    let (mut s, mut v) = load("box-slot-edit.json");
+    v.qbox.page = Page::Slots;
+    act(&mut v, &mut s, BoxAction::Select(3));
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::OpenTagWrite(3).into()));
+    assert!(!offered.contains(&BoxAction::Edit(3).into()));
+
+    // Opening tag write starts with a valid filament and color, and hides Save / Read tag.
+    act(&mut v, &mut s, BoxAction::OpenTagWrite(3));
+    let page_targets = targets(&s, &v);
+    assert!(page_targets.contains(&BoxAction::WriteTag.into()));
+    assert!(!page_targets.contains(&BoxAction::Save.into()));
+    assert!(!page_targets.contains(&BoxAction::ReadTag(3).into()));
+    assert!(act(&mut v, &mut s, BoxAction::Save).is_empty());
+
+    // Writing on an empty slot skips SAVE_VARIABLE and lets the Box turn the spool.
+    let effects = act(&mut v, &mut s, BoxAction::WriteTag);
+    assert!(scripts(&effects).is_empty(), "empty slot must not save slot variables");
+    let write = effects.iter().find_map(|e| match e {
+        Effect::TagWrite(c) => c.params["script"].as_str().map(String::from),
+        _ => None,
+    });
+    let write = write.expect("tag write command sent");
+    assert!(write.starts_with("VO_BOX_RFID_WRITE SLOT=3 FILAMENT="), "{write}");
+    {
+        let Page::Edit(e) = &mut v.qbox.page else { panic!() };
+        let run = e.tag.as_mut().expect("the tag card opens");
+        assert!(run.turns, "empty slot turns the spool on the Box rollers");
+        assert_eq!(run.phase, tag::Phase::Running);
+        // Once done, the card offers Write again (for double-sided spools) alongside Done.
+        run.phase = tag::Phase::Done;
+    }
+    let done_targets = targets(&s, &v);
+    assert!(done_targets.contains(&BoxAction::WriteTag.into()));
+    assert!(done_targets.contains(&BoxAction::TagClose.into()));
+
+    // Tapping Write again immediately starts a fresh write with the same filament and color.
+    let again = act(&mut v, &mut s, BoxAction::WriteTag);
+    assert!(scripts(&again).is_empty());
+    assert!(again.iter().any(|e| matches!(e, Effect::TagWrite(_))));
+    let Page::Edit(e) = &v.qbox.page else { panic!() };
+    assert_eq!(e.tag.as_ref().map(|r| &r.phase), Some(&tag::Phase::Running));
+}

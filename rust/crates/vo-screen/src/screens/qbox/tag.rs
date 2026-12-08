@@ -230,7 +230,16 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun) {
             widgets::button(ui, row, ButtonKind::Plain, Label::new("Hide", 16.0), BoxAction::TagClose.into(), true)
         }
         Phase::Done => {
-            widgets::button(ui, row, ButtonKind::Primary, Label::new("Done", 16.0), BoxAction::TagClose.into(), true)
+            let (again, done) = row.split_left((row.w - 12.0) / 2.0, 12.0);
+            widgets::button(
+                ui,
+                again,
+                ButtonKind::Plain,
+                Label::new("Write again", 16.0),
+                BoxAction::WriteTag.into(),
+                true,
+            );
+            widgets::button(ui, done, ButtonKind::Primary, Label::new("Done", 16.0), BoxAction::TagClose.into(), true);
         }
         Phase::Failed(_) => {
             let (close, again) = row.split_left((row.w - 12.0) / 2.0, 12.0);

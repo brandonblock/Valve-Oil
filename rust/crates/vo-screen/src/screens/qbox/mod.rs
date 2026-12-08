@@ -69,6 +69,8 @@ pub enum BoxAction {
     StopFlow,
     /// The slot's filament page.
     Edit(usize),
+    /// The filament page opened from an empty Box slot only to write a spool tag.
+    OpenTagWrite(usize),
     /// Box N's heater page.
     Heater(usize),
     Back,
@@ -163,6 +165,9 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, v: &BoxView) {
 pub fn title(v: &BoxView) -> Option<String> {
     match &v.page {
         Page::Slots => None,
+        Page::Edit(e) if e.tag_only => {
+            Some(format!("Write tag · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot)))
+        }
         Page::Edit(e) if e.slot == EXTERNAL_SLOT => Some("External spool filament".into()),
         Page::Edit(e) => Some(format!("Box {} · {} filament", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))),
         Page::Heater(h) => Some(format!("Box {} heater", h.number)),
@@ -247,6 +252,12 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
                 v.page = Page::Edit(Edit::open(s, &b, &sl));
             }
         }
+        BoxAction::OpenTagWrite(i) => {
+            if let Some(sl) = slot_of(i).filter(|sl| model::slot_actions(&b, sl).write_tag) {
+                v.selected = Some(i);
+                v.page = Page::Edit(Edit::open_tag_write(s, &b, &sl));
+            }
+        }
         BoxAction::Heater(n) => {
             if b.ready && b.climate(n).is_some_and(|c| c.heater.is_some()) {
                 v.page = Page::Heater(HeaterSetup::open(s, &b, n));
@@ -257,12 +268,17 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
             let Page::Edit(e) = &mut v.page else { return Vec::new() };
             let Some(sl) = slot_of(e.slot) else { return Vec::new() };
             let (Some(filament), Some(color)) = (e.picked.filament.clone(), e.picked.color) else { return Vec::new() };
-            if b.busy || !b.can_write_tag || e.tag.is_some() {
+            if b.busy || !b.can_write_tag || e.tag.as_ref().is_some_and(|r| r.phase == tag::Phase::Running) {
                 return Vec::new();
             }
-            let colors = s.filament_list.as_ref().map(filaments::legacy_colors).unwrap_or_default();
-            let saved_vendor = edit::saved_vendor(s, e.slot);
-            let save = filaments::save_script(&sl, &e.picked, true, saved_vendor.as_deref(), &colors);
+            // Empty-slot writes and follow-up writes (e.g. flipping a double-sided spool) don't rewrite slot variables.
+            let save = if !e.tag_only && e.tag.is_none() {
+                let colors = s.filament_list.as_ref().map(filaments::legacy_colors).unwrap_or_default();
+                let saved_vendor = edit::saved_vendor(s, e.slot);
+                filaments::save_script(&sl, &e.picked, true, saved_vendor.as_deref(), &colors)
+            } else {
+                None
+            };
             let name = edit::picked_name(s, &b, e);
             e.tag = Some(tag::TagRun {
                 slot: e.slot,
@@ -294,7 +310,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
         BoxAction::Save => {
             if let Page::Edit(e) = &v.page {
                 let Some(sl) = slot_of(e.slot) else { return Vec::new() };
-                if b.busy || e.picked.filament.is_none() {
+                if b.busy || e.tag_only || e.picked.filament.is_none() {
                     return Vec::new();
                 }
                 let database = b.has_controller && s.filament_db.is_some();
@@ -399,7 +415,11 @@ pub fn view_from_json(v: &Value, s: &State) -> BoxView {
         Some("edit") => {
             let i = v["slot"].as_u64().unwrap_or(0) as usize;
             if let Some(sl) = b.slot(i).cloned() {
-                let mut e = Edit::open(s, &b, &sl);
+                let mut e = if v["tag_only"].as_bool().unwrap_or(false) {
+                    Edit::open_tag_write(s, &b, &sl)
+                } else {
+                    Edit::open(s, &b, &sl)
+                };
                 if let Some(c) = v["color"].as_str().and_then(Color::parse) {
                     e.picked.color = Some(c);
                 }
