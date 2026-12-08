@@ -25,13 +25,17 @@ Automatic updates and **Update now** don't install anything while Klipper isn't 
 
 **`A QIDI firmware update is in progress or did not finish; run ./install.sh to follow or finish it before anything else`:** run `~/valve-oil/install.sh`. See [A QIDI firmware update stopped part way](#a-qidi-firmware-update-stopped-part-way).
 
+### QIDI's update folder is empty
+
+**`QIDI's update folder, /home/qidi/update, is empty`** from the installer, an uninstall, or Valve Oil UI's Updates screen. Valve Oil reads the printer's QIDI firmware from `/home/qidi/update/firmware_manifest.json`, and QIDI's Offline Update empties that folder before it runs any package, such as an older Valve Oil USB drive with no copy of QIDI's files for the printer's firmware. The installer, uninstall, and the hourly update check put QIDI's files back by themselves, from the copy Valve Oil keeps on the printer or from this project's mirror, so this shows only when neither had them. Connect the printer to the internet and run `~/valve-oil/install.sh` again. Otherwise, download the QIDI firmware the message names for your printer from [QIDI's firmware page](https://wiki.qidi3d.com/en/firmware) and unzip it into `/home/qidi/update`. Don't install QIDI's package itself from the touchscreen for this, since it deletes the files in `~/printer_data/config`.
+
 ## The USB installer
 
 **The Valve Oil package isn't listed under Firmware → Offline Update.** The drive must be formatted FAT32, with the `QD_Update` folder at its top level as the zip has it. Each printer lists only its own package, named `QD_MAX4_…` on the Max 4, `QD_PLUS5_…` on the Plus 5, and `S5_…` on the Smart 5.
 
 **QIDI's app came back after the package installed, and Valve Oil's installer never appeared.** The installer can take several minutes to appear while the touchscreen app restarts and Klipper gets ready. If it never does, the drive has a log of why in `valve-oil/logs`, and the printer has one in `~/printer_data/logs`.
 
-**The touchscreen says QIDI's update files are missing.** QIDI's Offline Update empties `/home/qidi/update` before it runs any package, and the drive had no copy of QIDI's files for this printer's firmware. Nothing else was changed. Extract QIDI's firmware files for your printer and version into `/home/qidi/update`, or run the Offline Update with QIDI's own package.
+**The touchscreen says QIDI's update files are missing.** QIDI's Offline Update empties `/home/qidi/update` before it runs any package, and neither the drive, the copy Valve Oil keeps, nor this project's mirror had QIDI's files for this printer's firmware. Nothing else was changed. See [QIDI's update folder is empty](#qidis-update-folder-is-empty).
 
 **Install stopped.** The screen names the step that didn't finish, why, and what state the printer was left in. The log is on the drive as `valve-oil-install.log`. **Try again** runs the install again, and **Quit** gives the touchscreen back to QIDI's app.
 
@@ -251,7 +255,7 @@ Open a [GitHub issue](https://github.com/thelegendtubaguy/valve-oil/issues/new/c
 
 The quickest way is **Open an issue** under **Report a problem**, in the **Valve Oil** section of Fluidd's Settings or on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen. It downloads a support bundle, `valve-oil-support-<printer>-<time>.zip`, then opens the bug report form with the printer details filled in. Drag the zip into the form's **Logs and files**. **Download support bundle** on Valve Oil UI's [Diagnostics](valve-oil-ui.md#diagnostics) tab downloads the same bundle on its own.
 
-The bundle holds the printer's logs, the kernel's messages about USB devices and drives, which show a USB drive, Box, or board dropping off the printer's USB, the output of the last update, add-on change, and QIDI firmware update, the last [Diagnostics](#diagnostics) report, and the printer details. Logs can show the printer's network addresses, so look through it before you attach it. It doesn't include what the installer printed over SSH, so paste that in yourself.
+The bundle holds the printer's logs, the kernel's messages about USB devices and drives, which show a USB drive, Box, or board dropping off the printer's USB, the output of the last update, add-on change, and QIDI firmware update, the newest install and uninstall logs, the USB installer's hand-off log, the last [Diagnostics](#diagnostics) report, and the printer details. Logs can show the printer's network addresses, so look through it before you attach it. It doesn't include what the installer printed over SSH, so paste that in yourself.
 
 For a board Valve Oil doesn't support yet, use the link in the installer's output or in the board's printer warning instead. It opens the support form with the board's report filled in.
 

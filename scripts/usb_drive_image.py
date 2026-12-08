@@ -27,23 +27,23 @@ import hashlib
 import io
 import json
 import re
-import struct
 import sys
 import tarfile
 import urllib.request
 import zipfile
-import zlib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from installer.runtime import remote_zip
 from installer.runtime.naming import ARCHIVE_NAME
 
 USB_SOURCE = REPO_ROOT / "installer/usb"
 UPDATE_SCREEN = REPO_ROOT / "installer/runtime/update_screen.py"
 HANDOFF_PACKAGE = "valve-oil-usb-handoff"
+USER_AGENT = "valve-oil-build"
 # Higher than any QIDI version, so QIDI's app always counts the package as an update; it compares only after it has
 # emptied its update folder and unzipped the package there.
 SOC_VERSION = "99.99.99.99"
@@ -148,49 +148,12 @@ def read_deb(data: bytes) -> dict[str, bytes]:
 # ---- QIDI's files ---------------------------------------------------------------------------------------------------
 
 
-def _get(url: str, start: int, end: int) -> tuple[bytes, int]:
-    request = urllib.request.Request(url, headers={"Range": f"bytes={start}-{end}", "User-Agent": "valve-oil-build"})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        if response.status != 206:
-            raise ValueError(f"{url}: no range support (HTTP {response.status})")
-        total = int(response.headers["Content-Range"].rsplit("/", 1)[1])
-        return response.read(), total
-
-
 def _central_directory(url: str) -> dict[str, dict]:
-    _, total = _get(url, 0, 0)
-    tail, _ = _get(url, max(0, total - 65557), total - 1)
-    eocd = tail.rfind(b"PK\x05\x06")
-    if eocd < 0:
-        raise ValueError(f"{url}: no end of central directory")
-    _, _, _, _, count, cd_size, cd_offset, _ = struct.unpack_from("<IHHHHIIH", tail, eocd)
-    if cd_offset == 0xFFFFFFFF or count == 0xFFFF:
-        raise ValueError(f"{url}: zip64 is not handled")
-    directory, _ = _get(url, cd_offset, cd_offset + cd_size - 1)
-    members, pos = {}, 0
-    for _ in range(count):
-        (signature, _, _, _, method, _, _, crc, compressed, size, name_length, extra_length, comment_length, _, _, _,
-         offset) = struct.unpack_from("<IHHHHHHIIIHHHHHII", directory, pos)
-        if signature != 0x02014B50:
-            raise ValueError(f"{url}: bad central directory")
-        name = directory[pos + 46:pos + 46 + name_length].decode("utf-8")
-        members[name] = dict(method=method, crc=crc, compressed=compressed, size=size, offset=offset)
-        pos += 46 + name_length + extra_length + comment_length
-    return members
+    return remote_zip.central_directory(url, user_agent=USER_AGENT)
 
 
 def _read_member(url: str, member: dict) -> bytes:
-    header, _ = _get(url, member["offset"], member["offset"] + 29)
-    name_length, extra_length = struct.unpack_from("<HH", header, 26)
-    start = member["offset"] + 30 + name_length + extra_length
-    data, _ = _get(url, start, start + member["compressed"] - 1)
-    if member["method"] == 8:
-        data = zlib.decompress(data, -15)
-    elif member["method"] != 0:
-        raise ValueError(f"compression method {member['method']} is not handled")
-    if len(data) != member["size"] or zlib.crc32(data) & 0xFFFFFFFF != member["crc"]:
-        raise ValueError("size or CRC mismatch")
-    return data
+    return remote_zip.read_member(url, member, user_agent=USER_AGENT)
 
 
 def _pinned(data: bytes, pin) -> bool:

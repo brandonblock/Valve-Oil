@@ -2451,6 +2451,11 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 self.assertFalse(klipper_cfg.has_section(
                     installed, "filament_switch_sensor filament_switch_sensor"))
 
+                # Valve Oil's copy of QIDI's update folder (update_folder.py) is Valve Oil's state and goes too.
+                copy = printer_root / ".vo_qidi_update_folder"
+                copy.mkdir()
+                (copy / "set").write_text(firmware + "\n", encoding="utf-8")
+
                 responses = io.StringIO("Y\nunused\n")
                 base_urlopen = moonraker_urlopen()
                 idle_checks = 0
@@ -2470,6 +2475,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                     input_stream=responses,
                     urlopen=uninstall_urlopen,
                 )
+                self.assertFalse(copy.exists())
 
                 self.assertEqual(idle_checks, 2)
                 self.assertEqual(responses.readline(), "unused\n")
