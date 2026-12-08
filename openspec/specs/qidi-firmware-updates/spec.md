@@ -236,7 +236,7 @@ While a release, a firmware update, or a board flash is waiting, `vo_printer_war
 #### Scenario: Finished updates do not stay forever
 - **WHEN** an update has finished
 - **THEN** its result is shown until the operator closes it, and a successful result for at most a day after it finished
-- **AND** a failed or stopped result stays until it is closed or a later update replaces it
+- **AND** a failed or stopped result stays until it is closed or a later update replaces it, and an install of Valve Oil that finishes after it, however it was started, replaces it with the install's result
 
 #### Scenario: A problem is reported with a support bundle
 - **WHEN** the operator chooses to report a problem from the Valve Oil section
