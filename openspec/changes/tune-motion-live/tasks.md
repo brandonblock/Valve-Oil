@@ -87,5 +87,5 @@
 
 ## Workflow follow-up
 
+- Sync the spec deltas into `openspec/specs/` and archive the change before opening the PR, as the user asked.
 - Open one PR to `dev` for the whole change.
-- After merge, sync the spec deltas into `openspec/specs/` and archive the change.

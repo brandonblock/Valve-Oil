@@ -20,6 +20,17 @@ Motion's panel SHALL use the dark theme whichever theme the operator chose, and 
 - **WHEN** the operator uses the light theme and opens Motion
 - **THEN** Motion's panel is dark, and the rest of the page and the results under it follow the light theme
 
+### Requirement: Tune shows the camera and explains each calibration
+Tune SHALL use the page's full width. Each tab SHALL show the printer's camera beside its calibrations, the camera Home shows first or else the first camera, and none on a printer without one. Each calibration SHALL have a help button beside its title that opens what it does and how to use what it finds, and shows nothing until opened.
+
+#### Scenario: Watching a calibration run
+- **WHEN** the operator runs a calibration from Bed, Probe or Motion on a printer with a camera
+- **THEN** the camera shows beside the calibration's controls while it runs
+
+#### Scenario: Opening help
+- **WHEN** the operator opens a calibration's help on any screen width
+- **THEN** a panel says what the calibration does and how to use its result, fits on the screen, and closes on a click elsewhere, Escape, or scrolling
+
 ## MODIFIED Requirements
 
 ### Requirement: Homing status does not claim printer readiness
