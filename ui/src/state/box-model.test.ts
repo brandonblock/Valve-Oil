@@ -365,7 +365,7 @@ describe('the external spool with no Box', () => {
 
     it('unloads filament at the toolhead while the Box hub is clear, whatever QIDI last loaded', () => {
       expect(offered(withBox(true, 1), QIDI_BOX_EXTERNAL_SLOT)).toContain('unload')
-      expect(boxCommands.unload(withBox(true, 1), QIDI_BOX_EXTERNAL_SLOT)).toBe('UNLOAD_FILAMENT_CONTROL SLOT=16')
+      expect(boxCommands.unload(withBox(true, 1), QIDI_BOX_EXTERNAL_SLOT)).toBe('UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=1')
     })
 
     it('leaves filament through the Box hub, an unknown hub, or an empty toolhead to the Box’s slots', () => {
@@ -384,11 +384,11 @@ describe('the external spool with no Box', () => {
     })
   })
 
-  it('sends QIDI’s controller commands for slot 16, and never unloads it cold', () => {
+  it('sends QIDI’s controller commands for slot 16, and unloads it cold like a Box slot', () => {
     const b = noBox(true)
     expect(boxCommands.load(b, QIDI_BOX_EXTERNAL_SLOT)).toBe('LOAD_FILAMENT_CONTROL SLOT=16')
-    expect(boxCommands.unload(b, QIDI_BOX_EXTERNAL_SLOT)).toBe('UNLOAD_FILAMENT_CONTROL SLOT=16')
-    expect(boxCommands.unload(box({ commands: VALVE_OIL_COMMANDS }), SLOT_2B)).toBe('UNLOAD_FILAMENT_CONTROL SLOT=5 COLD=1')
+    expect(boxCommands.unload(b, QIDI_BOX_EXTERNAL_SLOT)).toBe('UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=1')
+    expect(boxCommands.unload(noBox(true, { commands: [] }), QIDI_BOX_EXTERNAL_SLOT)).toBe('UNLOAD_FILAMENT_CONTROL SLOT=16')
   })
 
   it('shows the external spool loaded exactly while the toolhead sensor detects filament', () => {

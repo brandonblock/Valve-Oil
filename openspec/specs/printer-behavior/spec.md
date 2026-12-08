@@ -775,23 +775,27 @@ Valve Oil's cut and the stock-named cutter macro SHALL let their post-cut retrac
 - **THEN** the toolhead still moves off the cutter to the cut's normal exit position before the error is reported
 
 ### Requirement: QIDI Box unload and eject with the nozzle cold
-Valve Oil's configuration SHALL run a Box slot's `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMENT_CONTROL` without heating the hotend while no print is running or paused, with `COLD=1` or no `COLD`, when the vendor flow has only Box heat, cut, unload, and eject steps; `COLD=0` SHALL leave them unchanged. Cold extruder retracts SHALL pass as during a cold cut, and extrusion below `min_extrude_temp` SHALL still be refused.
+Valve Oil's configuration SHALL run `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMENT_CONTROL` of a Box slot or the external spool without heating the hotend while no print is running or paused, with `COLD=1` or no `COLD`, when the vendor flow has only heat, cut, unload, and eject steps of the Box or the external spool; `COLD=0` SHALL leave them unchanged. Cold extruder retracts SHALL pass as during a cold cut, and extrusion below `min_extrude_temp` SHALL still be refused.
 
 #### Scenario: A cold unload or eject
 - **WHEN** a Box slot's unload or eject runs with `COLD=1` or no `COLD`, no print is running or paused, and the nozzle is below `min_extrude_temp`
 - **THEN** the vendor flow parks, cuts, retracts, and unloads or ejects without any `M109`, and finishes with the hotend off and without the vendor's post-heat dwell and wipe
 - **AND** afterwards extruder moves below `min_extrude_temp` are refused again
 
+#### Scenario: A cold external spool unload
+- **WHEN** the external spool's unload runs with `COLD=1` or no `COLD`, and no print is running or paused
+- **THEN** the vendor flow parks, cuts, retracts, and wipes without any `M109`, and finishes with the hotend off
+
 #### Scenario: Retrying a cold flow
 - **WHEN** a cold flow pauses at a failed step and `FLOW_RETRY` runs
 - **THEN** the step reruns cold, without heating
 
 #### Scenario: A flow with other steps
-- **WHEN** the vendor chooses a flow with steps other than Box heat, cut, unload, and eject, such as an external-spool unload
+- **WHEN** the vendor chooses a flow with steps other than heat, cut, unload, and eject, such as one that loads
 - **THEN** the flow runs and heats as the vendor's does, and with `COLD=1` the console says why it heats
 
 #### Scenario: A heated unload or eject
-- **WHEN** a Box unload or eject runs with `COLD=0`, during a print, for the external spool, or without `vo_cold_cut`, and gives no `COLD=1`
+- **WHEN** an unload or eject runs with `COLD=0`, during a print, or without `vo_cold_cut`, and gives no `COLD=1`
 - **THEN** the vendor flow runs and heats as the vendor's does
 
 #### Scenario: Cold during a print
@@ -818,6 +822,13 @@ Valve Oil's configuration SHALL run the part fan at full speed from the first of
 #### Scenario: A wipe on its own
 - **WHEN** a chute wipe runs outside a Box flow or tool change
 - **THEN** the part fan runs at full speed during the wipe and returns to its earlier speed when it ends
+
+### Requirement: QIDI Box flows never home Z
+Valve Oil's configuration SHALL let a `G28` that a vendor Box or external-spool flow runs home only X and Y, lazily when the vendor asked lazily, and SHALL leave `G28` outside those flows unchanged.
+
+#### Scenario: A flow after a print with the motors off
+- **WHEN** a vendor flow's bare `G28 O` runs with no axis homed, as after print end turns the motors off with a part on the bed
+- **THEN** X and Y home, Z doesn't, and the toolhead's Z stays where print end left it
 
 ### Requirement: QIDI Box flow stop
 Valve Oil's configuration SHALL let a vendor Box flow stop, from `FLOW_STOP` or the vendor's flow-stop endpoint, end the flow and return without blocking later G-code, SHALL turn the hotend off after stopping a flow only when no print is running or paused, and SHALL leave `FLOW_RETRY` unchanged. A vendor Box flow step that raises an error instead of failing SHALL leave the flow paused on that step, as a failed step does, so `FLOW_RETRY` and `FLOW_STOP` apply.

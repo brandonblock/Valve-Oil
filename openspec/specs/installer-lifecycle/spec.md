@@ -669,6 +669,7 @@ The update check SHALL be scheduled on every installation. Installing a release,
 - **WHEN** an enrolled check is about to install, finish a pending Klipper activation, start a firmware update, or flash boards, and Klipper reports `output_pin caselight` at 0
 - **THEN** it records a hold that ends 3 hours later, and while it lasts every Klipper start turns the chamber light off again
 - **AND** an ended hold is removed at the next Klipper start, a light that is on or can't be read gets no hold, and a check that holds the light and then changes nothing removes the hold it wrote
+
 ### Requirement: An earlier release's updater can read a newer release's package description
 A release's package description (`installer/package.yaml`) SHALL load with the package description parser of every published release from 26.11.11.2 on, because an earlier release's update check and Update now load the newly installed package description with their own parser once the install ends. Releases before 26.11.11.2 already reject fields that later releases need.
 
@@ -1798,7 +1799,7 @@ The status service SHALL report while an update check runs, the timer's included
 - **THEN** the check is refused with every reason
 
 ### Requirement: Valve Oil's services run from one native program
-Normal install and update SHALL run Valve Oil's services `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, and `vo-status` from one package-built native program, each under its own unit name, user, groups, sandboxing, priority, CPU pinning, memory ceiling, and restart policy. Every interface those services offer SHALL stay as the other requirements describe it.
+Normal install and update SHALL run Valve Oil's services `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, `vo-status`, and `vo-ssh-console` from one package-built native program, each under its own unit name, user, groups, sandboxing, priority, CPU pinning, memory ceiling, and restart policy. `vo-ssh-console` SHALL start only when a browser connects to it. Every interface those services offer SHALL stay as the other requirements describe it.
 
 #### Scenario: An update from a release that ran them from Python
 - **WHEN** an install or update replaces services an earlier release ran from Python files, and the operator, VO UI, the Fluidd fork, a Klipper module, or QIDI's Moonraker extension uses them
@@ -1856,3 +1857,20 @@ Install and update SHALL remove Shake&Tune that the operator installed by hand i
 #### Scenario: Something else is at that path
 - **WHEN** `klippy/extras/shaketune` is a regular file or folder, or a link that doesn't lead to an upstream Shake&Tune checkout
 - **THEN** the install leaves it and everything else alone and says so in its summary
+
+### Requirement: Valve Oil's login message
+An install SHALL show Valve Oil's header in the printer's SSH and console login message in place of QIDI's, without editing QIDI's files, and uninstall SHALL bring QIDI's back.
+
+#### Scenario: Logging in after an install
+- **WHEN** someone logs in to a printer with Valve Oil installed
+- **THEN** the message shows the Valve Oil logo, within 80 columns, in place of QIDI's banner and warning
+- **AND** under it the installed release, the printer, its QIDI firmware, the Klipper running, and the addresses of Valve Oil UI and Fluidd, each left out when the file it comes from can't be read
+- **AND** the system figures QIDI's other login scripts print follow it unchanged
+
+#### Scenario: An operator's own setting
+- **WHEN** the setting file that switches QIDI's header off exists and Valve Oil didn't write it
+- **THEN** the install keeps it as it is, and adds only Valve Oil's header
+
+#### Scenario: Uninstall
+- **WHEN** Valve Oil is uninstalled, whether or not the operator undoes the OS optimizations
+- **THEN** the files Valve Oil wrote are removed, so QIDI's header shows again, and a setting file Valve Oil didn't write is left as it is

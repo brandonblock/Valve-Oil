@@ -44,6 +44,7 @@ from . import earlier_names
 from . import thr_firmware
 from . import qidiclient_firmware_popup
 from . import addons_service
+from . import ssh_console
 from . import status_service
 from . import auto_update
 from . import remote_screen
@@ -55,6 +56,7 @@ from . import wifi_wait
 from . import zram_swap
 from . import printer_disruption
 from . import boot_screen
+from . import login_banner
 from . import touchscreen
 from . import vo_screen_service
 from . import box_config
@@ -150,6 +152,7 @@ SERVICE_NAMES = {
     remote_screen.UNIT: "the Printer screen service",
     addons_service.UNIT: "the add-ons service",
     status_service.UNIT: "the Valve Oil status service",
+    ssh_console.SOCKET: "the SSH console",
     box_config.UNIT: "the Valve Oil Box monitor",
     qidi_agent.UNIT: "Valve Oil's stand-in for the touchscreen app's duties",
     qidi_agent.BLOCK_UNIT: "Valve Oil's block of QIDI's servers",
@@ -184,7 +187,7 @@ SERVICE_STEP_NAMES = {AI_DETECTION_SERVICE: "QIDI AI detection"}
 # after it is patched, and waits for the install to end anyway. Valve Oil's agent follows the patched app, which no
 # longer connects as the agent it replaces. The LAN-only blocks come first, before anything that could reach QIDI. Both
 # touchscreen apps restart through touchscreen.restart, which acts on the one the operator chose.
-RESTART_ORDER = (zram_swap.UNIT, qidi_agent.BLOCK_UNIT, "nginx.service", MOONRAKER_SERVICE, KLIPPER_SERVICE, remote_screen.UNIT, addons_service.UNIT, status_service.UNIT, auto_update.TIMER_NAME, *touchscreen.UNITS, box_config.UNIT, qidi_agent.UNIT)
+RESTART_ORDER = (zram_swap.UNIT, qidi_agent.BLOCK_UNIT, "nginx.service", MOONRAKER_SERVICE, KLIPPER_SERVICE, remote_screen.UNIT, addons_service.UNIT, status_service.UNIT, ssh_console.SOCKET, auto_update.TIMER_NAME, *touchscreen.UNITS, box_config.UNIT, qidi_agent.UNIT)
 MOONRAKER_READY_TIMEOUT_SECONDS = 120
 
 
@@ -555,6 +558,27 @@ GUARDED_FILE_PATCHES = {
         create_if_missing=True,
         removes=True,
     ),
+    # The SSH console's service before its socket, so restoration stops the socket, and with it the service, first.
+    # Neither restart starts the console: restarting the socket restarts only a console already running.
+    ssh_console.SERVICE_OPERATION: _GuardedFilePatch(
+        label="Valve Oil SSH console unit",
+        file=lambda spec: ssh_console.SERVICE_FILE,
+        patch=ssh_console.patch_service,
+        restart_service=ssh_console.SOCKET,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    ssh_console.SOCKET_OPERATION: _GuardedFilePatch(
+        label="Valve Oil SSH console socket",
+        file=lambda spec: ssh_console.SOCKET_FILE,
+        patch=ssh_console.patch_socket,
+        restart_service=ssh_console.SOCKET,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        service_unit=ssh_console.SOCKET,
+    ),
     # Played at boot only; installing it starts nothing.
     boot_screen.UNIT_OPERATION: _GuardedFilePatch(
         label="Valve Oil boot animation unit",
@@ -570,6 +594,27 @@ GUARDED_FILE_PATCHES = {
         label="Valve Oil boot animation",
         file=lambda spec: boot_screen.PLAYER_FILE,
         patch=boot_screen.patch_player,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    # Shown from the next login. Valve Oil's header goes in before the setting that switches QIDI's off, so restoration
+    # brings QIDI's back before removing Valve Oil's.
+    login_banner.HEADER_OPERATION: _GuardedFilePatch(
+        label="Valve Oil login header",
+        file=lambda spec: login_banner.HEADER_FILE,
+        patch=login_banner.patch_header,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        mode=login_banner.HEADER_MODE,
+    ),
+    login_banner.SETTING_OPERATION: _GuardedFilePatch(
+        label="QIDI login header setting",
+        file=lambda spec: login_banner.SETTING_FILE,
+        patch=login_banner.patch_setting,
         restart_service=None,
         missing_message=None,
         skip_unrecognized=True,
@@ -1048,6 +1093,7 @@ def maybe_emit_system_dry_run(
                         remote_screen.UNIT: " and restart the printer screen service",
                         addons_service.UNIT: " and restart the add-ons service",
                         status_service.UNIT: " and restart the Valve Oil status service",
+                        ssh_console.SOCKET: " and restart the SSH console",
                         auto_update.TIMER_NAME: " and schedule the update check",
                         QIDICLIENT_SERVICE: " and restart QIDI's touchscreen app if it is the one running",
                         touchscreen.VO_SCREEN: " and restart the VO screen if it is the one running",
@@ -2287,7 +2333,7 @@ def apply_system_optimizations(
                 # A moved service's unit never runs, and its Python file never goes, without the program in place.
                 **{operation: lambda: _vo_services_current(root)
                    for operation in (*qidi_agent.NEEDS_PROGRAM, *remote_screen.NEEDS_PROGRAM,
-                                     *addons_service.NEEDS_PROGRAM, *status_service.NEEDS_PROGRAM,
+                                     *addons_service.NEEDS_PROGRAM, *status_service.NEEDS_PROGRAM, *ssh_console.NEEDS_PROGRAM,
                                      *vo_screen_service.NEEDS_PROGRAM)},
             }.get(operation_id)
             if env_ready is not None and not env_ready():
@@ -3532,7 +3578,7 @@ def _restore_guarded_file(guarded: _GuardedFilePatch, preimage: dict[str, Any], 
     _restore_file_preimage(preimage, paths=paths, root=root, sudo_password=sudo_password, run=run,
                            durable=guarded.binary is not None or guarded.raw)
     unit = PurePosixPath(str(preimage.get("path", "")))
-    if not preimage.get("exists") and unit.parent == PurePosixPath("/etc/systemd/system") and unit.suffix in {".service", ".timer"}:
+    if not preimage.get("exists") and unit.parent == PurePosixPath("/etc/systemd/system") and unit.suffix in {".service", ".timer", ".socket"}:
         # A removed unit whose last run failed stays listed as failed until the next boot otherwise.
         run_sudo_ignore_failure(["systemctl", "reset-failed", unit.name], run=run, password=sudo_password or "")
     if not preimage.get("exists") and guarded.directory:
@@ -4617,8 +4663,12 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         addons_service.SERVER_OPERATION,
         status_service.UNIT_OPERATION,
         status_service.SERVER_OPERATION,
+        ssh_console.SERVICE_OPERATION,
+        ssh_console.SOCKET_OPERATION,
         boot_screen.PLAYER_OPERATION,
         boot_screen.UNIT_OPERATION,
+        login_banner.HEADER_OPERATION,
+        login_banner.SETTING_OPERATION,
         vo_screen_service.CHECK_OPERATION,
         vo_screen_service.FALLBACK_UNIT_OPERATION,
         vo_screen_service.UNIT_OPERATION,
@@ -4695,7 +4745,9 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         adb_usb_only.OPERATION, remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION, remote_screen.NGINX_OPERATION,
         addons_service.UNIT_OPERATION, addons_service.SERVER_OPERATION,
         status_service.UNIT_OPERATION, status_service.SERVER_OPERATION,
+        ssh_console.SERVICE_OPERATION, ssh_console.SOCKET_OPERATION,
         boot_screen.PLAYER_OPERATION, boot_screen.UNIT_OPERATION,
+        login_banner.HEADER_OPERATION, login_banner.SETTING_OPERATION,
         vo_screen_service.CHECK_OPERATION, vo_screen_service.FALLBACK_UNIT_OPERATION, vo_screen_service.UNIT_OPERATION,
         vo_screen_service.QIDI_DROPIN_OPERATION, vo_screen_service.BACKLIGHT_RULE_OPERATION,
         box_config.MONITOR_OPERATION, box_config.UNIT_OPERATION, box_config.RULE_OPERATION,
@@ -5180,8 +5232,12 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             addons_service.SERVER_OPERATION,
             status_service.UNIT_OPERATION,
             status_service.SERVER_OPERATION,
+            ssh_console.SERVICE_OPERATION,
+            ssh_console.SOCKET_OPERATION,
             boot_screen.PLAYER_OPERATION,
             boot_screen.UNIT_OPERATION,
+            login_banner.HEADER_OPERATION,
+            login_banner.SETTING_OPERATION,
             vo_screen_service.CHECK_OPERATION,
             vo_screen_service.FALLBACK_UNIT_OPERATION,
             vo_screen_service.UNIT_OPERATION,

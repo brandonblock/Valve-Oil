@@ -1,6 +1,6 @@
 //! The little of WebSocket (RFC 6455) Valve Oil's services need: the upgrade request, the accept key, and frames.
 //!
-//! The remote screen reads request heads from its own listener ([`Connection::read_head`], [`parse_head`]). A
+//! The remote screen and the SSH console read request heads from their own listeners ([`Connection::read_head`], [`parse_head`]). A
 //! [`crate::Server`]'s request becomes a WebSocket through [`crate::Request::websocket`].
 
 use std::collections::HashMap;

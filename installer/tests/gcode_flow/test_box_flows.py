@@ -159,20 +159,29 @@ class BoxFlowTests(checks.FlowTestCase):
                     self.assertEqual([t for t in printer.toolhead.extruder.heater.targets if t > 0], [])
                     self.assertEqual(printer.variables()["last_load_slot"], EMPTY_SLOT)
 
-    def test_a_cold_unload_of_the_external_spool_heats_and_says_so(self):
-        """COLD=1 covers only flows made of Box heat, cut, unload, and eject steps. QIDI's external-spool unload
-        (flow 7) has steps of its own that it can't skip the heat of, so it has to heat as usual and tell the operator
-        why, not run half cold."""
+    def test_an_external_spool_unload_after_a_print_stays_cold_and_off_the_part(self):
+        """After a print, with the part cooling on the plate, the external spool's unload heated the nozzle and
+        homed Z onto the part (Max 4 operator report, 2026-12-08). PRINT_END turns the motors off, and QIDI's
+        external heat step sends a bare G28 O, which homed Z by probing the middle of the bed. The unload has to
+        run cold like a Box slot's, whether it asks with COLD=1 or doesn't say, and home only X and Y, leaving Z
+        where print end raised it, even when COLD=0 heats it."""
         for printer_id in FIRMWARE:
-            with self.subTest(printer=printer_id):
-                box = BoxSetup(boxes=1, enable_box=0, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, hub=None)
-                printer = self.printer(printer_id, box)
-                printer.command("UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=1")
-                checks.assert_no_errors(self, printer)
-                self.assert_parked_off(printer)
-                self.assertIn(240., printer.toolhead.extruder.heater.targets)
-                self.assertEqual(checks.cuts(printer), 1)
-                self.assertTrue(any("heats the nozzle" in line for line in printer.responses.lines))
+            for cold in (" COLD=1", "", " COLD=0"):
+                with self.subTest(printer=printer_id, command="UNLOAD_FILAMENT_CONTROL SLOT=16" + cold):
+                    box = BoxSetup(boxes=1, enable_box=0, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, hub=None)
+                    printer = self.printer(printer_id, box, at=(150., 150., 205.), homed=False)
+                    printer.command("UNLOAD_FILAMENT_CONTROL SLOT=16" + cold)
+                    checks.assert_no_errors(self, printer)
+                    self.assert_parked_off(printer)
+                    heated = [t for t in printer.toolhead.extruder.heater.targets if t > 0]
+                    self.assertEqual(heated, [240., 240.] if cold == " COLD=0" else [])
+                    self.assertEqual(checks.cuts(printer), 1)
+                    self.assertEqual([c.line for c in printer.trace
+                                      if c.name.upper().startswith("G28") and "Z" in c.line.upper().split()[1:]],
+                                     [])
+                    self.assertEqual({round(move.end[2], 3) for move in printer.toolhead.moves}, {205.})
+                    self.assertFalse(
+                        printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
 
     def test_a_cold_unload_is_refused_while_a_print_is_paused(self):
         """COLD=1 is for a printer between prints: it skips the flow's heating and lets cold pull-backs through. A
@@ -371,7 +380,7 @@ class BoxFlowTests(checks.FlowTestCase):
                 self.assertFalse(printer.is_shutdown())
 
     def test_an_external_spool_unload_on_a_box_printer_cuts_and_parks(self):
-        """With the external spool loaded (last_load_slot slot16) an unload runs QIDI's external flow 7: heat at the
+        """With the external spool loaded (last_load_slot slot16) an unload runs QIDI's external flow 7: park at the
         chute, cut and pull 60 mm back, wipe, and park with the heater off."""
         for printer_id in FIRMWARE:
             with self.subTest(printer=printer_id):

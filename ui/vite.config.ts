@@ -108,6 +108,14 @@ export default defineConfig({
       },
       // The touchscreen stream (vo-remote-screen), a websocket on the same origin.
       '/vo-remote-screen': { target: statusTarget, ws: true, changeOrigin: true },
+      // The SSH console (vo-ssh-console), a websocket on the same origin. Origin is rewritten to match, as the service
+      // refuses other origins.
+      '/vo-ssh-console': {
+        target: statusTarget,
+        ws: true,
+        changeOrigin: true,
+        configure: (proxy) => proxy.on('proxyReqWs', (req) => req.getHeader('origin') && req.setHeader('origin', new URL(statusTarget).origin)),
+      },
       // Valve Oil's add-ons service, on the same origin and with the same cross-origin rule.
       '/vo-addons': {
         target: statusTarget,

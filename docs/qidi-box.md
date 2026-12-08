@@ -163,17 +163,19 @@ Every other cut, by hand, while paused, or in a filament change, also moves the 
 
 ### Unloading and ejecting cold
 
-QIDI's Box unload and eject first heat the nozzle to the top of the filament's range, 280 °C for some ASA. Between prints, Valve Oil runs the same steps without heating, from the touchscreen, Valve Oil UI, Fluidd, or the console:
+QIDI's Box unload and eject, and its external spool unload, first heat the nozzle to the top of the filament's range, 280 °C for some ASA. Between prints, Valve Oil runs the same steps without heating, from the touchscreen, Valve Oil UI, Fluidd, or the console:
 
 ```gcode
 UNLOAD_FILAMENT_CONTROL SLOT=1
 EJECT_FILAMENT_CONTROL SLOT=1
+UNLOAD_FILAMENT_CONTROL SLOT=16
 ```
 
-`COLD=1` asks for a cold unload and says why when it can't be one. `COLD=0` heats the nozzle as QIDI does. **Unload** and **Eject** on the QIDI Box card send `COLD=1` unless a print is paused. With no heat there's no ooze, so QIDI's wait and nozzle wipe at the end are skipped.
+Slot 16 is the external spool. You can unload while a finished print cools on the bed. QIDI's loads and unloads home only X and Y, never Z, so the nozzle doesn't come down onto the part.
+
+`COLD=1` asks for a cold unload and says why when it can't be one. `COLD=0` heats the nozzle as QIDI does. **Unload** and **Eject** on the QIDI Box card, and the external spool's **Unload**, send `COLD=1` unless a print is paused. With no heat there's no ooze, so QIDI's wait and nozzle wipe at the end of a Box unload are skipped.
 
 - While a print is running or paused, unloads heat as QIDI's do.
-- The external spool's unload still heats.
 - If a cold unload keeps failing, for example because the cut didn't go all the way through, **Stop** it, then unload from the console with `COLD=0`.
 
 ## Nozzle wipes after loads and unloads
@@ -339,7 +341,7 @@ If the printer can't tell which slot's filament is at the hub, nothing moves and
 
 ### Unloading the external spool with a Box attached
 
-With a Box attached, the external spool's **Unload**, in Fluidd's and Valve Oil UI's Box cards, is there while the toolhead sensor detects filament, the hub sensor detects none, and no print is running or paused. It heats the nozzle, cuts the filament, and pulls it out of the extruder, as the touchscreen's external spool unload does.
+With a Box attached, the external spool's **Unload**, in Fluidd's and Valve Oil UI's Box cards, is there while the toolhead sensor detects filament, the hub sensor detects none, and no print is running or paused. It cuts the filament and pulls it out of the extruder, as the touchscreen's external spool unload does, without heating the nozzle between prints. See [Unloading and ejecting cold](#unloading-and-ejecting-cold).
 
 When the external spool was fed by hand after a Box load, QIDI's unload did nothing and said `传感器状态错误，请先清理耗材。` ("sensor state error, clear the filament first"). The unload now records the external spool as loaded first. This needs a USB Box.
 

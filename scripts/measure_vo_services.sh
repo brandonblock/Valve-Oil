@@ -32,7 +32,7 @@ case "$seconds" in ''|*[!0-9]*) echo "--seconds takes a whole number" >&2; exit 
 read -r -d '' SAMPLER <<'SAMPLER' || true
 set -eu
 window="$1"
-units="vo-qidi-block vo-remote-screen vo-qidi-agent vo-addons vo-status"
+units="vo-qidi-block vo-remote-screen vo-qidi-agent vo-addons vo-status vo-ssh-console"
 hz=$(getconf CLK_TCK)
 pids() { cat "/sys/fs/cgroup/system.slice/$1.service/cgroup.procs" 2>/dev/null || true; }
 ticks() {
