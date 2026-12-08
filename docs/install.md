@@ -63,6 +63,10 @@ Every install, update, and uninstall saves a log in `~/printer_data/logs`, such 
 
 The touchscreen shows the Valve Oil logo at power-on instead of QIDI's, with an oil drop animation until the touchscreen app starts. If the installer doesn't recognize the printer's boot partition, it says `Kept QIDI's boot logo:` and why, and leaves QIDI's logo. [Uninstall](#uninstall) puts QIDI's logo back.
 
+### The SSH login message
+
+When you log in over SSH, the printer shows the Valve Oil logo instead of QIDI's "QIDI TECH" banner and warranty notice. Under the logo are the Valve Oil release, the printer, its QIDI firmware, which Klipper is running, and the addresses of Valve Oil UI and Fluidd. The printer's load, memory, and disk figures follow as before. If you already have your own `/etc/default/armbian-motd`, the installer keeps it, and QIDI's banner shows above Valve Oil's. [Uninstall](#uninstall) puts QIDI's banner back.
+
 ### The touchscreen during an install
 
 While an install or update has Klipper stopped, the touchscreen shows Valve Oil's install screen with the step it's on, and can't be used. **Don't turn the printer off.** The touchscreen app you chose, QIDI's or the [VO screen](vo-screen.md), starts again when the install ends, whether it worked or not. If a board's firmware write can't be verified, the touchscreen stays on the install screen until you run the rescue command the installer printed.
