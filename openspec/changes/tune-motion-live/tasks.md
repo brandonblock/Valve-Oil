@@ -76,7 +76,7 @@
 
 ## 7. Integration
 
-- [ ] 7.1 Run `.venv-thr/bin/python scripts/check_changed.py`. It must pass.
+- [x] 7.1 Run `.venv-thr/bin/python scripts/check_changed.py`. It must pass.
 - [ ] 7.2 Install the branch on one printer of each model with `scripts/build_copy_dry_run.sh --host <ip> --install`, coordinating with other sessions. With no motion:
   - open Motion and see the live view
   - check that it refuses during a print
