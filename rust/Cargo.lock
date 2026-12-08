@@ -1284,6 +1284,7 @@ dependencies = [
  "rustfft",
  "rustls",
  "serde_json",
+ "sha1_smol",
  "turbojpeg",
  "ureq",
  "vo-common",

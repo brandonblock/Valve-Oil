@@ -9,7 +9,7 @@
 
 mod axes_map;
 mod belts;
-mod capture;
+pub(crate) mod capture;
 mod common;
 pub(crate) mod dsp;
 mod input_shaper;
@@ -71,7 +71,7 @@ fn run(capture: &mut Capture) -> Result<Output, String> {
 }
 
 /// Lowers this process's CPU and I/O priority, so Klipper's host isn't kept waiting.
-fn lower_priority() {
+pub(crate) fn lower_priority() {
     // SAFETY: plain system calls on this process, whose failure leaves the priority as it was.
     unsafe {
         libc::setpriority(libc::PRIO_PROCESS, 0, 19);

@@ -21,12 +21,14 @@ SOURCE_FILES = [
     'itersolve.c', 'trapq.c', 'pollreactor.c', 'msgblock.c', 'trdispatch.c',
     'kin_cartesian.c', 'kin_corexy.c', 'kin_corexz.c', 'kin_delta.c',
     'kin_deltesian.c', 'kin_polar.c', 'kin_rotary_delta.c', 'kin_winch.c',
-    'kin_extruder.c', 'kin_shaper.c', 'kin_idex.c', 'kin_generic.c'
+    'kin_extruder.c', 'kin_shaper.c', 'kin_idex.c', 'kin_generic.c',
+    'phase_shift.c'
 ]
 DEST_LIB = "c_helper.so"
 OTHER_FILES = [
     'list.h', 'serialqueue.h', 'stepcompress.h', 'steppersync.h',
-    'itersolve.h', 'pyhelper.h', 'trapq.h', 'pollreactor.h', 'msgblock.h'
+    'itersolve.h', 'pyhelper.h', 'trapq.h', 'pollreactor.h', 'msgblock.h',
+    'phase_shift.h'
 ]
 
 defs_stepcompress = """
@@ -87,6 +89,9 @@ defs_itersolve = """
     double itersolve_get_commanded_pos(struct stepper_kinematics *sk);
     double itersolve_get_gen_steps_pre_active(struct stepper_kinematics *sk);
     double itersolve_get_gen_steps_post_active(struct stepper_kinematics *sk);
+    int itersolve_has_position_filter(struct stepper_kinematics *sk);
+    void itersolve_set_position_filter_offset(struct stepper_kinematics *sk
+        , double offset);
 """
 
 defs_trapq = """
@@ -180,6 +185,25 @@ defs_kin_idex = """
     struct stepper_kinematics * dual_carriage_alloc(void);
 """
 
+# Valve Oil: step-timing phase correction (phase_shift.c)
+defs_phase_shift = """
+    struct phase_shift *phase_shift_alloc(void);
+    void phase_shift_free(struct phase_shift *ps);
+    void phase_shift_limits(int *maxh, int *nspd);
+    double phase_shift_velocity_window(void);
+    void phase_shift_set_mute(struct phase_shift *ps, int mute);
+    void phase_shift_set_params(struct phase_shift *ps, double origin
+        , double angle0, double k, double vmin, double vfull
+        , double vfade0, double vfade1, double vband);
+    int phase_shift_set_harmonics(struct phase_shift *ps, int nh, int *h);
+    int phase_shift_set_table(struct phase_shift *ps, int dir, int slot
+        , int n, double *v, double *mag_mm, double *pha);
+    double phase_shift_eval(struct phase_shift *ps, double pos
+        , double velocity);
+    void phase_shift_install(struct stepper_kinematics *sk
+        , struct phase_shift *ps);
+"""
+
 defs_serialqueue = """
     #define MESSAGE_MAX 64
     struct pull_queue_message {
@@ -240,7 +264,7 @@ defs_all = [
     defs_kin_cartesian, defs_kin_corexy, defs_kin_corexz, defs_kin_delta,
     defs_kin_deltesian, defs_kin_polar, defs_kin_rotary_delta, defs_kin_winch,
     defs_kin_extruder, defs_kin_shaper, defs_kin_idex,
-    defs_kin_generic_cartesian,
+    defs_kin_generic_cartesian, defs_phase_shift,
 ]
 
 # Update filenames to an absolute path

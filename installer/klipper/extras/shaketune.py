@@ -15,7 +15,8 @@
 #   delivers them, and Klipper holds none of them afterwards. Upstream keeps
 #   every sample as a Python object until a test ends, and the garbage
 #   collector's pauses then stop Klipper's host ("Timer too close" on belt B,
-#   upstream issues 238 and 285).
+#   upstream issues 238 and 285). The recorder is vo_accel_capture, shared
+#   with vo_phase_correction.
 # - The analysis is Valve Oil's program (vo-services shaketune analyze), run
 #   as its own low-priority process. Klipper waits for it with reactor pauses
 #   and loads no numpy or matplotlib (upstream issue 291).
@@ -46,7 +47,7 @@
 
 import array
 import bisect
-import datetime
+import importlib.util
 import json
 import logging
 import math
@@ -57,14 +58,35 @@ import subprocess
 import sys
 import time
 
+
+def _shared(name):
+    """Valve Oil's shared module installed beside this one as vo_<name>.py:
+    extras.vo_<name> in Klipper, else the source file next to this one (the
+    tests load this file on its own)."""
+    if __package__:
+        return importlib.import_module("%s.vo_%s" % (__package__, name))
+    key = "vo_" + name
+    if key not in sys.modules:
+        folder = os.path.dirname(os.path.abspath(__file__))
+        path = os.path.join(folder, key + ".py")
+        if not os.path.exists(path):
+            path = os.path.join(folder, name + ".py")
+        spec = importlib.util.spec_from_file_location(key, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules[key] = module
+    return sys.modules[key]
+
+
+accel_capture = _shared("accel_capture")
+Stream = accel_capture.Stream
+_remove = accel_capture.remove
+
 ANALYZER = "/usr/local/lib/valve-oil/vo-services"
 RESULTS_FOLDER = "vo_shaketune"
 CAPTURE_FORMAT = "vo-shaketune-capture"
 CAPTURE_VERSION = 1
 POLL_SECONDS = .2
-# How long to wait after the last move for the accelerometer's batch that
-# covers it; batches come every 0.5 s.
-TAIL_SECONDS = 2.
 # vo_resonance_sweep's switch and defaults, which Shake&Tune's sweeping test
 # follows too.
 SWEEP_VARIABLE = "vo_resonance_sweep"
@@ -221,56 +243,6 @@ class TestAxis:
                 or (self._dir[2] and 'z' in chip_axis))
     def get_point(self, length):
         return tuple(d * length for d in self._dir[:self.dims])
-
-
-# ------------------------------------------------------------------ capture
-class Capture:
-    """A .vost capture file: JSON records, each sample record followed by its
-    samples as little-endian doubles (time, x, y, z)."""
-    def __init__(self, path, tool, params):
-        self.path = path
-        self.file = open(path, "wb")
-        self.finished = False
-        created = datetime.datetime.now().astimezone().isoformat(
-            timespec="seconds")
-        self._record({"format": CAPTURE_FORMAT, "version": CAPTURE_VERSION,
-                      "tool": tool, "created": created, "params": params})
-    def _record(self, header, payload=b""):
-        self.file.write(json.dumps(header, separators=(",", ":")).encode()
-                        + b"\n")
-        if payload:
-            self.file.write(payload)
-    def samples(self, name, values):
-        count = len(values) // 4
-        if not count:
-            return
-        if sys.byteorder != "little":
-            values = array.array("d", values)
-            values.byteswap()
-        self._record({"m": name, "n": count}, values.tobytes())
-    def cruise(self, name, start, end):
-        """A vibrations stroke's constant-speed window, in print time."""
-        self._record({"m": name, "cruise": [start, end]})
-    def rest(self, name, windows):
-        """An axes map move's rest windows before and after it."""
-        self._record({"m": name, "rest": [list(w) for w in windows]})
-    def finish(self):
-        self._record({"end": True})
-        self.file.close()
-        self.finished = True
-    def discard(self):
-        try:
-            self.file.close()
-        except Exception:
-            pass
-        _remove(self.path)
-
-
-def _remove(path):
-    try:
-        os.remove(path)
-    except OSError:
-        pass
 
 
 def _queue_time(toolhead):
@@ -435,162 +407,6 @@ class Hold:
         self.renewed = now
         self.stopping = False
         self.stop_at = None
-
-
-class Stream:
-    """Records one accelerometer into a capture while it runs. Each
-    measurement is a window of print time; samples outside every window are
-    dropped. Each batch is written as it arrives, and no sample is kept."""
-    def __init__(self, printer, chip, capture):
-        self.printer = printer
-        self.reactor = printer.get_reactor()
-        self.toolhead = printer.lookup_object('toolhead')
-        self.chip = chip
-        self.capture = capture
-        self.windows = []
-        self.index = 0
-        self.last_time = None
-        self.done = False
-        self.finishing = False
-        self.counts = {}
-        self.helper = self.timer = None
-    def start(self):
-        bulk = getattr(self.chip, 'batch_bulk', None)
-        if bulk is not None and hasattr(bulk, 'add_client'):
-            bulk.add_client(self._client)
-        else:
-            # An accelerometer without Klipper's bulk helper: its own client,
-            # drained to the file every 100 ms.
-            self.helper = self.chip.start_internal_client()
-            self.timer = self.reactor.register_timer(
-                self._drain, self.reactor.monotonic() + .1)
-    def begin(self, name):
-        self.windows.append(
-            [name, self.toolhead.get_last_move_time(), None])
-        self.counts.setdefault(name, 0)
-    def end(self):
-        self.windows[-1][2] = self.toolhead.get_last_move_time()
-    def _client(self, msg):
-        if self.done:
-            return False
-        self._take(msg)
-        return not self.done
-    def _drain(self, eventtime):
-        msgs, self.helper.msgs = self.helper.msgs, []
-        for msg in msgs:
-            if self.done:
-                break
-            self._take(msg)
-        if self.done:
-            # stop() unregisters the timer.
-            self.helper.is_finished = True
-            return self.reactor.NEVER
-        return eventtime + .1
-    def _take(self, msg):
-        data = msg.get('data') if isinstance(msg, dict) else None
-        if not data:
-            return
-        windows = self.windows
-        values = array.array("d")
-        name = None
-        for sample in data:
-            t = sample[0]
-            self.last_time = t
-            while (self.index < len(windows)
-                   and windows[self.index][2] is not None
-                   and t > windows[self.index][2]):
-                if values:
-                    self._write(name, values)
-                    values = array.array("d")
-                self.index += 1
-            if self.index >= len(windows):
-                continue
-            window = windows[self.index]
-            if t < window[1]:
-                continue
-            name = window[0]
-            values.extend(sample[:4])
-        if values:
-            self._write(name, values)
-        # Done once a sample is past the last measurement's end, after the
-        # last measurement has begun and ended.
-        if self.finishing and self.last_time is not None \
-                and self.last_time >= windows[-1][2]:
-            self.done = True
-    def _write(self, name, values):
-        self.capture.samples(name, values)
-        self.counts[name] += len(values) // 4
-    def finish(self, gcmd):
-        """After the last window's moves: wait for the batch that covers
-        them, then stop the accelerometer."""
-        if self.windows and self.windows[-1][2] is None:
-            self.end()
-        self.toolhead.wait_moves()
-        self.finishing = bool(self.windows)
-        deadline = self.reactor.monotonic() + TAIL_SECONDS
-        while not self.done:
-            now = self.reactor.monotonic()
-            if now >= deadline:
-                break
-            self.reactor.pause(now + .05)
-        self.stop()
-        empty = [name for name, count in self.counts.items() if not count]
-        if empty:
-            raise gcmd.error(
-                "The accelerometer '%s' measured no data for %s."
-                % (getattr(self.chip, 'name', 'accelerometer'),
-                   ", ".join(empty)))
-    def stop(self):
-        """Stop recording: the client unregisters on the next batch."""
-        self.done = True
-        if self.helper is not None:
-            self.helper.is_finished = True
-            if self.timer is not None:
-                self.reactor.unregister_timer(self.timer)
-                self.timer = None
-
-
-# ----------------------------------------------------------------- settings
-class Limits:
-    """The toolhead's limits and input shaping as a test found them, put back
-    by restore() however the test ends."""
-    def __init__(self, printer, disable_shaping):
-        self.printer = printer
-        self.gcode = printer.lookup_object('gcode')
-        toolhead = printer.lookup_object('toolhead')
-        status = toolhead.get_status(printer.get_reactor().monotonic())
-        self.saved = {key: status[key] for key in (
-            'max_velocity', 'max_accel', 'minimum_cruise_ratio',
-            'square_corner_velocity') if key in status}
-        self.input_shaper = None
-        if disable_shaping:
-            self.input_shaper = printer.lookup_object('input_shaper', None)
-            if self.input_shaper is not None:
-                self.input_shaper.disable_shaping()
-    def set(self, accel, scv=None):
-        script = "SET_VELOCITY_LIMIT ACCEL=%.3f" % (accel,)
-        if 'minimum_cruise_ratio' in self.saved:
-            script += " MINIMUM_CRUISE_RATIO=0"
-        if scv is not None:
-            script += " SQUARE_CORNER_VELOCITY=%.3f" % (scv,)
-        self.gcode.run_script_from_command(script)
-    def restore(self):
-        names = (("VELOCITY", 'max_velocity'), ("ACCEL", 'max_accel'),
-                 ("MINIMUM_CRUISE_RATIO", 'minimum_cruise_ratio'),
-                 ("SQUARE_CORNER_VELOCITY", 'square_corner_velocity'))
-        script = "SET_VELOCITY_LIMIT" + "".join(
-            " %s=%.3f" % (param, self.saved[key])
-            for param, key in names if key in self.saved)
-        try:
-            self.gcode.run_script_from_command(script)
-        except Exception:
-            logging.exception("vo_shaketune: restoring %s failed", script)
-        if self.input_shaper is not None:
-            try:
-                self.input_shaper.enable_shaping()
-            except Exception:
-                logging.exception("vo_shaketune: re-enabling input shaping"
-                                  " failed")
 
 
 def _sweep_enabled(printer):
@@ -855,7 +671,7 @@ class ShakeTune:
         point = self._test_point(gcmd, points, z_height, x_pos, y_pos)
         self._require_homed(gcmd)
         hold = Hold(axis, freq, top, bool(lease), duration, now)
-        limits = Limits(self.printer, disable_shaping=True)
+        limits = self._limits(True)
         try:
             self.hold = hold
             self.timeline = []
@@ -1181,6 +997,10 @@ class ShakeTune:
             sweeping_accel, sweeping_period)
         return test_params, seq, points
 
+    def _limits(self, disable_shaping):
+        return accel_capture.Limits(self.printer, disable_shaping,
+                                    "vo_shaketune")
+
     def _folder(self, tool):
         folder = os.path.join(self.results_root, tool)
         os.makedirs(folder, exist_ok=True)
@@ -1201,7 +1021,8 @@ class ShakeTune:
         name = stem + ".vost"
         if not self.settings['keep_raw_data']:
             name = "." + name
-        return Capture(os.path.join(folder, name), tool, params)
+        return accel_capture.Capture(os.path.join(folder, name), tool, params,
+                                     CAPTURE_FORMAT, CAPTURE_VERSION)
 
     def _analyze(self, gcmd, tool, capture, stem_info):
         """Run the analysis on a finished capture; returns the result's path
@@ -1423,7 +1244,7 @@ class ShakeTune:
         point = self._test_point(gcmd, points, z_height)
         self._require_homed(gcmd)
         captures = []
-        limits = Limits(self.printer, disable_shaping=True)
+        limits = self._limits(True)
         try:
             for axis in axes:
                 vib_dir, label = AXES[axis]
@@ -1474,7 +1295,7 @@ class ShakeTune:
         point = self._test_point(gcmd, points, z_height)
         self._require_homed(gcmd)
         stem_info = self._stem("belts")
-        limits = Limits(self.printer, disable_shaping=True)
+        limits = self._limits(True)
         capture = None
         try:
             capture = self._capture("belts", stem_info, {
@@ -1533,7 +1354,7 @@ class ShakeTune:
         self._require_homed(gcmd)
         seq = static_test(freq, accel_per_hz, duration)
         stem_info = self._stem("static_freq") if create_graph else None
-        limits = Limits(self.printer, disable_shaping=True)
+        limits = self._limits(True)
         capture = None
         try:
             toolhead.manual_move(point, travel)
@@ -1620,7 +1441,7 @@ class ShakeTune:
         motors = _motors(self.printer, ("stepper_x", "stepper_y"))
         mid_x, mid_y = self._center()
         stem_info = self._stem("vibrations")
-        limits = Limits(self.printer, disable_shaping=False)
+        limits = self._limits(False)
         capture = None
         try:
             limits.set(accel, scv=5.)
@@ -1744,7 +1565,7 @@ class ShakeTune:
         mid_x, mid_y = self._center()
         half = SEGMENT_LENGTH / 2.
         stem_info = self._stem("axes_map")
-        limits = Limits(self.printer, disable_shaping=True)
+        limits = self._limits(True)
         capture = None
         try:
             limits.set(accel, scv=5.)

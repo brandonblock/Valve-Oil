@@ -165,6 +165,39 @@ The live view is off during a print, paused or running, and stops when one start
 
 If you installed Shake&Tune yourself, the installer removes it and says so. That covers its folder, its link in QIDI's Klipper, its entry in Moonraker's update manager, its links and `[include]` lines in the config folder, and your `[shaketune]` section. Your earlier results in `config/ShakeTune_results/` stay. Uninstalling Valve Oil doesn't put Shake&Tune back.
 
+## Phase correction
+
+A stepper motor doesn't turn perfectly evenly. Within every 4 full steps (0.78 mm of belt on these printers) it runs a little ahead and a little behind, the same way each time. The toolhead picks that up as vibration at the motor's own frequencies, one cause of fine vertical lines on walls. Phase correction measures each X and Y motor's ripple with the toolhead accelerometer, then lands each step a few microseconds earlier or later to cancel it. Nothing is flashed, and the motors' current and drivers stay as they are.
+
+It runs on [Valve Oil's Klipper](klipper.md), on printers whose X and Y motors have Trinamic drivers. That's the Plus 5. The Max 4's closed-loop motors and the Smart 5's motors have no such drivers, so there the card and the commands say phase correction isn't available, and why. On the Plus 5, with the correction on, motor vibration measured 89% lower on X and 83% lower on Y, and all toolhead vibration above 20 Hz 59% and 46% lower. In a test tower, walls printed at 40 mm/s came out clearly smoother with it on. At 80 mm/s and faster the difference was small.
+
+Run it from the **Phase correction** card on Valve Oil UI's Tune → Motion screen, or from the console:
+
+| Command | What it does | Takes about |
+|---|---|---|
+| `VO_PHASE_CORRECTION_CALIBRATE [STEPPER=] [SPEEDS=] [MAX_SPEED=250] [ACCEL=4000]` | Measures each motor at speeds from about 20 to 270 mm/s, saves the correction, and switches it on. | 12 minutes |
+| `VO_PHASE_CORRECTION_VERIFY [STEPPER=] [SPEEDS=] [REPEATS=3]` | Measures with the correction off and on in random pairs and reports how much vibration it removes. It changes nothing. | 8 minutes |
+| `VO_PHASE_CORRECTION_ENABLE`, `VO_PHASE_CORRECTION_DISABLE` | Switches the correction on or off. The choice holds through restarts. They also work in a print's G-code, for a test print that compares the two. Each one stops the toolhead for a moment, so put it at a layer change. | |
+| `VO_PHASE_CORRECTION_RESTORE` | Goes back to the calibration before the last one. | |
+| `VO_PHASE_CORRECTION_STOP` | Stops a calibration or verification after the current stroke. The card's **Stop** does the same. | |
+| `VO_PHASE_CORRECTION_STATUS` | Says whether each motor is corrected, and why not. | |
+
+Home the printer first, from the console. The card homes it for you. Calibration and verification move the toolhead fast along each motor's diagonal through the bed centre, so clear the whole bed. They're loud at the top speeds. Both are refused during a print. On the Plus 5 the strokes stay in front of Y310, clear of the waste chute.
+
+**What the card shows.** It lists each motor as corrected or not, with the reason, and switches the correction on and off. A report opens with each motor's headline reduction, the ripple before and after, and the vibration by speed. A verification also shows the change at each speed with its uncertainty, and the vibration over speed and frequency in 3D. **How it works** draws what the saved correction does to one motor, at a speed you pick.
+
+**Results** are in `config/vo_phase_correction/`. `profile.json` is the correction in use, `profile.prev.json` the one before it, and the newest 10 calibration and verification reports are kept. A QIDI firmware update keeps them. Uninstall leaves them.
+
+**When a motor isn't corrected:**
+
+- **Setup changed since calibration.** A motor's run current, microsteps, or driver settings differ from when it was calibrated. Calibrate again. It switches back on by itself if the settings go back.
+- **No angle.** The driver's position counter couldn't be read. Home the printer, and if it stays, restart Klipper.
+- **Steps lost.** The driver's counter no longer matches the steps Klipper sent, so the motor may have skipped. Home the printer. It's corrected again after the home.
+
+Homing and probing moves are never corrected, and nothing changes below about 2 mm/s.
+
+**What's different from installing klipper-phase-correction yourself.** This is [klipper-phase-correction](https://github.com/tetsu97/klipper-phase-correction)'s method, built into Valve Oil. The analysis runs as its own program at low priority instead of inside Klipper, so measuring doesn't hold Klipper up. Nothing is compiled on the printer. The driver's own position counter sets the motor's angle, so the Plus 5's drivers, which rest between microsteps, are corrected instead of refused. It has no web panel or KlipperScreen menu of its own, and none of its experimental modes, such as writing the driver's microstep table, two-motor axes, or IDEX.
+
 ## Bed soak test
 
 The bed and frame keep moving for a while after the bed reaches temperature. If the bed is still moving after print start's mesh, the first layer changes. The bed soak test measures how long your printer takes at the temperatures you print at, so you know how long to let it heat before printing. It only reports. Print start doesn't change.

@@ -1272,6 +1272,17 @@ On printers with QIDI's closed-loop X/Y drivers, while the X/Y homing guard is o
 - **WHEN** QIDI's `cl_interface` reports a closed-loop motor firmware upgrade in progress as QIDI's homing arms the drivers for an X or Y touch
 - **THEN** homing fails before the toolhead moves, with an error saying a motor firmware upgrade is running
 
+### Requirement: G28 with several X/Y axes homes each
+On Valve Oil's Klipper, a CoreXY `G28` that names several axes SHALL home each of them in turn, X, then Y, then Z, as upstream Klipper does. QIDI's Z homing retries SHALL apply to Z only. QIDI's Klipper keeps its own behavior, where only the last axis given homes.
+
+#### Scenario: G28 X Y
+- **WHEN** `G28 X Y` runs on Valve Oil's Klipper on a CoreXY printer, with no homing macro splitting the axes
+- **THEN** X homes, then Y homes, and both are marked homed
+
+#### Scenario: Z homing retry
+- **WHEN** a `G28` that includes Z fails with no trigger on the Z endstop
+- **THEN** Z homing is retried up to QIDI's five times, and the other axes home once as before
+
 ### Requirement: QIDI RS-485 device evidence
 Valve Oil's configuration SHALL detect QIDI RS-485 Boxes, buffers, and racks without changing how QIDI's code talks to them. Once detected, it SHALL record RS-485 frames in both directions, QIDI's RS-485 log lines, and status changes outside `klippy.log`, keep a shareable report current, and ask once per Klipper start for an issue. Chip ids and USB serial numbers SHALL be salted hashes. `VO_RS_BOX_REPORT` SHALL write the report on demand.
 

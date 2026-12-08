@@ -263,6 +263,7 @@ install:
       - "resonance_sweep.cfg"
       - "bed_soak.cfg"
       - "shaketune.cfg"
+      - "phase_correction.cfg"
       - "update_lights.cfg"
       - "lights.cfg"
       - "renamed_commands.cfg"
@@ -410,9 +411,15 @@ install:
     - id: print_offset
       source: "klipper/extras/print_offset.py"
       destination: "klippy/extras/vo_print_offset.py"
+    - id: accel_capture
+      source: "klipper/extras/accel_capture.py"
+      destination: "klippy/extras/vo_accel_capture.py"
     - id: shaketune
       source: "klipper/extras/shaketune.py"
       destination: "klippy/extras/vo_shaketune.py"
+    - id: phase_correction
+      source: "klipper/extras/phase_correction.py"
+      destination: "klippy/extras/vo_phase_correction.py"
     - id: klipper_switch
       source: "klipper/extras/klipper_switch.py"
       destination: "klippy/extras/vo_klipper.py"
