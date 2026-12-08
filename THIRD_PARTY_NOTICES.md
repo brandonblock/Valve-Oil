@@ -69,6 +69,16 @@ The file is Moonraker `v0.9.3`'s `moonraker/components/mqtt.py`, Copyright (C) 2
 
 Copyright (C) 2024 Félix Boisselier (Frix_x), distributed under GNU GPLv3. Valve Oil ported Shake&Tune's measurement commands to a Klipper module that streams accelerometer samples to a file, and its analysis to Rust, starting 2026-12-06. Each file's header says which upstream files it comes from and what changed.
 
+### WobbleScope
+
+- Source: <https://github.com/mjonuschat/wobblescope> (v0.4.5, commit `eef4b20`)
+- License: GPL-3.0-or-later, used here under GPL-3.0
+- Paths:
+  - `rust/vo-services/src/shaketune/`
+  - `scripts/shaketune_reference.py`
+
+WobbleScope is a port of Shake&Tune by Morton Jonuschat (mjonuschat). Its repository carries no copyright line of its own, and its `LICENSE` and `Cargo.toml` give GPL-3.0-or-later. Valve Oil ported its corrections to Shake&Tune's analysis into the Rust analysis and the reference script on 2026-12-08, as `rust/vo-services/src/shaketune/README.md` lists. Each module's header names the WobbleScope files it ports from.
+
 ### Moonraker Timelapse
 
 - Source: <https://github.com/mainsail-crew/moonraker-timelapse>

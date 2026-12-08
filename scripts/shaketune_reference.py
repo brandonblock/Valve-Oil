@@ -10,10 +10,12 @@ Each recording is described by a small spec, the `synth` object in the reference
 Rust tests make its samples from it with the same arithmetic (sines, a linear sweep through resonances, acceleration
 pulses, and xorshift64* noise), so no recording is committed.
 
-Upstream runs as published except for the fixes Valve Oil's port makes (openspec/changes/add-shaketune/design.md):
-damping from the half-power points of the power spectrum (max/2), a NaN belts similarity reported as none, the last
-mechanical health range inclusive, and each belt's own peaks in the offset table. They're applied here by replacing
-the functions concerned, so the reference is what the port must compute.
+Upstream runs as published except for the fixes Valve Oil's port makes (openspec/changes/add-shaketune/design.md and
+openspec/changes/tune-motion-live/design.md): damping from the half-power points of the power spectrum (max/2), the last
+mechanical health range inclusive, each belt's own peaks in the offset table, and WobbleScope's corrections
+(mjonuschat/wobblescope, GPL-3.0-or-later, ported here as in the Rust port, which lists them in its README). They're
+applied by replacing the functions concerned, so the reference is what the port must compute. The cruise and rest
+windows aren't here, as the recordings have none, so the Rust tests check those against cases of their own.
 
 Run it with upstream's checkout (main 354ee4b was used) and numpy before 2.0, which upstream needs for np.trapz:
 
