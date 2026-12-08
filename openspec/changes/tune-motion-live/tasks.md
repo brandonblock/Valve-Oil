@@ -49,8 +49,8 @@
 
 - [x] 5.1 Rework `screens/Tune.tsx` into Bed, Probe and Motion with the homing status in the header and the old links mapped. Move the bed, soak and leveling cards to Bed, and probe, load cell, endstops and helpers to Probe. Remove Klipper's input shaper card and its log parsing. Verify with unit tests of tab selection and the old links, the homing-header scenarios from the spec, and screenshots of each tab at 1600 px, 1024 px and 390 px against the fake Moonraker.
 - [ ] 5.2 Add `components/tune/motion/live-protocol.ts` and `useLiveAccel()`, which decode frames, reconnect, and pause while hidden. Verify with tests that decode frames written by the Rust tests' fixtures, and that the socket closes when Motion is left or the page is hidden.
-- [ ] 5.3 Port the mockup's spectrum, waterfall, traces, meters and readout to TypeScript canvas renderers in `components/tune/motion/`. Verify with unit tests of the scales and peak labels, and a screenshot comparison against mockup C in dark and light themes.
-- [ ] 5.4 Build `MotionPanel`, `ToolRail` and `Inspector` per mockup C:
+- [x] 5.3 Port the mockup's spectrum, waterfall, traces, meters and readout to TypeScript canvas renderers in `components/tune/motion/`. Verify with unit tests of the scales and peak labels, and a screenshot comparison against mockup C in dark and light themes.
+- [x] 5.4 Build `MotionPanel`, `ToolRail` and `Inspector` per mockup C:
   - live tools: levels, Shake with its confirmation and slider, Tap test, peaks, and the paused and printing states
   - each tool's options, Run with confirmation, saved values and past results
   - the running test's live response overlay and step progress
@@ -58,8 +58,8 @@
   - the stacked layout below `lg`
 
   Verify against the fake Moonraker: run each tool, a hold with slider changes, a tap, and a print starting mid-stream. Check screenshots at the three widths.
-- [ ] 5.5 Add `dev/fake/accel.mjs`, which serves `/vo-status/live` from the mockup's model, with tap, hold, sweeps tagged with frequency, and `vo_shaketune` status stepping. Document it in `ui/README.md`'s fake table and `dev/fake/README.md`. Verify that `npm run dev:fake` shows each scenario.
-- [ ] 5.6 Add en, es and ru strings as bare labels. Verify with `node scripts/check-i18n.mjs`, and check that Russian labels fit the inspector at 1024 px.
+- [x] 5.5 Add `dev/fake/accel.mjs`, which serves `/vo-status/live` from the mockup's model, with tap, hold, sweeps tagged with frequency, and `vo_shaketune` status stepping. Document it in `ui/README.md`'s fake table and `dev/fake/README.md`. Verify that `npm run dev:fake` shows each scenario.
+- [x] 5.6 Add en, es and ru strings as bare labels. Verify with `node scripts/check-i18n.mjs`, and check that Russian labels fit the inspector at 1024 px.
 
 ## 6. Docs, credits, version
 
