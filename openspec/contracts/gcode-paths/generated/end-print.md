@@ -313,7 +313,7 @@ Forbidden patterns:
 
 Condition: `the operator stops the print from Fluidd, the touchscreen, or the console`
 
-Source: `installer/klipper/macros/cancel.cfg:47-72`
+Source: `installer/klipper/macros/cancel.cfg:61-86`
 
 Direct visible macro calls in branch slice:
 
@@ -344,7 +344,7 @@ Forbidden patterns:
 
 Condition: `every operator cancel; the bed drops only with Z homed in Klipper, and the toolhead goes to the chute only with X and Y homed`
 
-Source: `installer/klipper/macros/cancel.cfg:76-91`
+Source: `installer/klipper/macros/cancel.cfg:90-105`
 
 Direct visible macro calls in branch slice:
 
@@ -409,7 +409,7 @@ Forbidden patterns:
 
 Condition: `the nozzle is at or above 170C when the print is stopped`
 
-Source: `installer/klipper/macros/cancel.cfg:99-110`
+Source: `installer/klipper/macros/cancel.cfg:113-124`
 
 Direct visible macro calls in branch slice:
 
@@ -432,11 +432,11 @@ Forbidden patterns:
 - `M109`
 - `TEMPERATURE_WAIT`
 
-### cancel_on_error_without_moving
+### cancel_on_error_drops_the_bed_only
 
-Condition: `a print error cancels the print where the toolhead is`
+Condition: `a print error cancels the print, dropping the bed up to 50 mm when Z is homed and moving nothing else`
 
-Source: `installer/klipper/macros/cancel.cfg:18-41`
+Source: `installer/klipper/macros/cancel.cfg:26-55`
 
 Direct visible macro calls in branch slice:
 
@@ -447,6 +447,7 @@ Direct visible macro calls in branch slice:
 - `M107`
 - `M106`
 - `restore_gcode_state`
+- `save_gcode_state`
 - `G31`
 - `clear_pause`
 
@@ -457,6 +458,10 @@ Ordered invariants:
 - `M141 S0`
 - `VO_DISABLE_BOX_HEATER`
 - `M106 P4 S0`
+- `{% if 'z' in th.homed_axes and drop > 0 %}`
+- `G91`
+- `G1 Z{drop} F600`
+- `RESTORE_GCODE_STATE NAME=vo_error_drop_state`
 - `G31`
 - `CLEAR_PAUSE`
 - `_KM_CANCEL_PRINT_BASE`
@@ -464,9 +469,12 @@ Ordered invariants:
 Forbidden patterns:
 
 - `G0 `
-- `G1 `
+- `G1 X`
+- `G1 Y`
+- `G1 E`
 - `G28`
 - `OPTIMIZED_MOVE_TO_TRASH`
+- `_VO_CHUTE_APPROACH`
 - `_VO_RESET_TOOL_MAPPINGS`
 
 ## Macro scope

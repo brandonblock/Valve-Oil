@@ -14,6 +14,8 @@ PRINT_TEMPERATURE = 250.
 FAN_OFF_BELOW = 170.
 # How far a cancel drops the bed, mm, unless Z's travel ends sooner.
 BED_DROP = 20.
+# How far a print error drops the bed, mm, unless Z's travel ends sooner.
+ERROR_DROP = 50.
 PRINT = "\n".join(["G1 X100 Y100 E1 F3000", "G1 X120 Y100 E1 F3000", "_TEST_STOP", "G1 X140 Y100 E1 F3000"])
 
 
@@ -165,6 +167,47 @@ class CancelTests(checks.FlowTestCase):
                     checks.assert_no_errors(self, printer)
                     self.assertEqual(printer.status("print_stats")["state"], "cancelled")
                     self.assert_parked(printer, stopped, drop=drop, chute=chute)
+
+    def fail_while_printing(self, printer, homed=None, z=2.):
+        """A print that stops on an error partway, with the nozzle `z` above the bed and only the axes in `homed`
+        homed, if given; virtual_sdcard's on_error_gcode cancels it."""
+        stopped = {}
+
+        def fail(gcmd):
+            if homed is not None:
+                printer.toolhead.homed.intersection_update(homed)
+            stopped["moves"] = len(printer.toolhead.moves)
+            stopped["trace"] = len(printer.trace)
+            stopped["at"] = tuple(printer.toolhead.get_position()[:3])
+            raise gcmd.error("test print error")
+        printer.gcode.register_command("_TEST_STOP", fail)
+        printer.start_print(PRINT, nozzle=PRINT_TEMPERATURE, at=(150., 150., z))
+        self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+        self.assertIn("!! test print error", printer.responses.errors)
+        return stopped
+
+    def test_a_print_error_drops_the_bed_without_parking(self):
+        """Issue #565: a print error left the nozzle on the part, and the next unload dragged it across the bed. With
+        Z homed the error cancel drops the bed 50 mm, or to the end of Z's travel, and moves nothing else; without Z
+        homed it moves nothing."""
+        for printer_id in FIRMWARE:
+            z_max = self.printer(printer_id).status("toolhead")["axis_maximum"].z
+            cases = {"low": (set("xyz"), 2., ERROR_DROP), "near the end of Z": (set("xyz"), z_max - 1., 1.),
+                     "at the end of Z": (set("xyz"), z_max, 0.), "z not homed": (set("xy"), 2., 0.)}
+            for case, (homed, z, drop) in cases.items():
+                with self.subTest(printer=printer_id, case=case):
+                    printer = self.printer(printer_id)
+                    stopped = self.fail_while_printing(printer, homed=homed, z=z)
+                    moves = printer.toolhead.moves[stopped["moves"]:]
+                    commands = [command.name.upper() for command in printer.trace[stopped["trace"]:]]
+                    self.assertEqual([name for name in commands if name.startswith("G28")], [])
+                    self.assertIn("VO_CANCEL_PRINT_ON_ERROR", commands)
+                    x, y, z = stopped["at"]
+                    if drop:
+                        self.assertEqual([(move.start[:3], move.end[:3]) for move in moves],
+                                         [((x, y, z), (x, y, z + drop))])
+                    else:
+                        self.assertEqual(moves, [])
 
     def test_stop_during_the_print_start_mesh_ends_it_before_its_next_probe_touch(self):
         """A cancel from Fluidd or Valve Oil UI during print start's bed mesh waited for the mesh's last point, minutes
