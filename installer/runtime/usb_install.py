@@ -26,7 +26,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import errors, install_flow, install_screen, printer_disruption, progress, safety
+from . import errors, install_flow, install_screen, printer_disruption, progress, safety, update_folder
 from .progress_screen import ProgressScreen, clock_text as _clock
 from .board_firmware import BoardAdmissionError
 from .errors import ActivePrintError, InstallerError, OperationCancelled, PrinterStateError, RollbackFailedError
@@ -114,10 +114,13 @@ class Session:
     def _check_printer(self) -> str | None:
         """None when the install can go ahead; otherwise how the session goes on."""
         try:
+            # QIDI's Offline Update emptied the update folder, and neither the drive nor Valve Oil's copy put it back:
+            # the installer reads QIDI's files from the mirror when it can.
+            self._restore_missing_update_folder()
             printer, firmware = detect_supported_firmware(self.paths.firmware_manifest_path, self.manifest)
         except InstallerError:
-            # QIDI's Offline Update emptied the update folder, and the drive has no files for an unsupported firmware.
-            return self._unsupported(emptied=any(marker.exists() for marker in self.no_restore_set_markers))
+            return self._unsupported(emptied=update_folder.manifest_missing(self.paths)
+                                     or any(marker.exists() for marker in self.no_restore_set_markers))
         self._footer = (f"Valve Oil {self.manifest.package.version} · USB installer · QIDI firmware "
                         f"{firmware}")
         self._where = printer.display_name
@@ -134,6 +137,19 @@ class Session:
         except PrinterStateError:
             return self._busy(None)
         return None
+
+    def _restore_missing_update_folder(self) -> None:
+        if not update_folder.manifest_missing(self.paths):
+            return
+        self._show("checking", text="Putting QIDI's update files back…")
+        sudo = None
+        password = getattr(self.hold, "password", None)
+        if self.paths.firmware_manifest_path == update_folder.PRINTER_MANIFEST and password is not None:
+            from .sudo import run_sudo
+
+            def sudo(command):
+                return run_sudo(command, run=self.run, password=password, timeout=120)
+        update_folder.restore_if_missing(self.paths, self.manifest, reporter=self.reporter, sudo=sudo, run=self.run)
 
     def _restore_update_folder(self) -> None:
         """QIDI's Offline Update emptied the update folder; the hand-off package put QIDI's manifest and board images
@@ -485,9 +501,16 @@ class Session:
     def _unsupported(self, *, emptied: bool = False) -> str:
         from .firmware import detect_firmware_version_best_effort
 
+        handoff = self._handoff_status()
+        dpkg = update_folder.installed_firmware(self.manifest, run=self.run) if emptied else None
         found = (detect_firmware_version_best_effort(self.paths.firmware_manifest_path)
-                 or self._handoff_status().get("qidi_version") or "unknown")
-        supported_now = emptied and self._firmware_supported()
+                 or handoff.get("qidi_version") or (dpkg[1] if dpkg else None) or "unknown")
+        # Whether this release lists the firmware, for the printer the hand-off or QIDI's system package names; the
+        # firmware manifest is the file that's missing.
+        printer = next((item for item in self.manifest.printers if item.id == handoff.get("printer")),
+                       dpkg[0] if dpkg else None)
+        supported_now = emptied and (self._firmware_supported() or (
+            printer is not None and printer.firmware_key(found) in printer.firmware))
         supported = sorted({version for printer in self.manifest.printers for version in printer.firmware})
         rows = [("This printer", f"QIDI firmware {found}"),
                 (f"Valve Oil {self.manifest.package.version}",
@@ -500,9 +523,11 @@ class Session:
                     "and unzip it into /home/qidi/update. A newer Valve Oil may support this firmware: download the "
                     "latest USB installer from github.com/thelegendtubaguy/valve-oil.")
         elif emptied:
-            text = ("QIDI's Offline Update emptied the printer's update folder, and this drive has no copy of QIDI's "
-                    f"files for firmware {found}. Nothing else was changed. To get them back, download QIDI firmware "
-                    f"{found} for this printer from {FIRMWARE_DOWNLOAD_URL} and unzip it into /home/qidi/update.")
+            text = ("QIDI's Offline Update emptied the printer's update folder, and neither this drive, Valve Oil's "
+                    f"copy on the printer, nor this project's mirror had QIDI's files for firmware {found}. Nothing "
+                    "else was changed. Connect the printer to the internet and run the drive again, or download QIDI "
+                    f"firmware {found} for this printer from {FIRMWARE_DOWNLOAD_URL} and unzip it into "
+                    "/home/qidi/update.")
         self._ask_screen("unsupported", ("back_to_qidi",), title="QIDI's update files are missing"
                          if supported_now else "This QIDI firmware isn't supported yet", rows=rows, text=text)
         return QUIT

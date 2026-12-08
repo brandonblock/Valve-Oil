@@ -391,6 +391,12 @@ class Jobs(StatusCase):
         os.utime(logs / "klippy.log.2026-11-14", (1, 1))
         (logs / "moonraker.log").write_text("moonraker\n")
         (logs / "vo_box_link.log").symlink_to(logs / "moonraker.log")
+        # Each installer run's own log: the newest install and uninstall logs and the USB hand-off's go in (#565).
+        (logs / "valve-oil-install-20261205-031422.log").write_text("newest install\n")
+        (logs / "valve-oil-install-20261130-001721.log").write_text("older install\n")
+        os.utime(logs / "valve-oil-install-20261130-001721.log", (1, 1))
+        (logs / "valve-oil-uninstall-20261205-031807.log").write_text("uninstall\n")
+        (logs / "valve-oil-usb-handoff.log").write_text("hand-off\n")
         self.printer.write(f"{STATE_DIR}/job.log", "update output\n")
         self.printer.write("/home/qidi/.cache/valve-oil/addons/job.log", "addon output\n")
         self.printer.write(f"{PRINTER_DATA}/.vo_klipper.json", '{"use": "qidi"}')
@@ -415,7 +421,8 @@ class Jobs(StatusCase):
         self.assertIsNone(archive.testzip())
         self.assertEqual(sorted(archive.namelist()), [
             "firmware_manifest.json", "logs/kernel-usb.log", "logs/klippy.log", "logs/klippy.log.2026-11-15",
-            "logs/moonraker.log", "printer-details.txt", "valve-oil-status.json", "valve-oil/RELEASE_METADATA.yaml",
+            "logs/moonraker.log", "logs/valve-oil-install-20261205-031422.log",
+            "logs/valve-oil-uninstall-20261205-031807.log", "logs/valve-oil-usb-handoff.log", "printer-details.txt", "valve-oil-status.json", "valve-oil/RELEASE_METADATA.yaml",
             "valve-oil/addon-change.log", "valve-oil/klipper-choice.json", "valve-oil/time-zone.json",
             "valve-oil/update-now.log"])
         self.assertEqual(archive.namelist()[:2], ["printer-details.txt", "valve-oil-status.json"])

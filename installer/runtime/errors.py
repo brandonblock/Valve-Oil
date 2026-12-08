@@ -26,6 +26,13 @@ class FirmwareDetectionError(InstallerError):
         super().__init__(messages.COULD_NOT_DETECT_FIRMWARE_VERSION)
 
 
+class UpdateFolderMissingError(FirmwareDetectionError):
+    """QIDI's update folder has no firmware manifest and couldn't be put back (update_folder.py)."""
+
+    def __init__(self, message: str):
+        InstallerError.__init__(self, message)
+
+
 class UnsupportedFirmwareError(InstallerError):
     def __init__(self):
         super().__init__(messages.YOUR_FIRMWARE_VERSION_IS_NOT_SUPPORTED)

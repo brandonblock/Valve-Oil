@@ -92,6 +92,7 @@ The services listen only on the printer itself, and Moonraker checks every reque
 | `/usr/local/lib/vo-addons/zerotier/` | Only with the [ZeroTier](addons.md#zerotier) add-on: the `tun` kernel driver Valve Oil builds for QIDI's kernel. Removing ZeroTier deletes it. |
 | `~/printer_data/config/vo_bed_soak/` | [Bed soak test](tools.md#bed-soak-test) runs. Uninstall keeps them. |
 | `~/printer_data/config/vo_shaketune/` | [Shake&Tune](tools.md#shaketune) results. Uninstall keeps them. |
+| `~/printer_data/.vo_qidi_update_folder/` | A copy of QIDI's update folder files for the printer's QIDI firmware, which puts them back after QIDI's Offline Update empties `/home/qidi/update`. See [QIDI's update folder is empty](troubleshooting.md#qidis-update-folder-is-empty). Uninstall removes it. |
 | `~/printer_data/.vo_removed_filaments.json` | The filaments taken out of QIDI's list because [the nozzle can't reach them](qidi-box.md#filaments-the-nozzle-cant-reach). Uninstall puts them back. |
 | `~/printer_data/logs/vo_rfid_*.json` | [Spool tag reports](qidi-box.md#spools-that-dont-read). |
 | `~/printer_data/logs/vo_box485.log`, `vo_box485_report.json`, and `~/printer_data/.vo_box485_salt` | Written only when [RS-485 Box hardware](qidi-box.md#rs-485-boxes) is detected or `VO_RS_BOX_REPORT` runs. |
