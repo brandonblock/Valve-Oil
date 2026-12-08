@@ -6,6 +6,7 @@ import signal
 import sys
 import threading
 import traceback
+import uuid
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
@@ -698,6 +699,7 @@ def _install(args, *, paths, manifest, reporter, env, input_stream, in_firmware_
     install is done; a firmware update started here takes it over (install_screen.py). A front end that holds the
     screen itself (usb_install.py) has it from its first screen."""
     firmware = None
+    started_at = valve_oil_status.now()
     if not args.dry_run:
         # First of all: a printer QIDI's app left unable to start can also leave Klipper in error (boot_path.py).
         boot_path.protect(paths, reporter=reporter, environ=env, dry_run=False, input_stream=input_stream)
@@ -723,6 +725,8 @@ def _install(args, *, paths, manifest, reporter, env, input_stream, in_firmware_
         progress.end()
     if not args.dry_run and (firmware is None or not firmware.handled):
         _settle_waiting_release(paths, manifest.package.version)
+        if not in_firmware_update:
+            _supersede_stopped_update(paths, manifest.package.version, started_at)
     return firmware
 
 
@@ -915,6 +919,30 @@ def _settle_waiting_release(paths, version: str) -> None:
     try:
         valve_oil_status.update_status(paths, lambda current: replace(
             current, installed_release=version, pending=tuple(item for item in current.pending if not done(item))))
+    except OSError:
+        pass
+
+
+def _supersede_stopped_update(paths, version: str, started_at: str) -> None:
+    """An update that failed or stopped before this install is past once the install finishes: the install's result
+    replaces it, so Valve Oil UI, Fluidd, and the VO screen stop showing the old failure. A run still going, such as
+    the automatic update or Update now this install runs under, stays. A QIDI firmware update left to continue never
+    gets here: the install continues it, drops it when nothing of it was installed, or stops."""
+
+    def past(run: valve_oil_status.RunInfo | None) -> bool:
+        return run is not None and run.state != valve_oil_status.SUCCEEDED and not valve_oil_status.run_active(run)
+
+    def change(current: valve_oil_status.ValveOilStatus) -> valve_oil_status.ValveOilStatus:
+        if not past(current.run):
+            return current
+        return replace(current, run=valve_oil_status.RunInfo(
+            id=uuid.uuid4().hex, kind="install", state=valve_oil_status.SUCCEEDED, started_at=started_at,
+            finished_at=valve_oil_status.now(), message=messages.INSTALL_SUPERSEDED_UPDATE.format(version=version)))
+
+    if not past(valve_oil_status.load_status(paths).run):
+        return
+    try:
+        valve_oil_status.update_status(paths, change)
     except OSError:
         pass
 

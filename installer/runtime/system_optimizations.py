@@ -56,6 +56,7 @@ from . import wifi_wait
 from . import zram_swap
 from . import printer_disruption
 from . import boot_screen
+from . import login_banner
 from . import touchscreen
 from . import vo_screen_service
 from . import box_config
@@ -593,6 +594,27 @@ GUARDED_FILE_PATCHES = {
         label="Valve Oil boot animation",
         file=lambda spec: boot_screen.PLAYER_FILE,
         patch=boot_screen.patch_player,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    # Shown from the next login. Valve Oil's header goes in before the setting that switches QIDI's off, so restoration
+    # brings QIDI's back before removing Valve Oil's.
+    login_banner.HEADER_OPERATION: _GuardedFilePatch(
+        label="Valve Oil login header",
+        file=lambda spec: login_banner.HEADER_FILE,
+        patch=login_banner.patch_header,
+        restart_service=None,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        mode=login_banner.HEADER_MODE,
+    ),
+    login_banner.SETTING_OPERATION: _GuardedFilePatch(
+        label="QIDI login header setting",
+        file=lambda spec: login_banner.SETTING_FILE,
+        patch=login_banner.patch_setting,
         restart_service=None,
         missing_message=None,
         skip_unrecognized=True,
@@ -4645,6 +4667,8 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         ssh_console.SOCKET_OPERATION,
         boot_screen.PLAYER_OPERATION,
         boot_screen.UNIT_OPERATION,
+        login_banner.HEADER_OPERATION,
+        login_banner.SETTING_OPERATION,
         vo_screen_service.CHECK_OPERATION,
         vo_screen_service.FALLBACK_UNIT_OPERATION,
         vo_screen_service.UNIT_OPERATION,
@@ -4723,6 +4747,7 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         status_service.UNIT_OPERATION, status_service.SERVER_OPERATION,
         ssh_console.SERVICE_OPERATION, ssh_console.SOCKET_OPERATION,
         boot_screen.PLAYER_OPERATION, boot_screen.UNIT_OPERATION,
+        login_banner.HEADER_OPERATION, login_banner.SETTING_OPERATION,
         vo_screen_service.CHECK_OPERATION, vo_screen_service.FALLBACK_UNIT_OPERATION, vo_screen_service.UNIT_OPERATION,
         vo_screen_service.QIDI_DROPIN_OPERATION, vo_screen_service.BACKLIGHT_RULE_OPERATION,
         box_config.MONITOR_OPERATION, box_config.UNIT_OPERATION, box_config.RULE_OPERATION,
@@ -5211,6 +5236,8 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             ssh_console.SOCKET_OPERATION,
             boot_screen.PLAYER_OPERATION,
             boot_screen.UNIT_OPERATION,
+            login_banner.HEADER_OPERATION,
+            login_banner.SETTING_OPERATION,
             vo_screen_service.CHECK_OPERATION,
             vo_screen_service.FALLBACK_UNIT_OPERATION,
             vo_screen_service.UNIT_OPERATION,

@@ -16,8 +16,8 @@ from unittest.mock import patch
 
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from installer.runtime import (board_firmware, box_firmware, host_reboot, mainboard_firmware, runner, sudo, update_check,
-                               touchscreen, valve_oil_status)
+from installer.runtime import (board_firmware, box_firmware, firmware_update, host_reboot, mainboard_firmware, runner, sudo,
+                               touchscreen, update_check, valve_oil_status)
 from installer.runtime.board_images import BOARD_MANIFESTS as BOARD_MANIFEST_PATHS
 from installer.runtime.auto_update import LOCK_HELD_ENV
 from installer.runtime.board_images import managed_boards, pinned_board_image
@@ -1043,11 +1043,36 @@ class BoardAdmissionTests(unittest.TestCase):
                                                valve_oil_status.PendingItem(kind="release", version="1.1.1.2", current="1.1.1.1"),
                                                valve_oil_status.PendingItem(kind="release", reinstall=True,
                                                                             version=MANIFEST.package.version)))
+        # An Update now that failed before this install is past: the install's result replaces it.
+        failed = valve_oil_status.begin_run(paths, kind="update_now", step="install", job="job-1")
+        valve_oil_status.finish_run(paths, failed.id, state=valve_oil_status.FAILED, message="older release refused")
         code, block, deliver, _ = install()
         self.assertEqual((code, block), (0, True))
         settled = valve_oil_status.load_status(paths)
         self.assertEqual([item.version for item in settled.pending], ["99.1.1.1"])
         self.assertEqual(settled.installed_release, MANIFEST.package.version)
+        self.assertEqual((settled.run.kind, settled.run.state, settled.run.message),
+                         ("install", valve_oil_status.SUCCEEDED, f"Valve Oil {MANIFEST.package.version} is installed."))
+        self.assertNotEqual(settled.run.id, failed.id)
+        self.assertGreaterEqual(settled.run.started_at, failed.started_at)
+        # A QIDI firmware update this release can't carry on stops the install, and its failure stays.
+        kept = valve_oil_status.begin_run(paths, kind="update_now", step="soc", firmware_update="fw-1")
+        valve_oil_status.finish_run(paths, kept.id, state=valve_oil_status.FAILED, message="firmware update failed")
+        firmware_update.record_path(paths).write_text(json.dumps({
+            "schema": 1, "id": "fw-1", "state": "failed", "release": "1.1.1.1", "target_firmware": "9.9.9.9",
+            "soc_attempted": True}))
+        self.assertEqual(install()[0], 1)
+        self.assertEqual(valve_oil_status.load_status(paths).run.id, kept.id)
+        firmware_update.record_path(paths).unlink()
+        firmware_update.result_path(paths).unlink()
+        # A run still going, such as the automatic update this install runs under, stays.
+        running = valve_oil_status.begin_run(paths, kind="automatic", step="install")
+        self.assertEqual(install()[0], 0)
+        self.assertEqual(valve_oil_status.load_status(paths).run.id, running.id)
+        valve_oil_status.finish_run(paths, running.id, state=valve_oil_status.SUCCEEDED)
+        # A successful update's result is left as it is.
+        self.assertEqual(install()[0], 0)
+        self.assertEqual(valve_oil_status.load_status(paths).run.id, running.id)
         self.assertTrue(deliver.call_args.kwargs["admission"].admitted)
         self.assertFalse(deliver.call_args.kwargs["dry_run"])
         # An existing install whose THR this release doesn't admit: installed, with QIDI's updates still blocked.
