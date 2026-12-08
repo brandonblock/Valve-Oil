@@ -54,7 +54,10 @@ export function useLiveAccel(env?: () => LiveEnv): LiveAccel {
       state: (s, r) => {
         setState(s)
         setReason(r)
-        if (s !== 'streaming') setPeaks([])
+        if (s !== 'streaming') {
+          setPeaks([])
+          data.quiet()
+        }
       },
     })
     conn.current = c

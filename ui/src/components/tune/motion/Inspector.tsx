@@ -67,17 +67,17 @@ export function LiveInspector({ live, loop, hold, tapBlock }: { live: LiveAccel;
         disabled={!hold.holding && !!hold.block}
         onChange={(e) => hold.setFreq(Number(e.target.value))}
       />
-      <div className="flex gap-2">
+      <div className="motion-pair flex gap-2">
         {hold.holding ? (
-          <button type="button" className="btn btn-danger flex-1" onClick={hold.stop}>
+          <button type="button" className="btn btn-danger" onClick={hold.stop}>
             <Square size={14} /> {t('motion.live.stop')}
           </button>
         ) : (
-          <button type="button" className="btn btn-primary flex-1" disabled={!!hold.block} onClick={hold.start}>
+          <button type="button" className="btn btn-primary" disabled={!!hold.block} onClick={hold.start}>
             <Play size={15} /> {t('motion.live.hold')}
           </button>
         )}
-        <button type="button" className="btn flex-1" disabled={!!tapBlock || tapping} onClick={() => live.sendTap()}>
+        <button type="button" className="btn" disabled={!!tapBlock || tapping} onClick={() => live.sendTap()}>
           <Hand size={15} /> {t('motion.live.tap')}
         </button>
       </div>

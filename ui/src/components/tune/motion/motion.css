@@ -92,7 +92,7 @@
 .motion-readout b { font-weight: 800; }
 
 /* A state over the scope when it isn't streaming. */
-.motion-veil { position: absolute; inset: 56px 12px 14px; display: grid; place-items: center; z-index: 3; background: rgb(11 15 21 / 0.62); backdrop-filter: blur(2px); border-radius: 12px; }
+.motion-veil { position: absolute; inset: 0; display: grid; place-items: center; z-index: 3; background: rgb(11 15 21 / 0.62); backdrop-filter: blur(2px); border-radius: 12px; }
 .motion-veil > div { display: grid; justify-items: center; gap: 10px; text-align: center; max-width: 340px; padding: 18px 20px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line-strong), 0 16px 40px rgb(0 0 0 / 0.4); }
 .motion-veil .t { font-weight: 700; font-size: 14px; }
 .motion-veil .r { color: var(--ink-3); font-size: 12.5px; }
@@ -100,6 +100,10 @@
 /* The inspector. */
 .motion-insp { grid-area: insp; display: grid; gap: 12px; align-content: start; padding: 14px; background: var(--canvas); border-top: 1px solid var(--line); min-width: 0; }
 @media (min-width: 64rem) { .motion-insp { border-top: 0; border-left: 1px solid var(--line); } }
+.motion-insp > * { min-width: 0; }
+/* Two buttons side by side wrap a long label (Russian's Простукивание) rather than widen the column. */
+.motion-insp .motion-pair .btn { flex: 1 1 0; min-width: 0; white-space: normal; line-height: 1.2; }
+.motion-insp .motion-pair .btn svg { flex: none; }
 
 .motion-meter { line-height: 1.25; display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 10px; }
 .motion-meter .k { font-weight: 800; font-size: 12.5px; }

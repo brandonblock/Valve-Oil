@@ -160,6 +160,11 @@ export class LiveData {
     }
   }
 
+  /** The stream stopped: the levels fall to nothing rather than stay at their last reading. */
+  quiet() {
+    for (const a of ['x', 'y', 'z'] as const) this.rms[a] = this.rmsPeak[a] = 0
+  }
+
   resetHold() {
     this.hold.fill(-Infinity)
   }

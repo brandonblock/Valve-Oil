@@ -155,34 +155,36 @@ export function Scope({
           </button>
         </span>
       </div>
-      <div className="motion-plot">
-        <div ref={hudBox} className="motion-hud right" style={{ opacity: 0 }} aria-live="off">
-          <div className="l">{hud.label}</div>
-          <div className="f">
-            <span ref={hudValue} />
-            <small>Hz</small>
+      <div className="relative">
+        <div className="motion-plot">
+          <div ref={hudBox} className="motion-hud right" style={{ opacity: 0 }} aria-live="off">
+            <div className="l">{hud.label}</div>
+            <div className="f">
+              <span ref={hudValue} />
+              <small>Hz</small>
+            </div>
           </div>
+          <canvas
+            ref={spectrum}
+            className="motion-spectrum"
+            role="img"
+            aria-label={t('motion.scope.spectrum')}
+            onPointerMove={(e) => {
+              if (e.pointerType === 'touch') return
+              hover.current = e.clientX - e.currentTarget.getBoundingClientRect().left
+            }}
+            onPointerLeave={() => (hover.current = null)}
+          />
+          <div ref={readout} className="motion-readout" />
         </div>
-        <canvas
-          ref={spectrum}
-          className="motion-spectrum"
-          role="img"
-          aria-label={t('motion.scope.spectrum')}
-          onPointerMove={(e) => {
-            if (e.pointerType === 'touch') return
-            hover.current = e.clientX - e.currentTarget.getBoundingClientRect().left
-          }}
-          onPointerLeave={() => (hover.current = null)}
-        />
-        <div ref={readout} className="motion-readout" />
+        <div className="motion-plot">
+          <canvas ref={waterfall} className="motion-waterfall" role="img" aria-label={t('motion.scope.waterfall')} />
+        </div>
+        <div className="motion-plot">
+          <canvas ref={traces} className="motion-traces" role="img" aria-label={t('motion.scope.traces')} />
+        </div>
+        {veil && <div className="motion-veil">{veil}</div>}
       </div>
-      <div className="motion-plot">
-        <canvas ref={waterfall} className="motion-waterfall" role="img" aria-label={t('motion.scope.waterfall')} />
-      </div>
-      <div className="motion-plot">
-        <canvas ref={traces} className="motion-traces" role="img" aria-label={t('motion.scope.traces')} />
-      </div>
-      {veil && <div className="motion-veil">{veil}</div>}
     </div>
   )
 }
