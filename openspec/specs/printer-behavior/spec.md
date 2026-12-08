@@ -825,7 +825,7 @@ Valve Oil's configuration SHALL run the part fan at full speed from the first of
 - **THEN** the part fan runs at full speed during the wipe and returns to its earlier speed when it ends
 
 ### Requirement: QIDI Box flows never home Z
-Valve Oil's configuration SHALL let a `G28` that a vendor Box or external-spool flow runs home only X and Y, lazily when the vendor asked lazily, and SHALL leave `G28` outside those flows unchanged. Before a vendor flow with a cut or unload step starts with no print running or paused, it SHALL drop the bed 10 mm, or less where Z's travel ends sooner with Z homed, before anything else moves.
+Valve Oil's configuration SHALL let a `G28` that a vendor Box or external-spool flow runs home only X and Y, lazily when the vendor asked lazily, and SHALL leave `G28` outside those flows unchanged. Before a vendor flow with a cut or unload step starts with no print running or paused and Z not homed, it SHALL drop the bed 10 mm before anything else moves and leave Z not homed.
 
 #### Scenario: A flow after a print with the motors off
 - **WHEN** a vendor flow's bare `G28 O` runs with no axis homed, as after print end turns the motors off with a part on the bed
@@ -835,8 +835,8 @@ Valve Oil's configuration SHALL let a `G28` that a vendor Box or external-spool 
 - **WHEN** an unload, eject, or load that cuts first starts between prints with Z not homed, as after a failed print start
 - **THEN** the bed drops 10 mm from wherever it is before the toolhead moves, and the drop leaves Z not homed
 
-#### Scenario: A flow that doesn't cut or unload, or one during a print
-- **WHEN** a vendor flow without a cut or unload step runs, or a flow runs while a print is running or paused
+#### Scenario: Z homed, a flow that doesn't cut or unload, or one during a print
+- **WHEN** a vendor flow runs with Z homed, without a cut or unload step, or while a print is running or paused
 - **THEN** the bed doesn't drop for it
 
 ### Requirement: QIDI Box flow stop

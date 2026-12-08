@@ -81,47 +81,44 @@ class BoxFlowTests(checks.FlowTestCase):
         self.assertEqual((moves[0].start[:3], moves[0].end[:3]), ((x, y, z), (x, y, z + drop)))
         self.assertEqual({round(move.end[2], 3) for move in moves}, {round(z + drop, 3)})
 
-    def test_an_unload_between_prints_drops_the_bed_first(self):
+    def test_an_unload_between_prints_with_z_not_homed_drops_the_bed_first(self):
         """Issue #565: after a failed print start the nozzle was down on the bed, and the unload homed X and Y and
-        went to the cutter and the chute at that height, dragging the nozzle across the bed. An unload or eject
-        that cuts or unloads drops the bed 10 mm before anything else moves, or to the end of Z's travel with Z
-        homed, and with Z not homed drops it 10 mm and leaves Z not homed. (The Max 4's own X/Y home then counts Z
+        went to the cutter and the chute at that height, dragging the nozzle across the bed. With Z not homed, an
+        unload or eject that cuts or unloads drops the bed 10 mm before anything else moves and leaves Z not homed.
+        With Z homed Klipper knows where the nozzle is, and the bed stays. (The Max 4's own X/Y home then counts Z
         as homed, as its SET_KINEMATIC_POSITION does on QIDI's Klipper and Valve Oil's.)"""
+        cases = {"z not homed": ("UNLOAD_FILAMENT_CONTROL SLOT=0", False, UNLOAD_DROP),
+                 "eject, z not homed": ("EJECT_FILAMENT_CONTROL SLOT=0", False, UNLOAD_DROP),
+                 "z homed": ("UNLOAD_FILAMENT_CONTROL SLOT=0", True, 0.)}
         for printer_id in FIRMWARE:
-            z_max = FlowPrinter(printer_id, box=BoxSetup(**LOADED)).status("toolhead")["axis_maximum"].z
-            cases = {"z homed": ("UNLOAD_FILAMENT_CONTROL SLOT=0", True, 2., UNLOAD_DROP),
-                     "near the end of Z": ("UNLOAD_FILAMENT_CONTROL SLOT=0", True, z_max - 4., 4.),
-                     "at the end of Z": ("UNLOAD_FILAMENT_CONTROL SLOT=0", True, z_max, 0.),
-                     "z not homed": ("UNLOAD_FILAMENT_CONTROL SLOT=0", False, 2., UNLOAD_DROP),
-                     "eject": ("EJECT_FILAMENT_CONTROL SLOT=0", True, 2., UNLOAD_DROP)}
-            for case, (command, homed, z, drop) in cases.items():
+            for case, (command, homed, drop) in cases.items():
                 with self.subTest(printer=printer_id, case=case):
-                    printer = self.printer(printer_id, BoxSetup(**LOADED), at=(150., 150., z), homed=homed)
+                    printer = self.printer(printer_id, BoxSetup(**LOADED), at=(150., 150., 2.), homed=homed)
                     printer.command(command)
                     checks.assert_no_errors(self, printer)
                     self.assert_parked_off(printer)
                     self.assertEqual(checks.cuts(printer), 1)
                     if drop:
-                        self.assert_bed_dropped_first(printer, (150., 150., z), drop)
+                        self.assert_bed_dropped_first(printer, (150., 150., 2.), drop)
                     else:
-                        self.assertEqual({move.end[2] for move in printer.toolhead.moves}, {z})
+                        self.assertEqual({move.end[2] for move in printer.toolhead.moves}, {2.})
                     if homed or printer_id != "max4":
                         self.assertEqual("z" in printer.toolhead.homed, homed)
 
     def test_only_flows_that_cut_or_unload_drop_the_bed(self):
-        """A load that cuts first, as QIDI's load does, drops the bed like an unload; a flow without a cut or unload
-        step, such as QIDI's plain load (flow 1), leaves it."""
+        """With Z not homed, a load that cuts first, as QIDI's load does, drops the bed like an unload; a flow
+        without a cut or unload step, such as QIDI's plain load (flow 1), leaves it."""
         for printer_id in FIRMWARE:
             with self.subTest(printer=printer_id):
                 box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT)
-                printer = self.printer(printer_id, box, at=(150., 150., 20.))
+                printer = self.printer(printer_id, box, at=(150., 150., 20.), homed=False)
                 printer.command("LOAD_FILAMENT_CONTROL SLOT=0")
                 checks.assert_no_errors(self, printer)
                 self.assert_bed_dropped_first(printer, (150., 150., 20.), UNLOAD_DROP)
 
                 recovery = printer.lookup_object("vo_box_flow_recovery")
-                printer.toolhead.moves.clear()
                 for flow_id, dropped in ((1, False), (4, False), (3, True), (7, True), (13, True)):
+                    printer.toolhead.homed.discard("z")
                     before = printer.toolhead.get_position()[2]
                     recovery._drop_bed_before_unload(flow_id)
                     self.assertEqual(printer.toolhead.get_position()[2] > before, dropped, flow_id)
