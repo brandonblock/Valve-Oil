@@ -64,6 +64,9 @@ pub struct State {
     pub commands: Vec<String>,
     /// Fluidd's "Confirm emergency stop", shared with VO UI.
     pub confirm_estop: bool,
+    /// Fluidd's "Require confirm when activating FORCE_MOVE" turned off, shared with VO UI: "Move without homing"
+    /// turns on without asking.
+    pub skip_unhomed_warning: bool,
     /// The temperature presets made in VO UI (Fluidd's `dashboard.tempPresets`).
     pub presets: Vec<super::control::Preset>,
     pub filament_list: Option<FilamentList>,
@@ -99,6 +102,7 @@ impl State {
         let general = &v["general"];
         self.identity.name = general["instanceName"].as_str().unwrap_or("").to_string();
         self.confirm_estop = general["confirmOnEstop"].as_bool().unwrap_or(false);
+        self.skip_unhomed_warning = general["forceMoveToggleWarning"].as_bool() == Some(false);
         self.presets = super::control::Preset::list(&v["dashboard"]["tempPresets"]);
     }
 
