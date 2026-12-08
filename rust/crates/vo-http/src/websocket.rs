@@ -1,5 +1,7 @@
-//! The little of HTTP and WebSocket (RFC 6455) the screen's one route needs: the upgrade request, the accept key,
-//! and frames.
+//! The little of WebSocket (RFC 6455) Valve Oil's services need: the upgrade request, the accept key, and frames.
+//!
+//! The remote screen reads request heads from its own listener ([`Connection::read_head`], [`parse_head`]). A
+//! [`crate::Server`]'s request becomes a WebSocket through [`crate::Request::websocket`].
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -17,16 +19,18 @@ const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 pub struct Connection {
     pub stream: TcpStream,
     buffer: Vec<u8>,
+    /// The server's hold on a connection taken from it, which shuts the socket down when dropped.
+    _server: Option<Box<dyn crate::ReadWrite + Send>>,
 }
 
 /// A request's line and headers, names lower-cased; a later header replaces an earlier one of the same name.
-pub struct Request {
+pub struct Head {
     pub method: String,
     pub target: String,
     pub headers: HashMap<String, String>,
 }
 
-impl Request {
+impl Head {
     pub fn header(&self, name: &str) -> &str {
         self.headers.get(name).map(String::as_str).unwrap_or("")
     }
@@ -50,6 +54,17 @@ impl Connection {
         Connection {
             stream,
             buffer: Vec::new(),
+            _server: None,
+        }
+    }
+
+    /// A connection a [`crate::Server`] handed over, read and written through `stream`, another descriptor of the
+    /// same socket.
+    pub(crate) fn taken(stream: TcpStream, server: Box<dyn crate::ReadWrite + Send>) -> Connection {
+        Connection {
+            stream,
+            buffer: Vec::new(),
+            _server: Some(server),
         }
     }
 
@@ -120,7 +135,7 @@ impl Connection {
 }
 
 /// The request line and headers of a head read as Latin-1; None when the request line isn't three parts.
-pub fn parse_head(head: &[u8]) -> Option<Request> {
+pub fn parse_head(head: &[u8]) -> Option<Head> {
     let text: String = head.iter().map(|&byte| byte as char).collect();
     let mut lines = text.split("\r\n");
     let mut parts = lines.next()?.splitn(3, ' ');
@@ -132,11 +147,29 @@ pub fn parse_head(head: &[u8]) -> Option<Request> {
             headers.insert(name.trim().to_lowercase(), value.trim().to_string());
         }
     }
-    Some(Request {
+    Some(Head {
         method,
         target,
         headers,
     })
+}
+
+/// Whether an upgrade request's `Upgrade`, `Connection`, `Sec-WebSocket-Version`, and `Sec-WebSocket-Key` headers
+/// (empty when missing) make it a WebSocket handshake. One that isn't is refused with 400.
+pub fn is_handshake(upgrade: &str, connection: &str, version: &str, key: &str) -> bool {
+    upgrade.to_lowercase() == "websocket"
+        && connection
+            .to_lowercase()
+            .split(',')
+            .any(|item| item.trim() == "upgrade")
+        && version == "13"
+        && !key.is_empty()
+}
+
+/// Whether a browser's `Origin` names the address the request was sent to (`Host`). Browsers always send it, so
+/// refusing other origins keeps unrelated pages from opening the socket. A request without one isn't from a page.
+pub fn same_origin(origin: &str, host: &str) -> bool {
+    origin.is_empty() || split_url(origin).0.to_lowercase() == host.to_lowercase()
 }
 
 /// A URL's network location and path, as Python's urllib.parse.urlsplit splits them.
@@ -237,6 +270,20 @@ mod tests {
         assert_eq!(request.header("upgrade"), "WebSocket");
         assert_eq!(request.header("missing"), "");
         assert!(parse_head(b"GET /ws\r\n\r\n").is_none());
+    }
+
+    #[test]
+    fn handshakes_and_origins_are_checked() {
+        assert!(is_handshake("WebSocket", "keep-alive, Upgrade", "13", "k"));
+        assert!(!is_handshake("h2c", "Upgrade", "13", "k"));
+        assert!(!is_handshake("websocket", "keep-alive", "13", "k"));
+        assert!(!is_handshake("websocket", "upgrade", "8", "k"));
+        assert!(!is_handshake("websocket", "upgrade", "13", ""));
+        assert!(same_origin("", "printer.local"));
+        assert!(same_origin("http://Printer.local", "printer.local"));
+        assert!(same_origin("https://printer.local:8443", "printer.local:8443"));
+        assert!(!same_origin("http://evil.example", "printer.local"));
+        assert!(!same_origin("null", "printer.local"));
     }
 
     #[test]
