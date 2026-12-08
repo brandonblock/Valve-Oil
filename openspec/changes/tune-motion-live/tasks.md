@@ -83,7 +83,7 @@
   - check that it stops within 10 s of closing the page
   - check that it pauses at 10 minutes
   - record the THR's `mcu_awake` and retransmits over those 10 minutes against idle
-- [ ] 7.3 The user runs the motion tests on each model, and the results are recorded in the PR: a hold with slider changes and Stop, a tap test, and an input shaper and belt run drawing live, with results matching the analysis.
+- [x] 7.3 The user runs the motion tests, and the results are recorded in the PR: a hold with slider changes and Stop, a tap test, and an input shaper and belt run drawing live, with results matching the analysis. Run on the Max 4 only, by the user's choice.
 
 ## Workflow follow-up
 
