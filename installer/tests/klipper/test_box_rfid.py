@@ -340,14 +340,15 @@ class Jog:
 
 
 class Config:
-    def __init__(self, printer, directory, max_temp=None, record=None):
+    def __init__(self, printer, directory, max_temp=None, record=None, **paths):
         self.printer, self.directory, self.max_temp, self.record = printer, directory, max_temp, record
+        self.paths = paths
 
     def get_printer(self):
         return self.printer
 
     def get(self, name, default=None):
-        return {"database_dir": str(self.directory), "removed_record": self.record}.get(name) or default
+        return {"database_dir": str(self.directory), "removed_record": self.record, **self.paths}.get(name) or default
 
     def getfloat(self, name, default=None):
         return self.max_temp if name == "max_temp" else default
@@ -379,7 +380,10 @@ class BoxRfidTests(unittest.TestCase):
         self.rfid = BoxRfid(Mcu(self.reader, firmware))
         self.printer = Printer(self.rfid, self.root)
         record = str(self.root / box_rfid.REMOVED_RECORD)
-        module = box_rfid.load_config(Config(self.printer, self.database, max_temp, record))
+        (self.root / "boot_id").write_text("this boot\n")
+        module = box_rfid.load_config(Config(self.printer, self.database, max_temp, record,
+                                             skip_marker=str(self.root / box_rfid.SKIP_INIT_READ),
+                                             boot_id_path=str(self.root / "boot_id")))
         self.printer.handlers["klippy:connect"]()
         self.printer.handlers["klippy:ready"]()
         return module
@@ -568,6 +572,24 @@ class BoxRfidTests(unittest.TestCase):
         self.printer.controller.ready()
         self.printer.reactor.advance(300)
         self.assertEqual(self.printer.controller.init_reads, 0)
+
+    def test_startup_tag_read_is_left_out_only_while_an_install_runs_on_this_boot(self):
+        """QIDI's start-up read held Klipper busy for 127 s after an install's restart, and the install's Box
+        firmware step gave up waiting (issue #576). While the installer's marker holds this boot's ID the read is left
+        out and the console says so. A marker an interrupted install left before a reboot must not skip it."""
+        self.module()
+        self.printer.controller.ready()
+        marker = self.root / box_rfid.SKIP_INIT_READ
+        marker.write_text("this boot\n")
+        gcmd = Gcmd()
+        self.printer.commands["INIT_RFID_READ"](gcmd)
+        self.assertEqual(self.printer.controller.init_reads, 0)
+        self.assertTrue(any("skipped" in message for message in gcmd.messages), gcmd.messages)
+        marker.write_text("an earlier boot\n")
+        self.printer.commands["INIT_RFID_READ"](Gcmd())
+        marker.unlink()
+        self.printer.commands["INIT_RFID_READ"](Gcmd())
+        self.assertEqual(self.printer.controller.init_reads, 2)
 
     def test_report_command_saves_the_whole_tag_without_its_uid(self):
         self.module(Tag("ntag", ANYCUBIC))

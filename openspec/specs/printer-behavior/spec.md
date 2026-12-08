@@ -1965,6 +1965,17 @@ Valve Oil's configuration SHALL keep `INIT_RFID_READ` from raising an internal e
 - **WHEN** `INIT_RFID_READ` runs after the vendor Box controller's ready callback
 - **THEN** the vendor command runs at once, unchanged
 
+### Requirement: Startup tag read during an install
+While an install runs on the current boot, Valve Oil's configuration SHALL leave out `INIT_RFID_READ` with a console line saying so, and the read SHALL run again from the next Klipper start after the install ends or the printer reboots. With a Box configured, the console SHALL say when the startup read starts and how long it took, and an install waiting for Klipper to be ready and idle SHALL say when it is waiting for that read.
+
+#### Scenario: Klipper restarts during an install
+- **WHEN** an install restarts Klipper and the vendor startup macro runs `INIT_RFID_READ`
+- **THEN** the vendor read does not run, and the console says it is skipped until the next Klipper start
+
+#### Scenario: Install interrupted by a reboot
+- **WHEN** an install ends without finishing and the printer reboots
+- **THEN** the startup read runs at the next Klipper start
+
 ### Requirement: Vendor filaments in QIDI's database
 At each Klipper start, Valve Oil configuration SHALL add to every QIDI `filament-*.json` the catalog's Anycubic, Elegoo, Bambu Lab, and Creality 1.75 mm filaments for that nozzle size that the file lacks. Except as the nozzle limit requirement below says, it MUST NOT change or remove existing entries, and MUST NOT add an entry whose name or filament ID is already present. Catalog IDs SHALL use `QFX`, `QFY`, `QFZ`, and `QFW` and SHALL never be reassigned.
 

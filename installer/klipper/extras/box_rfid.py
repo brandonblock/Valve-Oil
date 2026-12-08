@@ -63,6 +63,12 @@
 # When an earlier callback waits past those 5 s the command raised an
 # internal error that shut Klipper down. Here it runs once the controller
 # has both, and is left out, with a log line, if that takes over a minute.
+#
+# The read keeps Klipper busy until it ends, about 30 s for each slot with
+# filament whose tag QIDI can't read. While it runs, the console says so and
+# get_status's init_read is true, so the installer can say what it waits for.
+# While a Valve Oil install runs it holds the boot ID in SKIP_INIT_READ, and
+# the read is left out, with a console line, until the next Klipper start.
 
 import hashlib
 import hmac
@@ -81,6 +87,8 @@ except ImportError:  # imported outside Klipper's extras package
 DATABASE_DIR = "/home/qidi/QIDI_Client/resource/filament_config"
 DATABASE_NOZZLES = ("0.2", "0.4", "0.6", "0.8")
 REMOVED_RECORD = ".vo_removed_filaments.json"  # in printer_data
+SKIP_INIT_READ = ".vo_skip_box_rfid_read"  # in printer_data; installer/runtime/startup_rfid_skip.py
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
 SELECT = ("fm17550_select oid=%c", "fm17550_select_return oid=%c status=%c data=%*s")
 TRANSCEIVE = ("fm17550_transceive oid=%c data=%*s",
               "fm17550_transceive_return oid=%c status=%c data=%*s")
@@ -1110,8 +1118,11 @@ class BoxRfid:
         self.catalog = CATALOG
         start_args = self.printer.get_start_args()
         config_file = start_args.get("config_file")
-        record = config.get("removed_record", os.path.join(os.path.dirname(os.path.dirname(config_file)), REMOVED_RECORD)
-                            if config_file else None)
+        printer_data = os.path.dirname(os.path.dirname(config_file)) if config_file else None
+        record = config.get("removed_record", os.path.join(printer_data, REMOVED_RECORD) if printer_data else None)
+        self.skip_marker = config.get("skip_marker", os.path.join(printer_data, SKIP_INIT_READ) if printer_data else None)
+        self.boot_id_path = config.get("boot_id_path", BOOT_ID)
+        self.init_read = False
         limit = config.getsection("extruder").getfloat("max_temp", None) if config.has_section("extruder") else None
         self.database = FilamentDatabase(config.get("database_dir", DATABASE_DIR), self.catalog, limit, record)
         self.added = self.database.merge()
@@ -1145,9 +1156,29 @@ class BoxRfid:
         def started():
             return controller.save_vars is not None and controller.box_adapter is not None
 
-        def cmd_INIT_RFID_READ(gcmd):
-            if started():
+        def run(gcmd):
+            boxes = getattr(controller.box_adapter, "box_count", 0)
+            if boxes:
+                gcmd.respond_info("QIDI's start-up Box RFID read is running. Klipper stays busy until it finishes, "
+                                  "about 30 s for each slot with filament whose tag it can't read.")
+            start = self.reactor.monotonic()
+            self.init_read = True
+            try:
                 return original(gcmd)
+            finally:
+                self.init_read = False
+                if boxes:
+                    gcmd.respond_info("QIDI's start-up Box RFID read finished after %.0f s."
+                                      % (self.reactor.monotonic() - start,))
+
+        def cmd_INIT_RFID_READ(gcmd):
+            if self._install_running():
+                logging.info("vo_box_rfid: a Valve Oil install is running; %s left out", INIT_READ)
+                gcmd.respond_info("Valve Oil is installing, so QIDI's start-up Box RFID read is skipped. "
+                                  "It runs at the next Klipper start.")
+                return None
+            if started():
+                return run(gcmd)
             logging.info("vo_box_rfid: %s ran before QIDI's Box controller was ready; waiting for it", INIT_READ)
             deadline = self.reactor.monotonic() + INIT_READ_WAIT
 
@@ -1164,6 +1195,17 @@ class BoxRfid:
                 return self.reactor.NEVER
             self.reactor.register_timer(retry, self.reactor.monotonic() + INIT_READ_POLL)
         gcode.register_command(INIT_READ, cmd_INIT_RFID_READ, desc=getattr(gcode, "gcode_help", {}).get(INIT_READ))
+
+    def _install_running(self):
+        """True while SKIP_INIT_READ holds this boot's ID; a marker from an earlier boot skips nothing."""
+        if not self.skip_marker:
+            return False
+        try:
+            with open(self.skip_marker) as marker, open(self.boot_id_path) as boot:
+                held = marker.read().strip()
+                return bool(held) and held == boot.read().strip()
+        except OSError:
+            return False
 
     def _ready(self):
         for name, rfid in self.printer.lookup_objects("box_rfid"):
@@ -1491,7 +1533,7 @@ class BoxRfid:
         return {"readers": {name: reader.last for name, reader in self.readers.items()},
                 "last_tag": {name: reader.last_tag for name, reader in self.readers.items()},
                 "catalog_added": self.added, "filaments_removed": self.database.removed,
-                "last_report": self.last_report,
+                "last_report": self.last_report, "init_read": self.init_read,
                 "job": copy.deepcopy(self.job)}
 
 

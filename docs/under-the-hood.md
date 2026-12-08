@@ -95,6 +95,7 @@ The services listen only on the printer itself, and Moonraker checks every reque
 | `~/printer_data/config/vo_phase_correction/` | [Phase correction](tools.md#phase-correction)'s profile and reports. Uninstall keeps them. |
 | `~/.cache/valve-oil/phase-correction/` | Working files of a running phase correction measurement, removed when it ends. |
 | `~/printer_data/.vo_qidi_update_folder/` | A copy of QIDI's update folder files for the printer's QIDI firmware, which puts them back after QIDI's Offline Update empties `/home/qidi/update`. See [QIDI's update folder is empty](troubleshooting.md#qidis-update-folder-is-empty). Uninstall removes it. |
+| `~/printer_data/.vo_skip_box_rfid_read` | The boot ID while an install runs. QIDI's start-up Box RFID read is skipped while it's there, and runs again at the next Klipper start. The install removes it when it ends, and after a reboot it skips nothing. |
 | `~/printer_data/.vo_removed_filaments.json` | The filaments taken out of QIDI's list because [the nozzle can't reach them](qidi-box.md#filaments-the-nozzle-cant-reach). Uninstall puts them back. |
 | `~/printer_data/logs/vo_rfid_*.json` | [Spool tag reports](qidi-box.md#spools-that-dont-read). |
 | `~/printer_data/logs/vo_box485.log`, `vo_box485_report.json`, and `~/printer_data/.vo_box485_salt` | Written only when [RS-485 Box hardware](qidi-box.md#rs-485-boxes) is detected or `VO_RS_BOX_REPORT` runs. |
