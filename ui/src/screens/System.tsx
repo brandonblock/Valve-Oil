@@ -6,9 +6,10 @@ import { Services } from '../components/system/Services'
 import { Logs } from '../components/system/Logs'
 import { PrinterScreen } from '../components/system/PrinterScreen'
 import { Diagnostics } from '../components/system/Diagnostics'
+import { SshConsole } from '../components/ssh-console/SshConsole'
 import { t, type MessageKey } from '../i18n'
 
-const TABS = ['overview', 'services', 'logs', 'screen', 'diagnostics'] as const
+const TABS = ['overview', 'services', 'logs', 'screen', 'ssh', 'diagnostics'] as const
 type Tab = (typeof TABS)[number]
 
 export function SystemScreen() {
@@ -24,6 +25,7 @@ export function SystemScreen() {
       {tab === 'services' && <Services />}
       {tab === 'logs' && <Logs />}
       {tab === 'screen' && <PrinterScreen />}
+      {tab === 'ssh' && <SshConsole />}
       {tab === 'diagnostics' && <Diagnostics />}
     </div>
   )

@@ -59,7 +59,8 @@
     "estop_short": "Parar",
     "estop_title": "Parada de emergencia: detiene la impresora al instante. Después hay que reiniciar Klipper.",
     "estop_confirm_title": "¿Parada de emergencia?",
-    "estop_confirm_body": "Klipper detiene la impresora al instante y después hay que reiniciarlo."
+    "estop_confirm_body": "Klipper detiene la impresora al instante y después hay que reiniciarlo.",
+    "ssh_console": "Consola SSH"
   },
   "warnings": {
     "support_issue": "Abrir una incidencia de soporte"

@@ -9,7 +9,6 @@
 
 mod framebuffer;
 mod touch;
-mod websocket;
 
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,9 +18,9 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use vo_common::{paths, pyjson, signals::Stop};
 
+use crate::websocket::{self, Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 use framebuffer::{Encoder, Framebuffer, Unavailable};
 use touch::Touchscreen;
-use websocket::{Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 
 const LISTEN: &str = "127.0.0.1:7130";
 const FRAMEBUFFER: &str = "/dev/fb0";

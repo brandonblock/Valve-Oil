@@ -87,6 +87,8 @@ export function install(fake) {
 
   let password = 'qiditech'
   let changing = false
+  // The SSH console's sign-in checks the same password (ssh-console.mjs).
+  fake.qidiPassword = () => password
   fake.http(async (req, res, path) => {
     if (path !== '/vo-status/api/password') return false
     if (fake.statusServiceDown) return false

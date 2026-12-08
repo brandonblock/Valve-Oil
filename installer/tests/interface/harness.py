@@ -232,6 +232,103 @@ class Service:
         return result
 
 
+WEBSOCKET_KEY = "dGhlIHNhbXBsZSBub25jZQ=="  # RFC 6455's example
+
+
+class WebSocketClient:
+    """A WebSocket client as a browser behind nginx is: masked frames, Host and Origin headers. A subclass sets the
+    service's `port`."""
+
+    port = 0
+
+    def __init__(self, request: bytes) -> None:
+        self.socket = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        self.socket.sendall(request)
+        self.buffer = b""
+        head = self._read_until(b"\r\n\r\n")
+        self.head = head.decode("latin-1")
+
+    @staticmethod
+    def request(*, path: str = "/ws?token=abc", method: str = "GET", host: str = "printer.local",
+                origin: str | None = "http://printer.local", version: str = "13", key: str | None = WEBSOCKET_KEY,
+                upgrade: str = "websocket", connection: str = "keep-alive, Upgrade") -> bytes:
+        lines = [f"{method} {path} HTTP/1.1", f"Host: {host}", f"Upgrade: {upgrade}", f"Connection: {connection}",
+                 f"Sec-WebSocket-Version: {version}"]
+        if key is not None:
+            lines.append(f"Sec-WebSocket-Key: {key}")
+        if origin is not None:
+            lines.append(f"Origin: {origin}")
+        return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+
+    @classmethod
+    def connect(cls, **options) -> "WebSocketClient":
+        return cls(cls.request(**options))
+
+    def _recv(self) -> bytes:
+        chunk = self.socket.recv(65536)
+        if not chunk:
+            raise EOFError("connection closed")
+        return chunk
+
+    def _read_until(self, separator: bytes) -> bytes:
+        while separator not in self.buffer:
+            self.buffer += self._recv()
+        head, _, self.buffer = self.buffer.partition(separator)
+        return head + separator
+
+    def _read(self, count: int) -> bytes:
+        while len(self.buffer) < count:
+            self.buffer += self._recv()
+        data, self.buffer = self.buffer[:count], self.buffer[count:]
+        return data
+
+    def message(self, timeout: float = 10.0) -> tuple[int, bytes]:
+        self.socket.settimeout(timeout)
+        first, second = self._read(2)
+        assert first & 0x80 and not first & 0x70, "a server frame is final with no extensions"
+        assert not second & 0x80, "a server frame is not masked"
+        length = second & 0x7F
+        if length == 126:
+            length = struct.unpack("!H", self._read(2))[0]
+        elif length == 127:
+            length = struct.unpack("!Q", self._read(8))[0]
+        return first & 0x0F, self._read(length)
+
+    def json(self, timeout: float = 10.0) -> dict:
+        opcode, payload = self.message(timeout)
+        assert opcode == 0x1, (opcode, payload[:40])
+        return json.loads(payload)
+
+    def send(self, opcode: int, payload: bytes, *, mask: bool = True, final: bool = True) -> None:
+        head = bytes((0x80 * final | opcode,))
+        flag = 0x80 if mask else 0
+        if len(payload) < 126:
+            head += bytes((flag | len(payload),))
+        elif len(payload) < 1 << 16:
+            head += bytes((flag | 126,)) + struct.pack("!H", len(payload))
+        else:
+            head += bytes((flag | 127,)) + struct.pack("!Q", len(payload))
+        key = os.urandom(4) if mask else b""
+        body = bytes(byte ^ key[index % 4] for index, byte in enumerate(payload)) if mask else payload
+        self.socket.sendall(head + key + body)
+
+    def closed(self, timeout: float = 5.0) -> bool:
+        """Whether the server closes the connection, past anything it sends first."""
+        self.socket.settimeout(timeout)
+        try:
+            while True:
+                self._recv()
+        except EOFError:
+            return True
+        except ConnectionResetError:
+            return True
+        except socket.timeout:
+            return False
+
+    def close(self) -> None:
+        self.socket.close()
+
+
 class RpcFailure(Exception):
     """Raised by a `FakeMoonraker` method to answer with a JSON-RPC error."""
 
