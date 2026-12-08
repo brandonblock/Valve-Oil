@@ -44,6 +44,10 @@ Choose the screensaver under **Screensaver** in the same places:
 
 Every one but **Off** keeps moving, so nothing stays lit in one place long enough to burn into the screen. **Clock**, **Gallery**, **Spools**, and **Stats** drift a few pixels each minute and swap sides as they go. One with nothing to show yet, such as **Gallery** before any print has finished, shows the clock.
 
+## Moving an axis that isn't homed
+
+Control's **Move** tab moves only homed axes, unless you turn on **No homing**, as on Valve Oil UI's toolhead card. It shows while an axis isn't homed. It asks first, unless **Require confirm when activating FORCE_MOVE** is off in Fluidd's or Valve Oil UI's settings, and asks only once until the VO screen restarts. While it's on, the buttons for unhomed axes are red and move them with no limits, so the toolhead can hit the frame and the bed can hit the nozzle. The motors turn off after each of those moves, so every axis needs homing again before printing. It turns off when every axis is homed, a print starts, you leave **Move**, or the screen sleeps.
+
 ## Time zone
 
 The VO screen's clock is in the printer's [time zone](settings.md#time-zone). **Settings → About** shows it with the printer's time, and tapping it lists the zones by region, each with its time now. Tapping one sets the printer's zone, and the clock follows.

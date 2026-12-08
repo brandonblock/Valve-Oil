@@ -82,6 +82,8 @@ enum Req {
     SpoolId,
     Spool,
     Action,
+    /// A home or a move without homing from Control, counted until Klipper finishes it.
+    Move,
     /// A spool tag write, with its slot and filament for the toast when its card was closed.
     TagWrite(usize, String),
     Files(files::FilesReq),
@@ -582,6 +584,7 @@ impl App {
             Action::Tab(tab) => {
                 if tab != self.view.tab {
                     self.trim_at = Some(Instant::now() + TRIM_AFTER);
+                    self.view.control.leave_move();
                 }
                 self.view.tab = tab;
                 self.view.dialog = None;
@@ -623,6 +626,9 @@ impl App {
             }
             Action::ControlTab(sub) => {
                 self.act(Action::Tab(Tab::Control));
+                if sub != self.view.control.sub {
+                    self.view.control.leave_move();
+                }
                 self.view.control.sub = sub;
             }
             Action::Preheat(a) => {
@@ -644,7 +650,12 @@ impl App {
             Action::Print(a) => self.print_act(a),
             Action::Control(a) => {
                 for call in control::act(&mut self.view.control, &self.state, a, Instant::now()) {
-                    self.send(call);
+                    if control::waits_for(&call) {
+                        self.view.control.inflight += 1;
+                        self.request(call.method, call.params, Req::Move);
+                    } else {
+                        self.send(call);
+                    }
                 }
                 if let Some(said) = self.view.control.say.take() {
                     self.toast(Toast::error(said, Instant::now()));
@@ -710,6 +721,10 @@ impl App {
         self.toast(toast);
     }
 
+    fn move_done(&mut self) {
+        self.view.control.inflight = self.view.control.inflight.saturating_sub(1);
+    }
+
     fn request_box_dry(&mut self) {
         self.request("server.database.get_item", json!({"namespace": "valve_oil_ui", "key": "box_dry"}), Req::BoxDry);
     }
@@ -719,6 +734,7 @@ impl App {
             Incoming::Connected => {
                 self.state.connected = true;
                 self.pending.clear();
+                self.view.control.inflight = 0;
                 self.files_reset();
                 // Klipper's objects first: the subscription is what the first real frame waits for. When Klipper
                 // isn't ready the request fails, and notify_klippy_ready asks again.
@@ -732,6 +748,7 @@ impl App {
                 self.state.connected = false;
                 self.listing = false;
                 self.pending.clear();
+                self.view.control.inflight = 0;
                 self.files_reset();
                 self.dirty = true;
             }
@@ -864,6 +881,7 @@ impl App {
             Req::TagWrite(slot, filament) => self.tag_ended(slot, &filament, None),
             Req::Files(r) => self.files_reply(r, v),
             Req::Print(why) => self.print_reply(why, Ok(v)),
+            Req::Move => self.move_done(),
             Req::BoxDry => self.state.box_dry = crate::data::box_model::dry_runs(&v["value"]),
             Req::BoxSettings => {
                 self.loading.remove("box-settings");
@@ -915,7 +933,10 @@ impl App {
                 self.loading.remove("box-settings");
             }
             Req::TagWrite(slot, filament) => self.tag_ended(slot, &filament, Some(message.to_string())),
-            Req::Action => {
+            Req::Action | Req::Move => {
+                if matches!(why, Req::Move) {
+                    self.move_done();
+                }
                 // As VO UI's `attempt` reports a command that failed.
                 self.note(format_args!("refused: {message}"));
                 self.toast(Toast::error(message, Instant::now()));

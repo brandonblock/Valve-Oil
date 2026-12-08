@@ -4,7 +4,10 @@
 //! - Move: the toolhead's X, Y, and Z; step sizes; the X and Y pad with Home XY; the bed's Top, Up, Down, and Bottom;
 //!   homing and Motors off. Up moves the bed toward the nozzle (Z−) and Down away (Z+) whatever VO UI's "Invert Z
 //!   control" says. Moves, homing, and Motors off are refused while a print runs or is paused, and a jog or a bed move
-//!   needs its axis homed.
+//!   needs its axis homed, unless VO UI's "Move without homing" is on (No homing, offered while an axis isn't homed
+//!   and Klipper has SET_KINEMATIC_POSITION). It asks first, as VO UI does unless Fluidd's FORCE_MOVE warning is off,
+//!   jogs the unhomed axes with no limits and the motors off after each move, and turns off when every axis is homed,
+//!   a print starts, or the operator leaves Move.
 //! - Temperatures: VO UI's presets and Cool down, and − target + for each heater Klipper reports (Box heaters are on
 //!   the Box screen). − and + step as VO UI's do, show the new target at once, and send one command for a quick run of
 //!   taps; touching the target opens a keypad.
@@ -16,7 +19,7 @@
 use super::frame::{BAR, CONTENT};
 use super::Action;
 use crate::data::commands::Call;
-use crate::data::control::{self, Fan, Toolhead, DEFAULT_STEP, STEPS, Z_SPEED, Z_STEP_MAX};
+use crate::data::control::{self, Fan, Toolhead, DEFAULT_STEP, FORCE_MOVE_COMMAND, STEPS, Z_SPEED, Z_STEP_MAX};
 use crate::data::heaters::{self, TargetRange, TARGET_STEP};
 use crate::data::printer::{Heater, Printer};
 use crate::data::state::State;
@@ -60,6 +63,10 @@ pub enum Act {
     /// A homing command, as VO UI sends it.
     Home(&'static str),
     MotorsOff,
+    /// "Move without homing", switched.
+    Unhomed,
+    /// "Move without homing" accepted at its question.
+    UnhomedNow,
     /// Apply a preset (an index into the state's presets).
     Preset(usize),
     CoolDown,
@@ -105,6 +112,16 @@ pub struct ControlView {
     pub keypad: Option<Keypad>,
     /// Asking whether to cool down during a print.
     pub ask_cool_down: bool,
+    /// "Move without homing" is switched on.
+    pub unhomed: bool,
+    /// Asking before "Move without homing" turns on.
+    pub ask_unhomed: bool,
+    /// The operator accepted "Move without homing"'s question since the VO screen started, as VO UI remembers it per
+    /// browser, so it switches without asking again.
+    pub unhomed_ack: bool,
+    /// Homes and moves without homing sent and not yet finished, which a move without homing waits for (VO UI's
+    /// `tracked`), so it can't queue behind a home it would undo.
+    pub inflight: u32,
     pub drafts: Vec<Draft>,
     /// The fan being dragged: its index, its value when the drag began, and its value now.
     pub dragging: Option<(usize, f64, f64)>,
@@ -121,6 +138,10 @@ impl Default for ControlView {
             step: DEFAULT_STEP,
             keypad: None,
             ask_cool_down: false,
+            unhomed: false,
+            ask_unhomed: false,
+            unhomed_ack: false,
+            inflight: 0,
             drafts: Vec::new(),
             dragging: None,
             fans_sent: Vec::new(),
@@ -130,11 +151,23 @@ impl Default for ControlView {
 }
 
 impl ControlView {
-    /// Closes the keypad and the question, as when the operator leaves Control.
+    /// Closes the keypad and the questions, as when the operator leaves Control.
     pub fn close(&mut self) {
         self.keypad = None;
         self.ask_cool_down = false;
+        self.ask_unhomed = false;
         self.dragging = None;
+    }
+
+    /// Turns "Move without homing" off, as when the operator leaves Move or the screen sleeps.
+    pub fn leave_move(&mut self) {
+        self.close();
+        self.unhomed = false;
+    }
+
+    /// Whether unhomed axes move: "Move without homing" is on, no print is running or paused, and an axis isn't homed.
+    pub fn moving_unhomed(&self, p: &Printer) -> bool {
+        self.unhomed && !p.job_active() && !all_homed(&Toolhead::read(p))
     }
 
     /// Whether the toolhead's position needs to be subscribed: Move is showing.
@@ -193,6 +226,21 @@ impl ControlView {
     }
 }
 
+fn all_homed(th: &Toolhead) -> bool {
+    ['X', 'Y', 'Z'].iter().all(|a| th.homed(*a))
+}
+
+/// Whether Klipper can move without homing: it has SET_KINEMATIC_POSITION.
+fn can_move_unhomed(s: &State) -> bool {
+    s.commands.iter().any(|c| c == FORCE_MOVE_COMMAND)
+}
+
+/// Whether a command is one a move without homing waits for: a home, or another move without homing.
+pub fn waits_for(call: &Call) -> bool {
+    let script = call.params["script"].as_str().unwrap_or("");
+    script.starts_with("G28") || script.starts_with(FORCE_MOVE_COMMAND)
+}
+
 fn klipper_target(p: &Printer, object: &str) -> f64 {
     p.num(object, "target").unwrap_or(0.0)
 }
@@ -235,7 +283,11 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
     let gcode = |g: String| vec![Call::gcode(g)];
     match a {
         Act::Sub(sub) => {
-            view.close();
+            if sub == view.sub {
+                view.close();
+            } else {
+                view.leave_move();
+            }
             view.sub = sub;
         }
         Act::Step(i) if i < STEPS.len() => view.step = i,
@@ -248,6 +300,15 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
             }
             view.say = Some(format!("{axis} is at the end of its travel."));
         }
+        Act::Jog(axis, dir) if view.moving_unhomed(p) => {
+            let step = STEPS[view.step.min(STEPS.len() - 1)];
+            let step = if axis == 'Z' { step.min(Z_STEP_MAX) } else { step };
+            if view.inflight > 0 || p.text("idle_timeout", "state") == "Printing" {
+                view.say = Some("Wait for the printer to finish the last command.".into());
+            } else if let Some(g) = control::unhomed_move(&th, axis, dir as f64 * step) {
+                return gcode(g);
+            }
+        }
         Act::ZEnd(top) if !busy && th.homed('Z') => {
             let (up, down) = control::z_ends(th.max[2]);
             let z = if top { Some(up) } else { down };
@@ -258,6 +319,20 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
         Act::Home(cmd) if !busy => return gcode(cmd.to_string()),
         Act::MotorsOff if !busy && control::steppers_on(p) => return gcode("M84".into()),
         Act::Jog(..) | Act::ZEnd(_) | Act::Home(_) | Act::MotorsOff => {}
+        Act::Unhomed if view.unhomed => view.unhomed = false,
+        Act::Unhomed if !busy && !all_homed(&th) && can_move_unhomed(s) => {
+            if s.skip_unhomed_warning || view.unhomed_ack {
+                view.unhomed = true;
+            } else {
+                view.ask_unhomed = true;
+            }
+        }
+        Act::Unhomed => {}
+        Act::UnhomedNow => {
+            view.ask_unhomed = false;
+            view.unhomed_ack = true;
+            view.unhomed = true;
+        }
         Act::Preset(i) => {
             let script = s.presets.get(i).map(|pr| pr.gcode()).unwrap_or_default();
             if !script.is_empty() {
@@ -428,6 +503,8 @@ fn ink_of(ui: &Ui<Action>, kind: ButtonKind, enabled: bool) -> Color {
         ButtonKind::Primary => t.on_accent,
         ButtonKind::Danger => t.bad,
         ButtonKind::On => t.accent_ink,
+        ButtonKind::Hot => t.bad,
+        ButtonKind::DangerOn => t.surface,
     };
     if enabled {
         ink
@@ -466,9 +543,9 @@ fn jog_button(
 }
 
 /// The bed's buttons: the icon and text in a row from 22 px in, so the icons line up.
-fn bed_button(ui: &mut Ui<Action>, r: Rect, icon: Icon, text: &str, a: Act, enabled: bool) {
-    widgets::button(ui, r, ButtonKind::Plain, Label::new("", 14.0), ui_act(a), enabled);
-    let ink = ink_of(ui, ButtonKind::Plain, enabled);
+fn bed_button(ui: &mut Ui<Action>, r: Rect, kind: ButtonKind, icon: Icon, text: &str, a: Act, enabled: bool) {
+    widgets::button(ui, r, kind, Label::new("", 14.0), ui_act(a), enabled);
+    let ink = ink_of(ui, kind, enabled);
     ui.push(Step::Icon { icon, x: r.x + 22.0, y: r.center_y() - 10.0, size: 20.0, color: ink });
     let top = r.center_y() - lh(14.0) / 2.0;
     widgets::text(ui, r.x + 22.0 + 20.0 + 8.0, top, lh(14.0), text, TextStyle::new(14.0, CONTROL), ink);
@@ -532,10 +609,14 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     }
     let all = Rect::new(x, row.y, 104.0, 52.0);
     row_button(ui, all, ButtonKind::Primary, Icon::House, 18.0, "All", 16.0, 6.0, Act::Home("G28"), !busy);
-    let mw = row_button_width(ui, "Motors off", 15.0, 18.0, 20.0);
-    let motors = Rect::new(row.right() - mw, row.y, mw, 52.0);
-    let can_off = !busy && control::steppers_on(p);
-    row_button(ui, motors, ButtonKind::Plain, Icon::Power, 18.0, "Motors off", 15.0, 7.0, Act::MotorsOff, can_off);
+    // Motors off is hidden while moving without homing, which turns the motors off after each move.
+    let free = view.moving_unhomed(p);
+    if !free {
+        let mw = row_button_width(ui, "Motors off", 15.0, 18.0, 20.0);
+        let motors = Rect::new(row.right() - mw, row.y, mw, 52.0);
+        let can_off = !busy && control::steppers_on(p);
+        row_button(ui, motors, ButtonKind::Plain, Icon::Power, 18.0, "Motors off", 15.0, 7.0, Act::MotorsOff, can_off);
+    }
 
     // Step sizes, the X and Y pad, and the bed.
     let (steps, rest) = grid.split_left(132.0, 12.0);
@@ -559,21 +640,42 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     let cell = 68.0;
     let g = pad.center(3.0 * cell + 16.0, 3.0 * cell + 16.0);
     let at = |col: f32, row: f32| Rect::new(g.x + col * (cell + 8.0), g.y + row * (cell + 8.0), cell, cell);
-    let xy = |axis: char| !busy && th.homed(axis);
-    jog_button(ui, at(1.0, 0.0), ButtonKind::Plain, Icon::ArrowUp, 26.0, "Y+", 14.0, Act::Jog('Y', 1), xy('Y'));
-    jog_button(ui, at(0.0, 1.0), ButtonKind::Plain, Icon::ArrowLeft, 26.0, "X−", 14.0, Act::Jog('X', -1), xy('X'));
+    // An unhomed axis that moves without homing is red, as VO UI's `.hot`.
+    let jogs = |axis: char| !busy && (th.homed(axis) || free);
+    let kind = |axis: char| if free && !th.homed(axis) { ButtonKind::Hot } else { ButtonKind::Plain };
+    let (xk, yk) = (kind('X'), kind('Y'));
+    jog_button(ui, at(1.0, 0.0), yk, Icon::ArrowUp, 26.0, "Y+", 14.0, Act::Jog('Y', 1), jogs('Y'));
+    jog_button(ui, at(0.0, 1.0), xk, Icon::ArrowLeft, 26.0, "X−", 14.0, Act::Jog('X', -1), jogs('X'));
     jog_button(ui, at(1.0, 1.0), ButtonKind::Primary, Icon::House, 24.0, "XY", 14.0, Act::Home("G28 X Y"), !busy);
-    jog_button(ui, at(2.0, 1.0), ButtonKind::Plain, Icon::ArrowRight, 26.0, "X+", 14.0, Act::Jog('X', 1), xy('X'));
-    jog_button(ui, at(1.0, 2.0), ButtonKind::Plain, Icon::ArrowDown, 26.0, "Y−", 14.0, Act::Jog('Y', -1), xy('Y'));
+    jog_button(ui, at(2.0, 1.0), xk, Icon::ArrowRight, 26.0, "X+", 14.0, Act::Jog('X', 1), jogs('X'));
+    jog_button(ui, at(1.0, 2.0), yk, Icon::ArrowDown, 26.0, "Y−", 14.0, Act::Jog('Y', -1), jogs('Y'));
+    // VO UI's "Move without homing" switch, in the pad's corner while an axis isn't homed.
+    if can_move_unhomed(s) && (free || !all_homed(&th)) {
+        let (kind, icon, text) = if free {
+            (ButtonKind::DangerOn, Icon::LockOpen, "Unhomed")
+        } else {
+            (ButtonKind::Danger, Icon::Lock, "No homing")
+        };
+        let r = Rect::new(pad.x + 8.0, pad.y + 8.0, g.x - pad.x - 16.0, cell);
+        jog_button(ui, r, kind, icon, 20.0, text, 13.0, Act::Unhomed, !busy);
+    }
 
-    // Up brings the bed toward the nozzle (Z−), Down takes it away (Z+).
+    // Up brings the bed toward the nozzle (Z−), Down takes it away (Z+). Top and Bottom need Z homed.
     let z = !busy && th.homed('Z');
     let has_bottom = control::z_ends(th.max[2]).1.is_some();
     let rows = column(ui, bed, "Bed");
-    bed_button(ui, rows[0], Icon::ArrowUpToLine, "Top", Act::ZEnd(true), z);
-    bed_button(ui, rows[1], Icon::ArrowUp, "Up", Act::Jog('Z', -1), z);
-    bed_button(ui, rows[2], Icon::ArrowDown, "Down", Act::Jog('Z', 1), z);
-    bed_button(ui, rows[3], Icon::ArrowDownToLine, "Bottom", Act::ZEnd(false), z && has_bottom);
+    let zk = kind('Z');
+    bed_button(ui, rows[0], ButtonKind::Plain, Icon::ArrowUpToLine, "Top", Act::ZEnd(true), z);
+    bed_button(ui, rows[1], zk, Icon::ArrowUp, "Up", Act::Jog('Z', -1), jogs('Z'));
+    bed_button(ui, rows[2], zk, Icon::ArrowDown, "Down", Act::Jog('Z', 1), jogs('Z'));
+    bed_button(ui, rows[3], ButtonKind::Plain, Icon::ArrowDownToLine, "Bottom", Act::ZEnd(false), z && has_bottom);
+
+    if view.ask_unhomed {
+        let body = "Unhomed axes will move with no limits, so the toolhead can hit the frame and the bed can hit the \
+                    nozzle. After each move the motors switch off, so every axis needs homing again before printing.";
+        let yes = Label::new("Move without homing", 16.0);
+        ask(ui, Rect::new(0.0, 0.0, 800.0, 480.0), "Move without homing?", body, yes, Act::UnhomedNow);
+    }
 }
 
 fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
@@ -725,11 +827,17 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
 
 /// VO UI's question before cooling down during a print.
 fn cool_down_ask(ui: &mut Ui<Action>, screen: Rect) {
+    let body = "The printer is busy. Turning off the heaters may result in a failed print.";
+    let cool = Label::new("Cool down", 16.0).icon(Icon::Snowflake, 20.0);
+    ask(ui, screen, "Turn off the heaters?", body, cool, Act::CoolDownNow);
+}
+
+/// A question with a body, Cancel, and a danger button for `yes`, in a card 440 wide over the whole screen.
+fn ask(ui: &mut Ui<Action>, screen: Rect, title: &str, body: &str, yes: Label, on_yes: Act) {
     widgets::dim(ui, screen);
     ui.hit(screen, ui_act(Act::Dismiss));
-    let body = "The printer is busy. Turning off the heaters may result in a failed print.";
     let body_style = TextStyle::new(15.0, 400);
-    let lines = widgets::wrap(ui, body, &body_style, 400.0, 3);
+    let lines = widgets::wrap(ui, body, &body_style, 400.0, 6);
     let h = 20.0 + lh(20.0) + 8.0 + lines.len() as f32 * lh(15.0) + 20.0 + 56.0 + 20.0;
     let r = screen.center(440.0, h);
     widgets::card(ui, r);
@@ -737,7 +845,7 @@ fn cool_down_ask(ui: &mut Ui<Action>, screen: Rect) {
     let inner = r.inset(20.0);
     let t = ui.theme;
     let (ink, ink_2) = (t.ink, t.ink_2);
-    widgets::text(ui, inner.x, inner.y, lh(20.0), "Turn off the heaters?", TextStyle::new(20.0, BOLD), ink);
+    widgets::text(ui, inner.x, inner.y, lh(20.0), title, TextStyle::new(20.0, BOLD), ink);
     for (i, l) in lines.iter().enumerate() {
         widgets::text(ui, inner.x, inner.y + lh(20.0) + 8.0 + i as f32 * lh(15.0), lh(15.0), l, body_style, ink_2);
     }
@@ -751,13 +859,12 @@ fn cool_down_ask(ui: &mut Ui<Action>, screen: Rect) {
         ui_act(Act::Dismiss),
         true,
     );
-    let cool = Label::new("Cool down", 16.0).icon(Icon::Snowflake, 20.0);
     widgets::button(
         ui,
         Rect::new(row.x + half + 12.0, row.y, half, 56.0),
         ButtonKind::Danger,
-        cool,
-        ui_act(Act::CoolDownNow),
+        yes,
+        ui_act(on_yes),
         true,
     );
 }
@@ -819,7 +926,7 @@ fn draw_fans(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
 }
 
 /// Control's view from a fixture's `view.control`: `{"tab": "heat", "step": 2, "keypad": {"heater": "...",
-/// "entry": "6"}}`.
+/// "entry": "6"}}`, with `ask_cool_down`, `unhomed` ("Move without homing" on), and `ask_unhomed`.
 pub fn from_fixture(v: &Value) -> ControlView {
     let mut view = ControlView {
         sub: match v["tab"].as_str() {
@@ -840,6 +947,8 @@ pub fn from_fixture(v: &Value) -> ControlView {
         });
     }
     view.ask_cool_down = v["ask_cool_down"].as_bool().unwrap_or(false);
+    view.unhomed = v["unhomed"].as_bool().unwrap_or(false);
+    view.ask_unhomed = v["ask_unhomed"].as_bool().unwrap_or(false);
     view
 }
 
@@ -910,6 +1019,67 @@ mod tests {
         assert_eq!(act(&mut v, &s, Act::Jog('Y', 1), now).len(), 1);
         s.printer.merge(&json!({"stepper_enable": {"steppers": {"stepper_x": false}}}));
         assert!(act(&mut v, &s, Act::MotorsOff, now).is_empty(), "nothing powered");
+    }
+
+    #[test]
+    fn moves_without_homing_as_vo_ui_does() {
+        let mut s = max4();
+        s.printer.merge(&json!({"toolhead": {"homed_axes": "z"}}));
+        let mut v = ControlView::default();
+        let now = Instant::now();
+        assert!(act(&mut v, &s, Act::Jog('X', 1), now).is_empty(), "unhomed X doesn't move");
+        act(&mut v, &s, Act::Unhomed, now);
+        assert!(!v.unhomed && !v.ask_unhomed, "not offered without SET_KINEMATIC_POSITION");
+
+        s.commands = vec!["SET_KINEMATIC_POSITION".into()];
+        act(&mut v, &s, Act::Unhomed, now);
+        assert!(v.ask_unhomed && !v.unhomed, "asks first");
+        act(&mut v, &s, Act::Dismiss, now);
+        assert!(!v.ask_unhomed && !v.unhomed);
+        act(&mut v, &s, Act::Unhomed, now);
+        act(&mut v, &s, Act::UnhomedNow, now);
+        assert!(v.moving_unhomed(&s.printer));
+        assert_eq!(
+            scripts(act(&mut v, &s, Act::Jog('X', -1), now)),
+            ["SET_KINEMATIC_POSITION X=195.0 Y=195.0\nG91\nG1 X-10 F3000\nG90\nM84"]
+        );
+        let homed_z = act(&mut v, &s, Act::Jog('Z', 1), now);
+        assert!(!waits_for(&homed_z[0]), "a homed axis jogs the usual way");
+        assert!(act(&mut v, &s, Act::ZEnd(true), now).len() == 1);
+
+        // Waits for a home or another move without homing, and for Klipper to be idle.
+        v.inflight = 1;
+        assert!(act(&mut v, &s, Act::Jog('Y', 1), now).is_empty());
+        assert!(v.say.take().is_some());
+        v.inflight = 0;
+        s.printer.merge(&json!({"idle_timeout": {"state": "Printing"}}));
+        assert!(act(&mut v, &s, Act::Jog('Y', 1), now).is_empty());
+        s.printer.merge(&json!({"idle_timeout": {"state": "Ready"}}));
+        assert!(waits_for(&act(&mut v, &s, Act::Jog('Y', 1), now)[0]));
+        assert!(waits_for(&act(&mut v, &s, Act::Home("G28"), now)[0]));
+
+        // Off with the switch, and on again without asking.
+        act(&mut v, &s, Act::Unhomed, now);
+        assert!(!v.unhomed);
+        act(&mut v, &s, Act::Unhomed, now);
+        assert!(v.unhomed && !v.ask_unhomed, "asked once");
+        // Not while printing, nor once every axis is homed, nor after leaving Move.
+        s.printer.merge(&json!({"print_stats": {"state": "printing"}}));
+        assert!(!v.moving_unhomed(&s.printer));
+        assert!(act(&mut v, &s, Act::Jog('X', 1), now).is_empty());
+        s.printer.merge(&json!({"print_stats": {"state": "standby"}, "toolhead": {"homed_axes": "xyz"}}));
+        assert!(!v.moving_unhomed(&s.printer));
+        s.printer.merge(&json!({"toolhead": {"homed_axes": ""}}));
+        act(&mut v, &s, Act::Sub(Sub::Move), now);
+        assert!(v.moving_unhomed(&s.printer), "touching Move again keeps it");
+        act(&mut v, &s, Act::Sub(Sub::Heat), now);
+        assert!(!v.unhomed);
+
+        // Without Fluidd's FORCE_MOVE warning, it switches on without asking.
+        let mut v = ControlView::default();
+        s.skip_unhomed_warning = true;
+        act(&mut v, &s, Act::Unhomed, now);
+        assert!(v.unhomed && !v.ask_unhomed);
     }
 
     #[test]
