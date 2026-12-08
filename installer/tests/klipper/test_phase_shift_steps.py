@@ -27,9 +27,9 @@ from installer.tests.helpers import FIXTURES_ROOT, REPO_ROOT
 KLIPPY = REPO_ROOT / "klipper/klippy"
 TEST_MODULE = FIXTURES_ROOT / "phase_shift/vo_test_phase_shift.py"
 CLOCK_FREQ = 168000000
-MISSING = [name for name in ("cffi", "greenlet") if importlib.util.find_spec(name) is None]
+MISSING = [name for name in ("cffi", "greenlet", "serial") if importlib.util.find_spec(name) is None]
 CAN_RUN = sys.platform.startswith("linux") and shutil.which("gcc") is not None and not MISSING
-WHY_NOT = "batch mode needs Linux, gcc, cffi and greenlet"
+WHY_NOT = "batch mode needs Linux, gcc, cffi, greenlet and pyserial"
 STEP_DIST = 39. / 200 / 32      # the Plus 5's X/Y: rotation_distance 39, 32 microsteps
 
 COMMANDS = [
