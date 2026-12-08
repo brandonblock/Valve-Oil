@@ -23,7 +23,7 @@ from installer.runtime import fluidd_box_filaments as fluidd_patch
 from installer.runtime import moonraker_allowed_services, moonraker_spoolman, moonraker_used_extruders
 from installer.runtime import moonraker_speedups
 from installer.runtime import addons_service
-from installer.runtime import auto_update, status_service
+from installer.runtime import auto_update, ssh_console, status_service
 from installer.runtime import remote_screen
 from installer.runtime import adb_usb_only
 from installer.runtime import cpu_governor
@@ -240,6 +240,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 remote_screen.UNIT,
                 addons_service.UNIT,
                 status_service.UNIT,
+                ssh_console.SOCKET,
                 auto_update.TIMER_NAME,
                 box_monitor.UNIT,
                 qidi_agent.UNIT,

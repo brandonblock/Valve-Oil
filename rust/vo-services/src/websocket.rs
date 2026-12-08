@@ -1,5 +1,5 @@
-//! The little of HTTP and WebSocket (RFC 6455) the screen's one route needs: the upgrade request, the accept key,
-//! and frames.
+//! The little of HTTP and WebSocket (RFC 6455) the services' WebSocket routes need, the remote screen's and the SSH
+//! console's: the upgrade request, the accept key, and frames.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};

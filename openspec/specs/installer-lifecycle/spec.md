@@ -1799,7 +1799,7 @@ The status service SHALL report while an update check runs, the timer's included
 - **THEN** the check is refused with every reason
 
 ### Requirement: Valve Oil's services run from one native program
-Normal install and update SHALL run Valve Oil's services `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, and `vo-status` from one package-built native program, each under its own unit name, user, groups, sandboxing, priority, CPU pinning, memory ceiling, and restart policy. Every interface those services offer SHALL stay as the other requirements describe it.
+Normal install and update SHALL run Valve Oil's services `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, `vo-status`, and `vo-ssh-console` from one package-built native program, each under its own unit name, user, groups, sandboxing, priority, CPU pinning, memory ceiling, and restart policy. `vo-ssh-console` SHALL start only when a browser connects to it. Every interface those services offer SHALL stay as the other requirements describe it.
 
 #### Scenario: An update from a release that ran them from Python
 - **WHEN** an install or update replaces services an earlier release ran from Python files, and the operator, VO UI, the Fluidd fork, a Klipper module, or QIDI's Moonraker extension uses them

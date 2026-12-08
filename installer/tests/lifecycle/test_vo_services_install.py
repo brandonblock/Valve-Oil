@@ -2,7 +2,8 @@
 units and Python files of the services it replaces (openspec/specs/installer-lifecycle, "The services' program is
 installed and removed with the package"). Each moved service gets the same tests: vo-qidi-block, a root Type=notify
 service, vo-remote-screen, a sandboxed one that ran from Moonraker's virtualenv, vo-qidi-agent, which ran from five
-Python files, and vo-addons and vo-status, whose jobs outlive them."""
+Python files, and vo-addons and vo-status, whose jobs outlive them. vo-ssh-console, new with the program, starts from
+its socket."""
 from __future__ import annotations
 
 import dataclasses
@@ -18,6 +19,7 @@ from installer.runtime import (
     addons_service,
     qidi_agent,
     remote_screen,
+    ssh_console,
     status_service,
     system_optimizations,
     touchscreen,
@@ -412,6 +414,115 @@ class VoScreenProgramTests(unittest.TestCase):
         restarted = [command[-1] for command in self.commands if command[:2] == ["systemctl", "restart"]]
         self.assertIn(touchscreen.VO_SCREEN, restarted)
         self.assertNotIn(touchscreen.QIDI_APP, restarted)
+
+
+class SshConsoleTests(unittest.TestCase):
+    """The SSH console's service and socket (openspec/specs/valve-oil-ssh-console, "The console's service is installed
+    with the package and runs only when used"): install enables only the socket, a new program or unit restarts the
+    socket, which restarts a running console only, and uninstall stops the socket and with it the console."""
+
+    OPERATIONS = (vo_services.OPERATION, ssh_console.SERVICE_OPERATION, ssh_console.SOCKET_OPERATION)
+
+    def setUp(self) -> None:
+        printer_root = copy_base_runtime(homing_patched=True)
+        self.root = fake_system_root()
+        self.env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        self.env[SYSTEM_ROOT_ENV] = str(self.root)
+        boot = printer_root / "boot-id"
+        boot.write_text("test-boot\n", encoding="utf-8")
+        self.env["VO_BOOT_ID_PATH"] = str(boot)
+        self.paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=self.env)
+        self.manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        self.commands: list[list[str]] = []
+        self.fail_socket = False
+        self.ledger = {"policy": {"system_optimizations": "disabled", "ai_detection": "unset"}, "restore_preimages": {}, "actions": []}
+
+    def host(self, path: str) -> Path:
+        return self.root / path.lstrip("/")
+
+    def run_host(self, command, **kwargs):
+        actual = list(command[4:] if list(command[:4]) == ["sudo", "-S", "-p", ""] else command)
+        self.commands.append(actual)
+        if actual == ["systemctl", "restart", ssh_console.SOCKET] and self.fail_socket:
+            return CompletedProcess(command, 1, stdout=f"Job for {ssh_console.SOCKET} failed.")
+        return fake_host_run(self.root)(command, **kwargs)
+
+    def apply(self, operations=OPERATIONS) -> str:
+        output = io.StringIO()
+        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations):
+            self.ledger = apply_system_optimizations(
+                paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
+                reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
+                block_qidi_updates=True, run=self.run_host, urlopen=moonraker_urlopen())
+        return output.getvalue()
+
+    def uninstall(self) -> None:
+        state = types.SimpleNamespace(system_ledger=self.ledger)
+        system_optimizations.restore_system_optimizations(
+            paths=self.paths, manifest=self.manifest, state=state, reporter=PlainReporter(io.StringIO()),
+            input_stream=io.StringIO(), environ=self.env, include_optional=True, run=self.run_host,
+            urlopen=moonraker_urlopen())
+
+    def started(self) -> list[str]:
+        return [command[-1] for command in self.commands if command[:2] in (["systemctl", "restart"], ["systemctl", "start"])]
+
+    def test_the_units_go_in_only_with_the_program(self) -> None:
+        self.apply(self.OPERATIONS[1:])
+        self.assertFalse(self.host(ssh_console.SERVICE_FILE).exists())
+        self.assertFalse(self.host(ssh_console.SOCKET_FILE).exists())
+
+    def test_install_enables_the_socket_only_and_uninstall_stops_and_removes_both(self) -> None:
+        self.apply()
+        self.assertEqual(self.host(ssh_console.SERVICE_FILE).read_text(), ssh_console.SERVICE_CONTENT)
+        self.assertEqual(self.host(ssh_console.SOCKET_FILE).read_text(), ssh_console.SOCKET_CONTENT)
+        self.assertIn(["systemctl", "enable", "--no-reload", ssh_console.SOCKET], self.commands)
+        self.assertNotIn(["systemctl", "enable", "--no-reload", ssh_console.SERVICE], self.commands)
+        # The console itself never starts at install; the socket does, once.
+        self.assertEqual(self.started(), [ssh_console.SOCKET])
+
+        self.commands.clear()
+        self.apply()
+        self.assertEqual(self.started(), [])
+
+        self.uninstall()
+        self.assertIn(["systemctl", "disable", "--now", "--no-reload", ssh_console.SOCKET], self.commands)
+        self.assertFalse(self.host(ssh_console.SERVICE_FILE).exists())
+        self.assertFalse(self.host(ssh_console.SOCKET_FILE).exists())
+        self.assertNotIn(ssh_console.SOCKET, self.started())
+
+    def test_a_new_program_restarts_the_socket(self) -> None:
+        with mock.patch.object(vo_services, "bundled", return_value=EARLIER_BUILD):
+            self.apply()
+        self.commands.clear()
+        self.apply()
+        self.assertEqual(self.started().count(ssh_console.SOCKET), 1)
+        self.assertNotIn(ssh_console.SERVICE, self.started())
+
+    def test_a_unit_an_operator_wrote_is_kept(self) -> None:
+        mine = "[Service]\nExecStart=/bin/true\n"
+        self.host(ssh_console.SERVICE_FILE).parent.mkdir(parents=True, exist_ok=True)
+        self.host(ssh_console.SERVICE_FILE).write_text(mine)
+        output = self.apply()
+        self.assertIn(f"Existing {ssh_console.SERVICE_FILE} is unrecognized and was preserved.", output)
+        self.assertEqual(self.host(ssh_console.SERVICE_FILE).read_text(), mine)
+        self.uninstall()
+        self.assertEqual(self.host(ssh_console.SERVICE_FILE).read_text(), mine)
+
+    def test_a_socket_that_doesnt_start_takes_the_install_back(self) -> None:
+        self.fail_socket = True
+        with self.assertRaises(SystemOptimizationApplyError):
+            self.apply()
+        for path in (ssh_console.SERVICE_FILE, ssh_console.SOCKET_FILE, PROGRAM):
+            self.assertFalse(self.host(path).exists(), path)
+
+    def test_the_unit_runs_the_shells_as_qidi_off_klippers_cpus(self) -> None:
+        unit = ssh_console.SERVICE_CONTENT
+        for line in ("Type=notify", "User=qidi", "KillMode=control-group", "Nice=10", "CPUAffinity=0 3",
+                     f"PartOf={ssh_console.SOCKET}", "RuntimeDirectory=vo-ssh-console"):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertIn(f"\nExecStart={PROGRAM} ssh-console\n", unit)
+        self.assertNotIn("[Install]", unit)
+        self.assertIn(f"\nListenStream=127.0.0.1:{ssh_console.LISTEN_PORT}\n", ssh_console.SOCKET_CONTENT)
 
 
 if __name__ == "__main__":

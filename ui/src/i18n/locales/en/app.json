@@ -59,7 +59,8 @@
     "estop_short": "Stop",
     "estop_title": "Emergency stop: halts the printer immediately. Klipper must be restarted afterward.",
     "estop_confirm_title": "Emergency stop?",
-    "estop_confirm_body": "Klipper halts the printer at once and has to be restarted afterward."
+    "estop_confirm_body": "Klipper halts the printer at once and has to be restarted afterward.",
+    "ssh_console": "SSH console"
   },
   "warnings": {
     "support_issue": "Open a support issue"
