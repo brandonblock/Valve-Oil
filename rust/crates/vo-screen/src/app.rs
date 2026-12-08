@@ -526,6 +526,7 @@ impl App {
             Gesture::Press(x, y) => {
                 self.pressed = hit(&self.hits, x, y);
                 self.print_press();
+                self.time_zone_press();
                 self.dirty = true;
                 self.files_drag_end();
             }
@@ -551,6 +552,7 @@ impl App {
                 }
                 self.view.print.cancel_hold = None;
                 self.print_drag(from, to);
+                self.time_zone_drag(from, to);
                 if self.pressed.take().is_some() {
                     self.dirty = true;
                 }

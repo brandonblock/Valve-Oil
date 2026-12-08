@@ -1,5 +1,6 @@
 //! The app's side of Settings, Klipper stopped, and standby: status-service requests on short-lived threads and what
-//! their answers change (as VO UI's `state/valve-oil.ts`, `state/uninstall.ts`, and Settings → Network handle them),
+//! their answers change (as VO UI's `state/valve-oil.ts`, `state/uninstall.ts`, Settings → Network, and Settings →
+//! General's time zone handle them),
 //! polling only while a screen shows what's polled, Klipper's state while it isn't ready, the backlight, and when the
 //! screen goes to standby and wakes.
 
@@ -8,13 +9,14 @@ use crate::data::commands;
 use crate::data::printer::Klippy;
 use crate::data::status_service::{self, Answer};
 use crate::data::system::ScreenPrefs;
+use crate::data::time_zone;
 use crate::data::vo_status::{self, parse_job};
 use crate::data::wifi;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::panel::backlight;
 use crate::panel::touch::Touch;
-use crate::screens::settings::{screen, Act, Ask, Edit, Editing, Local as SettingsView, Pane};
+use crate::screens::settings::{self, screen, Act, Ask, Edit, Editing, Local as SettingsView, Pane, TimeZonePage};
 use crate::screens::{klipper, Action, Tab, View};
 use crate::ui::keyboard::Keys;
 use crate::ui::slider;
@@ -39,6 +41,8 @@ pub enum Call {
     Wifi,
     WifiScan,
     WifiJoin,
+    TimeZone,
+    SetTimeZone,
 }
 
 /// A status-service answer, from its thread.
@@ -63,6 +67,7 @@ pub struct Local {
     next_status: Option<Instant>,
     status_busy: bool,
     wifi_busy: bool,
+    time_zone_busy: bool,
     next_wifi: Option<Instant>,
     next_klippy: Instant,
     /// Whether the status was wanted at the last tick, to ask at once when it starts being wanted.
@@ -86,6 +91,7 @@ impl Local {
             next_status: None,
             status_busy: false,
             wifi_busy: false,
+            time_zone_busy: false,
             next_wifi: None,
             next_klippy: now,
             status_wanted: false,
@@ -173,6 +179,13 @@ impl App {
         }
     }
 
+    fn load_time_zone(&mut self) {
+        if !self.sys.time_zone_busy {
+            self.sys.time_zone_busy = true;
+            self.status_call(Call::TimeZone, "time-zone", None);
+        }
+    }
+
     fn print_active(&self) -> bool {
         let p = &self.state.printer;
         matches!(p.text("print_stats", "state"), "printing" | "paused")
@@ -208,15 +221,21 @@ impl App {
                     self.load_wifi();
                 }
                 Some(Pane::About) => {
+                    self.load_time_zone();
                     self.request("printer.info", Value::Null, Req::System(MrReq::PrinterInfo));
                     self.request("server.info", Value::Null, Req::System(MrReq::ServerInfo));
                 }
                 _ => {}
             }
         }
-        if self.view.tab != Tab::Settings && (self.view.settings.edit.is_some() || self.view.settings.ask.is_some()) {
+        let settings = &self.view.settings;
+        if self.view.tab != Tab::Settings
+            && (settings.edit.is_some() || settings.ask.is_some() || settings.time_zone.is_some())
+        {
             self.view.settings.edit = None;
             self.view.settings.ask = None;
+            self.view.settings.time_zone = None;
+            self.state.system.time_zone.error.clear();
         }
 
         // Valve Oil's status: while Screen, Updates, or About shows it, while Klipper stopped may need to hide its
@@ -379,6 +398,30 @@ impl App {
                 local.picker = false;
                 local.ask = None;
                 local.page = 0;
+                local.time_zone = None;
+            }
+            Act::TimeZone => {
+                let Some(info) = &self.state.system.time_zone.info else { return };
+                let region = time_zone::region(&info.zone).to_string();
+                let top = settings::time_zone::top_for(&self.state, &region);
+                local.time_zone = Some(TimeZonePage { region, top, drag_from: None });
+                self.state.system.time_zone.error.clear();
+                self.load_time_zone();
+            }
+            Act::Region(region) => {
+                let top = settings::time_zone::top_for(&self.state, &region);
+                if let Some(page) = local.time_zone.as_mut() {
+                    *page = TimeZonePage { region, top, drag_from: None };
+                }
+            }
+            Act::Zone(name) => {
+                let tz = &mut self.state.system.time_zone;
+                if tz.setting.is_some() || tz.info.as_ref().is_some_and(|i| i.zone == name) {
+                    return;
+                }
+                tz.setting = Some(name.clone());
+                tz.error.clear();
+                self.status_call(Call::SetTimeZone, "time-zone", Some(json!({ "zone": name })));
             }
             Act::Brightness | Act::Stay => {}
             Act::Sleep(m) => {
@@ -490,7 +533,11 @@ impl App {
                     edit.show = !edit.show;
                 }
             }
-            Act::Back => local.edit = None,
+            Act::Back => {
+                local.edit = None;
+                local.time_zone = None;
+                self.state.system.time_zone.error.clear();
+            }
             Act::Done => self.done(),
             Act::Cancel => local.ask = None,
             Act::Confirm => {
@@ -575,6 +622,10 @@ impl App {
             Call::Status => {
                 self.sys.status_busy = false;
                 self.status_answer(r.result, now);
+                // The zone may have been changed elsewhere, as in VO UI, while About shows it.
+                if self.visible_pane() == Some(Pane::About) {
+                    self.load_time_zone();
+                }
             }
             Call::CheckNow => {
                 let u = &mut self.state.system.updates;
@@ -698,6 +749,36 @@ impl App {
                 }
                 self.sys.next_wifi = Some(Instant::now() + Duration::from_secs_f64(wifi::POLL_SECS));
             }
+            Call::TimeZone | Call::SetTimeZone => {
+                let set = r.call == Call::SetTimeZone;
+                let tz = &mut self.state.system.time_zone;
+                if set {
+                    tz.setting = None;
+                } else {
+                    self.sys.time_zone_busy = false;
+                }
+                tz.loaded = true;
+                match &r.result {
+                    Ok(a) if ok(a) => match time_zone::parse(&a.body) {
+                        Some(info) => {
+                            tz.absent = false;
+                            tz.info = Some(info);
+                        }
+                        None if !set => tz.absent = true,
+                        None => {}
+                    },
+                    Ok(a) if a.status == 404 && !set => tz.absent = true,
+                    _ if set => {
+                        let (e, _) = refusal(&r.result);
+                        tz.error = e;
+                    }
+                    _ => {}
+                }
+                if set {
+                    // The clocks read /etc/localtime again at once rather than at their next look.
+                    crate::data::format::zone_changed();
+                }
+            }
             Call::WifiScan | Call::WifiJoin => {
                 let join = r.call == Call::WifiJoin;
                 let n = &mut self.state.system.network;
@@ -727,6 +808,31 @@ impl App {
                 }
                 self.sys.next_wifi = Some(Instant::now() + Duration::from_secs_f64(wifi::POLL_SECS));
             }
+        }
+    }
+
+    /// A finger went down: where a drag of the Time zone page's places starts from.
+    pub(super) fn time_zone_press(&mut self) {
+        if let Some(page) = self.view.settings.time_zone.as_mut() {
+            page.drag_from = Some(page.top);
+        }
+    }
+
+    /// Dragging the Time zone page's places scrolls them a row at a time.
+    pub(super) fn time_zone_drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        if self.view.tab != Tab::Settings || !settings::time_zone::list_rect().contains(from.0, from.1) {
+            return;
+        }
+        let Some(page) = self.view.settings.time_zone.as_mut() else { return };
+        let Some(base) = page.drag_from else { return };
+        let count =
+            self.state.system.time_zone.info.as_ref().map_or(0, |i| time_zone::places(&i.zones, &page.region).len());
+        let last = count.saturating_sub(settings::time_zone::rows_shown());
+        let rows = ((from.1 - to.1) / settings::time_zone::ROW).round() as isize;
+        let top = (base as isize + rows).clamp(0, last as isize) as usize;
+        if top != page.top {
+            page.top = top;
+            self.dirty = true;
         }
     }
 

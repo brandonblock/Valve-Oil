@@ -1,6 +1,6 @@
 //! Settings (mockups `SettingsScreen`, `SettingsUpdates`, `SettingsNetwork`, `NameEdit`, and `WifiJoin`, approved
 //! 2026-12-06): tabs in the top bar for the screen and the printer's identity, Valve Oil's updates and uninstall, the
-//! network, and versions, with the on-screen keyboard for the printer's name and a Wi-Fi password. Each does what VO
+//! network, and the time zone and versions, with the on-screen keyboard for the printer's name and a Wi-Fi password. Each does what VO
 //! UI's Settings, Updates, and Network do, through the same Moonraker calls and status-service actions.
 
 pub mod about;
@@ -8,6 +8,7 @@ pub mod edit;
 pub mod network;
 pub mod saver;
 pub mod screen;
+pub mod time_zone;
 pub mod updates;
 
 use super::{Action, Look};
@@ -58,11 +59,20 @@ pub enum Ask {
     Screen(String),
 }
 
-/// What Settings shows: its tab, the keyboard, a question, and the page of networks.
+/// About's Time zone page: the region shown, the first place shown, and that row when a drag began.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct TimeZonePage {
+    pub region: String,
+    pub top: usize,
+    pub drag_from: Option<usize>,
+}
+
+/// What Settings shows: its tab, the keyboard, the Time zone page, a question, and the page of networks.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Local {
     pub pane: Pane,
     pub edit: Option<Edit>,
+    pub time_zone: Option<TimeZonePage>,
     pub ask: Option<Ask>,
     /// Uninstall's "Also undo the OS optimizations", on until unticked.
     pub undo_os: bool,
@@ -99,7 +109,14 @@ impl Local {
             Some(s) => s.strip_prefix("screen:").map(|app| Ask::Screen(app.to_string())),
             None => None,
         };
-        Local { pane, edit, ask, undo_os: true, page: 0, picker: v["picker"].as_bool().unwrap_or(false) }
+        // `time_zone`: `{"region": "America", "top": 20}`.
+        let t = &v["time_zone"];
+        let time_zone = t["region"].as_str().map(|region| TimeZonePage {
+            region: region.to_string(),
+            top: t["top"].as_u64().unwrap_or(0) as usize,
+            drag_from: None,
+        });
+        Local { pane, edit, time_zone, ask, undo_os: true, page: 0, picker: v["picker"].as_bool().unwrap_or(false) }
     }
 }
 
@@ -141,7 +158,13 @@ pub enum Act {
     Eye,
     /// Save the name, or join with the password.
     Done,
-    /// Leave the keyboard.
+    /// Open About's Time zone page.
+    TimeZone,
+    /// Show a region's places on the Time zone page.
+    Region(String),
+    /// Set the printer's zone.
+    Zone(String),
+    /// Leave the keyboard or the Time zone page.
     Back,
     /// The question's answer.
     Confirm,
@@ -167,6 +190,11 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local, title: R
     if local.picker {
         saver::title(ui, title);
         saver::draw(ui, s);
+        return;
+    }
+    if let Some(page) = &local.time_zone {
+        time_zone::title(ui, title, &s.system.time_zone);
+        time_zone::draw(ui, s, page);
         return;
     }
     let tabs = PANES

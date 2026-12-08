@@ -7,6 +7,8 @@ import { InstallStepsCard, InstallerLogsCard } from '../components/updates/Insta
 import { ReportRow } from '../components/updates/Report'
 import { UninstallRow } from '../components/updates/Uninstall'
 import { client } from '../state/printer'
+import { href } from '../lib/router'
+import { UTC_ZONE, zoneLabel } from '../components/settings/time-zone'
 import {
   VO_UPDATE_NOW_BLOCKERS,
   voBrowserTimezone,
@@ -194,9 +196,11 @@ export function UpdatesScreen() {
 // The hours offered when a window is first set, before it's saved.
 const SUGGESTED_HOURS: VoUpdateWindowHours = { start: 2, end: 6 }
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour)
+const isUtc = (zone: string | null) => zone == null || zone === 'UTC' || zone === UTC_ZONE
 const sameHours = (a: VoUpdateWindowHours | null, b: VoUpdateWindowHours | null) => (a == null || b == null ? a === b : a.start === b.start && a.end === b.end)
 
-/** The hours automatic updates start in, and the timezone they're read in; edits are kept here until saved. */
+/** The hours automatic updates start in, read in the printer's time zone, which Settings → General sets; edits are kept
+ * here until saved. */
 function UpdateWindow({ window, disabled, pending, error }: { window: VoStatusUpdateWindow; disabled: boolean; pending: boolean; error: string }) {
   // undefined while not edited; null for any time.
   const [draft, setDraft] = useState<VoUpdateWindowHours | null | undefined>(undefined)
@@ -204,8 +208,9 @@ function UpdateWindow({ window, disabled, pending, error }: { window: VoStatusUp
   const hours = draft === undefined ? window.hours : draft
   const changed = draft !== undefined && !sameHours(draft, window.hours)
   const valid = hours == null || voUpdateWindowValid(hours)
-  // A window saved without a timezone is saved with this browser's.
-  const savesBrowserTimezone = window.timezone == null && browser != null
+  // A window saved while the printer is on UTC is saved with this browser's zone, which the printer takes while
+  // nothing has set its zone.
+  const savesBrowserTimezone = isUtc(window.timezone) && browser != null && !isUtc(browser)
   const wasPending = useRef(pending)
   useEffect(() => {
     // Saved: show the window as the printer now has it.
@@ -213,23 +218,10 @@ function UpdateWindow({ window, disabled, pending, error }: { window: VoStatusUp
     wasPending.current = pending
   }, [pending, error])
 
-  const timezoneText = (() => {
-    if (changed && savesBrowserTimezone) return t('updates.window.timezone.this_browser', { timezone: browser })
-    if (window.timezone == null) return t('updates.window.timezone.utc')
-    const timezone = window.timezone
-    switch (window.timezone_source) {
-      case 'lookup':
-        return t('updates.window.timezone.lookup', { timezone })
-      case 'operator':
-        return t('updates.window.timezone.operator', { timezone })
-      case 'browser':
-        return timezone === browser ? t('updates.window.timezone.this_browser', { timezone }) : t('updates.window.timezone.browser', { timezone })
-      default:
-        return t('updates.window.timezone.other', { timezone })
-    }
-  })()
-  // This browser's timezone, when the window is read in another; not while the hours are being edited.
-  const offeredTimezone = browser != null && !changed && browser !== (window.timezone ?? 'UTC') ? browser : null
+  const timezoneText =
+    changed && savesBrowserTimezone
+      ? t('updates.window.timezone.this_browser', { timezone: browser })
+      : t('updates.window.timezone.printer', { timezone: zoneLabel(window.timezone ?? UTC_ZONE) })
   const setHours = (change: Partial<VoUpdateWindowHours>) => setDraft({ ...(hours ?? SUGGESTED_HOURS), ...change })
   const save = () => {
     if (!changed || !valid) return
@@ -254,11 +246,9 @@ function UpdateWindow({ window, disabled, pending, error }: { window: VoStatusUp
           {hours && (
             <div className="text-[12.5px] text-ink-3">
               {timezoneText}
-              {offeredTimezone && (
-                <button className="ml-1 cursor-pointer border-0 bg-transparent p-0 font-medium text-accent hover:underline disabled:opacity-45" disabled={disabled} onClick={() => void setUpdateWindow({ timezone: offeredTimezone })}>
-                  {t('updates.window.use_timezone', { timezone: offeredTimezone })}
-                </button>
-              )}
+              <a className="ml-1 font-medium text-accent hover:underline" href={href('settings', 'general')}>
+                {t('updates.window.change_timezone')}
+              </a>
             </div>
           )}
         </div>

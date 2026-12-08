@@ -1,5 +1,5 @@
-//! Automatic updates: the enrollment marker the update check reads, experimental updates, the update window with its
-//! timezone (installer/runtime/update_window.py owns that file), and the builds the last check recorded.
+//! Automatic updates: the enrollment marker the update check reads, experimental updates, the update window, read in
+//! the printer's time zone (installer/runtime/update_window.py owns that file), and the builds the last check recorded.
 
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -8,16 +8,16 @@ use std::os::unix::fs::OpenOptionsExt;
 use serde_json::{json, Map, Value};
 use vo_common::pyjson;
 
-use super::tz;
+use super::time_zone;
 use super::util::{
     host, plain_file, read_json, remove, replace_file, text, unix_time, Object, MAX_BODY, MAX_STATUS_BYTES,
 };
+use vo_common::tz;
 
 pub const ENROLLMENT_FILE: &str = "/home/qidi/printer_data/.vo_auto_update_enrolled";
 pub const SETTINGS_FILE: &str = "/home/qidi/printer_data/.vo_auto_update_settings.json";
 pub const STATE_FILE: &str = "/home/qidi/printer_data/config/vo_auto_update_state.json";
 pub const EXPERIMENTAL_FILE: &str = "/home/qidi/printer_data/.vo_experimental_updates";
-const TIMEZONE_SOURCES: [&str; 3] = ["lookup", "browser", "operator"];
 const OUTSIDE_WINDOW: &str = "it's outside the update window";
 /// The update feeds, and how the support issue names an install from each.
 pub const INSTALL_SOURCES: [(&str, &str); 2] = [
@@ -118,6 +118,7 @@ pub fn window_from(value: Option<&Value>) -> Result<Option<(i64, i64)>, &'static
     Ok(Some((start, end)))
 }
 
+/// The window, and the printer's time zone it is read in with where that came from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdateSettings {
     pub window: Option<(i64, i64)>,
@@ -132,20 +133,11 @@ impl UpdateSettings {
             _ => Object::new(),
         };
         let window = window_from(data.get("window")).unwrap_or(None);
-        let timezone = data
-            .get("timezone")
-            .and_then(Value::as_str)
-            .filter(|name| tz::zone(name).is_some())
-            .map(str::to_string);
-        let timezone_source = data
-            .get("timezone_source")
-            .and_then(Value::as_str)
-            .filter(|source| timezone.is_some() && TIMEZONE_SOURCES.contains(source))
-            .map(str::to_string);
+        let timezone = time_zone::current();
         UpdateSettings {
             window,
-            timezone,
-            timezone_source,
+            timezone_source: time_zone::source(&timezone),
+            timezone: Some(timezone),
         }
     }
 
@@ -165,9 +157,9 @@ impl UpdateSettings {
         map
     }
 
-    /// Save for the update check, sorted and indented as update_window.py writes the file.
+    /// Save the window for the update check, sorted and indented as update_window.py writes the file.
     pub fn save(&self) -> io::Result<()> {
-        let text = pyjson::dumps_indented(&Value::Object(self.fields()), 2, true) + "\n";
+        let text = pyjson::dumps_indented(&json!({"window": self.window_value()}), 2, true) + "\n";
         replace_file(&host(SETTINGS_FILE), &text, 0o644, false)
     }
 

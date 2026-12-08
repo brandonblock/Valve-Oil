@@ -53,14 +53,10 @@
     "hours": "Automatic updates start only between these hours.",
     "any_hour": "Automatic updates can start at any hour.",
     "timezone": {
-      "this_browser": "Times are in {{timezone}} (this browser's timezone).",
-      "utc": "Times are in UTC.",
-      "lookup": "Times are in {{timezone}} (found from the printer's internet address).",
-      "operator": "Times are in {{timezone}} (set over SSH).",
-      "browser": "Times are in {{timezone}} (set from a browser).",
-      "other": "Times are in {{timezone}}."
+      "printer": "In the printer's time zone, {{timezone}}.",
+      "this_browser": "Times are in {{timezone}} (this browser's timezone)."
     },
-    "use_timezone": "Use {{timezone}}",
+    "change_timezone": "Change",
     "any_time": "Any time",
     "set_hours": "Set hours",
     "start_hour": "Start hour",

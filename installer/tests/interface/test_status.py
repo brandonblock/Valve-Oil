@@ -29,8 +29,10 @@ from installer.tests.interface.status_printer import (
     PRINTER_DATA,
     SETTINGS,
     STATUS_FILE,
-    TIMER,
+    SYSTEMD_RUN,
     StatusCase,
+    TIMER,
+    TIME_ZONE_RECORD,
 )
 
 # The status's keys in order, and those of its blocks (the module's docstring, and ui/src/qidi/vo-status.ts).
@@ -67,14 +69,14 @@ class Status(StatusCase):
     def empty_status(self) -> dict:
         details = self.details("Valve Oil: not installed", "Firmware manifest: unreadable",
                                "USB Boxes in box.cfg: no box.cfg", f"Kernel: {kernel()}", "Auto-updates: off",
-                               "Klipper: QIDI's running, QIDI's selected; Valve Oil's Klipper not available", "zram: on")
+                               "Time zone: Etc/UTC", "Klipper: QIDI's running, QIDI's selected; Valve Oil's Klipper not available", "zram: on")
         query = urllib.parse.urlencode({"template": "bug-report.yml", "printer_details": details},
                                        quote_via=urllib.parse.quote)
         return {
             "schema": 1, "updated_at": None, "release": {"installed": None, "channel": None, "commit": None},
             "printer": {"id": None, "name": None, "firmware": None, "target_firmware": None},
             "auto_update": {"enabled": False, "experimental": False, "installed_build": None, "available_build": None,
-                            "source_checked": None, "scheduled": False, "window": None, "timezone": None,
+                            "source_checked": None, "scheduled": False, "window": None, "timezone": "Etc/UTC",
                             "timezone_source": None, "in_window": True},
             "check": {"at": None, "result": None, "message": "", "next_at": None, "running": False},
             "check_now": {"allowed": True, "blocked_by": [], "last": None},
@@ -194,7 +196,8 @@ class Status(StatusCase):
                 self.assertEqual(self.post("/api/auto-update", raw=body), (400, {"error": error}))
         self.assertFalse(self.exists(SETTINGS))
 
-        # A window that wraps past midnight, saved with the browser's timezone and automatic updates on at once.
+        # A window that wraps past midnight, with the browser's zone and automatic updates on at once: the printer is
+        # still on UTC and Valve Oil never set its zone, so the browser's becomes the printer's.
         outside = {"start": (hour + 1) % 24, "end": hour}
         status, body = self.post("/api/auto-update", {"enabled": True, "window": outside, "timezone": "Asia/Tokyo"})
         self.assertEqual(status, 200)
@@ -202,40 +205,91 @@ class Status(StatusCase):
                                                "available_build": None, "source_checked": None, "scheduled": False,
                                                "window": outside, "timezone": "Asia/Tokyo",
                                                "timezone_source": "browser", "in_window": False})
-        # The file installer/runtime/update_window.py reads: sorted keys, indented, a newline at the end, 0644.
-        self.assertEqual(self.printer.read(SETTINGS), json.dumps(
-            {"window": outside, "timezone": "Asia/Tokyo", "timezone_source": "browser"}, sort_keys=True, indent=2) + "\n")
+        self.assertIn(["systemd-run", *SYSTEMD_RUN[1:], "timedatectl", "set-timezone", "Asia/Tokyo"],
+                      self.printer.calls("systemd-run"))
+        self.assertEqual(os.readlink(self.printer.path("/etc/localtime")), "/usr/share/zoneinfo/Asia/Tokyo")
+        self.assertEqual(json.loads(self.printer.read(TIME_ZONE_RECORD)),
+                         {"original": "Etc/UTC", "zone": "Asia/Tokyo", "source": "browser"})
+        # The file installer/runtime/update_window.py reads: the window alone, sorted, indented, a newline at the end.
+        self.assertEqual(self.printer.read(SETTINGS), json.dumps({"window": outside}, sort_keys=True, indent=2) + "\n")
         self.assertEqual(oct(self.printer.path(SETTINGS).stat().st_mode & 0o777), "0o644")
         self.assertEqual([name for name in os.listdir(self.printer.path(PRINTER_DATA)) if name.endswith(".tmp")], [])
         reasons = body["pending"][0]["blocked_by"]
         self.assertEqual(reasons, [{"code": "outside_window", "message": "it's outside the update window, "
                                     f"{outside['start']:02d}:00–{outside['end']:02d}:00 Asia/Tokyo"}])
 
-        # The window as it is now, not as the check found it; the timezone stays when only the window changes.
+        # A browser's zone never changes one already set.
+        body = self.post("/api/auto-update", {"window": outside, "timezone": "Europe/Berlin"})[1]
+        self.assertEqual(body["auto_update"]["timezone"], "Asia/Tokyo")
+        # The window as it is now, not as the check found it; the zone stays when only the window changes.
         body = self.post("/api/auto-update", {"window": {"start": hour, "end": (hour + 1) % 24}})[1]
         self.assertEqual((body["auto_update"]["in_window"], body["auto_update"]["timezone"]), (True, "Asia/Tokyo"))
         self.assertEqual(body["pending"][0]["blocked_by"], [])
         body = self.post("/api/auto-update", {"window": None})[1]
         self.assertEqual((body["auto_update"]["window"], body["auto_update"]["in_window"]), (None, True))
-        # A zone with daylight saving time, and a timezone set over SSH, read as it was set.
-        self.write_json(SETTINGS, {"window": {"start": 0, "end": 23}, "timezone": "America/Chicago",
+        # A zone with daylight saving time, set over SSH: read as the printer has it, from no source Valve Oil knows.
+        self.write_json(SETTINGS, {"window": {"start": 0, "end": 23}, "timezone": "Europe/Berlin",
                                    "timezone_source": "operator"})
+        self.printer.path("/etc/localtime").unlink()
+        self.printer.path("/etc/localtime").symlink_to("/usr/share/zoneinfo/America/Chicago")
         chicago = datetime.now(ZoneInfo("America/Chicago")).hour
         auto = self.status()["auto_update"]
         self.assertEqual((auto["timezone"], auto["timezone_source"], auto["in_window"]),
-                         ("America/Chicago", "operator", chicago < 23))
-        # What can't be read is left out: no window, in UTC, and a source only with a timezone it names.
-        for saved, expected in (
-            ({"window": {"start": 1, "end": 1}, "timezone": "Nowhere/Here", "timezone_source": "browser"},
-             (None, None, None)),
-            ({"window": {"start": 1, "end": 2}, "timezone": "UTC", "timezone_source": "someone"},
-             ({"start": 1, "end": 2}, "UTC", None)),
-            ([1], (None, None, None)),
-        ):
+                         ("America/Chicago", None, chicago < 23))
+        # What can't be read is left out: no window.
+        for saved, expected in (({"window": {"start": 1, "end": 1}}, None), ([1], None),
+                                ({"window": {"start": 1, "end": 2}}, {"start": 1, "end": 2})):
             self.write_json(SETTINGS, saved)
-            auto = self.status()["auto_update"]
             with self.subTest(saved=saved):
-                self.assertEqual((auto["window"], auto["timezone"], auto["timezone_source"]), expected)
+                self.assertEqual(self.status()["auto_update"]["window"], expected)
+
+    def test_the_printers_time_zone_is_shown_and_set(self) -> None:
+        self.start()
+        status, body = self.get("/api/time-zone")
+        self.assertEqual(status, 200)
+        self.assertEqual((body["zone"], body["source"]), ("Etc/UTC", None))
+        self.assertIn("America/Chicago", body["zones"])
+        self.assertIn("Etc/UTC", body["zones"])
+        self.assertEqual(body["zones"], sorted(body["zones"]))
+        self.assertFalse(any(name.startswith(("posix/", "right/", "US/")) for name in body["zones"]))
+
+        for raw, expected in (
+            (b'{"zone": "Mars/Olympus_Mons"}', (400, {"error": "Mars/Olympus_Mons isn't a time zone this printer knows."})),
+            (b'{"zone": "../../etc/passwd"}', (400, {"error": "../../etc/passwd isn't a time zone this printer knows."})),
+            (b'{"zone": 5}', (400, {"error": 'Expected {"zone": "<IANA name>"}, such as {"zone": "America/Chicago"}.'})),
+            (b'{"zone": "UTC", "x": 1}', (400, {"error": 'Expected {"zone": "<IANA name>"}, such as {"zone": "America/Chicago"}.'})),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.post("/api/time-zone", raw=raw), expected)
+        self.assertEqual(self.printer.calls("systemd-run"), [])
+        self.assertFalse(self.exists(TIME_ZONE_RECORD))
+
+        status, body = self.post("/api/time-zone", {"zone": "America/Chicago"}, headers=BROWSER)
+        self.assertEqual((status, body["zone"], body["source"]), (200, "America/Chicago", "operator"))
+        self.assertEqual(self.printer.calls("systemd-run"),
+                         [[*SYSTEMD_RUN, "timedatectl", "set-timezone", "America/Chicago"]])
+        self.assertEqual(json.loads(self.printer.read(TIME_ZONE_RECORD)),
+                         {"original": "Etc/UTC", "zone": "America/Chicago", "source": "operator"})
+        self.assertEqual(oct(self.printer.path(TIME_ZONE_RECORD).stat().st_mode & 0o777), "0o644")
+        self.assertEqual(self.status()["auto_update"]["timezone"], "America/Chicago")
+        # A second set keeps the zone the printer had before the first.
+        self.post("/api/time-zone", {"zone": "Europe/Berlin"})
+        self.assertEqual(json.loads(self.printer.read(TIME_ZONE_RECORD)),
+                         {"original": "Etc/UTC", "zone": "Europe/Berlin", "source": "operator"})
+        # A browser's zone posted with a window no longer sets it.
+        self.post("/api/auto-update", {"window": {"start": 2, "end": 5}, "timezone": "Asia/Tokyo"})
+        self.assertEqual(self.get("/api/time-zone")[1]["zone"], "Europe/Berlin")
+
+        # Without root, nothing changes and the reason is given.
+        self.printer.set_fake_state("systemd-run", {"refuse": True})
+        status, body = self.post("/api/time-zone", {"zone": "Asia/Tokyo"})
+        self.assertEqual(status, 500)
+        self.assertTrue(body["error"].startswith("systemd-run couldn't start it as root"))
+        self.printer.set_fake_state("systemd-run", {})
+        self.printer.set_fake_state("timedatectl", {"fail": "Failed to set time zone: Connection timed out"})
+        self.assertEqual(self.post("/api/time-zone", {"zone": "Asia/Tokyo"}),
+                         (500, {"error": "The time zone couldn't be set."}))
+        self.assertEqual(self.get("/api/time-zone")[1]["zone"], "Europe/Berlin")
 
     def test_experimental_updates_and_the_builds(self) -> None:
         status_file.record_check(self.paths(), enrolled=False, printer=status_file.PrinterInfo(name="QIDI Max 4"),
@@ -444,7 +498,7 @@ class Status(StatusCase):
                          (["bug-report.yml"], ["QIDI Max 4"], ["Dev prerelease"]))
         self.assertEqual(query["printer_details"][0], self.details(
             "Valve Oil: 26.11.11.3 (dev build a8dda52)", "Firmware manifest: unreadable", "USB Boxes in box.cfg: 2",
-            f"Kernel: {kernel()}", "Auto-updates: off",
+            f"Kernel: {kernel()}", "Auto-updates: off", "Time zone: Etc/UTC",
             "Klipper: QIDI's running, QIDI's selected; Valve Oil's Klipper not available", "zram: on"))
         self.assertNotIn("logs", query)
         # Neither a same-version candidate nor another version can claim to be installed.

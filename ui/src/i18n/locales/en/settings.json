@@ -3,6 +3,11 @@
     "title": "General",
     "printer_name": "Printer name",
     "printer_name_sub": "Shown in the top bar and on this printer's browser tabs, to tell printers apart.",
+    "time_zone": "Time zone",
+    "time_zone_sub": "The printer's clock, the touchscreen, and the update window use this.",
+    "time_zone_sub_clock": "The printer's clock, the touchscreen, and the update window use this. It's {{time}} on the printer.",
+    "time_zone_use": "Use {{zone}}",
+    "time_zone_error": "The time zone couldn't be set: {{error}}",
     "color": "Color",
     "color_sub": "The accent color of this printer's pages and tab icon. Kept on the printer.",
     "color_default": "Default",
@@ -46,7 +51,7 @@
   "sections": {
     "general": {
       "label": "General",
-      "sub": "Printer name, theme, warnings"
+      "sub": "Name, time zone, theme, warnings"
     },
     "printer": {
       "label": "Printer",

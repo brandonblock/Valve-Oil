@@ -6,6 +6,8 @@ through the `Printer`.
 - `systemctl`: units' active states (`is-active`, `start`, `stop`, `restart`); other verbs succeed.
 - `systemd-run`: runs its command line as the current user, with `--setenv` and `--working-directory` applied and
   printer paths moved under the root; with `refuse` set it fails as systemd-run does when polkit refuses.
+- `timedatectl`: `set-timezone <zone>` links /etc/localtime under the root to the zone's file and writes /etc/timezone,
+  or fails as timedatectl does for a zone that isn't installed; with `fail` set it fails with that message.
 - `busctl`: answers from `answers`, keyed by its arguments joined by spaces.
 - `addons.sh`: `list --json` prints `list` (or fails with `list_status` and `list_error`); an add-on change prints its
   arguments and `output`, waits while `hold` is set, and exits with `status`.
@@ -116,6 +118,27 @@ def systemd_run(args):
     if not args:
         return 1
     return subprocess.run([printer_path(args[0]), *args[1:]], env=env, cwd=cwd).returncode
+
+
+def timedatectl(args):
+    data = state("timedatectl")
+    if args[:1] != ["set-timezone"] or len(args) != 2:
+        print(f"fake timedatectl: unsupported {' '.join(args)}", file=sys.stderr)
+        return 1
+    if data.get("fail"):
+        print(data["fail"], file=sys.stderr)
+        return 1
+    name = args[1]
+    if ".." in name or not (ROOT / "usr/share/zoneinfo" / name).is_file():
+        print(f"Failed to set time zone: Invalid or not installed time zone '{name}'", file=sys.stderr)
+        return 1
+    link = ROOT / "etc/localtime"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    link.symlink_to(f"/usr/share/zoneinfo/{name}")
+    (ROOT / "etc/timezone").write_text(name + "\n")
+    return 0
 
 
 def busctl(args):
@@ -262,7 +285,7 @@ def main(name):
     args = sys.argv[1:]
     with (FAKE / "calls.jsonl").open("a") as calls:
         calls.write(json.dumps([name, *args]) + "\n")
-    handler = {"ip": ip, "systemctl": systemctl, "systemd-run": systemd_run, "busctl": busctl, "addons.sh": addons_sh,
+    handler = {"ip": ip, "systemctl": systemctl, "systemd-run": systemd_run, "busctl": busctl, "timedatectl": timedatectl, "addons.sh": addons_sh,
                "tailscale": tailscale, "zerotier-one": zerotier_one, "sudo": sudo, "chpasswd": chpasswd,
                "nice": priority, "ionice": priority,
                "bootstrap": bootstrap, "wifi_scan": wifi_scan, "wifi_join": wifi_join,

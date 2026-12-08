@@ -3,6 +3,11 @@
     "title": "General",
     "printer_name": "Nombre de la impresora",
     "printer_name_sub": "Se muestra en la barra superior y en las pestañas del navegador de esta impresora, para distinguir las impresoras.",
+    "time_zone": "Zona horaria",
+    "time_zone_sub": "El reloj de la impresora, la pantalla táctil y la ventana de actualización la usan.",
+    "time_zone_sub_clock": "El reloj de la impresora, la pantalla táctil y la ventana de actualización la usan. Son las {{time}} en la impresora.",
+    "time_zone_use": "Usar {{zone}}",
+    "time_zone_error": "No se pudo cambiar la zona horaria: {{error}}",
     "color": "Color",
     "color_sub": "El color de acento de las páginas y el icono de pestaña de esta impresora. Se guarda en la impresora.",
     "color_default": "Predeterminado",
@@ -46,7 +51,7 @@
   "sections": {
     "general": {
       "label": "General",
-      "sub": "Nombre de la impresora, tema, avisos"
+      "sub": "Nombre, zona horaria, tema, avisos"
     },
     "printer": {
       "label": "Impresora",

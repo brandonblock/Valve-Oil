@@ -25,14 +25,16 @@
 //!   "vo_status": {"schema": 1, "release": {"installed": "26.12.06.1"}},
 //!   "wifi": {"adapter": true, "scan": {"state": "done", "networks": []}},
 //!   "vo_screen": {"brightness": 85, "sleep_minutes": 10, "screensaver": "clock"},
-//!   "versions": {"klipper": "v0.13.0", "moonraker": "v0.9.3", "hostname": "max4"}
+//!   "versions": {"klipper": "v0.13.0", "moonraker": "v0.9.3", "hostname": "max4"},
+//!   "time_zone": {"zone": "America/Chicago", "source": "lookup", "zones": ["America/Chicago", "Etc/UTC"]}
 //! }
 //! ```
 //!
 //! The Box tab's page goes in `view.box`: `{"selected": 1, "page": "edit", "slot": 1}` or
 //! `{"page": "heater", "box": 1, "temp": 55, "hours": 8}` (see `screens::qbox::view_from_json`).
 //!
-//! `view` may also hold Settings' `pane` (`screen`, `updates`, `network`, `about`), an `edit` on the keyboard
+//! `view` may also hold Settings' `pane` (`screen`, `updates`, `network`, `about`), About's Time zone page
+//! (`time_zone`: `{"region": "America", "top": 32}`), an `edit` on the keyboard
 //! (`{"what": "name"}` or `{"what": "password", "ssid": "..."}`, with `text`, `show`, and `message`), an `ask`
 //! (`update_now`, `uninstall`, `screen:qidi`), and `standby`. As JSON, the fields above look like:
 //!

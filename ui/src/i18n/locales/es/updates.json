@@ -53,14 +53,10 @@
     "hours": "Las actualizaciones automáticas solo empiezan entre estas horas.",
     "any_hour": "Las actualizaciones automáticas pueden empezar a cualquier hora.",
     "timezone": {
-      "this_browser": "Las horas están en {{timezone}} (la zona horaria de este navegador).",
-      "utc": "Las horas están en UTC.",
-      "lookup": "Las horas están en {{timezone}} (deducida de la dirección de internet de la impresora).",
-      "operator": "Las horas están en {{timezone}} (configurada por SSH).",
-      "browser": "Las horas están en {{timezone}} (configurada desde un navegador).",
-      "other": "Las horas están en {{timezone}}."
+      "printer": "En la zona horaria de la impresora, {{timezone}}.",
+      "this_browser": "Las horas están en {{timezone}} (la zona horaria de este navegador)."
     },
-    "use_timezone": "Usar {{timezone}}",
+    "change_timezone": "Cambiar",
     "any_time": "Cualquier hora",
     "set_hours": "Elegir horas",
     "start_hour": "Hora de inicio",

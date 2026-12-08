@@ -653,24 +653,22 @@ The update check SHALL be scheduled on every installation. Installing a release,
 - **AND** the check stays scheduled either way
 
 #### Scenario: An update window limits when enrolled work starts
-- **WHEN** the operator has set an update window of whole hours, which may wrap past midnight, and an enrolled check runs outside it in the window's saved timezone, or in UTC without one
+- **WHEN** the operator has set an update window of whole hours, which may wrap past midnight, and an enrolled check runs outside it in the printer's time zone
 - **THEN** the check publishes what is waiting, with every waiting item blocked by `outside_window` naming the window and timezone, and returns without installing, reconciling, finishing a pending Klipper activation, starting a firmware update, reading or flashing a board, or advancing release state
 - **AND** inside the window, or without one, the check proceeds as before
 - **AND** Update now, direct installs, and a firmware update continuing after a power loss ignore the window
-- **AND** the status service reports the window, its timezone and where that came from, and whether now is inside it, and judges `outside_window` from the saved window and the clock rather than from the last check
+- **AND** the status service reports the window, the printer's time zone, and whether now is inside it, and judges `outside_window` from the saved window and the clock rather than from the last check
 
-#### Scenario: The window's timezone is saved once
-- **WHEN** an install finds no timezone saved for the update window
-- **THEN** it asks a geolocation service for the timezone of the printer's public address, trying a second when the first fails, and saves an answer the printer's zone database knows, recorded as looked up
-- **AND** a failed or unknown answer leaves the timezone unset without failing the install
-- **AND** a saved timezone is never looked up again; a browser's saved with a window in Fluidd or Valve Oil UI, or one given to `auto-update.sh --timezone`, replaces it
-- **AND** the window and timezone are kept outside firmware-cleaned configuration and removed by uninstall
+#### Scenario: The window follows the printer's time zone
+- **WHEN** the operator sets the printer's time zone, or an install sets it once as the printer time zone requirements say
+- **THEN** the update window is read in that zone from the next check on, and keeps no time zone of its own
+- **AND** `auto-update.sh --timezone` sets the printer's time zone, and a time zone posted with a window from Fluidd or Valve Oil UI sets it only while the printer is still on UTC
+- **AND** the window is kept outside firmware-cleaned configuration and removed by uninstall
 
 #### Scenario: An automatic update keeps a chamber light that was off, off
 - **WHEN** an enrolled check is about to install, finish a pending Klipper activation, start a firmware update, or flash boards, and Klipper reports `output_pin caselight` at 0
 - **THEN** it records a hold that ends 3 hours later, and while it lasts every Klipper start turns the chamber light off again
 - **AND** an ended hold is removed at the next Klipper start, a light that is on or can't be read gets no hold, and a check that holds the light and then changes nothing removes the hold it wrote
-
 ### Requirement: An earlier release's updater can read a newer release's package description
 A release's package description (`installer/package.yaml`) SHALL load with the package description parser of every published release from 26.11.11.2 on, because an earlier release's update check and Update now load the newly installed package description with their own parser once the install ends. Releases before 26.11.11.2 already reject fields that later releases need.
 

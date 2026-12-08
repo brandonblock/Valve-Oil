@@ -5461,6 +5461,10 @@ def _system_root_allowed(*, paths: RuntimePaths, environ: dict[str, str]) -> boo
     return SYSTEM_ROOT_ENV in environ or paths.printer_data_root == DEFAULT_PRINTER_DATA_ROOT
 
 
+# Whether this run may change the host: on the printer, or under a test's stand-in for /.
+system_root_allowed = _system_root_allowed
+
+
 def _map_path(root: Path, absolute: str) -> Path:
     if not _is_fake_root(root):
         return Path(absolute)
