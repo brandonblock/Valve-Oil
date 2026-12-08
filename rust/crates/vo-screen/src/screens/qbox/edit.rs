@@ -95,8 +95,8 @@ impl Edit {
         }
     }
 
-    /// Opened from an empty Box slot to write a spool tag (VO UI's `TagWriteDialog`). Keeps `Write tag` disabled
-    /// until a filament and color are chosen when the slot holds nothing saved.
+    /// Opened from an empty Box slot to write a spool tag (VO UI's `TagWriteDialog`): the slot's saved filament and
+    /// color, as [`Edit::open`], with Save and Read tag left off the page.
     pub fn open_tag_write(s: &State, b: &BoxModel, slot: &Slot) -> Edit {
         let mut e = Self::open(s, b, slot);
         e.tag_only = true;

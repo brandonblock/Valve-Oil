@@ -84,7 +84,7 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
   const slotName = `slot${slot.index}`
   const turns =
     !slot.present &&
-    Number(variables[slotName] ?? 0) === 0 &&
+    Number(variables[slotName]) === 0 &&
     variables.slot_sync !== slotName &&
     variables.last_load_slot !== slotName
 
