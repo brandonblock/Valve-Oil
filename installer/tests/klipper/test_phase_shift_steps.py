@@ -191,13 +191,18 @@ class Tree:
 
 def by_oid(dump: str) -> dict:
     """Each stepper's commands in order: the step output. How different objects' commands interleave, and the clocks
-    of other objects' commands, can depend on host timing in batch mode, so they aren't compared."""
+    of other objects' commands, can depend on host timing in batch mode, so they aren't compared.
+    stepper_stop_on_trigger names a stepper but goes out on the trsync's queue when a homing move starts, so where it
+    lands among the stepper's step commands depends on how far step generation had got. Those are kept apart, in order,
+    under ("stop", oid)."""
     steppers = set(int(m) for m in re.findall(r"config_stepper oid=(\d+)", dump))
     out: dict = {}
     for line in dump.splitlines():
         m = re.search(r"\boid=(\d+)", line)
         if m and int(m.group(1)) in steppers:
-            out.setdefault(int(m.group(1)), []).append(line.strip())
+            oid = int(m.group(1))
+            key = ("stop", oid) if "stepper_stop_on_trigger" in line else oid
+            out.setdefault(key, []).append(line.strip())
     return out
 
 
