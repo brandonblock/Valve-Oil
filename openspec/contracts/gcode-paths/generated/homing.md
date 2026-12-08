@@ -202,7 +202,7 @@ Forbidden patterns:
 
 Condition: `whenever a macro puts the print acceleration back`
 
-Source: `installer/klipper/macros/kinematics.cfg:34-42`
+Source: `installer/klipper/macros/kinematics.cfg:34-47`
 
 Direct visible macro calls in branch slice:
 

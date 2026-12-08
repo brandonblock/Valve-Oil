@@ -419,8 +419,11 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         )
         self.assertFalse(klipper_cfg.has_section(printer_cfg, "filament_switch_sensor filament_switch_sensor"))
         self.assertIn(b"\r\n", (printer_root / "config/printer.cfg").read_bytes())
-        self.assertFalse(klipper_cfg.has_section(
-            (printer_root / "config/klipper-macros-qd/kinematics.cfg").read_text(encoding="utf-8"), "homing_override"))
+        kinematics = (printer_root / "config/klipper-macros-qd/kinematics.cfg").read_text(encoding="utf-8")
+        self.assertFalse(klipper_cfg.has_section(kinematics, "homing_override"))
+        # QIDI's M84, the file's last section with no line break after it, is Valve Oil's; uninstall puts it back
+        # before homing_override, which leaves a line break after it that QIDI's didn't have.
+        self.assertFalse(klipper_cfg.has_section(kinematics, "gcode_macro M84"))
 
         installed = printer_root / "config/vo-macros"
         homing = (installed / "homing.cfg").read_text(encoding="utf-8")
