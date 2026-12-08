@@ -267,6 +267,8 @@ fn slot_buttons(b: &BoxModel, slot: &Slot) -> Vec<(&'static str, Icon, BoxAction
     }
     if b.can_edit_filament && slot.present {
         out.push(("Filament", Icon::Pencil, BoxAction::Edit(slot.index), a.edit));
+    } else if is_box && !slot.present && b.can_write_tag {
+        out.push(("Write tag", Icon::WriteTag, BoxAction::OpenTagWrite(slot.index), a.write_tag));
     }
     out
 }
