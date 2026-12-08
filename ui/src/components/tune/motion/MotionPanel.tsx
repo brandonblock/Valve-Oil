@@ -19,6 +19,7 @@ import { defaultOptions, LiveInspector, ToolInspector, type HoldControl, type To
 import { holdBlock, holdRange, isMotionTool, sweeps, type MotionTool } from './motion-tools'
 import { measurementText, useRunProgress, type RunPlan } from './run-progress'
 import { deleteResult, resultUrl, useResult } from './results'
+import { MotionCamera } from './MotionCamera'
 import './motion.css'
 import { t, type MessageKey } from '../../../i18n'
 
@@ -181,6 +182,7 @@ export function MotionPanel() {
         <ToolRail tool={tool} onSelect={select} live={liveValue} running={railRunning} />
         <Scope live={live} loop={loop} tag={tag} tagMuted={tagMuted} chip={chip} hud={hud} fmax={200} showResponse={tracking} veil={veil} />
         <div className="motion-insp">
+          <MotionCamera />
           {tool === 'live' ? (
             <LiveInspector live={live} loop={loop} hold={hold} tapBlock={!streaming ? t('motion.block.offline') : holding || running ? t('motion.block.running') : null} opened={opened} onOpen={setOpened} />
           ) : (

@@ -25,6 +25,10 @@
 @media (min-width: 80rem) {
   .motion { grid-template-columns: 244px minmax(0, 1fr) 310px; grid-template-areas: "rail screen insp"; min-height: 640px; }
 }
+/* Wide, the inspector widens so the camera at its top is big enough to watch the toolhead by. */
+@media (min-width: 96rem) {
+  .motion { grid-template-columns: 244px minmax(0, 1fr) clamp(400px, 24vw, 560px); }
+}
 
 /* The tool rail: a column at xl, a row of chips below it. */
 .motion-rail { grid-area: rail; display: flex; gap: 6px; padding: 10px 12px; overflow-x: auto; background: var(--canvas); border-bottom: 1px solid var(--line); scrollbar-width: none; }
@@ -101,6 +105,9 @@
 .motion-insp { grid-area: insp; display: grid; gap: 12px; align-content: start; padding: 14px; background: var(--canvas); border-top: 1px solid var(--line); min-width: 0; }
 @media (min-width: 64rem) { .motion-insp { border-top: 0; border-left: 1px solid var(--line); } }
 .motion-insp > * { min-width: 0; }
+/* The camera at the inspector's top, in its own shape and no taller than a third of the screen. */
+.motion-cam { display: flex; justify-content: center; --cam-max-h: 33vh; }
+.motion-cam > div { border-radius: 10px; box-shadow: 0 0 0 1px var(--line); }
 /* Two buttons side by side wrap a long label (Russian's Простукивание) rather than widen the column. */
 .motion-insp .motion-pair .btn { flex: 1 1 0; min-width: 0; white-space: normal; line-height: 1.2; }
 .motion-insp .motion-pair .btn svg { flex: none; }
