@@ -35,6 +35,21 @@ There is no async runtime. Each service is a few threads with blocking I/O, as t
 
 The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common::paths::host`), so it needs no change to be tested. A fake device is a regular file under the root. Its answer to an ioctl is the file beside it named `<device>.ioctl-<request as 8 hex digits>` (`vo_common::device::ioctl`), as `test_remote_screen.py` stands in a framebuffer and a touchscreen.
 
+## Service notes
+
+### vo-status's live accelerometer
+
+`GET /live` (`vo-services/src/status/accel.rs`) costs nothing without a viewer. With one, it analyzes 1600 samples a second into ten spectra (three real FFTs of 2048 points each), ten traces, and two peak lists a second, shared by every viewer. Measured on a host build fed 1600 Hz datagrams for 30 s (2026-12-08, an M5 Pro):
+
+| Viewers | Batches | Instructions a second | CPU on the host |
+|---|---|---|---|
+| 1 | 0.1 s | 9.1 M | 0.13% of one core |
+| 1 | 0.5 s | 9.0 M | 0.13% |
+| 3 | 0.1 s | 10.1 M | 0.23% |
+| 3 | 0.5 s | 10.2 M | 0.20% |
+
+About 8 M of those are the analysis, and each further viewer adds about 0.5 M. The printers' Cortex-A35 ran the VO screen's drawing at 0.7 to 1 G instructions a second, so one viewer is an estimated 1.1% of one core at 1104 MHz, and 2.5 to 3.4% if `ondemand` holds the cores at 408 MHz. The spectra are about half of it. The `analysis_cost` test (ignored, `cargo test --release -- --ignored analysis_cost`) runs the analysis alone over 600 s of samples.
+
 ## Shared APIs
 
 ### `vo_common`
