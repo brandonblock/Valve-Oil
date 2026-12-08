@@ -1,6 +1,6 @@
 // One Shake&Tune result drawn as charts and tables, per tool.
 import { useMemo, useState } from 'react'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown, TriangleAlert } from 'lucide-react'
 import { confirm } from '../ui'
 import { send } from '../control/common'
 import { Stat } from './common'
@@ -30,20 +30,21 @@ const GOOD_BAND = 'rgb(27 175 122 / 0.13)'
 export function ShakeTuneResultView({ result, busy }: { result: ShakeTuneResult; busy: boolean }) {
   return (
     <div className="grid gap-4">
-      {result.tool === 'input_shaper' && <InputShaperView data={result.data} busy={busy} />}
-      {result.tool === 'belts' && <BeltsView data={result.data} />}
-      {result.tool === 'vibrations' && <VibrationsView data={result.data} />}
-      {result.tool === 'axes_map' && <AxesMapView data={result.data} />}
-      {result.tool === 'static_freq' && <StaticView data={result.data} />}
       {result.warnings.length > 0 && (
-        <div className="tone-warn grid gap-1 rounded-lg px-3 py-2 text-[12.5px]">
+        <div className="tone-warn grid gap-1.5 rounded-xl px-3.5 py-2.5 text-[12.5px]">
           {result.warnings.map((w, i) => (
-            <span key={i} className="text-ink">
+            <span key={i} className="flex items-start gap-2 text-ink">
+              <TriangleAlert size={14} className="mt-0.5 flex-none text-warn" />
               {w}
             </span>
           ))}
         </div>
       )}
+      {result.tool === 'input_shaper' && <InputShaperView data={result.data} busy={busy} />}
+      {result.tool === 'belts' && <BeltsView data={result.data} />}
+      {result.tool === 'vibrations' && <VibrationsView data={result.data} />}
+      {result.tool === 'axes_map' && <AxesMapView data={result.data} />}
+      {result.tool === 'static_freq' && <StaticView data={result.data} />}
       {result.summary.length > 0 && <ConsoleSummary lines={result.summary} />}
     </div>
   )
@@ -191,13 +192,20 @@ function BeltsView({ data }: { data: BeltsData }) {
   ]
   return (
     <>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Stat label={t('tune.shaketune.similarity')} value={data.similarity != null ? data.similarity.toFixed(1) : t('tune.shaketune.not_available')} unit={data.similarity != null ? '%' : ''} hot />
         {data.mhi && (
           <div className="tile">
             <span className="section-label">{t('tune.shaketune.mechanical_health')}</span>
             <span className="v text-[15px]!">{data.mhi}</span>
           </div>
+        )}
+        {data.imbalance && (
+          <Stat
+            label={t('motion.result.stronger', { belt: data.imbalance.belt })}
+            value={data.imbalance.ratio != null ? `×${data.imbalance.ratio.toFixed(2)}` : '—'}
+            unit={data.imbalance.from != null && data.imbalance.to != null ? t('motion.result.range_hz', { from: Math.round(data.imbalance.from), to: Math.round(data.imbalance.to) }) : ''}
+          />
         )}
         {(data.unpaired1.length > 0 || data.unpaired2.length > 0) && <Stat label={t('tune.shaketune.unpaired_peaks')} value={String(data.unpaired1.length + data.unpaired2.length)} unit="" />}
       </div>
@@ -366,7 +374,7 @@ function AxesMapView({ data }: { data: AxesMapData }) {
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <div className="tile hot">
           <span className="section-label">{t('tune.shaketune.detected_axes_map')}</span>
-          <span className="v num">{detected ?? t('tune.shaketune.undetermined')}</span>
+          <span className="v num">{detected ?? (data.mapState === 'no_motion' ? t('motion.result.no_motion') : t('tune.shaketune.undetermined'))}</span>
         </div>
         <div className="tile">
           <span className="section-label">{t('tune.shaketune.current_axes_map')}</span>
@@ -405,6 +413,7 @@ function AxesMapView({ data }: { data: AxesMapData }) {
                 <td>
                   {a.name}
                   {a.extrapolated && <span className="ml-1.5 text-ink-3">{t('tune.shaketune.extrapolated')}</span>}
+                  {data.zFromGravity && a.name === 'Z' && <span className="ml-1.5 text-ink-3">{t('motion.result.from_gravity')}</span>}
                 </td>
                 <td className="num text-right">{a.direction ? a.direction.map((v) => v.toFixed(2)).join(', ') : '—'}</td>
                 <td className="num text-right">{a.angleError != null ? `${a.angleError.toFixed(1)}°` : '—'}</td>

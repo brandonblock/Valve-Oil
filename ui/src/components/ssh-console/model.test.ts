@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { stopsPrint, COMMANDS } from './commands'
-import { acceptInput, commandLine, startedCommand, flaggedLines, ghostText, initialState, mergeHistory, onMessage, onOpen, pasteLines, suggest, trimCopy, waitLeft, type BufferRows } from './model'
+import { acceptInput, autoSignIn, commandLine, startedCommand, flaggedLines, ghostText, initialState, mergeHistory, onMessage, onOpen, pasteLines, suggest, trimCopy, waitLeft, type BufferRows } from './model'
 
 function rows(lines: [string, boolean?][], cols = 20): BufferRows {
   return { length: lines.length, line: (y) => (lines[y] ? { text: lines[y][0].padEnd(cols, ' '), wrapped: !!lines[y][1] } : undefined) }
@@ -125,6 +125,21 @@ describe('the page state', () => {
     expect(s).toMatchObject({ phase: 'sign_in', notice: 'wrong' })
     s = onMessage(s, { type: 'attached', session: 'k2', history: ['ls'] })
     expect(s).toMatchObject({ phase: 'attached', key: 'k2', history: ['ls'], notice: null })
+  })
+  it("signs in by itself while the password is QIDI's default", () => {
+    let s = onOpen(initialState(null), size).state
+    s = onMessage(s, { type: 'ready', wait: 0, default_password: true })
+    expect(s).toMatchObject({ phase: 'sign_in', auto: true })
+    expect(autoSignIn(s)).toBe(true)
+    expect(autoSignIn({ ...s, pending: true })).toBe(false)
+    const locked = onMessage(onMessage(s, { type: 'attached', session: 'k1' }), { type: 'locked' })
+    expect(autoSignIn(locked)).toBe(true)
+    expect(autoSignIn(onMessage(s, { type: 'full' }))).toBe(false)
+    // The password changed since: the service says so, and the page asks for it.
+    s = onMessage({ ...s, pending: true }, { type: 'ready', wait: 0, default_password: false })
+    expect(s).toMatchObject({ phase: 'sign_in', auto: false, pending: false })
+    expect(autoSignIn(s)).toBe(false)
+    expect(autoSignIn(onMessage(onOpen(initialState(null), size).state, { type: 'ready', wait: 0 }))).toBe(false)
   })
   it('waits for the attach answer with a key', () => {
     let s = onOpen(initialState('k1'), size).state

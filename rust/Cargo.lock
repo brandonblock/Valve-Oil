@@ -1239,7 +1239,9 @@ dependencies = [
 name = "vo-http"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde_json",
+ "sha1_smol",
  "tiny_http",
  "vo-common",
 ]
@@ -1282,7 +1284,6 @@ dependencies = [
  "rustfft",
  "rustls",
  "serde_json",
- "sha1_smol",
  "turbojpeg",
  "ureq",
  "vo-common",

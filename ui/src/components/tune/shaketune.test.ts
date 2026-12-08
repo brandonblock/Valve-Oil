@@ -5,6 +5,8 @@ import {
   axesMapCommand,
   beltsCommand,
   compactAxesMap,
+  holdCommand,
+  imbalanceOf,
   interp,
   isValidAxesMap,
   parseResult,
@@ -41,18 +43,67 @@ describe('commands', () => {
   })
 })
 
+describe('hold', () => {
+  it('starts a lease-held frequency with plain numbers', () => {
+    expect(holdCommand('x', 42.25)).toBe('VO_SHAKETUNE_HOLD AXIS=X FREQUENCY=42.3 LEASE=1')
+    expect(holdCommand('y', 5)).toBe('VO_SHAKETUNE_HOLD AXIS=Y FREQUENCY=5 LEASE=1')
+  })
+})
+
+describe('belt imbalance', () => {
+  it('reads the analysis’s imbalance, and the earlier shape', () => {
+    expect(imbalanceOf({ state: 'found', stronger: 'B', ratio: 1.42, from_hz: 115, to_hz: 145, lowers_health: true })).toEqual({ belt: 'B', ratio: 1.42, from: 115, to: 145, lowersHealth: true })
+    expect(imbalanceOf({ state: 'found', stronger: 'A (axis 1,-1)', ratio: 1.1, from_hz: 60, to_hz: 95, lowers_health: false })).toEqual({ belt: 'A', ratio: 1.1, from: 60, to: 95, lowersHealth: false })
+    expect(imbalanceOf({ belt: 'B', ratio: 1.42, range: [115, 145] })).toEqual({ belt: 'B', ratio: 1.42, from: 115, to: 145, lowersHealth: true })
+    expect(imbalanceOf({ state: 'none_found', stronger: null })).toBeNull()
+    expect(imbalanceOf({ state: 'unavailable' })).toBeNull()
+    expect(imbalanceOf(null)).toBeNull()
+  })
+
+  it('comes with a belts result, with its band', () => {
+    const r = parseResult({ format: 'vo-shaketune-result', tool: 'belts', data: { imbalance: { state: 'found', stronger: 'B', ratio: 1.4, from_hz: 115, to_hz: 145, lowers_health: true }, band: [10, 110] } })
+    if (r?.tool !== 'belts') throw new Error('not belts')
+    expect(r.data.imbalance).toEqual({ belt: 'B', ratio: 1.4, from: 115, to: 145, lowersHealth: true })
+    expect(r.data.band).toEqual([10, 110])
+  })
+
+  it('reads the axes map’s state', () => {
+    const r = parseResult({ format: 'vo-shaketune-result', tool: 'axes_map', data: { map_state: 'no_motion', formatted_direction_vector: 'no motion seen', z_from_gravity: false, mirrored: true } })
+    if (r?.tool !== 'axes_map') throw new Error('not axes_map')
+    expect(r.data).toMatchObject({ mapState: 'no_motion', mirrored: true, zFromGravity: false })
+    const old = parseResult({ format: 'vo-shaketune-result', tool: 'axes_map', data: { formatted_direction_vector: 'y, z, -x' } })
+    if (old?.tool !== 'axes_map') throw new Error('not axes_map')
+    expect(old.data.mapState).toBeNull()
+  })
+})
+
 describe('status', () => {
   it('reads vo_shaketune', () => {
     expect(shakeTuneStatus({ active: true, tool: 'belts', phase: 'analyzing', message: 'Belts comparison analysis', last_result: 'vo_shaketune/belts/20261206-213000.json', last_error: '' })).toEqual({
       active: true,
       tool: 'belts',
       phase: 'analyzing',
+      measurement: '',
+      step: 0,
+      steps: 0,
+      hold: null,
+      live: false,
       message: 'Belts comparison analysis',
       lastResult: 'vo_shaketune/belts/20261206-213000.json',
       lastError: null,
     })
-    expect(shakeTuneStatus(undefined)).toEqual({ active: false, tool: null, phase: null, message: '', lastResult: null, lastError: null })
+    expect(shakeTuneStatus(undefined)).toEqual({ active: false, tool: null, phase: null, measurement: '', step: 0, steps: 0, hold: null, live: false, message: '', lastResult: null, lastError: null })
     expect(shakeTuneStatus({ tool: 'nope', phase: 'other' }).tool).toBeNull()
+  })
+
+  it('reads the running measurement, the step and the hold', () => {
+    const s = shakeTuneStatus({ active: true, tool: 'vibrations', stage: 'moving', phase: 'vib_an45_00sp12_50', step: 3, steps: 40, hold: null, live: true })
+    expect(s).toMatchObject({ phase: 'moving', measurement: 'vib_an45_00sp12_50', step: 3, steps: 40, live: true })
+    expect(shakeTuneStatus({ active: true, tool: 'belts', stage: 'analyzing', phase: '' })).toMatchObject({ phase: 'analyzing', measurement: '' })
+    expect(shakeTuneStatus({ active: true, tool: 'input_shaper', phase: 'moving' })).toMatchObject({ phase: 'moving', measurement: '' })
+    expect(shakeTuneStatus({ active: false, hold: { axis: 'X', freq: 42.5, remaining: 80 } }).hold).toEqual({ axis: 'x', freq: 42.5, remaining: 80 })
+    expect(shakeTuneStatus({ hold: { axis: 'z', freq: 42.5 } }).hold).toBeNull()
+    expect(shakeTuneStatus({ step: -1, steps: 'x' })).toMatchObject({ step: 0, steps: 0 })
   })
 
   it('finds a result path’s tool', () => {

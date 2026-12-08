@@ -17,7 +17,7 @@ There is no async runtime. Each service is a few threads with blocking I/O, as t
 - `cargo test` in `rust/` runs the unit tests with the toolchain `rust-toolchain.toml` pins. `cargo fmt` and `cargo clippy --all-targets -- -D warnings` must be clean.
 - `python3 scripts/build_vo_services.py --install` builds the printers' program in its pinned container (Docker, arm64) and copies it to `installer/system/vo_services/vo-services`. Commit that file with the source change. Without `--install` the script fails when the committed program isn't the source's build.
 - `python3 scripts/rust_licenses.py` rewrites the crates' notices in `THIRD_PARTY_NOTICES.md` and `LICENSES/vo-services-crates.txt` after a dependency change.
-- `python3 scripts/check_vo_services.py` is the `rust` check in `scripts/check_changed.py`: the above, plus the interface tests against a host build.
+- `python3 scripts/check_vo_services.py` is the `rust` check in `scripts/check_changed.py`: the above, plus the interface tests against a host build, spread over one worker per CPU. Its container build runs alongside and is skipped when the same source built here before (`scripts/build_vo_services.py`).
 - The build container has a musl C toolchain and CMake, so a crate that builds C, such as libjpeg-turbo for `turbojpeg`, needs nothing more. A CMake build follows its crate's `opt-level`, so `Cargo.toml` gives `turbojpeg-sys` level 3 instead of the program's `s`, which would build libjpeg-turbo as `MinSizeRel`. `scripts/rust_licenses.py` takes a bundled C library's license files from `BUNDLED_LICENSES`.
 - The release profile is mixed. The program builds at `opt-level = "s"`, since its size is its services' memory, and two packages build at level 3 because their inner loops run a pixel at a time at `s`: `turbojpeg-sys` (above) and `vo-screen`, whose drawing has a tap-to-panel budget. Give another package its own level only with a measurement on the printers' target, and say it in a comment above the override.
 - The container reads the whole checkout, since the VO screen builds in `scripts/fonts/Montserrat-VF.ttf` and `ui/public/favicon.svg`. The `rust` check runs when either changes.
@@ -27,7 +27,8 @@ There is no async runtime. Each service is a few threads with blocking I/O, as t
 `installer/tests/interface/` runs a service as a process against a temporary printer and checks what it does from outside: files, commands, HTTP, sockets, readiness. `harness.implementations(service)` gives the program when `VO_SERVICES_BIN` names a host build (`rust/target/debug/vo-services`), and `for_each_implementation` makes a module's test class for it, skipped without one. The tests were written against the Python services and ran green against them before each moved.
 
 - `Printer()`: a temporary root with fake `ip`, `systemctl`, `systemd-run`, `busctl`, `sudo`, `chpasswd`, `nice`, and `ionice` first on `PATH` and at their printer paths. `printer.calls("systemctl")` lists their calls; `printer.fake_state("ip")` and `set_fake_state` read and set what they hold (routes, unit states, `refuse`, `busctl` answers). `printer.write("/etc/hosts", text)` and `printer.path(...)` work in printer paths. `printer.set_ipv4("wlan0", "127.0.0.1")` gives an interface an address (None takes it away). `printer.add_fake("tailscale", path)` puts another fake from `fakes.py` (`addons.sh`, `tailscale`, `zerotier-one`) at a printer path, and `printer.extra_env` adds to the services' environment. `Printer(time_scale=0.05)` makes every wait a service makes of its own that much shorter (`VO_SERVICES_TEST_TIME_SCALE`), so a test of a 40 s wait takes 2 s.
-- `FakeMoonraker(printer, objects=..., routes=..., methods=..., http=True)`: Moonraker's HTTP API on 127.0.0.1:7125 and its socket under the root. A method's answer is a value, or a function of the params that returns one or raises `RpcFailure(code, message)`; a route's is a value, a (status, value) pair, or a function of the request's body returning one. `requests` records every call, and `calls` each socket call with its time. For an agent on the socket: `notify(method, params)`, `status_update(changes)`, `request(method)` for its answer and the bytes it sent, `disconnect()`, `called(method)`, and `wait_for(method, count)`.
+- `port(7133)`: this test process's port standing for a fixed one (`FIXED_PORTS`: Moonraker's, the services', OctoEverywhere's plugin's, the camera's). The program listens and connects there instead (`VO_SERVICES_TEST_PORTS`), so the `rust` check runs tests in many processes at once. Address a service at `port(...)`, never at its fixed port.
+- `FakeMoonraker(printer, objects=..., routes=..., methods=..., http=True)`: Moonraker's HTTP API on 127.0.0.1:`port(7125)` and its socket under the root. A method's answer is a value, or a function of the params that returns one or raises `RpcFailure(code, message)`; a route's is a value, a (status, value) pair, or a function of the request's body returning one. `requests` records every call, and `calls` each socket call with its time. For an agent on the socket: `notify(method, params)`, `status_update(changes)`, `request(method)` for its answer and the bytes it sent, `disconnect()`, `called(method)`, and `wait_for(method, count)`.
 - `agent_printer.AgentCase`: a printer for vo-qidi-agent with QIDI's manifest, the CPU serial number, and Moonraker's answers kept in attributes a test changes (`klippy_state`, `status`, `config`, `timelapse`).
 - `addons_printer.AddonsCase`: a printer for vo-addons with the bundle's `addons.sh`, and `StandIn(routes, tls=True)`, an HTTP or HTTPS server that stands in for OctoEverywhere or a Spoolman. `trust_stand_ins()` puts its test CA in the printer's trust store, and `start(resolve={"octoeverywhere.com:443": "127.0.0.1:<port>"})` leads the service's name lookups to it (`VO_SERVICES_TEST_RESOLVE`).
 - `status_printer.StatusCase`: a printer for vo-status with the bundle's `bootstrap.py`, `wifi_scan.py`, and `wifi_join.py` as fakes (`set_fake_state("bootstrap", {"hold": True})` holds an update, check, or uninstall), Klipper's Python answering the launcher's `--check`, `install_diagnostics()` for the repository's Diagnostics checker, the boot's ID and uptime, and the zone files. `FakeKlipper(path, status, state)` is Klipper's API socket, and `FakeMoonraker.drop` makes Moonraker close connections without answering, for the socket fallback.
@@ -36,6 +37,21 @@ There is no async runtime. Each service is a few threads with blocking I/O, as t
 
 The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common::paths::host`), so it needs no change to be tested. A fake device is a regular file under the root. Its answer to an ioctl is the file beside it named `<device>.ioctl-<request as 8 hex digits>` (`vo_common::device::ioctl`), as `test_remote_screen.py` stands in a framebuffer and a touchscreen.
 
+## Service notes
+
+### vo-status's live accelerometer
+
+`GET /live` (`vo-services/src/status/accel.rs`) costs nothing without a viewer. With one, it analyzes 1600 samples a second into ten spectra (three real FFTs of 2048 points each), ten traces, and two peak lists a second, shared by every viewer. Measured on a host build fed 1600 Hz datagrams for 30 s (2026-12-08, an M5 Pro):
+
+| Viewers | Batches | Instructions a second | CPU on the host |
+|---|---|---|---|
+| 1 | 0.1 s | 9.1 M | 0.13% of one core |
+| 1 | 0.5 s | 9.0 M | 0.13% |
+| 3 | 0.1 s | 10.1 M | 0.23% |
+| 3 | 0.5 s | 10.2 M | 0.20% |
+
+About 8 M of those are the analysis, and each further viewer adds about 0.5 M. The printers' Cortex-A35 ran the VO screen's drawing at 0.7 to 1 G instructions a second, so one viewer was estimated at 1.1% of one core at 1104 MHz. On the printers it measured more. With one viewer (2026-12-08, the Max 4, Plus 5 and Smart 5 at 1104 MHz with the `performance` governor), vo-status used 3.2 to 3.6% of one core, about half of it in the kernel. musl's allocator mapped and unmapped a buffer of a few kilobytes on each allocation and free, about 24 times a second, so the stream now reuses its buffers: the datagram, the 0.1 s pieces, the spectrum's levels, the traces and each WebSocket frame. With that the Max 4 measured 2.7% of one core over 120 s and 3.2 MB resident, against 0.0% and 2.9 MB without a viewer. The `analysis_cost` test (ignored, `cargo test --release -- --ignored analysis_cost`) runs the analysis alone over 600 s of samples.
+
 ## Shared APIs
 
 ### `vo_common`
@@ -43,6 +59,7 @@ The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common:
 - `paths::host("/etc/hosts") -> PathBuf`: a printer path, moved under the test root in the interface tests. Use it for every absolute path a service reads, writes, or runs.
 - `clock::seconds(40.0) -> Duration`: a wait the service makes of its own, its intervals, retries, and settling times. The interface tests scale it. Don't use it for how long to wait for an answer.
 - `net::ipv4_address("wlan0") -> io::Result<Ipv4Addr>`: an interface's address from `SIOCGIFADDR`, answered from `/sys/class/net/<interface>.ioctl-00008915` under the test root in the interface tests.
+- `net::local("127.0.0.1:7133")`: a fixed local address or URL, its port moved by `VO_SERVICES_TEST_PORTS` in the interface tests. Wrap every fixed local port a service listens on or connects to.
 - `net::resolve(host, port) -> io::Result<Vec<SocketAddr>>`: a name lookup as `getaddrinfo(host, port, type=SOCK_STREAM)`, answered from `VO_SERVICES_TEST_RESOLVE` in the interface tests (`name:port=address:port`, or `=wait` for one that never finishes).
 - `device::ioctl(&file, path, request, &mut buffer)`: an ioctl that fills a buffer, answered from the file beside a fake device in the interface tests. `device::strerror(&error)`: an OS error's text as Python's `strerror` gave it on the printer, glibc's wording, without std's " (os error N)".
 - `listen::tcp(address) -> io::Result<TcpListener>`: the listening socket systemd passed a socket-activated service (`LISTEN_PID`, `LISTEN_FDS`), else `address` bound here, as in the interface tests.
@@ -60,6 +77,8 @@ The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common:
 - `Request`: `method()`, `path()`, `query()`, `header(name)`, `body(limit)`.
 - `Reply::json(status, &value)` (with `Cache-Control: no-store`; every reply of known length sends `Content-Length`, never chunked), `Reply::error(status, message)` for `{"error": message}`, `Reply::bytes`, `Reply::stream`, `Reply::empty`, `.header(name, value)`.
 - `ActionCheck { service: "status", max_body, refuse_transfer_encoding, bad_length_status }.check(&mut request)`: the POST check the Python services made, in their order, returning the JSON object or an `HttpError { status, message }`.
+- `request.websocket()`: a GET handshake from the same origin answered `101` and its `websocket::Connection` returned, or the request refused with 400 (403 for another origin) and None. The connection is a `TcpStream` of the socket, so one thread reads it while another writes a `try_clone` and timeouts work.
+- `websocket`: RFC 6455 for the services that serve one, `read_message`, `frame`, `accept_key`, `is_handshake`, and `same_origin`. The remote screen reads its own request heads with `Connection::read_head` and `parse_head`.
 
 ### `vo_moonraker`
 

@@ -30,6 +30,8 @@ pub struct Edit {
     /// A row opened in full by More.
     pub more: Option<Row>,
     pub more_page: usize,
+    /// Opened from an empty Box slot only to write a spool tag (no Save or Read tag).
+    pub tag_only: bool,
     /// A tag write started from this page, with its card over it.
     pub tag: Option<super::tag::TagRun>,
 }
@@ -88,8 +90,17 @@ impl Edit {
             color_page: 0,
             more: None,
             more_page: 0,
+            tag_only: false,
             tag: None,
         }
+    }
+
+    /// Opened from an empty Box slot to write a spool tag (VO UI's `TagWriteDialog`): the slot's saved filament and
+    /// color, as [`Edit::open`], with Save and Read tag left off the page.
+    pub fn open_tag_write(s: &State, b: &BoxModel, slot: &Slot) -> Edit {
+        let mut e = Self::open(s, b, slot);
+        e.tag_only = true;
+        e
     }
 
     fn current<'a>(&self, db: &'a [Filament]) -> Option<&'a Filament> {
@@ -196,51 +207,68 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit) {
     let (top, bottom) = c.split_bottom(52.0, 10.0);
     let rows = rows(s, b, e);
 
-    // Read tag, the picked filament, and Save.
+    // Read tag, Write tag, the picked filament, and Save (or picked filament and primary Write tag on an empty slot).
     let a = model::slot_actions(b, slot);
     let mut left = bottom.x;
-    if slot.index != EXTERNAL_SLOT {
-        let style = TextStyle::new(15.0, widgets::CONTROL);
-        let w = 20.0 + 18.0 + 7.0 + ui.measure("Read tag", &style) + 20.0;
+    let primary = if e.tag_only {
+        let style = TextStyle::new(16.0, widgets::CONTROL);
+        let w = (20.0 + 18.0 + 7.0 + ui.measure("Write tag", &style) + 20.0).max(160.0);
+        let rect = Rect::new(bottom.right() - w, bottom.y, w, 52.0);
+        let on = enabled && b.can_write_tag && e.picked.filament.is_some() && e.picked.color.is_some();
         widgets::button(
             ui,
-            Rect::new(bottom.x, bottom.y, w, 52.0),
-            ButtonKind::Plain,
-            Label::new("Read tag", 15.0).icon(Icon::Nfc, 18.0),
-            BoxAction::ReadTag(slot.index).into(),
-            a.rfid,
+            rect,
+            ButtonKind::Primary,
+            Label::new("Write tag", 16.0).icon(Icon::WriteTag, 18.0),
+            BoxAction::WriteTag.into(),
+            on,
         );
-        left += w + 12.0;
-        // Write tag writes the picked filament and color to the spool's tag, after saving them to the slot.
-        if b.can_write_tag {
-            let w = 20.0 + 18.0 + 7.0 + ui.measure("Write tag", &style) + 20.0;
-            let on = enabled && e.picked.filament.is_some() && e.picked.color.is_some();
+        rect
+    } else {
+        if slot.index != EXTERNAL_SLOT {
+            let style = TextStyle::new(15.0, widgets::CONTROL);
+            let w = 20.0 + 18.0 + 7.0 + ui.measure("Read tag", &style) + 20.0;
             widgets::button(
                 ui,
-                Rect::new(left, bottom.y, w, 52.0),
+                Rect::new(bottom.x, bottom.y, w, 52.0),
                 ButtonKind::Plain,
-                Label::new("Write tag", 15.0).icon(Icon::WriteTag, 18.0),
-                BoxAction::WriteTag.into(),
-                on,
+                Label::new("Read tag", 15.0).icon(Icon::Nfc, 18.0),
+                BoxAction::ReadTag(slot.index).into(),
+                a.rfid,
             );
             left += w + 12.0;
+            // Write tag writes the picked filament and color to the spool's tag, after saving them to the slot.
+            if b.can_write_tag {
+                let w = 20.0 + 18.0 + 7.0 + ui.measure("Write tag", &style) + 20.0;
+                let on = enabled && e.picked.filament.is_some() && e.picked.color.is_some();
+                widgets::button(
+                    ui,
+                    Rect::new(left, bottom.y, w, 52.0),
+                    ButtonKind::Plain,
+                    Label::new("Write tag", 15.0).icon(Icon::WriteTag, 18.0),
+                    BoxAction::WriteTag.into(),
+                    on,
+                );
+                left += w + 12.0;
+            }
         }
-    }
-    let save = Rect::new(bottom.right() - 140.0, bottom.y, 140.0, 52.0);
-    widgets::button(
-        ui,
-        save,
-        ButtonKind::Primary,
-        Label::new("Save", 16.0),
-        BoxAction::Save.into(),
-        enabled && e.picked.filament.is_some(),
-    );
+        let save = Rect::new(bottom.right() - 140.0, bottom.y, 140.0, 52.0);
+        widgets::button(
+            ui,
+            save,
+            ButtonKind::Primary,
+            Label::new("Save", 16.0),
+            BoxAction::Save.into(),
+            enabled && e.picked.filament.is_some(),
+        );
+        save
+    };
     let name = picked_name(s, b, e);
     let name_style = TextStyle::new(15.0, SEMIBOLD);
-    let max_w = save.x - 12.0 - left - 34.0 - 8.0;
+    let max_w = primary.x - 12.0 - left - 34.0 - 8.0;
     let fitted = ui.fit(&name, &name_style, max_w.max(0.0));
     let w = ui.measure(&fitted, &name_style);
-    let start = save.x - 12.0 - w - 8.0 - 34.0;
+    let start = if e.tag_only { left } else { primary.x - 12.0 - w - 8.0 - 34.0 };
     let mid = bottom.center_y();
     widgets::spool(ui, start + 17.0, mid, 34.0, e.picked.color, true, false);
     widgets::text(ui, start + 42.0, mid - lh(15.0) / 2.0, lh(15.0), &fitted, name_style, ui.theme.ink);

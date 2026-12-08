@@ -280,6 +280,13 @@ impl PowerFft {
 /// Klipper's `ShaperCalibrate._psd`: Welch's method with a Kaiser window (β 6), half-overlapping windows with their
 /// mean removed. Returns (freqs, psd).
 pub fn psd(x: &[f64], fs: f64, nfft: usize) -> (Vec<f64>, Vec<f64>) {
+    let (total, n_windows) = welch_sum(x, fs, nfft);
+    let psd = total.iter().map(|v| v / n_windows as f64).collect();
+    (rfftfreq(nfft, 1. / fs), psd)
+}
+
+/// The sum of `psd`'s windows over `x`, and how many there are.
+fn welch_sum(x: &[f64], fs: f64, nfft: usize) -> (Vec<f64>, usize) {
     let window = kaiser(nfft, 6.);
     let scale = 1.0 / window.iter().map(|w| w * w).sum::<f64>();
     let overlap = nfft / 2;
@@ -311,8 +318,53 @@ pub fn psd(x: &[f64], fs: f64, nfft: usize) -> (Vec<f64>, Vec<f64>) {
             total[k] += v;
         }
     }
-    let psd = total.iter().map(|v| v / n_windows as f64).collect();
-    (rfftfreq(nfft, 1. / fs), psd)
+    (total, n_windows)
+}
+
+/// Klipper's `calc_freq_response` over several stretches of a recording (sample ranges, each at least `nfft` long):
+/// the Welch windows of every stretch, averaged over all of them, at the whole recording's sample rate (WobbleScope's
+/// `CalibrationData::from_stretches`).
+pub fn calc_freq_response_stretches(
+    data: &Samples,
+    stretches: &[std::ops::Range<usize>],
+    nfft: usize,
+) -> Result<CalibrationData, String> {
+    let n = data.len();
+    if n < 2 || stretches.is_empty() {
+        return Err("A measurement holds too few samples.".into());
+    }
+    let fs = n as f64 / (data.t[n - 1] - data.t[0]);
+    let bins = nfft / 2 + 1;
+    let mut sums = [vec![0.; bins], vec![0.; bins], vec![0.; bins]];
+    let mut count = 0;
+    for r in stretches {
+        if r.end > n || r.len() < nfft {
+            return Err("A constant-speed stretch is shorter than its analysis window.".into());
+        }
+        let mut windows = 0;
+        for (sum, column) in sums.iter_mut().zip([&data.x, &data.y, &data.z]) {
+            let (part, w) = welch_sum(&column[r.clone()], fs, nfft);
+            for (s, p) in sum.iter_mut().zip(&part) {
+                *s += p;
+            }
+            windows = w;
+        }
+        count += windows;
+    }
+    let [psd_x, psd_y, psd_z] = sums.map(|v| v.iter().map(|p| p / count as f64).collect::<Vec<f64>>());
+    let psd_sum = (0..bins).map(|i| psd_x[i] + psd_y[i] + psd_z[i]).collect();
+    Ok(CalibrationData {
+        freq_bins: rfftfreq(nfft, 1. / fs),
+        psd_sum,
+        psd_x,
+        psd_y,
+        psd_z,
+    })
+}
+
+/// The Welch window `calc_freq_response` uses at sample rate `fs`.
+pub fn usual_window(fs: f64) -> usize {
+    1usize << bit_length(fs * WINDOW_T_SEC - 1.)
 }
 
 /// Klipper's `CalibrationData`: power spectra per axis and their sum.

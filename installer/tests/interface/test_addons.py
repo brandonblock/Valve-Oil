@@ -20,7 +20,7 @@ from installer.tests.interface.addons_printer import (
     AddonsCase,
     entry,
 )
-from installer.tests.interface.harness import for_each_implementation
+from installer.tests.interface.harness import for_each_implementation, port
 
 # The keys of ui/src/qidi/__tests__/vo-addons.test.ts's fixtures, which the page reads.
 LIST_KEYS = {"busy", "printer_busy", "addons", "job"}
@@ -260,12 +260,12 @@ class Addons(AddonsCase):
         # The header check comes before the path's.
         self.assertEqual(self.post("/api/nothing", headers={})[0], 403)
         self.assertEqual(self.printer.calls("systemd-run"), [])
-        status, _ = self.post(path, headers={**POST_HEADERS, "Origin": "http://127.0.0.1:7131"})
+        status, _ = self.post(path, headers={**POST_HEADERS, "Origin": f"http://127.0.0.1:{port(7131)}"})
         self.assertEqual(status, 202)
 
     def test_a_post_with_no_body_is_an_empty_object(self) -> None:
         self.start()
-        with socket.create_connection(("127.0.0.1", 7131)) as connection:
+        with socket.create_connection(("127.0.0.1", port(7131))) as connection:
             connection.sendall(b"POST /api/addons/obico/install HTTP/1.0\r\nX-Valve-Oil: addons\r\n"
                                b"Content-Type: application/json\r\n\r\n")
             answer = b""

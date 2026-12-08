@@ -8,8 +8,9 @@ use serde_json::{json, Value};
 
 use super::capture::{self, Capture, Samples};
 
-const CASES: [(&str, &str); 5] = [
+const CASES: [(&str, &str); 6] = [
     ("input_shaper", include_str!("testdata/input_shaper.json")),
+    ("input_shaper_slow", include_str!("testdata/input_shaper_slow.json")),
     ("belts", include_str!("testdata/belts.json")),
     ("static_freq", include_str!("testdata/static_freq.json")),
     ("vibrations", include_str!("testdata/vibrations.json")),
@@ -91,6 +92,28 @@ pub fn synth(spec: &Value) -> Samples {
         s_out.z.push(row[2]);
     }
     s_out
+}
+
+/// A measurement's spec, as `measurement()` in the script makes it: 40 mm/s² of noise, gravity on Z, motion along X,
+/// with `fields` set over those.
+pub fn measurement(name: &str, fs: f64, seconds: f64, seed: u64, fields: Value) -> Value {
+    let mut spec = json!({"name": name, "fs": fs, "n": (fs * seconds).round() as u64, "t0": 100.0 + seed as f64,
+        "seed": seed, "noise": 40.0, "gravity": [0.0, 0.0, 9810.0], "dir": [1.0, 0.0, 0.0], "tones": [],
+        "sweep": null, "pulses": []});
+    for (k, v) in fields.as_object().unwrap() {
+        spec[k] = v.clone();
+    }
+    spec
+}
+
+/// A capture of `tool` with `params` and synthetic measurements, and extra records (cruise or rest windows).
+pub fn synthetic(tool: &str, params: Value, measurements: &[Value], records: &[Value]) -> Capture {
+    let measurements: Vec<(String, Samples)> = measurements
+        .iter()
+        .map(|m| (m["name"].as_str().unwrap().to_string(), synth(m)))
+        .collect();
+    let bytes = capture::write_with(tool, &params, &measurements, records, true);
+    Capture::open(Box::new(Cursor::new(bytes))).unwrap()
 }
 
 pub fn capture_for(case: &Value) -> Capture {
@@ -207,13 +230,14 @@ fn compare(path: &str, ours: &Value, theirs: &Value, scale: f64, errors: &mut Ve
 
 fn check(name: &str, text: &str) -> f64 {
     let case: Value = serde_json::from_str(text).unwrap();
+    let tool = case["synth"]["tool"].as_str().unwrap();
     let mut capture = capture_for(&case);
     let found = super::run(&mut capture).unwrap_or_else(|e| panic!("{name}: {e}"));
     let mut errors = Vec::new();
     let mut worst = 0.;
     compare(
         "data",
-        &view(name, &found.data),
+        &view(tool, &found.data),
         &case["data"],
         0.,
         &mut errors,
@@ -246,23 +270,28 @@ fn input_shaper_matches_upstream() {
 }
 
 #[test]
-fn belts_match_upstream() {
+fn input_shaper_of_a_slow_sweep_matches_upstream() {
     check(CASES[1].0, CASES[1].1);
 }
 
 #[test]
-fn static_frequency_matches_upstream() {
+fn belts_match_upstream() {
     check(CASES[2].0, CASES[2].1);
 }
 
 #[test]
-fn vibrations_match_upstream() {
+fn static_frequency_matches_upstream() {
     check(CASES[3].0, CASES[3].1);
 }
 
 #[test]
-fn axes_map_matches_upstream() {
+fn vibrations_match_upstream() {
     check(CASES[4].0, CASES[4].1);
+}
+
+#[test]
+fn axes_map_matches_upstream() {
+    check(CASES[5].0, CASES[5].1);
 }
 
 #[test]
@@ -272,7 +301,7 @@ fn results_are_small_and_rounded() {
         let mut capture = capture_for(&case);
         let found = super::run(&mut capture).unwrap();
         let document = super::result::document(&capture, "20261206-213000", found);
-        assert_eq!(document["tool"], name);
+        assert_eq!(document["tool"], case["synth"]["tool"], "{name}");
         assert_eq!(document["format"], "vo-shaketune-result");
         let size = serde_json::to_string(&document).unwrap().len();
         assert!(size < 2_000_000, "{name}: {size} bytes");
@@ -280,8 +309,8 @@ fn results_are_small_and_rounded() {
 }
 
 #[test]
-fn a_flat_belt_spectrum_has_no_similarity() {
-    let case: Value = serde_json::from_str(CASES[1].1).unwrap();
+fn a_flat_belt_spectrum_is_a_mechanical_issue() {
+    let case: Value = serde_json::from_str(CASES[2].1).unwrap();
     let mut flat = case.clone();
     // No motion, no noise: both belts' spectra are flat zero
     for m in flat["synth"]["measurements"].as_array_mut().unwrap() {
@@ -290,9 +319,9 @@ fn a_flat_belt_spectrum_has_no_similarity() {
     }
     let mut capture = capture_for(&flat);
     let found = super::run(&mut capture).unwrap();
-    assert_eq!(found.data["similarity_factor"], Value::Null);
-    assert_eq!(found.data["mhi"], Value::Null);
-    assert!(found.summary.iter().any(|l| l.contains("n/a")));
+    assert_eq!(found.data["similarity_factor"], json!(0.0));
+    assert_eq!(found.data["mhi"], json!("Mechanical issue detected"));
+    assert_eq!(found.summary[0], "Belts estimated similarity: 0.0%");
 }
 
 #[test]

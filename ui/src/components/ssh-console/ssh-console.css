@@ -124,6 +124,13 @@
 .ssh-window-resize.se { right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; }
 .ssh-window-resize.n { left: 0; right: 0; top: 0; height: 6px; cursor: ns-resize; }
 .ssh-window-resize.w { left: 0; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+/* The window's toolbar under its title bar, and its quick commands in one row along the bottom. A narrow window
+ * keeps the buttons' icons only. */
+.ssh-window { container-type: inline-size; }
+.ssh-window-tools { display: flex; align-items: center; gap: 2px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+@container (max-width: 560px) { .ssh-tool-text { display: none; } }
+.ssh-window .ssh-quick { flex-wrap: nowrap; overflow-x: auto; margin: 0; padding: 6px 10px; border-top: 1px solid var(--line); scrollbar-width: thin; }
+.ssh-window .ssh-quick > * { flex: none; }
 .ssh-window-min { position: fixed; z-index: 45; right: 18px; bottom: 18px; display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 12px; border: 0; background: var(--surface); color: var(--ink); font-weight: 650; box-shadow: 0 0 0 1px var(--line-strong), 0 12px 32px rgb(0 0 0 / 0.35); }
 .ssh-window-min svg { color: var(--accent-ink); }
 .iconbtn.ssh-on { background: var(--accent-tint); color: var(--accent-ink); box-shadow: inset 0 0 0 1.5px var(--accent); }

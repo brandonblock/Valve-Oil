@@ -5,10 +5,12 @@
 //! WebSocket: JSON text messages with a `type` for control, binary messages for what the terminal shows and what the
 //! operator types (openspec/changes/archive/2026-12-08-add-ssh-console/design.md has the messages).
 //!
-//! A page signs in with the user's password, which `sudo -k -S -v` checks as Settings → Password's check does, and
-//! gets a new shell on a pseudo-terminal with a key that attaches it again from the same browser. A shell keeps running
-//! while no page shows it for up to DETACHED_LIMIT, locks after IDLE_LOCK without typing until the password is given
-//! again, and ends on the page's `end` or when it exits. With no page connected, no shell, and no sign-in wait, the
+//! A page signs in with the user's password, which `sudo -k -S -v` checks as Settings → Password's check does. While
+//! the password is still QIDI's default, `ready` says so and a page signs in without one; the service checks the
+//! default when the first page connects and again at each such sign-in. A signed-in page gets a new shell on a
+//! pseudo-terminal with a key that attaches it again from the same browser. A shell keeps running while no page shows
+//! it for up to DETACHED_LIMIT, locks after IDLE_LOCK without typing until the password is given again, and ends on
+//! the page's `end` or when it exits. With no page connected, no shell, and no sign-in wait, the
 //! service exits after EXIT_AFTER, and systemd starts it again on the next connection.
 
 mod peer;
@@ -27,10 +29,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use vo_common::{clock, command, listen, notify, signals::Stop};
 
-use crate::websocket::{self, Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 use peer::Peer;
 use session::{Reason, Session};
 use shell::Account;
+use vo_http::websocket::{self, Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 
 const LISTEN: &str = "127.0.0.1:7134";
 const MAX_SESSIONS: usize = 4;
@@ -44,6 +46,8 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long sudo may take to check a password.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const PASSWORD_MAX: usize = 128;
+/// QIDI's password for `qidi`, which anyone can look up, so a console on a printer that still has it doesn't ask.
+const QIDI_DEFAULT_PASSWORD: &str = "qiditech";
 /// Seconds: how often the timers run, how often a page is pinged, how long a shell waits for a page, how long a
 /// page may go without typing, how long sign-in waits after WRONG_LIMIT wrong passwords, how long a hung-up shell
 /// has before it is killed, and how long the service waits with nothing to do before it exits.
@@ -73,7 +77,7 @@ pub fn main(args: &[String]) -> u8 {
             return 1;
         }
     };
-    let listener = match listen::tcp(LISTEN) {
+    let listener = match listen::tcp(&*vo_common::net::local(LISTEN)) {
         Ok(listener) => listener,
         Err(error) => {
             eprintln!("cannot listen on {LISTEN}: {error}");
@@ -109,6 +113,8 @@ struct Server {
     state: Mutex<State>,
     /// One password check at a time, so the count of wrong ones is exact.
     signing_in: Mutex<()>,
+    /// Whether the password was QIDI's default when last checked; None before the first check.
+    default_password: Mutex<Option<bool>>,
     next_id: AtomicU64,
     account: Account,
     integration: Option<PathBuf>,
@@ -149,6 +155,7 @@ impl Server {
                 idle_since: Some(Instant::now()),
             }),
             signing_in: Mutex::new(()),
+            default_password: Mutex::new(None),
             next_id: AtomicU64::new(1),
             account,
             integration,
@@ -213,7 +220,8 @@ impl Server {
         let mut page = Page { peer, session: None };
         if page.peer.write(accepted.as_bytes()).is_ok() {
             let wait = self.wait_left();
-            if page.peer.send_json(&json!({"type": "ready", "wait": wait})).is_ok() {
+            let ready = json!({"type": "ready", "wait": wait, "default_password": self.default_password(false)});
+            if page.peer.send_json(&ready).is_ok() {
                 let _ = self.receive_loop(&mut page, &mut connection);
             }
         }
@@ -246,9 +254,12 @@ impl Server {
         let size = (dimension(message.get("cols")), dimension(message.get("rows")));
         let key = message.get("session").and_then(Value::as_str);
         match message.get("type").and_then(Value::as_str) {
+            Some("sign_in") if message.get("default").and_then(Value::as_bool) == Some(true) => {
+                self.sign_in(page, None, key, size)?;
+            }
             Some("sign_in") => {
                 let password = message.get("password").and_then(Value::as_str).unwrap_or("");
-                self.sign_in(page, password, key, size)?;
+                self.sign_in(page, Some(password), key, size)?;
             }
             Some("attach") => match key.and_then(|key| self.find(key)) {
                 Some(session) => self.attach(page, session, size),
@@ -284,14 +295,38 @@ impl Server {
         let _ = session.input(data);
     }
 
+    /// Whether the password is QIDI's default: as last checked, or checked again with `again`.
+    fn default_password(&self, again: bool) -> bool {
+        let mut known = self
+            .default_password
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if again || known.is_none() {
+            *known = Some(password_accepted(QIDI_DEFAULT_PASSWORD));
+        }
+        *known == Some(true)
+    }
+
+    /// Signs a page in with `password`, or with QIDI's default for None. A sign-in with the default isn't counted
+    /// as a wrong password or held by the wait after them, since anyone can look the default up; when the password
+    /// has changed, the page gets `ready` again saying so and asks for it.
     fn sign_in(
         self: &Arc<Self>,
         page: &mut Page,
-        password: &str,
+        password: Option<&str>,
         key: Option<&str>,
         size: (Option<u16>, Option<u16>),
     ) -> Result<(), Ended> {
         let _held = self.signing_in.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(password) = password else {
+            if self.default_password(true) {
+                log("signed in with QIDI's default password");
+                return self.signed_in(page, key, size);
+            }
+            let ready = json!({"type": "ready", "wait": self.wait_left(), "default_password": false});
+            page.peer.send_json(&ready)?;
+            return Ok(());
+        };
         let wait = self.wait_left();
         if wait > 0 {
             page.peer.send_json(&json!({"type": "wrong_password", "wait": wait}))?;
@@ -312,6 +347,16 @@ impl Server {
             page.peer.send_json(&json!({"type": "wrong_password", "wait": wait}))?;
             return Ok(());
         }
+        self.signed_in(page, key, size)
+    }
+
+    /// After a sign-in: unlocks the page's shell when it has one, else starts one.
+    fn signed_in(
+        self: &Arc<Self>,
+        page: &mut Page,
+        key: Option<&str>,
+        size: (Option<u16>, Option<u16>),
+    ) -> Result<(), Ended> {
         self.lock().wrong = 0;
         if let Some(session) = key.and_then(|key| self.find(key)) {
             {

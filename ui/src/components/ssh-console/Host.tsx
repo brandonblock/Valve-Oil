@@ -2,14 +2,15 @@
 // questions (a paste of several lines, the box to paste into where the browser can't read the clipboard, and a
 // command that stops the print).
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
-import { Maximize, Minimize2, PanelBottom, PanelRight, SquareTerminal, TriangleAlert, X } from 'lucide-react'
+import { Minimize2, PanelBottom, PanelRight, ShieldCheck, SquareTerminal, TriangleAlert, X } from 'lucide-react'
 import { Dialog, confirm } from '../ui'
 import { useMedia } from '../../lib/browser'
 import { useStore } from '../../lib/store'
-import { navigate } from '../../lib/router'
 import { t } from '../../i18n'
 import { tr } from '../../i18n/rich'
 import { ConsoleSurface } from './Surface'
+import { ConsoleToolbar } from './SshConsole'
+import { QuickCommands } from './QuickCommands'
 import { answerPaste, answerStop, pasteInputRequests, requestPaste, setGeometry, setPopped, useSession, type WindowGeometry } from './session'
 import './ssh-console.css'
 
@@ -32,6 +33,9 @@ const MIN_H = 220
 
 function PopOutWindow() {
   const g = useSession((s) => s.geometry)
+  const phase = useSession((s) => s.console.phase)
+  const signedIn = phase === 'attached' || phase === 'locked'
+  const box = useRef<HTMLDivElement>(null)
   const phone = useMedia('(max-width: 767px)')
   const drag = useRef<{ kind: 'move' | 'se' | 'n' | 'w'; x: number; y: number; start: WindowGeometry } | null>(null)
   const [, setSize] = useState(0)
@@ -100,6 +104,12 @@ function PopOutWindow() {
       <div className="ssh-window-head" {...handlers('move')}>
         <SquareTerminal size={15} className="flex-none text-accent-ink" />
         <b className="text-[13px]">{t('system.ssh.title')}</b>
+        {signedIn && (
+          <span className="pill tone-good px-2 py-0.5 text-[11.5px]">
+            {/* i18n-ignore: the user the shell runs as */}
+            <ShieldCheck size={13} /> qidi
+          </span>
+        )}
         <div className="flex-1" />
         {!phone && (
           <>
@@ -107,14 +117,14 @@ function PopOutWindow() {
             {iconButton(t('system.ssh.window.dock_right'), <PanelRight size={14} />, () => setGeometry({ dock: g.dock === 'right' ? 'float' : 'right' }), g.dock === 'right')}
           </>
         )}
-        {iconButton(t('system.ssh.window.open_in_system'), <Maximize size={14} />, () => {
-          setPopped(false)
-          navigate('system', 'ssh')
-        })}
         {!phone && iconButton(t('system.ssh.window.minimize'), <Minimize2 size={14} />, () => setGeometry({ minimized: true }))}
         {iconButton(t('system.ssh.window.close'), <X size={14} />, () => setPopped(false))}
       </div>
-      <ConsoleSurface slot="window" compact />
+      <ConsoleToolbar onFullScreen={() => box.current?.querySelector<HTMLElement>('.ssh-frame')?.requestFullscreen?.()} />
+      <div ref={box} className="flex min-h-0 flex-1 flex-col">
+        <ConsoleSurface slot="window" compact />
+      </div>
+      <QuickCommands />
     </div>
   )
 }

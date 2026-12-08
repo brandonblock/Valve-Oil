@@ -453,6 +453,7 @@ pub struct SlotActions {
     pub eject: bool,
     pub rfid: bool,
     pub edit: bool,
+    pub write_tag: bool,
     pub cut: bool,
     pub hint: Option<String>,
 }
@@ -479,6 +480,8 @@ pub fn slot_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
         eject,
         rfid: base,
         edit: !b.busy && slot.present && b.can_edit_filament,
+        // A spool on an empty slot's rollers can be tagged before its filament is fed.
+        write_tag: b.can_write_tag && is_box && !b.busy,
         cut: b.can_cut && !b.mapping_locked,
         hint: b.stranded_recovery.then(|| stranded_hint(b, slot)),
     }

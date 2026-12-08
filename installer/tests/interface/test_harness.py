@@ -10,7 +10,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-from installer.tests.interface.harness import FakeMoonraker, Printer, Service, implementations
+from installer.tests.interface.harness import FakeMoonraker, Printer, Service, implementations, port
 
 ADDONS_LIST = {"addons": [{"id": "octoeverywhere", "name": "OctoEverywhere", "state": "available"}]}
 
@@ -54,11 +54,11 @@ class HarnessTests(unittest.TestCase):
         return service
 
     def test_status_answers_under_the_harness(self) -> None:
-        self.started("status", 7133)
-        status, body = request("http://127.0.0.1:7133/api/status")
+        self.started("status", port(7133))
+        status, body = request(f"http://127.0.0.1:{port(7133)}/api/status")
         self.assertEqual(status, 200)
         self.assertIn("job", body)
-        status, body = request("http://127.0.0.1:7133/api/update-now", data=b"{}",
+        status, body = request(f"http://127.0.0.1:{port(7133)}/api/update-now", data=b"{}",
                                headers={"Content-Type": "application/json"})
         self.assertEqual((status, body), (403, {"error": "Missing X-Valve-Oil header."}))
 
@@ -66,8 +66,8 @@ class HarnessTests(unittest.TestCase):
         script = self.printer.write("/home/qidi/valve-oil/addons.sh",
                                     f"#!/bin/sh\necho '{json.dumps(ADDONS_LIST)}'\n")
         script.chmod(0o755)
-        self.started("addons", 7131)
-        status, body = request("http://127.0.0.1:7131/api/addons")
+        self.started("addons", port(7131))
+        status, body = request(f"http://127.0.0.1:{port(7131)}/api/addons")
         self.assertEqual(status, 200)
         self.assertEqual([entry["id"] for entry in body["addons"]], ["octoeverywhere"])
         self.assertFalse(body["printer_busy"])

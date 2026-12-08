@@ -81,7 +81,7 @@ impl From<HttpError> for Refusal {
 
 /// Moonraker's HTTP API.
 pub fn moonraker() -> Client {
-    Client::new(vo_moonraker::URL)
+    Client::new(&vo_common::net::local(vo_moonraker::URL))
 }
 
 /// Whether a print is running or paused, or Klipper is running G-code, such as a calibration, which idle_timeout
@@ -119,7 +119,7 @@ pub fn main(args: &[String]) -> u8 {
             return 1;
         }
     };
-    let server = match Server::bind(LISTEN) {
+    let server = match Server::bind(&*vo_common::net::local(LISTEN)) {
         Ok(server) => server,
         Err(error) => {
             log(&format!("Couldn't listen on {LISTEN}: {error}"));

@@ -11,7 +11,7 @@ import threading
 import time
 
 from installer.tests.helpers import REPO_ROOT, load_source
-from installer.tests.interface.harness import for_each_implementation
+from installer.tests.interface.harness import for_each_implementation, port
 from installer.tests.interface.status_printer import (
     FIRMWARE_RECORD,
     HOME,
@@ -172,6 +172,7 @@ class Klipper(StatusCase):
     def test_klippers_vo_klipper_command_is_answered(self) -> None:
         # klipper_switch.py posts from Klipper's own thread, without a browser's Origin, and shows the answer's error.
         switch = load_source("klipper_switch_under_test", REPO_ROOT / "installer/klipper/extras/klipper_switch.py")
+        switch.SWITCH_URL = switch.SWITCH_URL.replace(":7133/", f":{port(7133)}/")
         said = []
 
         class Reactor:

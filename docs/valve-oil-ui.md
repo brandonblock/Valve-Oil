@@ -15,9 +15,9 @@ The screens are along the left, or along the bottom on a phone with the rest und
 - **Files** has the G-code files and the printer's configuration, with the editor and the G-code preview. Starting a print with a QIDI Box connected first matches each filament in the file to a loaded slot, or prints every filament from the external spool for that print.
 - **Control** has the toolhead, heaters, fans, lights, macros, and the speed and acceleration limits.
 - **Console** sends G-code and shows Klipper's replies. It works while Klipper is stopped, to read why.
-- **Tune** shows and calibrates the bed mesh, runs the [bed soak test](tools.md#bed-soak-test), and has the printer's calibrations. The mesh's corners are named as you face the printer, and X0 Y0 is the front left on every supported printer.
+- **Tune** has three tabs, with whether the printer is homed and **Home all** above them. **Bed** shows and calibrates the bed mesh, runs the [bed soak test](tools.md#bed-soak-test), and levels the bed. **Probe** has probe accuracy, the Z offset, the [load-cell check](tools.md#nozzle-load-cell-check), and the endstops. **Motion** runs [Shake&Tune](tools.md#shaketune) and shows the toolhead's accelerometer live, on printers with a `[resonance_tester]` section. Each tab shows the camera beside its calibrations. The mesh's corners are named as you face the printer, and X0 Y0 is the front left on every supported printer.
 - **History**, **Queue**, and **Timelapse** are past prints, Moonraker's job queue, and timelapse videos.
-- **System** shows the printer's load, each board's firmware, services (including `qidi-client`, QIDI's touchscreen app), logs, the [Printer screen](fluidd.md#printer-screen), the [SSH console](#ssh-console), and [Diagnostics](#diagnostics).
+- **System** shows the printer's load, each board's firmware, services (including `qidi-client`, QIDI's touchscreen app), logs, and [Diagnostics](#diagnostics).
 - **Settings** has the printer's name, color, and icon, the language, theme, [Printer settings](#printer-settings), cameras, temperature presets, which can also set the auxiliary fan's speed, [Add-ons](addons.md), [Network](#network), and **Klipper**, which chooses [QIDI's Klipper or Valve Oil's](klipper.md).
 - **Updates** is covered [below](#updates).
 
@@ -67,15 +67,19 @@ Browsers don't offer to install it as an app, because the printer serves it over
 
 **Settings → Password** changes the printer's `qidi` password, after you enter the current one. The new one needs at least 8 characters, can't be QIDI's default, and can't have a colon. See [The `qidi` password](install.md#the-qidi-password).
 
+## Printer screen
+
+The screen button at the top of every screen opens the printer's touchscreen, live, in a window over the screen you're on. Drag the window by its title to move it and from its corner to resize it, and it stays open as you go between screens. On a phone it opens along the bottom. The lock button turns on control, after asking, so clicks and taps on the picture press the touchscreen, during a print too. The window remembers where it was. If the touchscreen freezes, restart `qidi-client` or the VO screen under **System → Services**.
+
 ## SSH console
 
-**System → SSH console** is a shell on the printer, as over SSH, signed in with the `qidi` password. The console button at the top of every screen, or Ctrl+\`, opens the same shell in a window over the screen you're on. The window can be moved, docked to the bottom or right, or minimized, and the shell keeps running as you go between screens. On a phone it opens full screen, with a row of Esc, Tab, Ctrl, Alt, and arrow keys above the keyboard.
+The console button at the top of every screen, or Ctrl+\`, opens a shell on the printer, as over SSH, in a window over the screen you're on. It signs in with the `qidi` password, and doesn't ask while that's still QIDI's default. The window can be moved, docked to the bottom or right, or minimized, and the shell keeps running as you go between screens. Its toolbar copies, pastes, clears, sets the text size, goes full screen, and disconnects. On a phone it opens full screen, with a row of Esc, Tab, Ctrl, Alt, and arrow keys above the keyboard.
 
 - Select text and press Ctrl+Shift+C, or Cmd+C on a Mac, to copy it. Ctrl+Shift+V or Cmd+V pastes, and right-clicking has both. Ctrl+C stops the running command. Pasting more than one line shows the lines first, so you can run them, paste them without running, or cancel.
 - As you type at the prompt, the console suggests commands from Valve Oil's list of printer commands and from your shell history. Tab or → takes the suggestion. Bash's own Tab completion works whenever no suggestion is showing.
 - Commands that restart Klipper are marked **Stops a print**. During a print, running one from the suggestions or the quick commands asks first. A command you type yourself runs straight away, as over SSH.
-- The quick commands under the terminal run common commands, such as following `klippy.log` or showing disk use. **Add** saves your own, which every browser then shows.
-- The shell keeps running for 10 minutes after you close or reload the page, and the same browser picks it up again with what it showed. **Disconnect** ends it straight away. After 30 minutes without typing, the console asks for the password again, and whatever you started keeps running meanwhile. Installing a Valve Oil update ends open shells.
+- The quick commands along the bottom of the window run common commands, such as following `klippy.log` or showing disk use. **Add** saves your own, which every browser then shows.
+- The shell keeps running for 10 minutes after you close or reload the page, and the same browser picks it up again with what it showed. **Disconnect** ends it straight away. After 30 minutes without typing, the console asks for the password again, unless it's QIDI's default, and whatever you started keeps running meanwhile. Installing a Valve Oil update ends open shells.
 - Three wrong passwords in a row make the console wait 30 seconds before the next try. Up to four shells can run at once.
 - Commands run as `qidi`, as over SSH, and `sudo` asks for the password. During a print, don't run commands that read or copy very large files, which can take the memory Klipper needs.
 

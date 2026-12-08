@@ -1,0 +1,174 @@
+{
+  "binary": [
+    {
+      "name": "spectrum during a test",
+      "hex": "010104000000483f0010c84400002a42030000000100000007000000d2040000000010273930ffff010002000300040028231c25102704293a303a303a30ffff127669625f616e34355f3030737031325f3530",
+      "decoded": {
+        "type": 1,
+        "frequency_set": true,
+        "bins": 4,
+        "bin_width": 0.78125,
+        "rate": 1600.5,
+        "frequency": 42.5,
+        "errors": 3,
+        "overflows": 1,
+        "dropped": 7,
+        "sequence": 1234,
+        "x": [
+          0,
+          10000,
+          12345,
+          65535
+        ],
+        "y": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "z": [
+          9000,
+          9500,
+          10000,
+          10500
+        ],
+        "sum": [
+          12346,
+          12346,
+          12346,
+          65535
+        ],
+        "phase": "vib_an45_00sp12_50"
+      }
+    },
+    {
+      "name": "spectrum with no test",
+      "hex": "010002000000483f0010c8440000c07f030000000100000007000000d30400001027000000000000204e0100204e010000",
+      "decoded": {
+        "type": 1,
+        "frequency_set": false,
+        "bins": 2,
+        "bin_width": 0.78125,
+        "rate": 1600.5,
+        "frequency": null,
+        "errors": 3,
+        "overflows": 1,
+        "dropped": 7,
+        "sequence": 1235,
+        "x": [
+          10000,
+          0
+        ],
+        "y": [
+          0,
+          0
+        ],
+        "z": [
+          20000,
+          1
+        ],
+        "sum": [
+          20000,
+          1
+        ],
+        "phase": ""
+      }
+    },
+    {
+      "name": "traces",
+      "hex": "020304000000c84300000000404a934000000100ffffff7f008064009cff00009509940996099509",
+      "decoded": {
+        "type": 2,
+        "axes": 3,
+        "count": 4,
+        "rate": 400.0,
+        "time": 1234.5625,
+        "x": [
+          0,
+          1,
+          -1,
+          32767
+        ],
+        "y": [
+          -32768,
+          100,
+          -100,
+          0
+        ],
+        "z": [
+          2453,
+          2452,
+          2454,
+          2453
+        ]
+      }
+    }
+  ],
+  "text": [
+    {
+      "text": "{\"type\":\"state\",\"state\":\"streaming\",\"reason\":null}",
+      "decoded": {
+        "type": "state",
+        "state": "streaming",
+        "reason": null
+      }
+    },
+    {
+      "text": "{\"type\":\"state\",\"state\":\"printing\",\"reason\":\"A print is running or paused.\"}",
+      "decoded": {
+        "type": "state",
+        "state": "printing",
+        "reason": "A print is running or paused."
+      }
+    },
+    {
+      "text": "{\"type\":\"peaks\",\"peaks\":[{\"axis\":\"x\",\"freq\":42.13,\"zeta\":0.071,\"power\":1520.5},{\"axis\":\"z\",\"freq\":101.5,\"zeta\":null,\"power\":12.25}]}",
+      "decoded": {
+        "type": "peaks",
+        "peaks": [
+          {
+            "axis": "x",
+            "freq": 42.13,
+            "zeta": 0.071,
+            "power": 1520.5
+          },
+          {
+            "axis": "z",
+            "freq": 101.5,
+            "zeta": null,
+            "power": 12.25
+          }
+        ]
+      }
+    },
+    {
+      "text": "{\"type\":\"tap\",\"state\":\"armed\"}",
+      "decoded": {
+        "type": "tap",
+        "state": "armed"
+      }
+    },
+    {
+      "text": "{\"type\":\"tap\",\"state\":\"done\",\"peaks\":[{\"axis\":\"y\",\"freq\":55.2,\"zeta\":0.0832,\"power\":98000.0}]}",
+      "decoded": {
+        "type": "tap",
+        "state": "done",
+        "peaks": [
+          {
+            "axis": "y",
+            "freq": 55.2,
+            "zeta": 0.0832,
+            "power": 98000.0
+          }
+        ]
+      }
+    },
+    {
+      "text": "{\"type\":\"tap\",\"state\":\"none\"}",
+      "decoded": {
+        "type": "tap",
+        "state": "none"
+      }
+    }
+  ]
+}

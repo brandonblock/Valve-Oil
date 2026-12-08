@@ -20,12 +20,12 @@ pub struct Answer {
 
 /// `GET api/<route>`.
 pub fn get(route: &str) -> Result<Answer, String> {
-    request(ADDRESS, "GET", route, None)
+    request(&vo_common::net::local(ADDRESS), "GET", route, None)
 }
 
 /// `POST api/<route>` with a JSON body.
 pub fn post(route: &str, body: &Value) -> Result<Answer, String> {
-    request(ADDRESS, "POST", route, Some(body))
+    request(&vo_common::net::local(ADDRESS), "POST", route, Some(body))
 }
 
 /// One request to the status service at `address`. Blocks for up to 15 seconds; call it off the drawing thread.

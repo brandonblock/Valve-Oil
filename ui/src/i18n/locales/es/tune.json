@@ -1,9 +1,9 @@
 {
   "screen": {
     "title": "Afinar",
-    "tab_mesh": "Malla de la cama",
-    "tab_soak": "Estabilización térmica",
-    "tab_calibrate": "Calibrar"
+    "tab_bed": "Cama",
+    "tab_probe": "Sonda",
+    "tab_motion": "Movimiento"
   },
   "shared": {
     "home_all": "Hacer home",
@@ -32,7 +32,6 @@
     "confirm_button": "Guardar y reiniciar",
     "waiting": "Esperando a Guardar config",
     "changed": "Aún sin guardar en printer.cfg: {{list}}.",
-    "changed_more": "Aún sin guardar en printer.cfg: {{list}} y {{more}} más.",
     "unconfirmed": "No se pudo confirmar el último guardado en printer.cfg. Vuelve a guardar la configuración para asegurarte de que quede guardada.",
     "not_printing": "No durante una impresión",
     "runs_save_config": "Ejecuta SAVE_CONFIG, que reinicia Klipper"
@@ -133,7 +132,6 @@
     "open": "ABIERTO",
     "endstops_empty": "Usa el botón de actualizar para ver el estado de los finales de carrera.",
     "endstops_note": "La boquilla es la sonda Z. QUERY_PROBE no puede revisar su celda de carga; usa la prueba de la celda de carga.",
-    "probe": "Sonda",
     "probe_accuracy": "Precisión de la sonda",
     "samples": "Muestras",
     "run_center": "Probar en el centro",
@@ -146,6 +144,10 @@
     "z_offset_hint": "PROBE_CALIBRATE sondea la cama y luego bajas la boquilla sobre una hoja de papel. La diferencia se convierte en el offset Z de la sonda, que se guarda con Guardar config.",
     "probe_calibrate": "Calibrar sonda",
     "z_endstop_calibrate": "Calibrar final de carrera Z"
+  },
+  "probe": {
+    "saved": "Guardado",
+    "new": "Nuevo"
   },
   "load_cell": {
     "title": "Prueba de la celda de carga",
@@ -164,24 +166,6 @@
     "caution": "Una respuesta detectada no verifica el disparo del homing. Con cualquier otro resultado, no presiones más fuerte, y no hagas home ni sondees hasta entender la causa."
   },
   "shaper": {
-    "title": "Input shaper",
-    "axes_both": "X e Y",
-    "confirm_title": "Calibrar input shaper, {{axes}}",
-    "confirm_empty": "Vacía la cama primero: retira cualquier impresión y todo lo suelto.",
-    "confirm_body": "El cabezal vibra con fuerza en el punto de prueba unos dos minutos por eje, moviéndose hasta unos 20 mm a cada lado. Luego Klipper elige un shaper para cada eje y lo aplica hasta que se reinicie; Guardar config lo conserva.",
-    "confirm_body_home": "La impresora hace home primero. El cabezal vibra con fuerza en el punto de prueba unos dos minutos por eje, moviéndose hasta unos 20 mm a cada lado. Luego Klipper elige un shaper para cada eje y lo aplica hasta que se reinicie; Guardar config lo conserva.",
-    "start": "Iniciar calibración",
-    "axis": "Eje {{axis}}",
-    "damping": "amortiguación {{value}}",
-    "pending": "Nuevo: {{type}} {{freq}}, esperando a Guardar config",
-    "unshaped": "El input shaping está desactivado para este eje ahora",
-    "from_config": "De printer.cfg al iniciarse Klipper.",
-    "not_saved": "No hay calibración de input shaper guardada. Hasta que la haya, el homing mantiene la aceleración en los 10000 mm/s² de QIDI para los movimientos de nivelación y malla.",
-    "both_axes": "Ambos ejes",
-    "empty_bed": "Vacía la cama antes de calibrar. El cabezal vibra con fuerza durante la prueba.",
-    "last_calibration": "Última calibración",
-    "recommended": "Recomendado {{type}} a {{freq}} Hz",
-    "calculating": "Calculando",
     "col_shaper": "Shaper",
     "col_frequency": "Frecuencia",
     "col_vibrations": "Vibraciones",
@@ -347,8 +331,6 @@
     "compare_hint": "Marca hasta tres pruebas para compararlas."
   },
   "shaketune": {
-    "title": "Shake&Tune",
-    "tools": "Herramientas de Shake&Tune",
     "tool": {
       "input_shaper": "Input shaper",
       "belts": "Correas",
@@ -356,26 +338,14 @@
       "axes_map": "Mapa de ejes",
       "static_freq": "Excitación"
     },
-    "about": {
-      "input_shaper": "Hace vibrar cada eje en un rango de frecuencias y luego muestra sus resonancias, la razón de amortiguamiento y los shapers que le convienen.",
-      "belts": "Hace vibrar a lo largo de cada correa de una impresora CoreXY y compara sus respuestas. Correas con la misma tensión dan curvas iguales.",
-      "vibrations": "Se mueve de un lado a otro a varias velocidades en la dirección de cada motor para encontrar las velocidades y los ángulos que menos vibran.",
-      "axes_map": "Mueve X, Y y Z por turnos para averiguar cómo está montado el acelerómetro y qué axes_map le corresponde.",
-      "static_freq": "Mantiene una frecuencia durante un rato, para que encuentres al tacto o al oído lo que vibra con ella."
-    },
     "read_failed": "No se pudo leer el resultado ({{status}})",
     "not_a_result": "Este archivo no es un resultado de Shake&Tune.",
-    "phase_moving": "Midiendo",
-    "phase_analyzing": "Analizando",
     "moves_input_shaper": "El cabezal vibra con fuerza en el punto de prueba, unos dos minutos por eje ({{axes}}). Luego el análisis tarda hasta un minuto.",
     "moves_belts": "El cabezal vibra con fuerza en el punto de prueba, a lo largo de una correa y luego de la otra, unos dos minutos cada una.",
     "moves_vibrations_one": "El cabezal sube a Z {{z}} mm y va y viene {{size}} mm en el centro de la cama, a {{count}} velocidad por cada dirección de motor.",
     "moves_vibrations_other": "El cabezal sube a Z {{z}} mm y va y viene {{size}} mm en el centro de la cama, a {{count}} velocidades por cada dirección de motor. Tarda varios minutos.",
     "moves_axes_map": "El cabezal va al centro de la cama a Z {{z}} mm y luego se mueve 30 mm en X, Y y Z por turnos.",
-    "moves_static": "El cabezal vibra en {{axis}} a {{freq}} Hz durante {{seconds}} s en el punto de prueba.",
     "homes_first": "La impresora hace homing primero. {{moves}}",
-    "confirm_title": "Ejecutar Shake&Tune: {{tool}}",
-    "start": "Iniciar",
     "freq_start": "Desde",
     "freq_end": "Hasta",
     "accel_per_hz": "Aceleración por Hz",
@@ -390,15 +360,11 @@
     "belt": "Correa {{name}}",
     "frequency": "Frecuencia",
     "duration": "Duración",
-    "results": "Resultados de {{tool}}",
     "no_results": "Aún no hay resultados.",
-    "open": "Abrir",
-    "open_named": "Abrir {{name}}",
     "download_named": "Descargar {{name}}",
     "delete_named": "Eliminar {{name}}",
     "delete_title": "Eliminar resultado",
     "delete_body": "¿Eliminar {{name}}? No se puede recuperar.",
-    "back": "Resultados",
     "console_output": "Salida de la consola",
     "psd_sum": "Combinada",
     "apply_title": "Usar este shaper en {{axis}}",
@@ -460,5 +426,78 @@
     "chart_peak_power": "Potencia máxima por frecuencia",
     "peak_power": "Máxima",
     "seconds": "{{value}} s"
+  },
+  "help": {
+    "about": "Acerca de {{topic}}",
+    "mesh": {
+      "title": "Malla de cama",
+      "what": "Sondea una cuadrícula de puntos en la cama y registra cuánto se aleja cada uno de lo plano. Al imprimir, Klipper sube y baja la boquilla para seguirla, así la primera capa queda pareja.",
+      "use": "Hazla con la cama a temperatura de impresión, porque una cama fría cambia de forma al calentarse. Un rango de unas décimas de milímetro es normal. Una esquina muy distinta del resto indica que primero hay que nivelar la cama."
+    },
+    "leveling": {
+      "title": "Nivelación",
+      "what": "Z tilt mueve por separado los motores Z para que la cama quede paralela al pórtico. Tornillos de cama sondea junto a cada tornillo e indica cuánto girarlo.",
+      "use": "Ejecuta Z tilt antes de la malla, y de nuevo si la impresora se movió o un motor Z perdió pasos. Con los tornillos, gira cada uno lo indicado y vuelve a comprobar hasta que todos queden a pocos minutos de vuelta."
+    },
+    "soak": {
+      "title": "Prueba de asentamiento de la cama",
+      "what": "Calienta la cama, y la cámara si se pide, y la sondea una y otra vez para ver cuánto tarda su forma en dejar de cambiar.",
+      "use": "Después de calentar, espera al menos ese tiempo antes de hacer la malla o imprimir, o la primera capa puede salir desigual. Hazla una vez por cada temperatura de cama que uses."
+    },
+    "probe_accuracy": {
+      "title": "Precisión de la sonda",
+      "what": "Sondea el mismo punto muchas veces e indica cuánto varían las lecturas.",
+      "use": "Una desviación estándar menor de unos 0,005 mm es buena. Si es mayor, suele haber suciedad en la boquilla o la cama, o algo flojo en el cabezal. Limpia la punta de la boquilla y repítela."
+    },
+    "z_offset": {
+      "title": "Desfase Z",
+      "what": "Ajusta la distancia entre la boquilla y la cama cuando la sonda se activa, bajando la boquilla sobre una hoja de papel.",
+      "use": "Baja la boquilla hasta que el papel roce un poco, acepta y guarda la configuración. Cámbialo solo si las primeras capas salen siempre demasiado aplastadas o altas, no por una mala impresión."
+    },
+    "load_cell": {
+      "title": "Comprobación de la celda de carga",
+      "what": "Comprueba que la celda de carga de la boquilla nota una presión ligera. No se mueve nada.",
+      "use": "Empuja la boquilla hacia arriba con suavidad cuando se pida. Si no lo detecta, limpia la boquilla y revisa el cable del cabezal antes de sondear, porque el sondeo depende de ella."
+    },
+    "endstops": {
+      "title": "Finales de carrera",
+      "what": "Muestra si cada final de carrera está activado ahora.",
+      "use": "Pulsa un interruptor con la mano y actualiza. Debe marcar activado mientras lo pulsas y abierto al soltarlo. Si nunca cambia, revisa su cableado o el interruptor."
+    },
+    "live": {
+      "title": "Vista en vivo",
+      "what": "El acelerómetro del cabezal, en vivo. El espectro muestra cuánto vibra el cabezal en cada frecuencia, la cascada muestra los últimos 10 segundos, y las trazas la señal de cada eje.",
+      "use": "Los picos son frecuencias en las que resuena el cabezal. Una línea fija en la cascada es algo en marcha, como un ventilador. Nada se mueve mientras miras. La vista se apaga durante las impresiones y se pausa a los 10 minutos."
+    },
+    "shake": {
+      "title": "Agitar",
+      "what": "Agita el cabezal en X o Y a la frecuencia del control deslizante, para encontrar lo que vibra ahí.",
+      "use": "Mueve el control despacio. Donde un pico sube y algo zumba, esa pieza resuena a esa frecuencia, como un panel flojo, la cadena de cables o el portabobinas. Detener lo termina, y se detiene solo a los 2 minutos."
+    },
+    "peaks": {
+      "title": "Picos y prueba de golpe",
+      "what": "Las resonancias más fuertes ahora, cada una con su eje y su factor de amortiguación ζ. Un ζ menor significa que la vibración dura más.",
+      "use": "La prueba de golpe lista las resonancias de un solo golpe, sin mover nada. Iníciala y golpea el cabezal con firmeza una vez. Sus picos principales deberían parecerse a los del modelador de entrada, y un pico bajo nuevo tras un cambio indica que algo se aflojó."
+    },
+    "input_shaper": {
+      "title": "Modelador de entrada",
+      "what": "Recorre X e Y por un rango de frecuencias, encuentra dónde resuena la impresora y elige el modelador que lo cancela con el menor suavizado.",
+      "use": "Aplica el modelador recomendado y guarda la configuración. Rendimiento permite aceleraciones más altas y Bajas vibraciones da las paredes más limpias. Repítelo tras cambiar el cabezal, las correas o algo atornillado a ellos."
+    },
+    "belts": {
+      "title": "Correas",
+      "what": "Agita en la dirección de cada correa y compara las respuestas de las dos.",
+      "use": "Curvas que se superponen indican correas con la misma tensión. Si el pico principal de una correa queda claramente más bajo, esa correa está más floja. Ajusta poco a poco y repítelo. Una salud mecánica baja también indica algo flojo o gastado."
+    },
+    "vibrations": {
+      "title": "Vibraciones",
+      "what": "Mueve el cabezal como al imprimir, a varias velocidades y en muchas direcciones, y mide cuánto vibra en cada una. El modelador de entrada encuentra las resonancias del bastidor con el cabezal agitándose en su sitio. Esto muestra lo que queda mientras se desplaza, como la resonancia de los motores a ciertas velocidades.",
+      "use": "Elige velocidades de impresión dentro de los rangos verdes, donde menos vibra. Evita movimientos largos a la velocidad de resonancia de los motores. Hazlo después de configurar el modelador de entrada."
+    },
+    "axes_map": {
+      "title": "Mapa de ejes",
+      "what": "Mueve X, luego Y y luego Z, y deduce cómo está montado el acelerómetro según qué eje del chip notó cada movimiento.",
+      "use": "Si coincide, no hay nada que hacer. Si no, pon el axes_map sugerido en la sección del acelerómetro de printer.cfg y repite el modelador de entrada. Solo hace falta tras cambiar la placa del cabezal o el acelerómetro."
+    }
   }
 }

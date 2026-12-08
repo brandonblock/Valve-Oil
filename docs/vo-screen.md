@@ -6,7 +6,7 @@ Valve Oil can run its own app on the printer's touchscreen in place of QIDI's. T
 
 - **VO screen**: Valve Oil's touchscreen app, on the printer's own screen.
 - **VO UI**: [Valve Oil UI](valve-oil-ui.md), the web interface at `http://<your printer's ip>/valve-oil/`.
-- **VO remote screen**: the live picture of the touchscreen in Valve Oil UI and Fluidd's [Printer screen](fluidd.md#printer-screen) card. It shows whichever app is on the touchscreen.
+- **VO remote screen**: the live picture of the touchscreen in Valve Oil UI's [Printer screen](valve-oil-ui.md#printer-screen) window and Fluidd's [Printer screen](fluidd.md#printer-screen) card. It shows whichever app is on the touchscreen.
 
 QIDI's touchscreen app stays on the printer, so you can go back to it at any time.
 

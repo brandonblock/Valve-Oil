@@ -110,8 +110,8 @@
   "Note: An existing axes_map (y, z, -x) was detected and temporarily deactivated for analysis",
   "Machine axis X -> +y (angle error: 0.7 degrees)",
   "Machine axis Y -> +z (angle error: 0.8 degrees)",
-  "Machine axis Z -> -x (angle error: 2.6 degrees)",
-  "Accelerometer Euler orientation: X=71.0°, Y=-4.0°, Z=-160.0°",
+  "Machine axis Z -> -x (computed from gravity)",
+  "Accelerometer Euler orientation: X=-48.7°, Y=11.8°, Z=-40.8°",
   "Dynamic noise level: 42 mm/s^2 -> Everything is fine",
   "Detected gravity: 9.81 m/s^2",
   "==> Detected axes_map: y, z, -x",
@@ -454,6 +454,7 @@
   ],
   "gravity": 9810.04020068697,
   "noise_level": 42.05824049056139,
+  "noise_verdict": "fine",
   "quality_status": {
    "status": "ok",
    "messages": [
@@ -506,44 +507,47 @@
     0.9999014416692312
    ],
    [
-    -0.9989527620827464,
-    0.045026042047698805,
-    0.008126171593730922
+    -1.0,
+    0.0,
+    0.0
    ]
   ],
   "rotation_matrix": [
    [
-    -0.9374714054348109,
-    0.17313332774827092,
-    -0.3019473709355493
+    0.7413888522999543,
+    0.3154664533090771,
+    0.5923035425539418
    ],
    [
-    -0.3410302680446214,
-    -0.2833975326724491,
-    0.8963170168821861
+    -0.639421245890809,
+    0.5999581735296123,
+    0.4808228991203079
    ],
    [
-    0.06961120793014841,
-    0.9432447663771999,
-    0.32472078842064894
+    -0.20367385691051085,
+    -0.735208206463723,
+    0.6465182543127406
    ]
   ],
   "euler_angles": [
-   71.0034989728232,
-   -3.9916566001953977,
-   -160.0097914279962
+   -48.672650479677294,
+   11.751878902935388,
+   -40.77658924861639
   ],
   "angle_errors": [
    0.6989152654797286,
    0.8044292746509077,
-   2.6223956599329323
+   0.0
   ],
   "confidences": [
    1.0,
    1.0,
-   1.0
+   0.0
   ],
   "formatted_direction_vector": "y, z, -x",
-  "extrapolated_axis": null
+  "extrapolated_axis": 2,
+  "map_state": "complete",
+  "z_from_gravity": true,
+  "mirrored": false
  }
 }

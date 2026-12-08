@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -43,6 +44,9 @@ class Check:
     needs: tuple[str, ...] = ()  # toolchains CI sets up first: node, openspec, firmware, bundle, rust
     cwd: str = "."
     lane: str = ""  # checks in the same lane run one after another; each other check runs alongside them
+    # Tests that wait in real time, as the interface tests do, flake when starved of CPU. With other checks alongside,
+    # every check without this runs under `nice`, so these are scheduled first.
+    real_time: bool = False
 
 
 CHECKS = (
@@ -91,7 +95,7 @@ CHECKS = (
                  "LICENSES/vo-services-crates.txt",
                  # Built into the VO screen.
                  "scripts/fonts/Montserrat-VF.ttf", "ui/public/favicon.svg"),
-          needs=("rust",)),
+          needs=("rust",), real_time=True),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_thr_flashing.py", "scripts/thr_bootloaders.py",
@@ -148,17 +152,20 @@ def plan(paths: list[str], run_all: bool) -> tuple[dict[str, list[str]], list[st
     return ordered, uncovered
 
 
-def run_check(check: Check, capture: bool) -> tuple[int, str, float]:
+def run_check(check: Check, capture: bool, yield_cpu: bool = False) -> tuple[int, str, float]:
     started = time.monotonic()
-    result = subprocess.run(check.command, cwd=REPO_ROOT / check.cwd, check=False, text=True,
+    command = check.command
+    if yield_cpu and not check.real_time and shutil.which("nice"):
+        command = ("nice", "-n", "10", *command)
+    result = subprocess.run(command, cwd=REPO_ROOT / check.cwd, check=False, text=True,
                             stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE if capture else None,
                             stderr=subprocess.STDOUT if capture else None)
     return result.returncode, result.stdout or "", time.monotonic() - started
 
 
-def run_lane(checks: list[Check], capture: bool) -> list[tuple[Check, int, str, float]]:
-    return [(check, *run_check(check, capture)) for check in checks]
+def run_lane(checks: list[Check], capture: bool, yield_cpu: bool) -> list[tuple[Check, int, str, float]]:
+    return [(check, *run_check(check, capture, yield_cpu)) for check in checks]
 
 
 def report(check: Check, returncode: int, output: str, took: float) -> None:
@@ -186,8 +193,9 @@ def run_checks(checks: list[Check], jobs: int) -> list[str]:
         lanes.setdefault(check.lane or check.name, []).append(check)
     print(f"\nRunning {', '.join(check.name for check in checks)}", flush=True)
     returncodes = {}
+    yield_cpu = any(check.real_time for check in checks) and len(lanes) > 1
     with ThreadPoolExecutor(max_workers=min(jobs, len(lanes))) as pool:
-        for future in as_completed([pool.submit(run_lane, lane, True) for lane in lanes.values()]):
+        for future in as_completed([pool.submit(run_lane, lane, True, yield_cpu) for lane in lanes.values()]):
             for check, returncode, output, took in future.result():
                 report(check, returncode, output, took)
                 returncodes[check.name] = returncode

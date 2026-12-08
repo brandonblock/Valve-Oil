@@ -24,7 +24,7 @@ pub const NOT_READY: &str = "klipper_not_ready";
 pub type Live = Option<Vec<&'static str>>;
 
 pub fn moonraker() -> Client {
-    Client::new(vo_moonraker::URL)
+    Client::new(&vo_common::net::local(vo_moonraker::URL))
 }
 
 /// Python's `urllib.parse.quote(name, safe="")`.

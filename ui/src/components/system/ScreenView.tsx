@@ -1,25 +1,24 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
-import { Lock, LockOpen, Maximize, MonitorSmartphone } from 'lucide-react'
-import { Card, confirm } from '../ui'
+import { confirm } from '../ui'
 import { client } from '../../state/printer'
-import './system.css'
 import { t } from '../../i18n'
-import { tr } from '../../i18n/rich'
 
-// Ported from the Fluidd fork's QidiScreenCard and QidiScreenView: a live view of the printer's touchscreen from Valve
-// Oil's vo-remote-screen service, which the printer's nginx serves at /vo-remote-screen/ws on the same origin as
-// Moonraker. It connects only while this tab is shown in a visible browser tab, and the service reads the screen only
-// while a viewer is connected.
+// Ported from the Fluidd fork's QidiScreenView: a live view of the printer's touchscreen from Valve Oil's
+// vo-remote-screen service, which the printer's nginx serves at /vo-remote-screen/ws on the same origin as Moonraker.
+// It connects only while the Printer screen window shows it in a visible browser tab, and the service reads the screen
+// only while a viewer is connected.
 
 const RETRY_DELAYS = [1000, 2000, 5000, 10000]
 const MOVE_INTERVAL = 30
 
-export function PrinterScreen() {
+/** The touchscreen's shape: 800 by 480 on every supported printer. */
+export const SCREEN_RATIO = 800 / 480
+
+/** Control presses the real touchscreen, so it starts off and needs confirming each time it's turned on. */
+export function useScreenControl() {
   const [control, setControl] = useState(false)
   const [touch, setTouch] = useState(false)
-  const view = useRef<HTMLDivElement>(null)
-  // Control presses the real touchscreen, so it starts off and needs confirming.
-  const toggleControl = async () => {
+  const toggle = async () => {
     if (control) return setControl(false)
     const ok = await confirm({
       title: t('system.screen.control_title'),
@@ -29,31 +28,7 @@ export function PrinterScreen() {
     })
     setControl(ok)
   }
-  return (
-    <Card
-      title={t('system.tabs.screen')}
-      icon={<MonitorSmartphone size={15} />}
-      aside={
-        <span className="flex flex-wrap justify-end gap-1.5">
-          <button className={`btn btn-sm ${control ? 'btn-primary' : ''}`} disabled={!touch && !control} onClick={toggleControl}>
-            {control ? <LockOpen size={14} /> : <Lock size={14} />}
-            {control ? t('system.screen.control_on') : t('system.screen.view_only')}
-          </button>
-          <button className="btn btn-sm" onClick={() => view.current?.requestFullscreen?.()}>
-            <Maximize size={14} /> {t('system.screen.full_screen')}
-          </button>
-        </span>
-      }
-    >
-      <div className="mx-auto max-w-[880px]">
-        <ScreenView ref={view} control={control} onTouch={setTouch} />
-      </div>
-      <p className="mb-0 text-[12.5px] text-ink-3">
-        {/* i18n-ignore: a service name */}
-        {tr('system.screen.about', { service: <span className="code">qidi-client</span> })}
-      </p>
-    </Card>
-  )
+  return { control, touch, setTouch, toggle }
 }
 
 type State = 'connecting' | 'live' | 'error' | 'disconnected' | 'paused'
@@ -67,7 +42,7 @@ function socketUrl(token: string) {
   return url.toString()
 }
 
-function ScreenView({ control, onTouch, ref }: { control: boolean; onTouch: (v: boolean) => void; ref: React.Ref<HTMLDivElement> }) {
+export function ScreenView({ control, onTouch, ref }: { control: boolean; onTouch: (v: boolean) => void; ref: React.Ref<HTMLDivElement> }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [state, setState] = useState<State>('connecting')
   const [message, setMessage] = useState('')

@@ -5,7 +5,9 @@
 //! interface without that file has none. The machine's own interfaces are never asked then. A lookup [`resolve`]
 //! makes is answered from
 //! `VO_SERVICES_TEST_RESOLVE` when it names the host and port, so a test leads a service's HTTPS to a local stand-in.
+//! [`local`] moves a fixed local port to the one `VO_SERVICES_TEST_PORTS` names, so tests run side by side.
 
+use std::borrow::Cow;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
 
@@ -34,6 +36,31 @@ pub fn ipv4_address(interface: &str) -> io::Result<Ipv4Addr> {
     }
     // struct ifreq: the name, then a struct sockaddr_in, whose address is 4 bytes in.
     Ok(Ipv4Addr::new(ifreq[20], ifreq[21], ifreq[22], ifreq[23]))
+}
+
+/// The environment variable that moves fixed local ports in the interface tests: `port=port`, separated by commas.
+pub const TEST_PORTS_ENV: &str = "VO_SERVICES_TEST_PORTS";
+
+/// A fixed local address or URL ending in `:port`, such as `127.0.0.1:7133` or `http://127.0.0.1:7125`, as it is. Under
+/// `VO_SERVICES_TEST_ROOT` its port is moved to the one `VO_SERVICES_TEST_PORTS` names for it, if any.
+pub fn local(address: &str) -> Cow<'_, str> {
+    if std::env::var_os(TEST_ROOT_ENV).is_none_or(|root| root.is_empty()) {
+        return Cow::Borrowed(address);
+    }
+    moved(address, &std::env::var(TEST_PORTS_ENV).unwrap_or_default())
+}
+
+fn moved<'a>(address: &'a str, ports: &str) -> Cow<'a, str> {
+    let Some((host, port)) = address.rsplit_once(':') else {
+        return Cow::Borrowed(address);
+    };
+    ports
+        .split(',')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(from, _)| from.trim() == port)
+        .map_or(Cow::Borrowed(address), |(_, to)| {
+            Cow::Owned(format!("{host}:{}", to.trim()))
+        })
 }
 
 /// The environment variable that answers name lookups in the interface tests: `name:port=address:port` to answer with
@@ -88,4 +115,18 @@ fn query(ifreq: &mut [u8; IFREQ]) -> io::Result<()> {
 fn query(_ifreq: &mut [u8; IFREQ]) -> io::Result<()> {
     // Only the printers' Linux answers SIOCGIFADDR as above; elsewhere the program runs only in the tests.
     Err(io::Error::from_raw_os_error(libc::ENODEV))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_test_port_moves_only_the_port_it_names() {
+        let ports = "7125=50001, 7133=50002";
+        assert_eq!(moved("127.0.0.1:7133", ports), "127.0.0.1:50002");
+        assert_eq!(moved("http://127.0.0.1:7125", ports), "http://127.0.0.1:50001");
+        assert_eq!(moved("127.0.0.1:7131", ports), "127.0.0.1:7131");
+        assert_eq!(moved("127.0.0.1:7131", ""), "127.0.0.1:7131");
+    }
 }

@@ -8,6 +8,7 @@ import {
   History,
   House,
   LoaderCircle,
+  MonitorSmartphone,
   Moon,
   Move,
   RefreshCw,
@@ -44,6 +45,7 @@ import { useApplyIdentity } from './state/identity'
 import { t, type MessageKey } from './i18n'
 import { confirmAndSaveConfig } from './components/save-config'
 import { launcher, togglePopOut } from './components/ssh-console/launcher'
+import { screenWindow, toggleScreenWindow } from './components/system/screen-window'
 
 // Screens other than Home and Updates load when first opened, so the first page a tablet shows is small.
 const FilesScreen = lazy(() => import('./screens/Files').then((m) => ({ default: m.FilesScreen })))
@@ -56,6 +58,7 @@ const FilamentsScreen = lazy(() => import('./screens/Filaments').then((m) => ({ 
 const SettingsScreen = lazy(() => import('./screens/Settings').then((m) => ({ default: m.SettingsScreen })))
 // The SSH console's pop-out window and questions, once the console has opened on this page.
 const ConsoleHost = lazy(() => import('./components/ssh-console/Host'))
+const ScreenWindowHost = lazy(() => import('./components/system/ScreenWindow'))
 
 // Labels are message keys, looked up while rendering.
 type NavItem = { route: Route; labelKey: MessageKey; icon: ReactNode; mobile?: boolean }
@@ -138,7 +141,7 @@ export function App() {
         <Warnings />
         {klippy !== 'ready' && klippy !== 'unknown' && conn === 'open' && shown !== 'updates' && <KlippyStrip />}
         <div className="min-h-0 flex-1 overflow-auto">
-          <div className={cockpit ? 'h-full p-3.5 pb-24 md:p-[18px] md:pb-[18px]' : `mx-auto grid grid-cols-1 content-start gap-3.5 p-3.5 pb-24 md:p-[18px] md:pb-[18px] ${shown === 'system' ? '' : 'max-w-[1500px]'}`}>{body}</div>
+          <div className={cockpit ? 'h-full p-3.5 pb-24 md:p-[18px] md:pb-[18px]' : `mx-auto grid grid-cols-1 content-start gap-3.5 p-3.5 pb-24 md:p-[18px] md:pb-[18px] ${shown === 'system' || shown === 'tune' ? '' : 'max-w-[1500px]'}`}>{body}</div>
         </div>
         <MobileNav nav={NAV} route={shown} />
       </main>
@@ -154,6 +157,7 @@ export function App() {
       )}
       <AskHost />
       <SshConsoleHost />
+      <ScreenHost />
     </div>
   )
 }
@@ -177,6 +181,31 @@ function SshConsoleHost() {
     <Suspense fallback={null}>
       <ConsoleHost />
     </Suspense>
+  )
+}
+
+/** The Printer screen's window, loaded the first time it opens. */
+function ScreenHost() {
+  const popped = useStore(screenWindow, (s) => s.popped)
+  const [loaded, setLoaded] = useState(popped)
+  useEffect(() => {
+    if (popped) setLoaded(true)
+  }, [popped])
+  if (!loaded) return null
+  return (
+    <Suspense fallback={null}>
+      <ScreenWindowHost />
+    </Suspense>
+  )
+}
+
+/** The top bar's button for the Printer screen's window. */
+function ScreenButton() {
+  const popped = useStore(screenWindow, (s) => s.popped)
+  return (
+    <button className={`iconbtn ${popped ? 'screen-on' : ''}`} onClick={toggleScreenWindow} aria-label={t('app.topbar.printer_screen')} title={t('app.topbar.printer_screen')} aria-pressed={popped}>
+      <MonitorSmartphone size={17} />
+    </button>
   )
 }
 
@@ -415,6 +444,7 @@ function TopBar() {
       </div>
       <div className="flex-1" />
       <MiniTemps />
+      <ScreenButton />
       <ConsoleButton />
       <HealthButton />
       <NotificationsButton />

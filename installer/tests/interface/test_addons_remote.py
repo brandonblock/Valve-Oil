@@ -15,7 +15,7 @@ from installer.tests.interface.addons_printer import (
     StandIn,
     entry,
 )
-from installer.tests.interface.harness import for_each_implementation
+from installer.tests.interface.harness import for_each_implementation, port
 
 LISTED = [entry("octoeverywhere", "installed"), entry("obico", "installed"), entry("tailscale", "installed"),
           entry("zerotier", "update_available")]
@@ -42,7 +42,7 @@ class Remote(AddonsCase):
     def setUp(self) -> None:
         super().setUp()
         self.plugin = StandIn({"GET /": {"PluginId": PLUGIN_ID, "IsConnectedToOctoEverywhere": True,
-                                         "IsConnectedToPrinter": 1, "IsAccountLinked": False}}, port=7132)
+                                         "IsConnectedToPrinter": 1, "IsAccountLinked": False}}, port=port(7132))
         self.addCleanup(self.plugin.close)
         self.cloud = StandIn({
             "POST /api/printer/info": {"Result": {"HasOwners": False}},

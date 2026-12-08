@@ -20,3 +20,22 @@ class HomingTests(checks.FlowTestCase):
                     printer.command(("G28 " + axes).strip())
                     self.assertEqual(printer.status("bed_mesh")["profile_name"], "kamp" if kept else "")
                     checks.assert_no_errors(self, printer)
+
+    def test_motors_off_clears_qidis_homed_flag_and_says_nothing(self):
+        """QIDI's M84 on the Plus 5 and Smart 5 printed "执行 M84：正在重置归零状态标志位..." at every motors-off,
+        including each move without homing from the VO screen and Valve Oil UI. Valve Oil's clears the same flag
+        quietly, and on the Max 4, which has no flag, only turns the motors off."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, box=BoxSetup())
+                printer.idle()
+                has_flag = printer.lookup_object("gcode_macro _HOME_STATE", None) is not None
+                if has_flag:
+                    printer.command("SET_GCODE_VARIABLE MACRO=_HOME_STATE VARIABLE=is_homed VALUE=1")
+                printer.responses.lines.clear()
+                printer.command("M84")
+                self.assertEqual(printer.status("toolhead")["homed_axes"], "")
+                if has_flag:
+                    self.assertEqual(printer.status("gcode_macro _HOME_STATE")["is_homed"], 0)
+                self.assertEqual([line for line in printer.responses.lines if "M84" in line], [])
+                checks.assert_no_errors(self, printer)
