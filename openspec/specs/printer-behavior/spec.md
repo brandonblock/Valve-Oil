@@ -397,10 +397,11 @@ Valve Oil's cut, purge, cooldown, cleaning, calibration, and cancel helpers MUST
 - **AND** the print stays recorded as cancelled, and the error that ended the probing does not run the error cancellation
 - **AND** scripts started after the cancel, `CANCEL_PRINT` and the next print's mesh included, probe as before
 
-#### Scenario: Error cancellation is motion-free
+#### Scenario: Error cancellation drops the bed and parks nothing
 - **WHEN** Valve Oil error cancellation executes
 - **THEN** heaters, fans, optional Box heat, pause state, and print state are cleaned up before base cancellation
-- **AND** no parking, wiping, or other toolhead motion occurs
+- **AND** with Z homed in Klipper's toolhead, the bed drops 50 mm, or less where Z's travel ends sooner, and without Z homed it doesn't move
+- **AND** no homing, parking, wiping, or other toolhead motion occurs
 
 #### Scenario: Operator helpers remain guarded and available
 - **WHEN** Valve Oil macros load
@@ -429,7 +430,7 @@ A paused print's idle timeout SHALL be the hours in the `vo_pause_timeout_hours`
 #### Scenario: Timeout on a paused print
 - **WHEN** the idle timeout runs out while the print is paused
 - **THEN** after QIDI's idle G-code, the file print ends, `CANCEL_PRINT` runs, and the console says why
-- **AND** if `CANCEL_PRINT` fails, the motion-free error cancellation ends the print instead
+- **AND** if `CANCEL_PRINT` fails, the error cancellation ends the print instead
 
 #### Scenario: Timeout without a paused print
 - **WHEN** the idle timeout runs out with no paused print
@@ -824,11 +825,19 @@ Valve Oil's configuration SHALL run the part fan at full speed from the first of
 - **THEN** the part fan runs at full speed during the wipe and returns to its earlier speed when it ends
 
 ### Requirement: QIDI Box flows never home Z
-Valve Oil's configuration SHALL let a `G28` that a vendor Box or external-spool flow runs home only X and Y, lazily when the vendor asked lazily, and SHALL leave `G28` outside those flows unchanged.
+Valve Oil's configuration SHALL let a `G28` that a vendor Box or external-spool flow runs home only X and Y, lazily when the vendor asked lazily, and SHALL leave `G28` outside those flows unchanged. Before a vendor flow with a cut or unload step starts with no print running or paused, it SHALL drop the bed 10 mm, or less where Z's travel ends sooner with Z homed, before anything else moves.
 
 #### Scenario: A flow after a print with the motors off
 - **WHEN** a vendor flow's bare `G28 O` runs with no axis homed, as after print end turns the motors off with a part on the bed
-- **THEN** X and Y home, Z doesn't, and the toolhead's Z stays where print end left it
+- **THEN** X and Y home, Z doesn't, and the bed stays where the unload's drop left it
+
+#### Scenario: An unload with Z not homed
+- **WHEN** an unload, eject, or load that cuts first starts between prints with Z not homed, as after a failed print start
+- **THEN** the bed drops 10 mm from wherever it is before the toolhead moves, and the drop leaves Z not homed
+
+#### Scenario: A flow that doesn't cut or unload, or one during a print
+- **WHEN** a vendor flow without a cut or unload step runs, or a flow runs while a print is running or paused
+- **THEN** the bed doesn't drop for it
 
 ### Requirement: QIDI Box flow stop
 Valve Oil's configuration SHALL let a vendor Box flow stop, from `FLOW_STOP` or the vendor's flow-stop endpoint, end the flow and return without blocking later G-code, SHALL turn the hotend off after stopping a flow only when no print is running or paused, and SHALL leave `FLOW_RETRY` unchanged. A vendor Box flow step that raises an error instead of failing SHALL leave the flow paused on that step, as a failed step does, so `FLOW_RETRY` and `FLOW_STOP` apply.

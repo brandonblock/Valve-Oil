@@ -143,6 +143,8 @@ When you stop or cancel a print from Fluidd, the touchscreen, or the console (`C
 
 A cancel never homes. It moves only the axes Klipper has homed. If X and Y aren't homed the toolhead stays where it is, and if Z isn't homed the toolhead goes to the chute at its current height, which can take the nozzle across the top of the print. A print resumed after a power loss counts as homed.
 
+When a print stops on an error, such as a failed probe during print start, the heaters and fans turn off and the bed drops 50 mm, or to the bottom of its travel if that's closer. Nothing else moves, so the toolhead stays over the print. If Z isn't homed the bed stays where it is.
+
 Cancelling from Fluidd or Valve Oil UI while print start meshes the bed ends the mesh within a few seconds. `CANCEL_PRINT` typed in the console still waits for the command running to finish.
 
 ## Long pauses

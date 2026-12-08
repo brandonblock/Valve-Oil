@@ -361,9 +361,9 @@
       ]
     },
     {
-      "name": "cancel_on_error_without_moving",
+      "name": "cancel_on_error_drops_the_bed_only",
       "source_macro": "VO_CANCEL_PRINT_ON_ERROR",
-      "condition": "a print error cancels the print where the toolhead is",
+      "condition": "a print error cancels the print, dropping the bed up to 50 mm when Z is homed and moving nothing else",
       "slice": {
         "start": "SET_GCODE_VARIABLE MACRO=_print_end_inner VARIABLE=cancelled"
       },
@@ -373,15 +373,22 @@
         "M141 S0",
         "VO_DISABLE_BOX_HEATER",
         "M106 P4 S0",
+        "{% if 'z' in th.homed_axes and drop > 0 %}",
+        "G91",
+        "G1 Z{drop} F600",
+        "RESTORE_GCODE_STATE NAME=vo_error_drop_state",
         "G31",
         "CLEAR_PAUSE",
         "_KM_CANCEL_PRINT_BASE"
       ],
       "must_not_include": [
         "G0 ",
-        "G1 ",
+        "G1 X",
+        "G1 Y",
+        "G1 E",
         "G28",
         "OPTIMIZED_MOVE_TO_TRASH",
+        "_VO_CHUTE_APPROACH",
         "_VO_RESET_TOOL_MAPPINGS"
       ]
     }

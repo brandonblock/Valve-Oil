@@ -186,6 +186,8 @@ UNLOAD_FILAMENT_CONTROL SLOT=16
 
 Slot 16 is the external spool. You can unload while a finished print cools on the bed. QIDI's loads and unloads home only X and Y, never Z, so the nozzle doesn't come down onto the part.
 
+Between prints, an unload or eject, and a load that cuts first, drops the bed 10 mm before the toolhead moves, so a nozzle left down on the bed or a part doesn't drag across it. With Z homed the drop stops at the bottom of the bed's travel. If Z isn't homed, as after a failed print start, the bed moves 10 mm down from wherever it is, and Z stays unhomed.
+
 `COLD=1` asks for a cold unload and says why when it can't be one. `COLD=0` heats the nozzle as QIDI does. **Unload** and **Eject** on the QIDI Box card, and the external spool's **Unload**, send `COLD=1` unless a print is paused. With no heat there's no ooze, so QIDI's wait and nozzle wipe at the end of a Box unload are skipped.
 
 - While a print is running or paused, unloads heat as QIDI's do.

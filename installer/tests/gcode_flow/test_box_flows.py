@@ -11,6 +11,8 @@ from installer.tests.gcode_flow.qidi import EMPTY_SLOT, BoxSetup
 
 LOADED = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
 CHUTE_WIPES = ("DROP_TRASH", "WIPE_NOZZLE_DROP")
+# How far an unload between prints drops the bed, mm, unless Z's travel ends sooner.
+UNLOAD_DROP = 10.
 
 
 def part_fan_at_wipes(printer, before):
@@ -71,6 +73,58 @@ class BoxFlowTests(checks.FlowTestCase):
         self.assertEqual(printer.status("extruder")["target"], 0.)
         self.assertFalse(printer.status("stepper_enable")["steppers"]["extruder"])
         self.assertIsNone(printer.status("multi_color_controller")["task"]["flow_id"])
+
+    def assert_bed_dropped_first(self, printer, at, drop):
+        """The flow's first move drops the bed `drop` mm from `at`, and no later move goes back up."""
+        moves = printer.toolhead.moves
+        x, y, z = at
+        self.assertEqual((moves[0].start[:3], moves[0].end[:3]), ((x, y, z), (x, y, z + drop)))
+        self.assertEqual({round(move.end[2], 3) for move in moves}, {round(z + drop, 3)})
+
+    def test_an_unload_between_prints_drops_the_bed_first(self):
+        """Issue #565: after a failed print start the nozzle was down on the bed, and the unload homed X and Y and
+        went to the cutter and the chute at that height, dragging the nozzle across the bed. An unload or eject
+        that cuts or unloads drops the bed 10 mm before anything else moves, or to the end of Z's travel with Z
+        homed, and with Z not homed drops it 10 mm and leaves Z not homed. (The Max 4's own X/Y home then counts Z
+        as homed, as its SET_KINEMATIC_POSITION does on QIDI's Klipper and Valve Oil's.)"""
+        for printer_id in FIRMWARE:
+            z_max = FlowPrinter(printer_id, box=BoxSetup(**LOADED)).status("toolhead")["axis_maximum"].z
+            cases = {"z homed": ("UNLOAD_FILAMENT_CONTROL SLOT=0", True, 2., UNLOAD_DROP),
+                     "near the end of Z": ("UNLOAD_FILAMENT_CONTROL SLOT=0", True, z_max - 4., 4.),
+                     "at the end of Z": ("UNLOAD_FILAMENT_CONTROL SLOT=0", True, z_max, 0.),
+                     "z not homed": ("UNLOAD_FILAMENT_CONTROL SLOT=0", False, 2., UNLOAD_DROP),
+                     "eject": ("EJECT_FILAMENT_CONTROL SLOT=0", True, 2., UNLOAD_DROP)}
+            for case, (command, homed, z, drop) in cases.items():
+                with self.subTest(printer=printer_id, case=case):
+                    printer = self.printer(printer_id, BoxSetup(**LOADED), at=(150., 150., z), homed=homed)
+                    printer.command(command)
+                    checks.assert_no_errors(self, printer)
+                    self.assert_parked_off(printer)
+                    self.assertEqual(checks.cuts(printer), 1)
+                    if drop:
+                        self.assert_bed_dropped_first(printer, (150., 150., z), drop)
+                    else:
+                        self.assertEqual({move.end[2] for move in printer.toolhead.moves}, {z})
+                    if homed or printer_id != "max4":
+                        self.assertEqual("z" in printer.toolhead.homed, homed)
+
+    def test_only_flows_that_cut_or_unload_drop_the_bed(self):
+        """A load that cuts first, as QIDI's load does, drops the bed like an unload; a flow without a cut or unload
+        step, such as QIDI's plain load (flow 1), leaves it."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT)
+                printer = self.printer(printer_id, box, at=(150., 150., 20.))
+                printer.command("LOAD_FILAMENT_CONTROL SLOT=0")
+                checks.assert_no_errors(self, printer)
+                self.assert_bed_dropped_first(printer, (150., 150., 20.), UNLOAD_DROP)
+
+                recovery = printer.lookup_object("vo_box_flow_recovery")
+                printer.toolhead.moves.clear()
+                for flow_id, dropped in ((1, False), (4, False), (3, True), (7, True), (13, True)):
+                    before = printer.toolhead.get_position()[2]
+                    recovery._drop_bed_before_unload(flow_id)
+                    self.assertEqual(printer.toolhead.get_position()[2] > before, dropped, flow_id)
 
     def test_a_heated_unload_heats_cuts_pulls_back_and_parks_with_the_heater_off(self):
         """With COLD=0, QIDI's unload (flow 3: BOX_HEAT, BOX_CUT, BOX_UNLOAD) heats to the top of the filament's
@@ -164,7 +218,7 @@ class BoxFlowTests(checks.FlowTestCase):
         homed Z onto the part (Max 4 operator report, 2026-12-08). PRINT_END turns the motors off, and QIDI's
         external heat step sends a bare G28 O, which homed Z by probing the middle of the bed. The unload has to
         run cold like a Box slot's, whether it asks with COLD=1 or doesn't say, and home only X and Y, leaving Z
-        where print end raised it, even when COLD=0 heats it."""
+        not homed after the unload's 10 mm bed drop, even when COLD=0 heats it."""
         for printer_id in FIRMWARE:
             for cold in (" COLD=1", "", " COLD=0"):
                 with self.subTest(printer=printer_id, command="UNLOAD_FILAMENT_CONTROL SLOT=16" + cold):
@@ -179,7 +233,9 @@ class BoxFlowTests(checks.FlowTestCase):
                     self.assertEqual([c.line for c in printer.trace
                                       if c.name.upper().startswith("G28") and "Z" in c.line.upper().split()[1:]],
                                      [])
-                    self.assertEqual({round(move.end[2], 3) for move in printer.toolhead.moves}, {205.})
+                    # Klipper's Z stays where print end left it, or as near as leaves room for the drop.
+                    z_max = printer.status("toolhead")["axis_maximum"].z
+                    self.assert_bed_dropped_first(printer, (150., 150., min(205., z_max - UNLOAD_DROP)), UNLOAD_DROP)
                     self.assertFalse(
                         printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
 
