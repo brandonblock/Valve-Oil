@@ -220,6 +220,12 @@ fn base64(data: &[u8]) -> String {
 /// A final, unmasked server frame.
 pub fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(payload.len() + 10);
+    frame_into(&mut out, opcode, payload);
+    out
+}
+
+/// [`frame`] appended to `out`, to reuse a buffer.
+pub fn frame_into(out: &mut Vec<u8>, opcode: u8, payload: &[u8]) {
     out.push(0x80 | opcode);
     match payload.len() {
         length if length < 126 => out.push(length as u8),
@@ -233,7 +239,6 @@ pub fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
         }
     }
     out.extend_from_slice(payload);
-    out
 }
 
 /// A plain HTTP refusal, after which the connection closes.

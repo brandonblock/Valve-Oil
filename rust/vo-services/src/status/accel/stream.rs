@@ -88,7 +88,25 @@ impl<'a> Reader<'a> {
 /// A datagram's batch: magic `VOA1`, `u32` sequence, `f64` frequency, `u32` errors, `u32` overflows, `u16` phase
 /// length and the phase, `u32` sample count, then per sample `f64` print time and `f32` x, y and z, little-endian.
 /// None for anything else.
+#[cfg(test)]
 pub fn parse(data: &[u8]) -> Option<Batch> {
+    let mut batch = Batch {
+        sequence: 0,
+        frequency: f64::NAN,
+        errors: 0,
+        overflows: 0,
+        phase: String::new(),
+        samples: Vec::new(),
+    };
+    parse_into(data, &mut batch).then_some(batch)
+}
+
+/// [`parse`] into `batch`, reusing its buffers. False, with `batch` left unspecified, for anything else.
+pub fn parse_into(data: &[u8], batch: &mut Batch) -> bool {
+    parse_fields(data, batch).is_some()
+}
+
+fn parse_fields(data: &[u8], batch: &mut Batch) -> Option<()> {
     let mut reader = Reader(data);
     if reader.take(4)? != MAGIC {
         return None;
@@ -98,30 +116,26 @@ pub fn parse(data: &[u8]) -> Option<Batch> {
     let errors = u32::from_le_bytes(reader.array()?);
     let overflows = u32::from_le_bytes(reader.array()?);
     let phase_length = u16::from_le_bytes(reader.array()?) as usize;
-    let phase = String::from_utf8_lossy(reader.take(phase_length)?).into_owned();
+    let phase = String::from_utf8_lossy(reader.take(phase_length)?);
     let count = u32::from_le_bytes(reader.array()?) as usize;
     if reader.0.len() != count.checked_mul(20)? {
         return None;
     }
-    let samples = reader
-        .0
-        .chunks_exact(20)
-        .map(|chunk| {
-            let axis = |at: usize| f64::from(f32::from_le_bytes(chunk[at..at + 4].try_into().unwrap()));
-            Sample {
-                time: f64::from_le_bytes(chunk[..8].try_into().unwrap()),
-                accel: [axis(8), axis(12), axis(16)],
-            }
-        })
-        .collect();
-    Some(Batch {
-        sequence,
-        frequency,
-        errors,
-        overflows,
-        phase,
-        samples,
-    })
+    batch.sequence = sequence;
+    batch.frequency = frequency;
+    batch.errors = errors;
+    batch.overflows = overflows;
+    batch.phase.clear();
+    batch.phase.push_str(&phase);
+    batch.samples.clear();
+    batch.samples.extend(reader.0.chunks_exact(20).map(|chunk| {
+        let axis = |at: usize| f64::from(f32::from_le_bytes(chunk[at..at + 4].try_into().unwrap()));
+        Sample {
+            time: f64::from_le_bytes(chunk[..8].try_into().unwrap()),
+            accel: [axis(8), axis(12), axis(16)],
+        }
+    }));
+    Some(())
 }
 
 /// A batch as `vo_shaketune` sends it.
@@ -536,6 +550,9 @@ fn damping(bandwidth: f64) -> Option<f64> {
 pub struct Playout {
     queue: VecDeque<Batch>,
     next: Option<Instant>,
+    /// Pieces' sample buffers handed back by [`Playout::recycle`], so a stream allocates none once running. musl's
+    /// allocator maps and unmaps a buffer this size on every allocation and free otherwise.
+    spare: Vec<Vec<Sample>>,
 }
 
 const TICK: Duration = Duration::from_millis(100);
@@ -543,18 +560,29 @@ const BACKLOG: usize = 10;
 
 impl Playout {
     /// Queue a batch, cut into pieces of 0.1 s at `rate`, each with the batch's sequence and state.
-    pub fn add(&mut self, mut batch: Batch, rate: f64, now: Instant) {
+    pub fn add(&mut self, batch: &Batch, rate: f64, now: Instant) {
         let size = ((rate * TICK.as_secs_f64()).round() as usize).max(1);
-        let mut samples = std::mem::take(&mut batch.samples);
-        while !samples.is_empty() {
-            let rest = samples.split_off(size.min(samples.len()));
+        for chunk in batch.samples.chunks(size) {
+            let mut piece = self.spare.pop().unwrap_or_default();
+            piece.clear();
+            piece.extend_from_slice(chunk);
             self.queue.push_back(Batch {
-                samples,
-                ..batch.clone()
+                sequence: batch.sequence,
+                frequency: batch.frequency,
+                errors: batch.errors,
+                overflows: batch.overflows,
+                phase: batch.phase.clone(),
+                samples: piece,
             });
-            samples = rest;
         }
         self.next.get_or_insert(now);
+    }
+
+    /// Take back a piece [`Playout::due`] handed out, to reuse its buffer.
+    pub fn recycle(&mut self, batch: Batch) {
+        if self.spare.len() < BACKLOG {
+            self.spare.push(batch.samples);
+        }
     }
 
     /// The pieces due at `now`.
@@ -686,6 +714,9 @@ pub struct Analyzer {
     /// The sum of the spectra since the last peaks, and how many.
     peak_sum: [Vec<f64>; 3],
     peak_count: usize,
+    /// The spectrum frame's levels and the traces' values between frames, kept to reuse their buffers.
+    levels: [Vec<u16>; 4],
+    spare_traces: [Vec<i16>; 3],
 }
 
 impl Default for Analyzer {
@@ -706,6 +737,8 @@ impl Default for Analyzer {
             decimator: Decimator::new(),
             peak_sum: Default::default(),
             peak_count: 0,
+            levels: Default::default(),
+            spare_traces: Default::default(),
         }
     }
 }
@@ -732,7 +765,7 @@ impl Analyzer {
     }
 
     /// Take in a batch, and add to `out` what goes to the viewers.
-    pub fn push(&mut self, batch: Batch, out: &mut Vec<Frame>) {
+    pub fn push(&mut self, batch: &Batch, out: &mut Vec<Frame>) {
         match self.sequence {
             Some(last) if batch.sequence > last => self.dropped += batch.sequence - last - 1,
             _ => {}
@@ -741,8 +774,8 @@ impl Analyzer {
         self.frequency = batch.frequency;
         self.errors = batch.errors;
         self.overflows = batch.overflows;
-        self.phase = batch.phase;
-        for sample in batch.samples {
+        self.phase.clone_from(&batch.phase);
+        for &sample in &batch.samples {
             if self
                 .ring
                 .back()
@@ -766,13 +799,15 @@ impl Analyzer {
         }
         self.fresh = 0;
         if !self.decimator.values[0].is_empty() {
-            let values = std::mem::take(&mut self.decimator.values);
+            let values = std::mem::replace(&mut self.decimator.values, std::mem::take(&mut self.spare_traces));
             let traces = Traces {
                 rate: (rate / DECIMATION as f64) as f32,
                 time: self.decimator.time,
                 values,
             };
             out.push(Frame::Binary(traces.encode()));
+            self.spare_traces = traces.values;
+            self.spare_traces.iter_mut().for_each(Vec::clear);
         }
         if self.ring.len() >= WINDOW {
             out.push(Frame::Binary(self.spectrum(rate)));
@@ -803,7 +838,8 @@ impl Analyzer {
             psd.resize(bins, 0.);
             self.welch.psd(values, rate, psd);
         }
-        let mut levels: [Vec<u16>; 4] = Default::default();
+        let mut levels = std::mem::take(&mut self.levels);
+        levels.iter_mut().for_each(Vec::clear);
         for bin in 0..bins {
             let powers = [self.psd[0][bin], self.psd[1][bin], self.psd[2][bin]];
             for (axis, power) in powers.iter().enumerate() {
@@ -820,7 +856,7 @@ impl Analyzer {
         }
         self.peak_count += 1;
         self.spectra = self.spectra.wrapping_add(1);
-        Spectrum {
+        let spectrum = Spectrum {
             bin_width: bin_width as f32,
             rate: rate as f32,
             frequency: self.frequency as f32,
@@ -829,9 +865,12 @@ impl Analyzer {
             dropped: self.dropped,
             sequence: self.spectra,
             levels,
-            phase: self.phase.clone(),
-        }
-        .encode()
+            phase: std::mem::take(&mut self.phase),
+        };
+        let frame = spectrum.encode();
+        self.levels = spectrum.levels;
+        self.phase = spectrum.phase;
+        frame
     }
 }
 
@@ -1030,7 +1069,7 @@ pub mod tests {
                 9810. + noise.gaussian(),
             ]
         }) {
-            analyzer.push(batch, &mut frames);
+            analyzer.push(&batch, &mut frames);
         }
         let spectra: Vec<&Vec<u8>> = frames
             .iter()
@@ -1084,7 +1123,7 @@ pub mod tests {
         for batch in batches(5., 0.5, &mut |t| {
             [400. * (2. * std::f64::consts::PI * 10. * t).sin(), 0., 9810.]
         }) {
-            analyzer.push(batch, &mut frames);
+            analyzer.push(&batch, &mut frames);
         }
         let Frame::Binary(last) = frames.last().unwrap() else {
             panic!()
@@ -1111,14 +1150,14 @@ pub mod tests {
         all.remove(3);
         all.remove(5);
         for batch in all {
-            analyzer.push(batch, &mut frames);
+            analyzer.push(&batch, &mut frames);
         }
         assert_eq!(analyzer.dropped, 2);
         let mut later = batches(50., 0.2, &mut |_| [0., 0., 9810.]);
         later[0].sequence = 100;
         later[1].sequence = 101;
         for batch in later {
-            analyzer.push(batch, &mut frames);
+            analyzer.push(&batch, &mut frames);
         }
         assert_eq!(analyzer.dropped, 2 + 100 - 19 - 1);
         assert_eq!(analyzer.recent().count(), 320);
@@ -1166,7 +1205,7 @@ pub mod tests {
             return;
         }
         for batch in all {
-            analyzer.push(batch, &mut frames);
+            analyzer.push(&batch, &mut frames);
             for frame in frames.drain(..) {
                 bytes += match frame {
                     Frame::Binary(bytes) => bytes.len(),
@@ -1187,7 +1226,7 @@ pub mod tests {
             .flat_map(|batch| batch.samples)
             .collect();
         batch.sequence = 9;
-        playout.add(batch, 1600., start);
+        playout.add(&batch, 1600., start);
         let at = |ms: u64| start + Duration::from_millis(ms);
         let sizes = |due: Vec<Batch>| due.iter().map(|batch| batch.samples.len()).collect::<Vec<_>>();
         assert_eq!(sizes(playout.due(at(0))), [160]);
@@ -1206,7 +1245,7 @@ pub mod tests {
         for _ in 0..3 {
             let mut batch = batches(0., 0.5, &mut |_| [0., 0., 9810.]).remove(0);
             batch.samples = (0..800).map(|_| batch.samples[0]).collect();
-            playout.add(batch, 1600., at(700));
+            playout.add(&batch, 1600., at(700));
         }
         assert_eq!(playout.due(at(700)).len(), 5);
         assert_eq!(playout.due(at(750)).len(), 1);

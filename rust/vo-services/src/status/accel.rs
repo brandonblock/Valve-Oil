@@ -228,7 +228,7 @@ impl Hub {
             viewer.heard();
             match opcode {
                 OP_CLOSE => {
-                    let _ = viewer.write(OP_CLOSE, &1000u16.to_be_bytes());
+                    let _ = viewer.write(&mut Vec::new(), OP_CLOSE, &1000u16.to_be_bytes());
                     return Ok(());
                 }
                 OP_PING => viewer.send(OP_PONG, Arc::new(payload)),
@@ -327,6 +327,15 @@ impl Hub {
         let mut tap: Option<Tap> = None;
         let mut buffer = vec![0u8; DATAGRAM];
         let mut frames = Vec::new();
+        // The datagram being read, kept to reuse its buffers.
+        let mut incoming = stream::Batch {
+            sequence: 0,
+            frequency: f64::NAN,
+            errors: 0,
+            overflows: 0,
+            phase: String::new(),
+            samples: Vec::new(),
+        };
         loop {
             let requested = {
                 let mut shared = self.lock();
@@ -357,13 +366,14 @@ impl Hub {
             let wait = playout.wait(Instant::now(), RECEIVE_WAIT).max(Duration::from_millis(1));
             let _ = socket.set_read_timeout(Some(wait));
             if let Ok(count) = socket.recv(&mut buffer) {
-                if let Some(batch) = stream::parse(&buffer[..count]) {
-                    playout.add(batch, analyzer.rate(), Instant::now());
+                if stream::parse_into(&buffer[..count], &mut incoming) {
+                    playout.add(&incoming, analyzer.rate(), Instant::now());
                 }
             }
             for batch in playout.due(Instant::now()) {
                 self.feed_tap(session, &mut tap, &batch.samples);
-                analyzer.push(batch, &mut frames);
+                analyzer.push(&batch, &mut frames);
+                playout.recycle(batch);
             }
             for frame in frames.drain(..) {
                 match frame {
@@ -628,6 +638,8 @@ impl Viewer {
     /// Send what is queued, a ping every PING_INTERVAL, and drop a viewer silent for SILENCE.
     fn send_loop(&self) {
         let mut pinged = Instant::now();
+        // One buffer for every frame written, which musl's allocator would otherwise map and unmap each time.
+        let mut buffer = Vec::new();
         loop {
             let outbox = self.outbox();
             let wait = PING_INTERVAL
@@ -650,10 +662,10 @@ impl Viewer {
             let mut written = Ok(());
             if pinged.elapsed() >= PING_INTERVAL {
                 pinged = Instant::now();
-                written = self.write(OP_PING, &[]);
+                written = self.write(&mut buffer, OP_PING, &[]);
             }
             if let Some((opcode, payload)) = message {
-                written = written.and_then(|_| self.write(opcode, &payload));
+                written = written.and_then(|_| self.write(&mut buffer, opcode, &payload));
             }
             if written.is_err() {
                 self.close();
@@ -662,10 +674,12 @@ impl Viewer {
         }
     }
 
-    fn write(&self, opcode: u8, payload: &[u8]) -> io::Result<()> {
+    fn write(&self, buffer: &mut Vec<u8>, opcode: u8, payload: &[u8]) -> io::Result<()> {
+        buffer.clear();
+        websocket::frame_into(buffer, opcode, payload);
         self.writer
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .write_all(&websocket::frame(opcode, payload))
+            .write_all(buffer)
     }
 }
