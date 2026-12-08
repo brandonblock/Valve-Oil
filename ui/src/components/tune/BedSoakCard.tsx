@@ -31,7 +31,7 @@ async function readRun(path: string): Promise<BedSoakRun | null> {
 }
 
 /** The fork's Bed soak card: setup or the run in progress, and past runs. */
-export function BedSoakTab() {
+export function BedSoakCard() {
   const status = useObject('vo_bed_soak') as unknown as VoBedSoakState
   const filesRev = useFilesRev(BED_SOAK_ROOT)
   const bedNow = usePrinter((s) => s.status.heater_bed?.temperature as number | undefined)

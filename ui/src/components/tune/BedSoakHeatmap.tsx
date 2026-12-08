@@ -5,7 +5,7 @@ import { navigate } from '../../lib/router'
 import { useTheme } from '../../lib/theme'
 import { BedSoakColors, bedSoakChangeGrid, bedSoakHeatmapColor, bedSoakPointPosition, bedSoakProblemPoints, type BedSoakMesh, type BedSoakProblemPoint, type BedSoakRun } from '../../qidi/vo-bed-soak'
 import { bedSoakClock, bedSoakMeshList, bedSoakMeshName, bedSoakPointName, formatChange } from './bed-soak-format'
-import { meshPreview, type MeshMarker } from './mesh'
+import { MESH_CARD_ID, meshPreview, type MeshMarker } from './mesh'
 import { t } from '../../i18n'
 
 const SIZE = 260
@@ -98,7 +98,8 @@ export function BedSoakHeatmap({ run }: { run: BedSoakRun }) {
       matrix: grid.map((r) => r.map((v) => v / 1000)),
       markers,
     })
-    navigate('tune')
+    navigate('tune', 'bed')
+    document.getElementById(MESH_CARD_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
   return (

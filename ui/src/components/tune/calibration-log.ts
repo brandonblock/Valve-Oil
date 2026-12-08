@@ -2,10 +2,9 @@ import { createStore } from '../../lib/store'
 import { printer } from '../../state/printer'
 import { consoleLines } from './calibrate'
 
-// Probe accuracy and input shaper results reach the UI only as console lines, and a shaper calibration prints over a
-// hundred "Testing frequency" lines per axis, more than the console keeps. So the result lines are kept here as they
-// arrive, from page load on.
-const RESULT = /probe accuracy results|^PROBE_ACCURACY at|input shaper parameters for|^Fitted shaper|^To avoid too much smoothing|^Recommended shaper_type|^Resonance test with/i
+// Probe accuracy results reach the UI only as console lines, and later output pushes them out of the console. So the
+// result lines are kept here as they arrive, from page load on.
+const RESULT = /probe accuracy results|^PROBE_ACCURACY at/i
 
 export const calibrationLog = createStore<{ text: string; time: number }[]>([])
 

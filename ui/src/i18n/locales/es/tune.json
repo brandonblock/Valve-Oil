@@ -1,9 +1,9 @@
 {
   "screen": {
     "title": "Afinar",
-    "tab_mesh": "Malla de la cama",
-    "tab_soak": "Estabilización térmica",
-    "tab_calibrate": "Calibrar"
+    "tab_bed": "Cama",
+    "tab_probe": "Sonda",
+    "tab_motion": "Movimiento"
   },
   "shared": {
     "home_all": "Hacer home",
@@ -32,7 +32,6 @@
     "confirm_button": "Guardar y reiniciar",
     "waiting": "Esperando a Guardar config",
     "changed": "Aún sin guardar en printer.cfg: {{list}}.",
-    "changed_more": "Aún sin guardar en printer.cfg: {{list}} y {{more}} más.",
     "unconfirmed": "No se pudo confirmar el último guardado en printer.cfg. Vuelve a guardar la configuración para asegurarte de que quede guardada.",
     "not_printing": "No durante una impresión",
     "runs_save_config": "Ejecuta SAVE_CONFIG, que reinicia Klipper"
@@ -133,7 +132,6 @@
     "open": "ABIERTO",
     "endstops_empty": "Usa el botón de actualizar para ver el estado de los finales de carrera.",
     "endstops_note": "La boquilla es la sonda Z. QUERY_PROBE no puede revisar su celda de carga; usa la prueba de la celda de carga.",
-    "probe": "Sonda",
     "probe_accuracy": "Precisión de la sonda",
     "samples": "Muestras",
     "run_center": "Probar en el centro",
@@ -146,6 +144,10 @@
     "z_offset_hint": "PROBE_CALIBRATE sondea la cama y luego bajas la boquilla sobre una hoja de papel. La diferencia se convierte en el offset Z de la sonda, que se guarda con Guardar config.",
     "probe_calibrate": "Calibrar sonda",
     "z_endstop_calibrate": "Calibrar final de carrera Z"
+  },
+  "probe": {
+    "saved": "Guardado",
+    "new": "Nuevo"
   },
   "load_cell": {
     "title": "Prueba de la celda de carga",
@@ -164,24 +166,10 @@
     "caution": "Una respuesta detectada no verifica el disparo del homing. Con cualquier otro resultado, no presiones más fuerte, y no hagas home ni sondees hasta entender la causa."
   },
   "shaper": {
-    "title": "Input shaper",
     "axes_both": "X e Y",
-    "confirm_title": "Calibrar input shaper, {{axes}}",
     "confirm_empty": "Vacía la cama primero: retira cualquier impresión y todo lo suelto.",
-    "confirm_body": "El cabezal vibra con fuerza en el punto de prueba unos dos minutos por eje, moviéndose hasta unos 20 mm a cada lado. Luego Klipper elige un shaper para cada eje y lo aplica hasta que se reinicie; Guardar config lo conserva.",
-    "confirm_body_home": "La impresora hace home primero. El cabezal vibra con fuerza en el punto de prueba unos dos minutos por eje, moviéndose hasta unos 20 mm a cada lado. Luego Klipper elige un shaper para cada eje y lo aplica hasta que se reinicie; Guardar config lo conserva.",
-    "start": "Iniciar calibración",
-    "axis": "Eje {{axis}}",
-    "damping": "amortiguación {{value}}",
-    "pending": "Nuevo: {{type}} {{freq}}, esperando a Guardar config",
-    "unshaped": "El input shaping está desactivado para este eje ahora",
-    "from_config": "De printer.cfg al iniciarse Klipper.",
-    "not_saved": "No hay calibración de input shaper guardada. Hasta que la haya, el homing mantiene la aceleración en los 10000 mm/s² de QIDI para los movimientos de nivelación y malla.",
     "both_axes": "Ambos ejes",
     "empty_bed": "Vacía la cama antes de calibrar. El cabezal vibra con fuerza durante la prueba.",
-    "last_calibration": "Última calibración",
-    "recommended": "Recomendado {{type}} a {{freq}} Hz",
-    "calculating": "Calculando",
     "col_shaper": "Shaper",
     "col_frequency": "Frecuencia",
     "col_vibrations": "Vibraciones",
