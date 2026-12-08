@@ -45,6 +45,7 @@ pub enum Icon {
     List,
     LoaderCircle,
     Lock,
+    LockOpen,
     Minus,
     Monitor,
     Move,
@@ -163,6 +164,7 @@ const DATA: &[(Icon, &str)] = &[
     ),
     (Icon::LoaderCircle, r#"<path d="M21 12a9 9 0 1 1-6.219-8.56"/>"#),
     (Icon::Lock, r#"<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>"#),
+    (Icon::LockOpen, r#"<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>"#),
     (
         Icon::Monitor,
         r#"<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>"#,

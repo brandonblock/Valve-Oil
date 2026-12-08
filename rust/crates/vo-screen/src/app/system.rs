@@ -281,6 +281,7 @@ impl App {
             self.view.standby = true;
             self.trim_at = Some(now + super::TRIM_AFTER);
             self.view.dialog = None;
+            self.view.control.leave_move();
             self.view.settings.ask = None;
             self.view.settings.picker = false;
             self.pressed = None;
