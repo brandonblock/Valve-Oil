@@ -21,6 +21,23 @@ class HomingTests(checks.FlowTestCase):
                     self.assertEqual(printer.status("bed_mesh")["profile_name"], "kamp" if kept else "")
                     checks.assert_no_errors(self, printer)
 
+    def test_a_home_counts_as_homed_only_the_axes_it_homed(self):
+        """The Max 4's X/Y home sets X and Y to a made-up position with SET_KINEMATIC_POSITION before homing them,
+        which counts Z as homed too. After the motors were off, an X/Y home left Z counted as homed where Klipper last
+        had it, and an unload then took that as where the nozzle was. A home leaves an axis it didn't home homed
+        only if it was homed before."""
+        cases = (("X Y", "", "xy"), ("X", "", "x"), ("Y", "", "y"), ("X", "z", "xz"), ("X Y", "xyz", "xyz"),
+                 ("Z", "", "xyz"), ("", "", "xyz"))
+        for printer_id in FIRMWARE:
+            for axes, before, after in cases:
+                with self.subTest(printer=printer_id, axes=axes or "all", before=before):
+                    printer = FlowPrinter(printer_id, box=BoxSetup())
+                    printer.idle()
+                    printer.toolhead.homed.intersection_update(before)
+                    printer.command(("G28 " + axes).strip())
+                    checks.assert_no_errors(self, printer)
+                    self.assertEqual(printer.status("toolhead")["homed_axes"], after)
+
     def test_motors_off_clears_qidis_homed_flag_and_says_nothing(self):
         """QIDI's M84 on the Plus 5 and Smart 5 printed "执行 M84：正在重置归零状态标志位..." at every motors-off,
         including each move without homing from the VO screen and Valve Oil UI. Valve Oil's clears the same flag

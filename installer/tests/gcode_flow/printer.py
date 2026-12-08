@@ -402,6 +402,8 @@ class FlowPrinter:
                 # Homing marks and reports how far each X/Y home moved the toolhead position; it only logs.
                 for command in ("_VO_HOME_SHIFT_MARK", "_VO_HOME_SHIFT_REPORT"):
                     self.gcode.register_command(command, lambda gcmd: None)
+                # Its _VO_UNHOME is loaded as installed.
+                self._import_valve_oil(section).HomedAxes(self)
         elif self.vendor.load(config, section):
             pass
         elif module == "printer":
@@ -477,6 +479,11 @@ class FlowPrinter:
         return module
 
     def _load_valve_oil(self, config, section):
+        module = self._import_valve_oil(section)
+        init = getattr(module, "load_config_prefix" if len(section.split()) > 1 else "load_config")
+        self.objects[section] = init(config.getsection(section))
+
+    def _import_valve_oil(self, section):
         # This printer's installed modules, imported from Klipper's extras package as Klipper imports them; one
         # imported for another printer is imported again when this printer's copy differs.
         import extras
@@ -492,8 +499,7 @@ class FlowPrinter:
         if Path(module.__file__) != mine and mine.read_bytes() != Path(module.__file__).read_bytes():
             del sys.modules[name]
             module = importlib.import_module(name)
-        init = getattr(module, "load_config_prefix" if len(section.split()) > 1 else "load_config")
-        self.objects[section] = init(config.getsection(section))
+        return module
 
     # What a test does with the printer
     @property

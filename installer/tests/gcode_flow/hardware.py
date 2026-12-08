@@ -413,6 +413,15 @@ class Kinematics:
                 "axis_minimum": gcode.Coord(*[r[0] for r in self.ranges], 0.),
                 "axis_maximum": gcode.Coord(*[r[1] for r in self.ranges], 0.)}
 
+    def clear_homing_state(self, clear_axes):
+        """Valve Oil's Klipper (v0.14)."""
+        for axis in clear_axes:
+            self.toolhead.homed.discard(axis.lower())
+
+    def note_z_not_homed(self):
+        """QIDI's Klipper."""
+        self.toolhead.homed.discard("z")
+
     def check_move(self, move):
         for i, axis in enumerate("xyz"):
             if not move.axes_d[i]:
