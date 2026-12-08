@@ -1750,7 +1750,8 @@ class ShakeTune:
             limits.set(accel, scv=5.)
             capture = self._capture("axes_map", stem_info, {
                 "accel": accel, "current_axes_map": current,
-                "segment_length": SEGMENT_LENGTH, "accel_chip": chip_name})
+                "segment_length": SEGMENT_LENGTH, "accel_chip": chip_name,
+                "speed": speed})
             e = toolhead.get_position()[3]
             toolhead.move([mid_x - half, mid_y - half, z_height, e], travel)
             toolhead.dwell(.5)

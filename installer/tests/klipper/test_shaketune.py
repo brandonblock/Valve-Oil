@@ -629,6 +629,7 @@ class ShakeTuneToolsTest(unittest.TestCase):
         header, measurements, ended = parse_capture(printer.captures[0])
         self.assertEqual(list(measurements), ["axesmap_X", "axesmap_Y", "axesmap_Z"])
         self.assertEqual(header["params"]["current_axes_map"], "y,z,-x")
+        self.assertEqual(header["params"]["speed"], 80.0)
         self.assertTrue(ended)
         helper = printer.chip.helpers[0]
         self.assertTrue(helper.is_finished)

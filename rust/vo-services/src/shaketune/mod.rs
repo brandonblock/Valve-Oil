@@ -4,7 +4,8 @@
 //!
 //! A port of Shake&Tune (Frix-x/klippain-shaketune, GPL-3.0, Copyright (C) 2024 Félix Boisselier) and of Klipper's
 //! `shaper_calibrate.py` and `shaper_defs.py` (GPL-3.0, Copyright (C) 2020-2024 Dmitry Butyugin), with the fixes
-//! listed in `README.md`. The result file's fields are listed there too.
+//! listed in `README.md`, many of them ported from WobbleScope (mjonuschat/wobblescope, GPL-3.0-or-later, by Morton
+//! Jonuschat). The result file's fields are listed there too.
 
 mod axes_map;
 mod belts;

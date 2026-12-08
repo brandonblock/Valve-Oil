@@ -9,7 +9,7 @@
     "min_freq": 10.0,
     "max_freq": 110.0,
     "accel_per_hz": 60.0,
-    "hz_per_sec": 1.0,
+    "hz_per_sec": 9.0,
     "sweeping_accel": 400.0,
     "sweeping_period": 1.2
    },
@@ -89,8 +89,9 @@
   ]
  },
  "summary": [
-  "Belts estimated similarity: 75.6%",
-  "Mechanical health: Good mechanical health"
+  "Belts estimated similarity: 72.1%",
+  "Mechanical health: Mechanical issue detected",
+  "Belt B has 10.6x belt A's power from 70 to 100 Hz"
  ],
  "data": {
   "signal1": {
@@ -1105,12 +1106,12 @@
     [
      [
       121,
-      48.496993987975955,
+      48.44052753297081,
       78884211.90797147
      ],
      [
       129,
-      51.703406813627254,
+      51.5657228576786,
       77284467.12854367
      ]
     ]
@@ -2130,12 +2131,12 @@
     [
      [
       121,
-      48.496993987975955,
+      48.44052753297081,
       78884211.90797147
      ],
      [
       129,
-      51.703406813627254,
+      51.5657228576786,
       77284467.12854367
      ]
     ]
@@ -2146,14 +2147,26 @@
   },
   "signal1_belt": "A (axis 1,-1)",
   "signal2_belt": "B (axis 1, 1)",
-  "similarity_factor": 75.59767561590061,
-  "mhi": "Good mechanical health",
+  "similarity_factor": 72.08876370797095,
+  "mhi": "Mechanical issue detected",
   "offsets": [
    {
     "label": "α",
-    "frequency_offset": 3.2064128256512987,
+    "frequency_offset": 3.1251953247077893,
     "amplitude_offset": 2.0279657243633284
    }
+  ],
+  "imbalance": {
+   "state": "found",
+   "stronger": "B",
+   "ratio": 10.59310684574575,
+   "from_hz": 70.0,
+   "to_hz": 100.0,
+   "lowers_health": true
+  },
+  "band": [
+   10.0,
+   110.0
   ]
  }
 }
