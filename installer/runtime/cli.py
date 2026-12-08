@@ -11,7 +11,7 @@ from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
 
-from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, safety, thr_firmware, touchscreen, update_window, valve_oil_status
+from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, safety, thr_firmware, touchscreen, update_folder, update_window, valve_oil_status
 from .auto_update import (
     KIND_ENV,
     LOCK_HELD_ENV,
@@ -526,6 +526,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     lock_path=paths.lock_path,
                 )
                 safety.ensure_no_pending_firmware(paths.recovery_sentinel_path)
+                update_folder.restore_for_run(paths, manifest, reporter=reporter, environ=env,
+                                              input_stream=input_stream)
                 rc = run_restore_helper(
                     paths,
                     manifest,
@@ -572,6 +574,9 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     reporter=reporter,
                     environ=env,
                 )
+            # QIDI's Offline Update empties QIDI's update folder; without its manifest no run can read the firmware.
+            update_folder.restore_for_run(paths, manifest, reporter=reporter, environ=env, input_stream=input_stream,
+                                          dry_run=args.dry_run)
             if args.mode == "install":
                 firmware = _install(args, paths=paths, manifest=manifest, reporter=reporter, env=env,
                                     input_stream=input_stream, in_firmware_update=in_firmware_update,
@@ -727,7 +732,22 @@ def _install(args, *, paths, manifest, reporter, env, input_stream, in_firmware_
         _settle_waiting_release(paths, manifest.package.version)
         if not in_firmware_update:
             _supersede_stopped_update(paths, manifest.package.version, started_at)
+        _refresh_update_folder_copy(paths, manifest, reporter)
     return firmware
+
+
+def _refresh_update_folder_copy(paths, manifest, reporter) -> None:
+    """Valve Oil's copy of QIDI's update folder, which puts it back after QIDI's Offline Update empties it. The
+    install is done either way."""
+    from .firmware import detect_supported_firmware_best_effort
+
+    found = detect_supported_firmware_best_effort(paths.firmware_manifest_path, manifest)
+    if found is None:
+        return
+    try:
+        update_folder.refresh_copy(paths, manifest, *found, reporter=reporter)
+    except OSError as exc:
+        reporter.debug(event="update_folder.copy_failed", error=str(exc))
 
 
 def _screen_flag(args) -> str | None:

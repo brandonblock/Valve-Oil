@@ -5,7 +5,8 @@
 # its offline update emptied QIDI's update folder and unzipped the drive's QD_Update/<printer>_ValveOil_<version>.zip
 # into it. The app restarts Klipper, Moonraker, and itself right after dpkg returns, so this does no install work:
 #   1. puts QIDI's firmware manifest and board images back into the update folder, from the set the zip carries for
-#      the installed system package's version, checked by SHA-256 before and after the copy;
+#      the installed system package's version, or else from the copy an installed Valve Oil keeps of them
+#      (installer/runtime/update_folder.py), checked by SHA-256 before and after the copy;
 #   2. copies the Valve Oil bundle from the drive into the printer user's cache, checked against the zip's pin;
 #   3. starts launch.sh as its own transient systemd unit, outside the app's cgroup, with the starting screen it shows
 #      (update_screen.py and starting.png) beside it, and exits 0.
@@ -23,6 +24,8 @@ CACHE=$HOME_DIR/.cache/valve-oil/usb
 LOG=$PRINTER_DATA/logs/valve-oil-usb-handoff.log
 STATUS=$CACHE/restore
 NO_RESTORE_MARKER=.valve-oil-no-restore-set
+# Valve Oil's copy of QIDI's update folder for the printer's firmware: the set's files, SHA256SUMS, and `set`, its name.
+COPY=$PRINTER_DATA/.vo_qidi_update_folder
 BUNDLE=valve-oil.tar.gz
 STARTING_SCREEN="update_screen.py starting.png"
 UNIT_PREFIX=valve-oil-usb-install
@@ -85,8 +88,12 @@ restore_update_folder() {
     [ -d "$candidate" ] && SET=$candidate
   done
   if [ -z "$SET" ]; then
+    log "the drive carries no files for $SYSTEM_PACKAGE $VERSION"
+    if restore_from_copy; then
+      return
+    fi
     RESULT=no-set
-    log "the drive carries no files for $SYSTEM_PACKAGE $VERSION; QIDI's update folder stays empty"
+    log "QIDI's update folder stays empty"
     clear_update_folder
     return
   fi
@@ -97,22 +104,49 @@ restore_update_folder() {
     clear_update_folder
     return
   fi
+  copy_set "$SET" restored "set $SET_NAME"
+}
+
+# Copy the set in $1, already checked against its SHA256SUMS, into the update folder, owned by root with mode 0644, and
+# check it again there. RESULT is $2 when the copies match, and the log names the source as $3.
+copy_set() {
   clear_update_folder
   while read -r _hash name; do
-    cp "$SET/$name" "$UPDATE/$name"
-    chown 0:0 "$UPDATE/$name" 2>/dev/null
-    chmod 0644 "$UPDATE/$name"
+    # -P: a file that became a symbolic link after the check is copied as the link, which the check below refuses.
+    cp -P "$1/$name" "$UPDATE/$name"
+    chown -h 0:0 "$UPDATE/$name" 2>/dev/null
+    [ -L "$UPDATE/$name" ] || chmod 0644 "$UPDATE/$name"
   done <<EOF
-$(plain_sums "$SET/SHA256SUMS")
+$(plain_sums "$1/SHA256SUMS")
 EOF
-  if check_sums "$SET/SHA256SUMS" "$UPDATE"; then
-    RESULT=restored
-    log "restored QIDI's update folder from set $SET_NAME"
+  if check_sums "$1/SHA256SUMS" "$UPDATE"; then
+    RESULT=$2
+    log "restored QIDI's update folder from $3"
   else
     RESULT=check-failed
-    log "the restored files from set $SET_NAME do not match its SHA256SUMS; removed them"
+    log "the restored files from $3 do not match its SHA256SUMS; removed them"
     clear_update_folder
   fi
+}
+
+# Valve Oil's copy, when it is for $VERSION and matches its SHA256SUMS. It is in the printer user's folder, so it is
+# never followed through a symbolic link.
+restore_from_copy() {
+  [ -d "$COPY" ] && [ ! -L "$COPY" ] || return 1
+  [ -f "$COPY/set" ] && [ ! -L "$COPY/set" ] && [ -f "$COPY/SHA256SUMS" ] && [ ! -L "$COPY/SHA256SUMS" ] || return 1
+  COPY_SET=$(head -n 1 "$COPY/set")
+  case $COPY_SET in
+    "$VERSION"|"$VERSION"_[0-9]*) ;;
+    *) log "Valve Oil's copy of QIDI's update folder is for set '$COPY_SET', not $VERSION"; return 1 ;;
+  esac
+  case $COPY_SET in */*|*[!0-9._]*) return 1 ;; esac
+  if ! check_sums "$COPY/SHA256SUMS" "$COPY"; then
+    log "Valve Oil's copy of QIDI's update folder does not match its SHA256SUMS"
+    return 1
+  fi
+  SET_NAME=$COPY_SET
+  copy_set "$COPY" restored-copy "Valve Oil's copy (set $SET_NAME)"
+  [ "$RESULT" = restored-copy ]
 }
 
 # The mount point of the drive holding this zip, from the mount table (octal escapes undone); empty when none.
@@ -192,7 +226,7 @@ main() {
   own "$STATUS"
   # While QIDI's update folder is empty, it holds this marker, which the installer's unsupported-firmware screen reads;
   # anything that fills the folder again, such as a QIDI firmware update, removes it.
-  if [ "$RESULT" != restored ]; then
+  if [ "$RESULT" != restored ] && [ "$RESULT" != restored-copy ]; then
     echo "result=$RESULT" > "$UPDATE/$NO_RESTORE_MARKER" && chmod 0644 "$UPDATE/$NO_RESTORE_MARKER"
   fi
 

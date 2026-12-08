@@ -35,7 +35,7 @@ from .box_enablement import (
     maybe_repair_saved_variables,
     verify_pending_saved_variable_expectations,
 )
-from . import earlier_names, messages, printer_disruption, safety, update_window
+from . import earlier_names, messages, printer_disruption, safety, update_folder, update_window
 from .errors import (
     ActivePrintError,
     FirmwareDetectionError,
@@ -43,6 +43,7 @@ from .errors import (
     KlipperNotReadyError,
     PreflightTargetsError,
     PrinterStateError,
+    UpdateFolderMissingError,
 )
 from .firmware import detect_firmware, firmware_key, supported_printer
 from .fs_atomic import atomic_write_text
@@ -362,6 +363,15 @@ def run_auto_update_check(
     if not update_check.installed(paths, enrolled=enrolled):
         reporter.line(messages.AUTO_UPDATE_NOT_INSTALLED)
         return AutoUpdateRunResult(action="not-installed")
+    try:
+        # QIDI's Offline Update empties QIDI's update folder. Putting QIDI's own files back changes nothing of Valve
+        # Oil's, so every check does it, a check that only looks and a check during a print too.
+        update_folder.restore_for_run(paths, load_manifest(paths.installer_root / "package.yaml"), reporter=reporter,
+                                      environ=dict(env))
+    except UpdateFolderMissingError as exc:
+        reporter.line(exc.message)
+        update_check.publish_failed(paths, enrolled=enrolled, message=exc.message)
+        return AutoUpdateRunResult(action="update-folder-missing")
     settings = update_window.load_settings(paths)
     in_window = settings.in_window()
     if act and enrolled and not recovery_required and in_window:

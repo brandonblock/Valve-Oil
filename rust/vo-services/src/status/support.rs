@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{json, Value};
@@ -243,39 +243,54 @@ pub fn issue_url(status: &Value) -> String {
     url
 }
 
+/// The most recently modified file in `dir` whose name starts with `prefix` and ends with `suffix`, as its name in the
+/// bundle's logs folder and its path.
+fn newest_log(dir: &Path, prefix: &str, suffix: &str) -> Option<(String, PathBuf)> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.starts_with(prefix) && name.ends_with(suffix)
+        })
+        .map(|entry| {
+            let modified = entry
+                .path()
+                .metadata()
+                .map_or(0.0, |info| info.mtime() as f64 + info.mtime_nsec() as f64 / 1e9);
+            (modified, entry.path())
+        })
+        .fold(None::<(f64, PathBuf)>, |newest, (modified, path)| match newest {
+            Some((time, _)) if modified < time => newest,
+            _ => Some((modified, path)),
+        })
+        .map(|(_, path)| {
+            let file_name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (format!("logs/{file_name}"), path)
+        })
+}
+
 /// What a support issue needs, by its name in the bundle: Klipper's and Moonraker's logs, today's and the last rotated
-/// one, Valve Oil's Box link log and Klipper modules report, what Valve Oil's own runs wrote, and the last Diagnostics
-/// report.
+/// one, Valve Oil's Box link log and Klipper modules report, the newest install and uninstall logs and the USB
+/// hand-off's log, what Valve Oil's own runs wrote, and the last Diagnostics report.
 fn files() -> Vec<(String, PathBuf)> {
     let logs = host(LOGS);
     let mut files = Vec::new();
     for name in ["klippy.log", "moonraker.log"] {
         files.push((format!("logs/{name}"), logs.join(name)));
-        let prefix = format!("{name}.");
-        let rotated = fs::read_dir(&logs)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
-            .map(|entry| {
-                let modified = entry
-                    .path()
-                    .metadata()
-                    .map_or(0.0, |info| info.mtime() as f64 + info.mtime_nsec() as f64 / 1e9);
-                (modified, entry.path())
-            })
-            .fold(None::<(f64, PathBuf)>, |newest, (modified, path)| match newest {
-                Some((time, _)) if modified < time => newest,
-                _ => Some((modified, path)),
-            });
-        if let Some((_, path)) = rotated {
-            let file_name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            files.push((format!("logs/{file_name}"), path));
-        }
+        files.extend(newest_log(&logs, &format!("{name}."), ""));
     }
+    // Each installer run writes its own log; the newest of each says what the last one did (issue #565).
+    files.extend(newest_log(&logs, "valve-oil-install-", ".log"));
+    files.extend(newest_log(&logs, "valve-oil-uninstall-", ".log"));
+    files.push((
+        "logs/valve-oil-usb-handoff.log".into(),
+        logs.join("valve-oil-usb-handoff.log"),
+    ));
     files.push(("logs/vo_box_link.log".into(), logs.join("vo_box_link.log")));
     files.push((
         "logs/vo_klipper_modules.json".into(),

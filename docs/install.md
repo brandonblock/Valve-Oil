@@ -49,7 +49,7 @@ You can install from the touchscreen with a USB drive, without SSH or a computer
 
 The installer saves its log on the drive as `valve-oil-install.log`, and on the printer in `~/printer_data/logs`. **Log** on any screen shows its last lines.
 
-QIDI's Offline Update empties QIDI's update folder, `/home/qidi/update`. The Valve Oil package puts QIDI's files back from the drive, whether you install or quit. On a QIDI firmware the drive has no copies for, the touchscreen says the folder was emptied and how to get QIDI's files back.
+QIDI's Offline Update empties QIDI's update folder, `/home/qidi/update`. The Valve Oil package puts QIDI's files back from the drive, whether you install or quit. When the drive has no copies for the printer's QIDI firmware, as an older drive may not, it uses the copy Valve Oil keeps on the printer, and the installer reads them from this project's mirror when there's no copy either. When none of those has them, the touchscreen says the folder was emptied and how to get QIDI's files back.
 
 On an older QIDI firmware this release updates from, the [QIDI firmware update](#qidi-firmware-updates) runs first, from QIDI's package on the drive, with no network needed. That's why the download is about 600 MB.
 

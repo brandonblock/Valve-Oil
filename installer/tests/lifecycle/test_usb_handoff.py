@@ -127,6 +127,46 @@ class UsbHandoffTests(unittest.TestCase):
                 self.assertEqual(printer.status["result"], expected)
                 self.assertTrue(printer.cached_bundle.is_file())
 
+    def test_a_drive_without_the_firmwares_files_restores_valve_oils_copy_when_it_matches(self):
+        # Issue #565: a drive older than the printer's QIDI firmware emptied the folder for good. The copy an install
+        # keeps (installer/runtime/update_folder.py) puts it back, only when it is for that firmware, matches its sums,
+        # and isn't reached through a symbolic link.
+        files = {"firmware_manifest.json": b'{"MCU": "06.05"}\n', "QD_MAX4_MCU_D.bin": b"06.05 image"}
+
+        def keep_copy(printer: FakePrinter, *, set_name="01.01.06.05", altered=False, link=False):
+            copy = printer.printer_data / ".vo_qidi_update_folder"
+            target = printer.root / "elsewhere" if link else copy
+            target.mkdir(parents=True)
+            for name, data in files.items():
+                (target / name).write_bytes(b"altered" if altered and name != "firmware_manifest.json" else data)
+            (target / "SHA256SUMS").write_text("".join(f"{hashlib.sha256(data).hexdigest()} {name}\n"
+                                                       for name, data in files.items()))
+            (target / "set").write_text(set_name + "\n")
+            if link:
+                copy.symlink_to(target)
+
+        cases = {"restored-copy": {}, "other firmware": dict(set_name="01.01.07.01"), "altered": dict(altered=True),
+                 "linked": dict(link=True)}
+        for case, settings in cases.items():
+            with self.subTest(case):
+                printer = self.printer(qidi_version="01.01.06.05")
+                keep_copy(printer, **settings)
+
+                result = printer.offline_update(ZIP)
+
+                self.assert_installer_started(printer, result)
+                restored = {path.name: path.read_bytes() for path in printer.update.iterdir()}
+                if case == "restored-copy":
+                    self.assertEqual(printer.status["result"], "restored-copy")
+                    self.assertEqual(printer.status["set"], "01.01.06.05")
+                    self.assertEqual({name: restored[name] for name in files}, files)
+                    self.assertNotIn(".valve-oil-no-restore-set", restored)
+                    self.assertTrue(all(printer.update.joinpath(name).stat().st_mode & 0o777 == 0o644
+                                        for name in files))
+                else:
+                    self.assertEqual(printer.status["result"], "no-set")
+                    self.assertEqual(sorted(restored), [".valve-oil-no-restore-set", "qidi.deb"])
+
     def test_a_launch_that_fails_leaves_the_app_running_and_its_log_on_the_drive(self):
         root = temp_path("usb-handoff-bundles-")
         bundle = make_bundle(root / "bundle.tar.gz")

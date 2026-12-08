@@ -241,13 +241,17 @@ While a release, a firmware update, or a board flash is waiting, `vo_printer_war
 #### Scenario: A problem is reported with a support bundle
 - **WHEN** the operator chooses to report a problem from the Valve Oil section
 - **THEN** this project's bug report form opens with the printer, its details from files only, and the install channel filled in
-- **AND** the browser downloads a support bundle holding the newest part of `klippy.log` and `moonraker.log` and of their last rotated copies, the Box link log, the kernel's messages about USB devices, hubs, and drives since the printer started, the last Update now, add-on change, and QIDI firmware update logs, Valve Oil's status, and the printer details
+- **AND** the browser downloads a support bundle holding the newest part of `klippy.log` and `moonraker.log` and of their last rotated copies, the Box link log, the kernel's messages about USB devices, hubs, and drives since the printer started, the last Update now, add-on change, and QIDI firmware update logs, the USB hand-off's log, the newest install and uninstall logs, Valve Oil's status, and the printer details
 - **AND** the bundle is fetched under the same authorization as the section's data, one at a time, and changes nothing on the printer
 - **AND** the form's logs field says the bundle was downloaded to the browser's downloads folder and asks for it to be attached
 
 #### Scenario: The support bundle is downloaded from Diagnostics
 - **WHEN** the operator chooses to download the support bundle from Valve Oil UI's Diagnostics fault check
 - **THEN** the browser downloads the same support bundle, and no issue opens
+
+#### Scenario: The update folder can't be read
+- **WHEN** the update check can't read the printer's QIDI firmware because QIDI's update folder is empty and couldn't be put back
+- **THEN** the Valve Oil section says QIDI's update folder is empty and how to get QIDI's files back, instead of saying the installed state or firmware couldn't be read
 
 ### Requirement: A firmware update keeps the operator's config changes
 A firmware update SHALL put back what the operator changed in `printer_data/config` that QIDI's package deleted or replaced. It SHALL judge the change against QIDI's stock config for the firmware being replaced, and SHALL never carry as the operator's a value, line, or deletion that Valve Oil made. It SHALL finish this before the saved calibration is restored.
