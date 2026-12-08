@@ -105,6 +105,8 @@
   "result": {
     "title": "{{tool}} · {{label}}",
     "stronger": "Correa {{belt}} más fuerte",
-    "range_hz": "{{from}}–{{to}} Hz"
+    "range_hz": "{{from}}–{{to}} Hz",
+    "no_motion": "No se vio movimiento",
+    "from_gravity": "tomado de la gravedad"
   }
 }

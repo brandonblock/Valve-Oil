@@ -25,8 +25,8 @@ function inputShaper(axis) {
 /** The belts fixture with the imbalance the analysis reports when one belt is much stronger. */
 function belts() {
   const r = fixture('belts')
-  r.data = { ...r.data, imbalance: { belt: 'B', ratio: 1.42, range: [115, 145] } }
-  r.warnings = [...(r.warnings ?? []), 'Belt B is 1.42 times stronger than belt A from 115 to 145 Hz. Check its tension.']
+  r.data = { ...r.data, imbalance: { state: 'found', stronger: 'B', ratio: 1.42, from_hz: 60, to_hz: 95, lowers_health: true }, band: [10, 110] }
+  r.warnings = [...(r.warnings ?? []), 'Belt B is 1.42 times stronger than belt A from 60 to 95 Hz.']
   return r
 }
 

@@ -111,6 +111,8 @@
   "result": {
     "title": "{{tool}} · {{label}}",
     "stronger": "Ремень {{belt}} сильнее",
-    "range_hz": "{{from}}–{{to}} Hz"
+    "range_hz": "{{from}}–{{to}} Hz",
+    "no_motion": "Движения не было",
+    "from_gravity": "по гравитации"
   }
 }

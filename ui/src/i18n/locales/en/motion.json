@@ -105,6 +105,8 @@
   "result": {
     "title": "{{tool}} · {{label}}",
     "stronger": "Belt {{belt}} stronger",
-    "range_hz": "{{from}}–{{to}} Hz"
+    "range_hz": "{{from}}–{{to}} Hz",
+    "no_motion": "No motion seen",
+    "from_gravity": "taken from gravity"
   }
 }

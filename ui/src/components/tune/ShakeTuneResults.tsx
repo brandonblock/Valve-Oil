@@ -374,7 +374,7 @@ function AxesMapView({ data }: { data: AxesMapData }) {
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <div className="tile hot">
           <span className="section-label">{t('tune.shaketune.detected_axes_map')}</span>
-          <span className="v num">{detected ?? t('tune.shaketune.undetermined')}</span>
+          <span className="v num">{detected ?? (data.mapState === 'no_motion' ? t('motion.result.no_motion') : t('tune.shaketune.undetermined'))}</span>
         </div>
         <div className="tile">
           <span className="section-label">{t('tune.shaketune.current_axes_map')}</span>
@@ -413,6 +413,7 @@ function AxesMapView({ data }: { data: AxesMapData }) {
                 <td>
                   {a.name}
                   {a.extrapolated && <span className="ml-1.5 text-ink-3">{t('tune.shaketune.extrapolated')}</span>}
+                  {data.zFromGravity && a.name === 'Z' && <span className="ml-1.5 text-ink-3">{t('motion.result.from_gravity')}</span>}
                 </td>
                 <td className="num text-right">{a.direction ? a.direction.map((v) => v.toFixed(2)).join(', ') : '—'}</td>
                 <td className="num text-right">{a.angleError != null ? `${a.angleError.toFixed(1)}°` : '—'}</td>

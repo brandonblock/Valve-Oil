@@ -164,6 +164,10 @@ const str = (v: Json): string | null => (typeof v === 'string' ? v : null)
 /** An array of numbers; null where an entry isn't a finite number. */
 const nums = (v: Json): number[] => (Array.isArray(v) ? v.map((x) => (typeof x === 'number' && Number.isFinite(x) ? x : NaN)) : [])
 const matrix = (v: Json): number[][] => (Array.isArray(v) && v.every(Array.isArray) ? v.map(nums) : [])
+const pair = (v: Json): [number, number] | null => {
+  const p = nums(v)
+  return p.length === 2 && p.every(Number.isFinite) ? [p[0], p[1]] : null
+}
 const strings = (v: Json): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
 
 /** A dict keyed by numbers, written as [key, value] pairs, or as an object. */
@@ -259,6 +263,10 @@ export type InputShaperData = {
   maxSmoothing: number | null
   maxFreq: number | null
   spectrogram: Spectrogram | null
+  /** A recording with no signal: no shapers, no peaks. */
+  flat: boolean
+  /** Klipper's choice is the highest frequency the search tried. */
+  bestAtLimit: boolean
 }
 
 export type BeltSignal = { belt: string; psd: number[]; peaks: (FreqPoint & { index: number })[] }
@@ -279,10 +287,12 @@ export type BeltsData = {
   maxFreq: number | null
   /** One belt much stronger than the other over a stretch of the swept range. */
   imbalance: BeltImbalance | null
+  /** The swept band the figures read, in Hz. */
+  band: [number, number] | null
 }
 
-/** The stronger belt, how many times stronger, and over which frequencies. */
-export type BeltImbalance = { belt: string; ratio: number | null; from: number | null; to: number | null }
+/** The stronger belt, how many times stronger, and over which frequencies; `lowersHealth` when it lowered the MHI. */
+export type BeltImbalance = { belt: string; ratio: number | null; from: number | null; to: number | null; lowersHealth: boolean }
 
 export type VibrationsData = {
   kinematics: string | null
@@ -315,6 +325,11 @@ export type VibrationsData = {
 export type AxesMapAxis = { name: string; direction: number[] | null; angleError: number | null; confidence: number | null; extrapolated: boolean }
 
 export type AxesMapData = {
+  /** `complete`, or `ambiguous` and `no_motion`, which suggest no map; null in a result from before they were reported. */
+  mapState: 'complete' | 'ambiguous' | 'no_motion' | null
+  /** Z was taken from gravity, as X and Y agreed with it. */
+  zFromGravity: boolean
+  mirrored: boolean
   axesMap: string | null
   current: string | null
   gravity: number | null
@@ -425,6 +440,8 @@ export function inputShaperData(d: Obj, params: Obj = {}, name = ''): InputShape
     maxSmoothing: num(d.max_smoothing ?? params.max_smoothing),
     maxFreq: num(d.max_freq ?? params.max_freq),
     spectrogram: spectrogram(d),
+    flat: d.flat === true,
+    bestAtLimit: d.best_at_search_limit === true,
   }
 }
 
@@ -485,23 +502,27 @@ export function beltsData(d: Obj): BeltsData {
     similarity: num(d.similarity_factor),
     mhi: str(d.mhi),
     maxFreq: num(d.max_freq),
-    imbalance: imbalanceOf(d.imbalance ?? d.belt_imbalance ?? d.strength_imbalance),
+    imbalance: imbalanceOf(d.imbalance),
+    band: pair(d.band),
   }
 }
 
 /**
- * The analysis's belt imbalance, `{"belt": "A", "ratio": 1.4, "range": [115, 145]}`, read leniently: `stronger` for the
- * belt, `from`/`to` or `freqs` for the range, and a list of them (the strongest first) all count.
+ * The analysis's belt imbalance (rust/vo-services/src/shaketune/README.md): `{"state": "found", "stronger": "B",
+ * "ratio": 1.42, "from_hz": 115, "to_hz": 145, "lowers_health": true}`, or another state with no imbalance found. An
+ * earlier shape, `{"belt", "ratio", "range": [from, to]}`, is read too.
  */
 export function imbalanceOf(v: Json): BeltImbalance | null {
   const o = Array.isArray(v) ? v.find(isObj) : v
   if (!isObj(o)) return null
-  const belt = str(o.belt) ?? str(o.stronger) ?? str(o.stronger_belt)
+  if (o.state != null && o.state !== 'found') return null
+  const belt = str(o.stronger) ?? str(o.belt)
   if (!belt) return null
-  const range = nums(o.range ?? o.freqs ?? o.freq_range)
-  const from = num(o.from ?? o.freq_start) ?? (Number.isFinite(range[0]) ? range[0] : null)
-  const to = num(o.to ?? o.freq_end) ?? (Number.isFinite(range[1]) ? range[1] : null)
-  return { belt: beltName(belt, belt), ratio: num(o.ratio ?? o.factor), from, to }
+  const range = nums(o.range)
+  const from = num(o.from_hz ?? o.from) ?? (Number.isFinite(range[0]) ? range[0] : null)
+  const to = num(o.to_hz ?? o.to) ?? (Number.isFinite(range[1]) ? range[1] : null)
+  const ratio = num(o.ratio)
+  return { belt: beltName(belt, belt), ratio, from, to, lowersHealth: o.lowers_health === true || (o.lowers_health == null && ratio != null && ratio > 1.25) }
 }
 
 /** [start, end, energy] index ranges onto the axis's values. */
@@ -608,7 +629,11 @@ export function axesMapData(d: Obj, params: Obj = {}): AxesMapData {
   const q = d.quality_status
   const euler = nums(d.euler_angles)
   const formatted = str(d.formatted_direction_vector)
+  const state = d.map_state
   return {
+    mapState: state === 'complete' || state === 'ambiguous' || state === 'no_motion' ? state : formatted === 'no motion seen' ? 'no_motion' : null,
+    zFromGravity: d.z_from_gravity === true,
+    mirrored: d.mirrored === true,
     axesMap: formatted,
     current: str(d.current_axes_map ?? params.current_axes_map),
     gravity: num(d.gravity),

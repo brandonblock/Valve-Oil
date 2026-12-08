@@ -51,18 +51,29 @@ describe('hold', () => {
 })
 
 describe('belt imbalance', () => {
-  it('reads the documented shape and lenient variants', () => {
-    expect(imbalanceOf({ belt: 'B', ratio: 1.42, range: [115, 145] })).toEqual({ belt: 'B', ratio: 1.42, from: 115, to: 145 })
-    expect(imbalanceOf({ stronger: 'A (axis 1,-1)', factor: 1.3, from: 60, to: 95 })).toEqual({ belt: 'A', ratio: 1.3, from: 60, to: 95 })
-    expect(imbalanceOf([{ belt: 'A', ratio: 2 }])).toEqual({ belt: 'A', ratio: 2, from: null, to: null })
+  it('reads the analysis’s imbalance, and the earlier shape', () => {
+    expect(imbalanceOf({ state: 'found', stronger: 'B', ratio: 1.42, from_hz: 115, to_hz: 145, lowers_health: true })).toEqual({ belt: 'B', ratio: 1.42, from: 115, to: 145, lowersHealth: true })
+    expect(imbalanceOf({ state: 'found', stronger: 'A (axis 1,-1)', ratio: 1.1, from_hz: 60, to_hz: 95, lowers_health: false })).toEqual({ belt: 'A', ratio: 1.1, from: 60, to: 95, lowersHealth: false })
+    expect(imbalanceOf({ belt: 'B', ratio: 1.42, range: [115, 145] })).toEqual({ belt: 'B', ratio: 1.42, from: 115, to: 145, lowersHealth: true })
+    expect(imbalanceOf({ state: 'none_found', stronger: null })).toBeNull()
+    expect(imbalanceOf({ state: 'unavailable' })).toBeNull()
     expect(imbalanceOf(null)).toBeNull()
-    expect(imbalanceOf({ ratio: 1.4 })).toBeNull()
   })
 
-  it('comes with a belts result', () => {
-    const r = parseResult({ format: 'vo-shaketune-result', tool: 'belts', data: { imbalance: { belt: 'B', ratio: 1.4, range: [115, 145] } } })
+  it('comes with a belts result, with its band', () => {
+    const r = parseResult({ format: 'vo-shaketune-result', tool: 'belts', data: { imbalance: { state: 'found', stronger: 'B', ratio: 1.4, from_hz: 115, to_hz: 145, lowers_health: true }, band: [10, 110] } })
     if (r?.tool !== 'belts') throw new Error('not belts')
-    expect(r.data.imbalance).toEqual({ belt: 'B', ratio: 1.4, from: 115, to: 145 })
+    expect(r.data.imbalance).toEqual({ belt: 'B', ratio: 1.4, from: 115, to: 145, lowersHealth: true })
+    expect(r.data.band).toEqual([10, 110])
+  })
+
+  it('reads the axes map’s state', () => {
+    const r = parseResult({ format: 'vo-shaketune-result', tool: 'axes_map', data: { map_state: 'no_motion', formatted_direction_vector: 'no motion seen', z_from_gravity: false, mirrored: true } })
+    if (r?.tool !== 'axes_map') throw new Error('not axes_map')
+    expect(r.data).toMatchObject({ mapState: 'no_motion', mirrored: true, zFromGravity: false })
+    const old = parseResult({ format: 'vo-shaketune-result', tool: 'axes_map', data: { formatted_direction_vector: 'y, z, -x' } })
+    if (old?.tool !== 'axes_map') throw new Error('not axes_map')
+    expect(old.data.mapState).toBeNull()
   })
 })
 

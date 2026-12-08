@@ -24,7 +24,7 @@ export function summary(tool: Exclude<MotionTool, 'live'>, r: ShakeTuneResult | 
     return g ? t('motion.rail.smoothest', { from: Math.round(g[0]), to: Math.round(g[1]) }) : t('motion.rail.no_smooth_range')
   }
   if (r.tool === 'axes_map') {
-    if (!isValidAxesMap(r.data.axesMap)) return t('tune.shaketune.undetermined')
+    if (!isValidAxesMap(r.data.axesMap)) return r.data.mapState === 'no_motion' ? t('motion.result.no_motion') : t('tune.shaketune.undetermined')
     const map = r.data.axesMap.replace(/\s+/g, '').split(',').join(', ')
     const current = r.data.current && isValidAxesMap(r.data.current) ? compactAxesMap(r.data.current) : null
     if (!current) return map
