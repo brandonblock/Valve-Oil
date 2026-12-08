@@ -225,8 +225,18 @@ fn write_tag_saves_the_slot_then_writes_its_tag() {
     assert_eq!(v.qbox.page, Page::Slots);
 }
 
+fn set_vars(s: &mut State, patch: &[(&str, serde_json::Value)]) {
+    let mut vars = s.printer.get("save_variables", "variables").clone();
+    if let Some(map) = vars.as_object_mut() {
+        for (k, v) in patch {
+            map.insert((*k).into(), v.clone());
+        }
+    }
+    s.printer.merge(&json!({"save_variables": {"variables": vars}}));
+}
+
 #[test]
-fn empty_slot_writes_a_tag_without_saving_and_can_write_again() {
+fn empty_slot_writes_a_tag_saves_the_slot_and_can_write_again() {
     // Without VO_BOX_RFID_WRITE, an empty slot (1D / slot 3) offers neither Filament nor Write tag.
     let (mut s, mut v) = load("box.json");
     act(&mut v, &mut s, BoxAction::Select(3));
@@ -234,31 +244,46 @@ fn empty_slot_writes_a_tag_without_saving_and_can_write_again() {
     assert!(!offered.contains(&BoxAction::OpenTagWrite(3).into()));
     assert!(!offered.contains(&BoxAction::Edit(3).into()));
 
-    // With VO_BOX_RFID_WRITE, an empty slot offers Write tag, not Filament.
+    // With VO_BOX_RFID_WRITE, an empty slot offers Write tag, not Filament; a loaded slot refuses OpenTagWrite.
     let (mut s, mut v) = load("box-slot-edit.json");
+    set_vars(&mut s, &[("slot3", json!(0))]);
     v.qbox.page = Page::Slots;
+    act(&mut v, &mut s, BoxAction::OpenTagWrite(1));
+    assert_eq!(v.qbox.page, Page::Slots, "loaded slot must not open tag-only page");
+
     act(&mut v, &mut s, BoxAction::Select(3));
     let offered = targets(&s, &v);
     assert!(offered.contains(&BoxAction::OpenTagWrite(3).into()));
     assert!(!offered.contains(&BoxAction::Edit(3).into()));
 
-    // Opening tag write starts with a valid filament and color, and hides Save / Read tag.
+    // Opening tag write on an unsaved empty slot hides Save / Read tag and keeps Write tag disabled until chosen.
     act(&mut v, &mut s, BoxAction::OpenTagWrite(3));
     let page_targets = targets(&s, &v);
-    assert!(page_targets.contains(&BoxAction::WriteTag.into()));
+    assert!(!page_targets.contains(&BoxAction::WriteTag.into()));
     assert!(!page_targets.contains(&BoxAction::Save.into()));
     assert!(!page_targets.contains(&BoxAction::ReadTag(3).into()));
     assert!(act(&mut v, &mut s, BoxAction::Save).is_empty());
+    assert!(act(&mut v, &mut s, BoxAction::WriteTag).is_empty());
 
-    // Writing on an empty slot skips SAVE_VARIABLE and lets the Box turn the spool.
+    // Picking a filament without a color still keeps Write tag disabled; picking a color enables it.
+    act(&mut v, &mut s, BoxAction::Material("PLA".into()));
+    assert!(!targets(&s, &v).contains(&BoxAction::WriteTag.into()));
+    act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
+    assert!(targets(&s, &v).contains(&BoxAction::WriteTag.into()));
+
+    // Writing on an empty slot saves the slot first and lets the Box turn the spool when _slot_empty holds.
     let effects = act(&mut v, &mut s, BoxAction::WriteTag);
-    assert!(scripts(&effects).is_empty(), "empty slot must not save slot variables");
+    let saved = scripts(&effects);
+    assert_eq!(saved.len(), 1, "empty slot saves its filament and color first");
+    assert!(saved[0].contains("SAVE_VARIABLE VARIABLE=filament_slot3"), "{}", saved[0]);
+    assert!(saved[0].contains("SAVE_VARIABLE VARIABLE=color_slot3 VALUE=\"['E5484D']\""), "{}", saved[0]);
     let write = effects.iter().find_map(|e| match e {
         Effect::TagWrite(c) => c.params["script"].as_str().map(String::from),
         _ => None,
     });
     let write = write.expect("tag write command sent");
     assert!(write.starts_with("VO_BOX_RFID_WRITE SLOT=3 FILAMENT="), "{write}");
+    assert!(write.ends_with("COLORS=E5484D"), "{write}");
     {
         let Page::Edit(e) = &mut v.qbox.page else { panic!() };
         let run = e.tag.as_mut().expect("the tag card opens");
@@ -271,10 +296,39 @@ fn empty_slot_writes_a_tag_without_saving_and_can_write_again() {
     assert!(done_targets.contains(&BoxAction::WriteTag.into()));
     assert!(done_targets.contains(&BoxAction::TagClose.into()));
 
-    // Tapping Write again immediately starts a fresh write with the same filament and color.
+    // While busy, Write again is disabled on the Done card.
+    s.printer.merge(&json!({"print_stats": {"state": "printing"}}));
+    assert!(!targets(&s, &v).contains(&BoxAction::WriteTag.into()));
+    s.printer.merge(&json!({"print_stats": {"state": "standby"}}));
+    assert!(targets(&s, &v).contains(&BoxAction::WriteTag.into()));
+
+    // Tapping Write again also saves the slot (when not already saved) and starts a fresh write.
     let again = act(&mut v, &mut s, BoxAction::WriteTag);
-    assert!(scripts(&again).is_empty());
+    assert_eq!(scripts(&again).len(), 1, "Write again saves the slot before writing");
     assert!(again.iter().any(|e| matches!(e, Effect::TagWrite(_))));
     let Page::Edit(e) = &v.qbox.page else { panic!() };
     assert_eq!(e.tag.as_ref().map(|r| &r.phase), Some(&tag::Phase::Running));
+}
+
+#[test]
+fn tag_turns_matches_box_rfid_slot_empty() {
+    let (mut s, _) = load("box-slot-edit.json");
+    // Missing slot3 variable -> not empty.
+    assert!(!tag::turns(&s.printer, 3));
+    // slot3 == 0, neither slot_sync nor last_load_slot, inlet clear (runout_button == 1) -> turns.
+    set_vars(&mut s, &[("slot3", json!(0))]);
+    assert!(tag::turns(&s.printer, 3));
+    // Still last_load_slot after a runout -> waits for hand turn.
+    set_vars(&mut s, &[("last_load_slot", json!("slot3"))]);
+    assert!(!tag::turns(&s.printer, 3));
+    set_vars(&mut s, &[("last_load_slot", json!("slot1")), ("slot_sync", json!("slot3"))]);
+    assert!(!tag::turns(&s.printer, 3));
+    // Back to clear variables, but inlet sensor sees filament (runout_button == 0) -> waits for hand turn.
+    set_vars(&mut s, &[("slot_sync", json!("slot1"))]);
+    s.printer.merge(&json!({"box_stepper slot3": {"runout_button": 0}}));
+    assert!(!tag::turns(&s.printer, 3));
+    // Inlet clear again, but QIDI still marks slot3 fed -> waits for hand turn.
+    set_vars(&mut s, &[("slot3", json!(1))]);
+    s.printer.merge(&json!({"box_stepper slot3": {"runout_button": 1}}));
+    assert!(!tag::turns(&s.printer, 3));
 }

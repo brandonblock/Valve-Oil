@@ -153,7 +153,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, v: &BoxView) {
         Page::Edit(e) if b.slot(e.slot).is_some() => {
             edit::draw(ui, s, &b, e);
             if let Some(run) = &e.tag {
-                tag::draw(ui, &s.printer, run);
+                tag::draw(ui, &s.printer, run, !b.busy && b.can_write_tag);
             }
         }
         Page::Heater(h) if b.climate(h.number).is_some_and(|c| c.heater.is_some()) => heater::draw(ui, s, &b, h),
@@ -253,7 +253,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
             }
         }
         BoxAction::OpenTagWrite(i) => {
-            if let Some(sl) = slot_of(i).filter(|sl| model::slot_actions(&b, sl).write_tag) {
+            if let Some(sl) = slot_of(i).filter(|sl| !sl.present && model::slot_actions(&b, sl).write_tag) {
                 v.selected = Some(i);
                 v.page = Page::Edit(Edit::open_tag_write(s, &b, &sl));
             }
@@ -271,21 +271,16 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
             if b.busy || !b.can_write_tag || e.tag.as_ref().is_some_and(|r| r.phase == tag::Phase::Running) {
                 return Vec::new();
             }
-            // Empty-slot writes and follow-up writes (e.g. flipping a double-sided spool) don't rewrite slot variables.
-            let save = if !e.tag_only && e.tag.is_none() {
-                let colors = s.filament_list.as_ref().map(filaments::legacy_colors).unwrap_or_default();
-                let saved_vendor = edit::saved_vendor(s, e.slot);
-                filaments::save_script(&sl, &e.picked, true, saved_vendor.as_deref(), &colors)
-            } else {
-                None
-            };
+            let colors = s.filament_list.as_ref().map(filaments::legacy_colors).unwrap_or_default();
+            let saved_vendor = edit::saved_vendor(s, e.slot);
+            let save = filaments::save_script(&sl, &e.picked, true, saved_vendor.as_deref(), &colors);
             let name = edit::picked_name(s, &b, e);
             e.tag = Some(tag::TagRun {
                 slot: e.slot,
                 after: tag::job(&s.printer).map_or(0, |j| j.run),
                 filament: name,
                 color,
-                turns: tag::turns(&s.printer, e.slot, sl.present),
+                turns: tag::turns(&s.printer, e.slot),
                 phase: tag::Phase::Running,
             });
             let write = Call::gcode(cmd::write_tag(e.slot, &filament, &[color]));

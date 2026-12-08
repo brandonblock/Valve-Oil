@@ -79,11 +79,20 @@ fn mine(p: &Printer, run: &TagRun) -> Option<Job> {
     job(p).filter(|j| j.run > run.after && j.action == "write" && !j.test)
 }
 
-/// Whether the Box turns the spool: no filament fed from the slot (VO UI's `turns`).
-pub fn turns(p: &Printer, slot: usize, present: bool) -> bool {
-    let fed = p.variable(&format!("slot{slot}"));
-    let fed = fed.as_f64().or_else(|| fed.as_str().and_then(|v| v.parse().ok())).unwrap_or(0.0);
-    !present && fed == 0.0
+/// Whether the Box turns the spool: matches `box_rfid.py`'s `_slot_empty` (QIDI counts the slot empty, neither
+/// `slot_sync` nor `last_load_slot` names it, and its inlet sensor sees no filament).
+pub fn turns(p: &Printer, slot: usize) -> bool {
+    let name = format!("slot{slot}");
+    let fed = p.variable(&name);
+    if fed.as_f64().or_else(|| fed.as_str().and_then(|v| v.parse().ok())) != Some(0.0) {
+        return false;
+    }
+    if p.variable("slot_sync").as_str() == Some(name.as_str())
+        || p.variable("last_load_slot").as_str() == Some(name.as_str())
+    {
+        return false;
+    }
+    p.num(&format!("box_stepper {name}"), "runout_button") == Some(1.0)
 }
 
 /// `refusal`: why a tag wasn't written, in the operator's terms.
@@ -127,7 +136,7 @@ fn failure(p: &Printer, run: &TagRun, message: Option<&str>) -> (String, String)
 }
 
 /// The card over the filament page.
-pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun) {
+pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool) {
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     let t = ui.theme;
     let (ink, ink_2, ink_3, accent_ink) = (t.ink, t.ink_2, t.ink_3, t.accent_ink);
@@ -152,6 +161,7 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun) {
                 body,
                 ink_2,
             ),
+            ("If the spool has a tag on the other side, flip it over before writing again.".into(), body, ink_2),
         ],
         Phase::Failed(m) => {
             let (lead, rest) = failure(p, run, m.as_deref());
@@ -237,7 +247,7 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun) {
                 ButtonKind::Plain,
                 Label::new("Write again", 16.0),
                 BoxAction::WriteTag.into(),
-                true,
+                can_write,
             );
             widgets::button(ui, done, ButtonKind::Primary, Label::new("Done", 16.0), BoxAction::TagClose.into(), true);
         }

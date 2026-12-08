@@ -95,20 +95,11 @@ impl Edit {
         }
     }
 
-    /// Opened from an empty Box slot to write a spool tag (VO UI's `TagWriteDialog`): falls back to the first
-    /// database filament and first palette color (page 1) when the slot holds nothing saved.
+    /// Opened from an empty Box slot to write a spool tag (VO UI's `TagWriteDialog`). Keeps `Write tag` disabled
+    /// until a filament and color are chosen when the slot holds nothing saved.
     pub fn open_tag_write(s: &State, b: &BoxModel, slot: &Slot) -> Edit {
         let mut e = Self::open(s, b, slot);
         e.tag_only = true;
-        if e.picked.filament.is_none() {
-            if let Some(first) = database(s, b).and_then(|db| db.first()) {
-                e.picked.filament = Some(first.id.clone());
-                e.material = first.kind.clone();
-            }
-        }
-        if e.picked.color.is_none() {
-            e.picked.color = palette(s, b, slot.color).into_iter().next().or(Some(Color::WHITE));
-        }
         e
     }
 
