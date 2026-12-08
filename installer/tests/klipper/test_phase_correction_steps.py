@@ -14,7 +14,7 @@ Batch mode needs Linux, a C compiler, cffi and greenlet, as on the printers."""
 from __future__ import annotations
 
 import json
-import importlib.util
+import importlib.machinery
 import math
 import re
 import shutil
@@ -68,7 +68,8 @@ def muted(log: str) -> list:
 
 
 # QIDI's save_variables, which the profile's on/off choice uses, imports requests.
-HAS_REQUESTS = importlib.util.find_spec("requests") is not None
+# Looked up on the path, since other tests may put a stand-in in sys.modules that klippy, run on its own, won't see.
+HAS_REQUESTS = importlib.machinery.PathFinder.find_spec("requests") is not None
 
 
 @unittest.skipUnless(steps_test.CAN_RUN and HAS_REQUESTS, steps_test.WHY_NOT + " (and requests)")
