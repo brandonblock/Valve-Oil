@@ -120,10 +120,13 @@ export function niceStep(raw: number) {
 /** A point marked on the mesh, in bed coordinates. */
 export type MeshMarker = { x: number; y: number; label: string }
 
-/** A mesh shown on the Bed mesh tab in place of the loaded one, such as a bed soak change map. */
+/** A mesh shown in the Bed mesh card in place of the loaded one, such as a bed soak change map. */
 export type MeshPreview = { title: string; mesh_min: [number, number]; mesh_max: [number, number]; matrix: number[][]; markers: MeshMarker[] }
 
 export const meshPreview = createStore<MeshPreview | null>(null)
+
+/** The Bed mesh card's element id, which a bed soak's View in 3D scrolls to, since both are on the Bed tab. */
+export const MESH_CARD_ID = 'tune-bed-mesh'
 
 /** How the mesh is drawn. Kept for the session, as Fluidd keeps its mesh settings. The Z axis starts fitted to the
  * mesh, where Fluidd starts at 2 mm and most beds look flat. */

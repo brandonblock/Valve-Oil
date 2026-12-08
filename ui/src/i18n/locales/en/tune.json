@@ -1,9 +1,9 @@
 {
   "screen": {
     "title": "Tune",
-    "tab_mesh": "Bed mesh",
-    "tab_soak": "Bed soak",
-    "tab_calibrate": "Calibrate"
+    "tab_bed": "Bed",
+    "tab_probe": "Probe",
+    "tab_motion": "Motion"
   },
   "shared": {
     "home_all": "Home all",
@@ -32,7 +32,6 @@
     "confirm_button": "Save and restart",
     "waiting": "Waiting for Save config",
     "changed": "{{list}} not yet saved to printer.cfg.",
-    "changed_more": "{{list}}, and {{more}} more, not yet saved to printer.cfg.",
     "unconfirmed": "The last save to printer.cfg couldn't be confirmed. Save config again to make sure it's stored.",
     "not_printing": "Not during a print",
     "runs_save_config": "Runs SAVE_CONFIG, which restarts Klipper"
@@ -133,7 +132,6 @@
     "open": "OPEN",
     "endstops_empty": "Use the refresh button to update endstop status.",
     "endstops_note": "The nozzle is the Z probe. QUERY_PROBE can't check its load cell; use the load-cell check instead.",
-    "probe": "Probe",
     "probe_accuracy": "Probe accuracy",
     "samples": "Samples",
     "run_center": "Run at bed center",
@@ -146,6 +144,10 @@
     "z_offset_hint": "PROBE_CALIBRATE probes the bed, then you lower the nozzle onto a sheet of paper. The difference becomes the probe's Z offset, saved with Save config.",
     "probe_calibrate": "Probe calibrate",
     "z_endstop_calibrate": "Z endstop calibrate"
+  },
+  "probe": {
+    "saved": "Saved",
+    "new": "New"
   },
   "load_cell": {
     "title": "Nozzle load-cell check",
@@ -164,24 +166,6 @@
     "caution": "A detected response does not verify the homing trigger. For any other result, don't press harder, and don't home or probe until the cause is understood."
   },
   "shaper": {
-    "title": "Input shaper",
-    "axes_both": "X and Y",
-    "confirm_title": "Calibrate input shaper, {{axes}}",
-    "confirm_empty": "Empty the bed first: take off any print and anything loose.",
-    "confirm_body": "The toolhead shakes hard at the test point for about two minutes per axis, moving up to about 20 mm either side. Then Klipper picks a shaper for each axis and applies it until it restarts; Save config keeps it.",
-    "confirm_body_home": "The printer homes first. The toolhead shakes hard at the test point for about two minutes per axis, moving up to about 20 mm either side. Then Klipper picks a shaper for each axis and applies it until it restarts; Save config keeps it.",
-    "start": "Start calibration",
-    "axis": "{{axis}} axis",
-    "damping": "damping {{value}}",
-    "pending": "New: {{type}} {{freq}}, waiting for Save config",
-    "unshaped": "Input shaping is off for this axis now",
-    "from_config": "From printer.cfg when Klipper started.",
-    "not_saved": "No input shaper calibration is saved. Until there is, homing keeps acceleration at QIDI's 10000 mm/s² for leveling and mesh moves.",
-    "both_axes": "Both axes",
-    "empty_bed": "Empty the bed before calibrating. The toolhead shakes hard during the test.",
-    "last_calibration": "Last calibration",
-    "recommended": "Recommended {{type}} at {{freq}} Hz",
-    "calculating": "Calculating",
     "col_shaper": "Shaper",
     "col_frequency": "Frequency",
     "col_vibrations": "Vibrations",
