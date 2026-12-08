@@ -187,6 +187,16 @@ class Tree:
         raise AssertionError(f"{name}'s output was cut short five times")
 
 
+def by_oid(dump: str) -> dict:
+    """Each object's commands in order. How commands for different objects interleave depends on host timing in batch
+    mode, so streams are compared per object."""
+    out: dict = {}
+    for line in dump.splitlines():
+        m = re.search(r"\boid=(\d+)", line)
+        out.setdefault(int(m.group(1)) if m else None, []).append(line.strip())
+    return out
+
+
 def decode_steps(dump: str) -> dict:
     """Step clocks and directions per step pin, decoded as the MCU runs queue_step."""
     pins, clocks, dirs, steps = {}, {}, {}, {}
@@ -246,14 +256,14 @@ class PhaseShiftStepsTest(unittest.TestCase):
             two_us + "\nTEST_PHASE_SHIFT STEPPER=stepper_x MAG=0\nTEST_PHASE_SHIFT STEPPER=stepper_y MAG=0", MOVES))
         self.assertGreater(len(plain["PC14"]), 10000)
         self.assertEqual(zero, plain)
-        self.assertEqual(zero_commands, plain_commands)
+        self.assertEqual(by_oid(zero_commands), by_oid(plain_commands))
 
     def test_removed_filter_matches_no_filter(self) -> None:
         plain, plain_commands, _ = self.tree.run(gcode("TEST_FLUSH\nTEST_FLUSH", MOVES))
         removed, removed_commands, _ = self.tree.run(gcode(
             "TEST_PHASE_SHIFT STEPPER=stepper_x MAG=0.004\nTEST_PHASE_SHIFT STEPPER=stepper_x OFF=1", MOVES))
         self.assertEqual(removed, plain)
-        self.assertEqual(removed_commands, plain_commands)
+        self.assertEqual(by_oid(removed_commands), by_oid(plain_commands))
 
     def test_h4_table_shifts_the_steps_through_kinematics_changes(self) -> None:
         body = (MOVES + "SET_INPUT_SHAPER SHAPER_FREQ_X=60 SHAPER_TYPE_X=zv\n" + MOVES

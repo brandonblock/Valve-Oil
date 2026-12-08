@@ -117,7 +117,7 @@ class PhaseCorrectionStepsTest(unittest.TestCase):
         plain, plain_commands, _ = self.run_gcode("", HOMING, module=False)
         off, off_commands, _ = self.run_gcode("", HOMING, module=True, on=False)
         self.assertTrue(off == plain)
-        self.assertTrue(off_commands == plain_commands)
+        self.assertTrue(steps_test.by_oid(off_commands) == steps_test.by_oid(plain_commands))
         # Switching on installs the filter (one flush), switching off removes it and the 2 us tolerance (another).
         flushed, flushed_commands, _ = self.run_gcode("TEST_FLUSH\nTEST_FLUSH", steps_test.MOVES, module=False)
         switched, switched_commands, log = self.run_gcode(
@@ -126,7 +126,7 @@ class PhaseCorrectionStepsTest(unittest.TestCase):
         self.assertEqual(re.findall(r"vo_test_phase_correction_fakes filters (.*)", log), ["2e-06 True", "2.5e-05 False"])
         self.assertGreater(len(flushed["PC14"]), 10000)
         self.assertTrue(switched == flushed)
-        self.assertTrue(switched_commands == flushed_commands)
+        self.assertTrue(steps_test.by_oid(switched_commands) == steps_test.by_oid(flushed_commands))
 
     def test_mcu_stats_carry_bytes_write(self) -> None:
         _, _, log = self.run_gcode("TEST_TX_BYTES", steps_test.MOVES + "M400\nTEST_TX_BYTES", module=True, on=False)
