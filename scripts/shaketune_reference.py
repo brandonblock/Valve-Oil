@@ -10,8 +10,8 @@ Each recording is described by a small spec, the `synth` object in the reference
 Rust tests make its samples from it with the same arithmetic (sines, a linear sweep through resonances, acceleration
 pulses, and xorshift64* noise), so no recording is committed.
 
-Upstream runs as published except for the fixes Valve Oil's port makes (openspec/changes/add-shaketune/design.md and
-openspec/changes/tune-motion-live/design.md): damping from the half-power points of the power spectrum (max/2), the last
+Upstream runs as published except for the fixes Valve Oil's port makes (openspec/changes/archive/2026-12-06-add-shaketune/design.md and
+openspec/changes/archive/2026-12-08-tune-motion-live/design.md): damping from the half-power points of the power spectrum (max/2), the last
 mechanical health range inclusive, each belt's own peaks in the offset table, and WobbleScope's corrections
 (mjonuschat/wobblescope, GPL-3.0-or-later, ported here as in the Rust port, which lists them in its README). They're
 applied by replacing the functions concerned, so the reference is what the port must compute. The cruise and rest

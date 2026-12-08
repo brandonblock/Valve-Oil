@@ -1,4 +1,4 @@
-// Frames written by hand from the layout in openspec/changes/tune-motion-live/design.md "Interfaces between the parts",
+// Frames written by hand from the layout in openspec/changes/archive/2026-12-08-tune-motion-live/design.md "Interfaces between the parts",
 // byte by byte, so the decoder is held to the document rather than to an encoder written beside it.
 import { describe, expect, it } from 'vitest'
 import { decodeFrame, holdMessage, levelLog, levelPower, parseTextFrame, powerLevel, resumeMessage, stopHoldMessage, tapMessage, type SpectrumFrame, type TracesFrame } from './live-protocol'

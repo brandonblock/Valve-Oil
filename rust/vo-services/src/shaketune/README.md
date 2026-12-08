@@ -3,7 +3,7 @@
 `vo-services shaketune analyze <capture.vost> <result.json>` analyzes what Valve Oil's Klipper module
 (`installer/klipper/extras/shaketune.py`) recorded for one of Shake&Tune's tools. It writes the result for Valve Oil UI
 and for the module, which prints `summary` to Klipper's console. The design is in
-`openspec/changes/add-shaketune/design.md`. In short:
+`openspec/changes/archive/2026-12-06-add-shaketune/design.md`. In short:
 - It runs at nice 19 in the idle I/O class, on one thread, and holds one measurement's samples at a time (both belts
   for a belt comparison).
 - It writes the result through `.<name>.tmp` and a rename.

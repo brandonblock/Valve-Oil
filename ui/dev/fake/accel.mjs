@@ -1,6 +1,6 @@
 // The live accelerometer: Valve Oil's status service's /vo-status/live websocket on a Max 4, from mockup C's model of
 // a LIS2DW on the toolhead (damped modes per axis, the hotend fan at 133 Hz). It sends the frames vo-status does
-// (openspec/changes/tune-motion-live/design.md "Interfaces between the parts"): spectra and traces ten times a second,
+// (openspec/changes/archive/2026-12-08-tune-motion-live/design.md "Interfaces between the parts"): spectra and traces ten times a second,
 // peaks twice a second, and state and tap frames. It takes tap, resume and hold commands, runs VO_SHAKETUNE_HOLD, and
 // gives shaketune.mjs sweeps tagged with their frequency and stepped moves, so a running test draws in Motion.
 //

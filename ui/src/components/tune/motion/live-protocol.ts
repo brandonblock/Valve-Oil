@@ -1,5 +1,5 @@
 // The live accelerometer's WebSocket frames from vo-status (/vo-status/live), decoded byte for byte as
-// openspec/changes/tune-motion-live/design.md "Interfaces between the parts" lays them out. vo-status's encoder is
+// openspec/changes/archive/2026-12-08-tune-motion-live/design.md "Interfaces between the parts" lays them out. vo-status's encoder is
 // rust/vo-services/src/status/accel.rs; the two are tested against the same layout.
 //
 // Binary frames, little-endian:

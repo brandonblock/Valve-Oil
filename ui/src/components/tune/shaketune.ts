@@ -4,7 +4,7 @@
 // Each result is a JSON file in the config root's vo_shaketune/<tool>/ folder, written by `vo-services shaketune
 // analyze`: an envelope (tool, name, created, params, summary, warnings) and `data`, upstream Shake&Tune's
 // get_plot_data() for the tool with numpy arrays as arrays, tuples as arrays, and a dict keyed by numbers as
-// [key, value] pairs (openspec/changes/add-shaketune/design.md, rust/vo-services/src/shaketune/README.md).
+// [key, value] pairs (openspec/changes/archive/2026-12-06-add-shaketune/design.md, rust/vo-services/src/shaketune/README.md).
 // Everything here reads missing or misshapen fields as absent, so a field named differently costs a chart, not the card.
 import { gcode } from '../control/gcode'
 
