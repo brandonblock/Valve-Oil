@@ -87,7 +87,6 @@
   },
   "settings": {
     "enable_box": "Usar QIDI Box",
-    "enable_box_help": "Las impresiones cargan cada filamento desde su ranura del Box, también las iniciadas desde Fluidd o un laminador. Desactivado, todas las impresiones usan la bobina externa.",
     "auto_read_rfid": "Detección al insertar",
     "auto_read_rfid_help": "Al insertar filamento, el Box lee la información del filamento, lo que tarda unos 20 segundos.",
     "auto_init_detect": "Detección al arrancar",

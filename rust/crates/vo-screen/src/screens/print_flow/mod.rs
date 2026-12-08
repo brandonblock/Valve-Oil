@@ -1,6 +1,6 @@
 //! The screens around Printing (mockups `print-start`, `tune`, `objects`, `runout`, `finished`, `cancel-ask`, and
 //! `temps-chart`, approved 2026-12-06): the print start's stages, Tune, leaving objects out, a pause after a Box
-//! runout, a finished print, and the heaters' chart. Their state while the operator uses them is [`PrintView`], part
+//! runout, the print start's question about the external spool, a finished print, and the heaters' chart. Their state while the operator uses them is [`PrintView`], part
 //! of what the operator is looking at; their touches are [`PrintAction`]s, which `app::print_flow` carries out with
 //! VO UI's commands.
 //!
@@ -12,6 +12,7 @@ pub mod finished;
 pub mod objects;
 pub mod pause_layer;
 pub mod runout;
+pub mod spool_choice;
 pub mod start;
 pub mod tune;
 
@@ -220,6 +221,8 @@ pub enum Screen {
     Tune,
     Objects,
     Runout(Runout),
+    /// Paused at the start, asking whether to print every filament from the external spool.
+    SpoolChoice,
     Finished,
 }
 
@@ -234,6 +237,9 @@ pub fn screen(s: &State, view: &PrintView, job: &Job) -> Option<Screen> {
             Page::Tune => return Some(Screen::Tune),
             Page::Objects if objects::count(p).0 > 0 => return Some(Screen::Objects),
             _ => {}
+        }
+        if spool_choice::pending(p) {
+            return Some(Screen::SpoolChoice);
         }
         if let Some(r) = runout(p) {
             return Some(Screen::Runout(r));
@@ -251,6 +257,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, job: &Job) -> bool
         Some(Screen::Tune) => tune::draw(ui, s, view),
         Some(Screen::Objects) => objects::draw(ui, s, view),
         Some(Screen::Runout(r)) => runout::draw(ui, s, view, &r),
+        Some(Screen::SpoolChoice) => spool_choice::draw(ui, s, view),
         Some(Screen::Finished) => finished::draw(ui, s, job),
         None => return false,
     }
@@ -281,6 +288,12 @@ pub fn bar(s: &State, view: &PrintView, job: &Job) -> Option<Bar> {
             let slot = crate::data::qbox::slot_label(r.slot);
             Some(Bar { status: format!("Paused · {slot} ran out"), warn: true, progress, ..Bar::default() })
         }
+        Screen::SpoolChoice => Some(Bar {
+            status: "Paused · external spool at the toolhead".into(),
+            warn: true,
+            progress,
+            ..Bar::default()
+        }),
         Screen::Finished => {
             let at = s
                 .last_job
@@ -402,6 +415,7 @@ pub fn warm(ui: &mut Ui<Action>, s: &State) {
     objects::draw(ui, s, &view);
     let r = Runout { slot: 0, continuing: None, error: String::new() };
     runout::draw(ui, s, &view, &r);
+    spool_choice::draw(ui, s, &view);
     finished::draw(ui, s, &job);
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     chart::draw(ui, s, &view, screen);
@@ -496,6 +510,11 @@ mod tests {
             screen(&s, &v, &Job::read(&s.printer)),
             Some(Screen::Runout(Runout { slot: 1, continuing: None, error: String::new() }))
         );
+        s.printer.set_objects(&json!({"objects": ["print_stats", "vo_box_runout_continue", spool_choice::MACRO]}));
+        s.printer.merge(&json!({spool_choice::MACRO: {"pending": 1}}));
+        assert_eq!(screen(&s, &v, &Job::read(&s.printer)), Some(Screen::SpoolChoice), "the start's question first");
+        s.printer.merge(&json!({spool_choice::MACRO: {"pending": 0}}));
+        assert!(matches!(screen(&s, &v, &Job::read(&s.printer)), Some(Screen::Runout(_))), "answered");
         s.printer.merge(&json!({"print_stats": {"state": "complete"}}));
         assert_eq!(screen(&s, &v, &Job::read(&s.printer)), Some(Screen::Finished));
         s.printer.merge(&json!({"print_stats": {"state": "standby", "filename": ""}}));

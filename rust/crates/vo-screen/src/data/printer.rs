@@ -115,12 +115,18 @@ const SUBSCRIBE_TYPES: &[&str] = &["heater_generic ", "fan_generic ", "box_stepp
 const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("motion_report", &["live_velocity", "live_extruder_velocity"]),
     ("exclude_object", &["objects", "excluded_objects"]),
+    // The print start's question about the external spool, without the start's saved parameters.
+    (crate::screens::print_flow::spool_choice::MACRO, &["pending"]),
 ];
 /// Configuration sections kept from `configfile.settings`: heater limits and the bed's size.
 const SETTINGS: &[&str] = &["extruder", "heater_bed", "stepper_x", "stepper_y"];
 /// Objects subscribed only while Control's Move tab shows them, since the toolhead's position changes with every move.
-const SUBSCRIBE_MOVES: &[(&str, &[&str])] =
-    &[("toolhead", &["position", "homed_axes", "axis_minimum", "axis_maximum"]), ("stepper_enable", &["steppers"])];
+/// `idle_timeout` says whether Klipper is busy, which a move without homing waits out.
+const SUBSCRIBE_MOVES: &[(&str, &[&str])] = &[
+    ("toolhead", &["position", "homed_axes", "axis_minimum", "axis_maximum"]),
+    ("stepper_enable", &["steppers"]),
+    ("idle_timeout", &["state"]),
+];
 
 impl Printer {
     /// The `printer.objects.subscribe` objects for what this printer has: what the screens read and nothing else.
@@ -407,7 +413,7 @@ mod tests {
 
     fn max4() -> Printer {
         let mut p = Printer::default();
-        p.set_objects(&json!({"objects": ["webhooks", "heater_generic heater_box1", "extruder", "heater_bed", "heater_generic chamber", "fan_generic auxiliary_cooling_fan", "motion_report", "box_stepper slot0", "gcode_macro T0", "toolhead"]}));
+        p.set_objects(&json!({"objects": ["webhooks", "heater_generic heater_box1", "extruder", "heater_bed", "heater_generic chamber", "fan_generic auxiliary_cooling_fan", "motion_report", "box_stepper slot0", "gcode_macro T0", "toolhead", "idle_timeout"]}));
         p
     }
 
@@ -430,11 +436,13 @@ mod tests {
         assert!(objects.contains_key("box_stepper slot0") && objects.contains_key("fan_generic auxiliary_cooling_fan"));
         assert_eq!(objects["motion_report"], json!(["live_velocity", "live_extruder_velocity"]));
         assert!(!objects.contains_key("gcode_macro T0") && !objects.contains_key("toolhead"));
+        assert!(!objects.contains_key("idle_timeout"));
         assert!(!objects.contains_key("print_stats"), "only objects the printer has");
         let mut moving = max4();
         moving.watch_moves = true;
         let sub = moving.subscription();
         assert_eq!(sub["objects"]["toolhead"], json!(["position", "homed_axes", "axis_minimum", "axis_maximum"]));
+        assert_eq!(sub["objects"]["idle_timeout"], json!(["state"]));
     }
 
     #[test]

@@ -112,7 +112,7 @@ Before starting a file, the VO screen SHALL offer the same one-print choices as 
 
 #### Scenario: Box slots or the external spool
 - **WHEN** an operator starts a file from the VO screen with each filament matched to a Box slot or the external spool
-- **THEN** the screen saves each tool's slot and whether the print uses the Box before the print starts, as QIDI's app does, and shows VO UI's warning when a filament is matched to an external spool with no filament detected at the toolhead, still allowing the start as VO UI does
+- **THEN** the screen offers and saves each filament's source as VO UI's print dialog does, so an external spool choice lasts one print and leaves Use QIDI Box as it was, and shows VO UI's warning when the external spool is chosen with no filament detected at the toolhead, still allowing the start as VO UI does
 
 #### Scenario: Mesh chosen for one print
 - **WHEN** an operator picks a saved mesh on the VO screen and starts the print
@@ -126,11 +126,15 @@ When a print pauses because a Box slot ran out, the VO screen SHALL offer the sa
 - **THEN** the print resumes feeding from that slot, and VO UI shows that slot as the one feeding
 
 ### Requirement: Moving and homing on the touchscreen
-The VO screen SHALL home X, Y, and Z each on their own and all together. Its Z controls SHALL call moving the bed toward the nozzle up and away from it down, and SHALL send Z all the way up and all the way down in one touch each, within the printer's limits.
+The VO screen SHALL home X, Y, and Z each on their own and all together, and SHALL move an axis that isn't homed only after the operator turns on VO UI's move without homing. Its Z controls SHALL call moving the bed toward the nozzle up and away from it down, and SHALL send Z all the way up and all the way down in one touch each, within the printer's limits.
 
 #### Scenario: Home Z before X and Y
 - **WHEN** an operator touches Home Z while X or Y is not homed
 - **THEN** the printer homes X and Y first, then Z
+
+#### Scenario: Moving an axis that isn't homed
+- **WHEN** an operator turns on No homing on the VO screen while an axis isn't homed, and accepts its warning unless Fluidd's FORCE_MOVE warning is off
+- **THEN** the unhomed axes jog with no limits and the motors turn off after each such move, as from VO UI, until every axis is homed, a print starts, or the operator leaves Move
 
 ### Requirement: QIDI Box slots on the touchscreen
 The VO screen SHALL show each QIDI Box slot's filament, color, and state as VO UI shows them, and SHALL let an operator set a slot's filament, write it to the spool's tag, and load, unload, or eject a slot. It SHALL show only the slot actions VO UI's Box card shows for where the slot's filament is. The materials and brands it offers SHALL be the lists edited in VO UI.

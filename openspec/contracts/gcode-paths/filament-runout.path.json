@@ -55,12 +55,14 @@
     {
       "name": "resume_by_filament_source",
       "source_macro": "RESUME",
-      "condition": "the print is paused",
+      "condition": "the print is paused; a print start waiting on the external spool question resumes through _VO_START_SPOOL_CHOICE first",
       "slice": {
         "start": "{% if printer['pause_resume'].is_paused|int == 1 %}"
       },
       "must_include_order": [
-        "{% if box_enabled %}",
+        "{% if printer[\"gcode_macro _VO_START_SPOOL_CHOICE\"].pending %}",
+        "_VO_START_SPOOL_CHOICE",
+        "{% elif box_enabled %}",
         "OPTIMIZED_MOVE_TO_TRASH",
         "M109 S{resume_temp}",
         "TRY_RESUME_PRINT",

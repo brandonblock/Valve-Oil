@@ -189,7 +189,9 @@ fn winsize(cols: u16, rows: u16) -> libc::winsize {
 fn open_pty(cols: u16, rows: u16) -> io::Result<(File, File)> {
     let mut master: libc::c_int = -1;
     let mut slave: libc::c_int = -1;
-    let mut size = winsize(cols, rows);
+    let size = winsize(cols, rows);
+    // glibc takes the size as const and macOS as mut; openpty only reads it.
+    let size_ptr = (&raw const size).cast_mut();
     // SAFETY: openpty(3) writes the two descriptors and reads the size; no name or settings are asked for.
     let status = unsafe {
         libc::openpty(
@@ -197,7 +199,7 @@ fn open_pty(cols: u16, rows: u16) -> io::Result<(File, File)> {
             &mut slave,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
-            &mut size,
+            size_ptr,
         )
     };
     if status != 0 {

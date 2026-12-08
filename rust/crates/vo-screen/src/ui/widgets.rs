@@ -140,6 +140,10 @@ pub enum ButtonKind {
     Danger,
     /// `.btn.tool-on`: the chosen option, accent tint with an accent ring.
     On,
+    /// `.hot`: a move with no limits, a red tint over the inset color with red text.
+    Hot,
+    /// `.nohome.on`: a switch to moves with no limits, on: filled red.
+    DangerOn,
 }
 
 /// A button's content: an optional icon and label, and its text size.
@@ -200,6 +204,12 @@ pub fn button<A: Clone + PartialEq>(ui: &mut Ui<A>, r: Rect, kind: ButtonKind, l
             (if pressed { t.bad_tint } else { Color::TRANSPARENT }, Ring::outset(t.crimson, 1.0), t.bad)
         }
         ButtonKind::On => (t.accent_tint, Ring::inset(t.accent, 1.5), t.accent_ink),
+        ButtonKind::Hot => {
+            (t.inset.mix(t.bad, if pressed { 0.36 } else { 0.2 }), Ring::outset(t.bad.with_alpha(0.45), 1.0), t.bad)
+        }
+        ButtonKind::DangerOn => {
+            (if pressed { t.bad.mix(Color::WHITE, 0.12) } else { t.bad }, Ring::outset(t.bad, 1.0), t.surface)
+        }
     };
     if !enabled {
         fill = fill.with_alpha(fill.a as f32 / 255.0 * 0.45);

@@ -58,6 +58,12 @@ impl BoxState {
     }
 }
 
+/// Use QIDI Box, QIDI's saved `enable_box` (`box-model.ts` `enabled`): on only when it is 1.
+pub fn box_enabled(p: &Printer) -> bool {
+    let v = p.variable("enable_box");
+    v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())) == Some(1.0)
+}
+
 /// `qidiBoxSlotLabel`.
 pub fn slot_label(index: usize) -> String {
     if index == EXTERNAL_SLOT {

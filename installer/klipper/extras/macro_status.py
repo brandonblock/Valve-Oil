@@ -14,6 +14,8 @@
 #   vendor_flow    QIDI's tool change, T_MANAGER, is registered
 #   loaded_slot    the slot multi_color_controller reports as loaded, or ""
 #                  without it
+#   hub_clear      a USB Box's hub sensor reads no filament; False with
+#                  filament, with no USB Box, or with no reading
 #   max_accel      [printer] max_accel from printer.cfg
 #   input_shaper   loaded: [input_shaper] exists, so SET_INPUT_SHAPER works
 #                  unshaped_axes: axes whose live shaper has no frequency, so
@@ -92,6 +94,12 @@ class MacroStatus:
         box = self._status("multi_color_controller", eventtime).get("box")
         return box.get("loaded_slot", "") if hasattr(box, "get") else ""
 
+    def hub_clear(self):
+        # box_extras' b_endstop_state is 0 with filament at the hub and 1
+        # without (qidi-box/hardware-and-protocols.md).
+        extras = self.printer.lookup_object("box_extras", None)
+        return getattr(extras, "b_endstop_state", None) == 1
+
     def unshaped_axes(self, input_shaper):
         if input_shaper is None:
             return "".join(SHAPER_AXES)
@@ -133,6 +141,7 @@ class MacroStatus:
             "box_available": self.box_available(eventtime),
             "vendor_flow": self.vendor_flow(),
             "loaded_slot": self.loaded_slot(eventtime),
+            "hub_clear": self.hub_clear(),
             "max_accel": self.max_accel,
             "input_shaper": self.input_shaper(),
         }

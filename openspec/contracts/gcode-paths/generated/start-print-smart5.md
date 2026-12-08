@@ -15,7 +15,7 @@ Ordered invariants:
 - `M1002 R1`
 - `G29.0`
 - `OPTIMIZED_PRINT_START_HOME BEDTEMP=[bed_temperature_initial_layer_single]`
-- `OPTIMIZED_START_PRINT_FILAMENT_PREP EXTRUDER=[initial_no_support_extruder] FIRSTLAYERTEMP=[nozzle_temperature_initial_layer] PURGETEMP={nozzle_temperature_range_high[initial_tool]} BEDTEMP=[bed_temperature_initial_layer_single]`
+- `OPTIMIZED_START_PRINT_FILAMENT_PREP EXTRUDER=[initial_no_support_extruder] FIRSTLAYERTEMP=[nozzle_temperature_initial_layer] PURGETEMP={nozzle_temperature_range_high[initial_tool]} BEDTEMP=[bed_temperature_initial_layer_single] TOOLCHANGES=[total_toolchanges]`
 - `T[initial_tool]`
 - `G90`
 - `G1 Z10 F600`
@@ -101,6 +101,7 @@ Forbidden patterns:
 - `X180`
 - `G1 E6 F300`
 - `E20 F1200`
+- `TOOLCHANGES=`
 
 ## Branches
 
@@ -304,10 +305,11 @@ Forbidden patterns:
 
 Condition: `all Valve Oil starts`
 
-Source: `installer/klipper/macros/filament.cfg:224-290`
+Source: `installer/klipper/macros/filament.cfg:224-316`
 
 Direct visible macro calls in branch slice:
 
+- `pause`
 - `_VO_ENSURE_TOOL_MAPPINGS`
 - `SAVE_VARIABLE`
 - `_VO_START_PLAN`
@@ -327,13 +329,13 @@ Forbidden patterns:
 
 ### start_tool_without_usb_box_slot
 
-Condition: `Box enabled and either no Box attached (prints from the external spool and leaves the Box off) or the USB Box stack loaded with the start tool's slot on no connected USB Box (prints from the external spool; a later start on a Box slot or normal end turns the Box back on)`
+Condition: `Box enabled and either no Box attached (prints from the external spool and leaves the Box off), the USB Box stack loaded with the start tool's slot on no connected USB Box, or filament at the toolhead with the Box hub clear (the external spool's; a print with no tool changes prints from it, others pause to ask before any Box motion, and RESUME prints every filament from it); a later start on a Box slot or normal end turns the Box back on`
 
-Source: `installer/klipper/macros/filament.cfg:252-285`
+Source: `installer/klipper/macros/filament.cfg:252-311`
 
 Direct visible macro calls in branch slice:
 
-- none
+- `pause`
 
 Ordered invariants:
 
@@ -341,11 +343,22 @@ Ordered invariants:
 - `{% set tool_on_box = usb_box_slots < 0 or (tool_slot_index >= 0 and tool_slot_index < usb_box_slots) %}`
 - `{% set no_box = box_on and not box_available %}`
 - `{% set external_tool = box_on and box_available and not tool_on_box %}`
-- `{% set box_enabled = (box_on or restore_box) and box_available and tool_on_box %}`
+- `{% set external_loaded = (box_on or restore_box) and box_available and usb_box_slots >= 0 and tool_on_box and filament_present and printer.vo_macro_status.hub_clear %}`
+- `{% set ask_source = external_loaded and toolchanges != 0 and not chosen_external %}`
+- `{% set use_external = box_available and (chosen_external or (external_loaded and toolchanges == 0)) %}`
+- `{% set box_enabled = (box_on or restore_box) and box_available and tool_on_box and not use_external %}`
+- `{% if ask_source %}`
+- `SET_GCODE_VARIABLE MACRO=_VO_START_SPOOL_CHOICE VARIABLE=prep VALUE="{prep}"`
+- `SET_GCODE_VARIABLE MACRO=_VO_START_SPOOL_CHOICE VARIABLE=pending VALUE=1`
+- `PAUSE E=0`
+- `{% if not ask_source %}`
 - `{% if no_box %}`
 - `M118 No QIDI Box is attached, so Use QIDI Box is now off and T{tool} prints from the external spool`
 - `_VO_SAVE_VARIABLE_BASE VARIABLE=enable_box VALUE=0`
 - `_VO_SAVE_VARIABLE_BASE VARIABLE=vo_box_off_for_external_tool VALUE=0`
+- `{% elif use_external %}`
+- `_VO_SAVE_VARIABLE_BASE VARIABLE=enable_box VALUE=0`
+- `_VO_SAVE_VARIABLE_BASE VARIABLE=vo_box_off_for_external_tool VALUE=1`
 - `{% elif external_tool %}`
 - `_VO_SAVE_VARIABLE_BASE VARIABLE=enable_box VALUE=0`
 - `_VO_SAVE_VARIABLE_BASE VARIABLE=vo_box_off_for_external_tool VALUE=1`
@@ -358,11 +371,36 @@ Forbidden patterns:
 - `BOX_PRINT_START`
 - `SAVE_VARIABLE VARIABLE=enable_box`
 
+### external_spool_start_choice_resume
+
+Condition: `RESUME while print start waits on the external spool question: prep runs again from the external spool, then the print resumes from where prep left the toolhead`
+
+Source: `installer/klipper/macros/filament.cfg:480-489`
+
+Direct visible macro calls in branch slice:
+
+- `OPTIMIZED_START_PRINT_FILAMENT_PREP`
+- `save_gcode_state`
+
+Ordered invariants:
+
+- `SET_GCODE_VARIABLE MACRO=_VO_START_SPOOL_CHOICE VARIABLE=pending VALUE=0`
+- `OPTIMIZED_START_PRINT_FILAMENT_PREP SOURCE=EXTERNAL`
+- `SAVE_GCODE_STATE NAME=PAUSE_STATE`
+- `_KM_RESUME_BASE`
+- `SET_PRINT_MAIN_STATUS MAIN_STATUS=print_start`
+
+Forbidden patterns:
+
+- `RESUME_PRINT`
+- `BOX_PRINT_START`
+- `SAVE_VARIABLE VARIABLE=enable_box`
+
 ### retained_filament_reuse
 
 Condition: `vo_keep_loaded_between_prints == 1 and retained physical state is proven`
 
-Source: `installer/klipper/macros/filament.cfg:291-339`
+Source: `installer/klipper/macros/filament.cfg:317-365`
 
 Direct visible macro calls in branch slice:
 
@@ -423,7 +461,7 @@ Forbidden patterns:
 
 Condition: `box_enabled and retention is disabled or retained physical state is not proven`
 
-Source: `installer/klipper/macros/filament.cfg:340-394`
+Source: `installer/klipper/macros/filament.cfg:366-420`
 
 Direct visible macro calls in branch slice:
 
@@ -488,7 +526,7 @@ Forbidden patterns:
 
 Condition: `!box_available || !enable_box || start tool on no connected USB Box; Use QIDI Box on with no Box attached reaches it with the Box turned off and left off`
 
-Source: `installer/klipper/macros/filament.cfg:395-443`
+Source: `installer/klipper/macros/filament.cfg:421-474`
 
 Direct visible macro calls in branch slice:
 
@@ -830,7 +868,7 @@ Forbidden patterns:
 
 Condition: `PRE_SCRAPE=1 selects mixed-speed start wiping; omitted or zero retains fast non-start cleanup`
 
-Source: `installer/klipper/macros/filament.cfg:608-654`
+Source: `installer/klipper/macros/filament.cfg:656-702`
 
 Direct visible macro calls in branch slice:
 
