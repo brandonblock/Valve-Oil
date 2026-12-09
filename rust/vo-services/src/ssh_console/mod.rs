@@ -501,10 +501,17 @@ impl Server {
         });
     }
 
-    /// The shell exited: tell its page why and forget it.
+    /// The shell exited: forget it, then tell its page why.
     fn shell_ended(&self, session: &Arc<Session>, code: i32) {
         // Whatever the shell left behind in its process group goes too.
         session.hang_up(libc::SIGHUP);
+        // Forgotten before the page hears, so a page told its shell ended can't attach to it again.
+        {
+            let mut state = self.lock();
+            state.sessions.retain(|other| !Arc::ptr_eq(other, session));
+            log(&format!("a shell ended ({} running)", state.sessions.len()));
+            self.note_idle(&mut state);
+        }
         let peer = {
             let mut inner = session.lock();
             let reason = inner.ending.unwrap_or(Reason::Exit(code));
@@ -519,11 +526,6 @@ impl Server {
             }
             peer
         };
-        let mut state = self.lock();
-        state.sessions.retain(|other| !Arc::ptr_eq(other, session));
-        log(&format!("a shell ended ({} running)", state.sessions.len()));
-        self.note_idle(&mut state);
-        drop(state);
         drop(peer);
     }
 
