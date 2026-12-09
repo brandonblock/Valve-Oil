@@ -30,11 +30,14 @@ type Base = {
 export type VoSwitch = Base & { kind: 'switch'; default: boolean }
 export type VoNumber = Base & { kind: 'number'; default: number; min: number; max: number; step: number; digits: number; unit: string }
 export type VoMeshProfile = Base & { kind: 'mesh'; default: '' }
-/** One of `options`, each titled settings.printer.<name>_<option>. `test` is the command that plays an option. */
-export type VoChoice = Base & { kind: 'choice'; default: string; options: string[]; test?: string }
+/** One of `options`, each titled settings.printer.<name>_<option>. `test` is the command that plays an option.
+ * A `numeric` choice's options are numbers, saved unquoted. */
+export type VoChoice = Base & { kind: 'choice'; default: string; options: string[]; test?: string; numeric?: boolean }
 export type VoSetting = VoSwitch | VoNumber | VoMeshProfile | VoChoice
 
 const has = (object: string) => (c: VoSettingContext) => c.objects.includes(object)
+/** vo_motors_off's choices, in minutes; 0 never turns the motors off. */
+export const MOTORS_OFF_MINUTES = ['0', '5', '10', '30', '60']
 /** vo_load_alert's tunes, as its TUNES has them, then off. */
 export const LOAD_ALERT_TUNES = ['knock', 'heartbeat', 'morse', 'clave', 'sonar', 'bounce', 'off']
 
@@ -49,6 +52,7 @@ export const VO_SETTINGS: VoSetting[] = [
   { name: 'vo_polar_cooler_attached', group: 'print', kind: 'switch', default: false, when: has('output_pin polar_cooler'), doc: 'print-start.md#polar-cooler' },
   { name: 'vo_keep_loaded_between_prints', group: 'print', kind: 'switch', default: true, when: (c) => c.box, doc: 'print-start.md#end-of-print-filament' },
 
+  { name: 'vo_motors_off_minutes', group: 'motion', kind: 'choice', numeric: true, default: '5', options: MOTORS_OFF_MINUTES, when: has('vo_motors_off'), doc: 'print-start.md#motors-off-between-prints' },
   { name: 'vo_homing_guard', group: 'motion', kind: 'switch', default: true, when: (c) => c.closedLoop, doc: 'fixes.md#xy-homing-grinding-into-the-frame' },
   { name: 'vo_step_loss_monitor', group: 'motion', kind: 'switch', default: true, when: (c) => c.closedLoop, doc: 'tools.md#xy-step-loss-monitor' },
   { name: 'vo_step_loss_recovery', group: 'motion', kind: 'switch', default: false, needs: 'vo_step_loss_monitor', when: (c) => c.closedLoop, doc: 'tools.md#correcting-the-position-after-a-slip' },
@@ -81,7 +85,7 @@ export function voSettingValue(setting: VoSetting, variables: Record<string, unk
     return Number.isFinite(n) ? Math.min(setting.max, Math.max(setting.min, n)) : setting.default
   }
   if (setting.kind === 'choice') {
-    const option = String(raw).trim().toLowerCase()
+    const option = setting.numeric && raw !== '' && Number.isFinite(Number(raw)) ? String(Number(raw)) : String(raw).trim().toLowerCase()
     return setting.options.includes(option) ? option : setting.default
   }
   return String(raw)
@@ -90,7 +94,7 @@ export function voSettingValue(setting: VoSetting, variables: Record<string, unk
 /** The command that saves `value`. A bed mesh profile and a choice are saved quoted, as docs/settings.md asks. */
 export function voSettingCommand(setting: VoSetting, value: boolean | number | string) {
   if (setting.kind === 'switch') return gcode`SAVE_VARIABLE VARIABLE=${setting.name} VALUE=${value ? 1 : 0}`
-  if (setting.kind === 'number') return gcode`SAVE_VARIABLE VARIABLE=${setting.name} VALUE=${Number(value)}`
+  if (setting.kind === 'number' || (setting.kind === 'choice' && setting.numeric)) return gcode`SAVE_VARIABLE VARIABLE=${setting.name} VALUE=${Number(value)}`
   const name = String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')
   return `SAVE_VARIABLE VARIABLE=${setting.name} VALUE='"${name}"'`
 }

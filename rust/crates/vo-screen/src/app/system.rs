@@ -714,6 +714,7 @@ impl App {
                 }
                 self.send(commands::caselight_sleep(enabled));
             }
+            Act::MotorsOff(m) => self.send(commands::motors_off_minutes(m)),
             Act::SaverPicker(open) => {
                 local.picker = open;
                 if open {

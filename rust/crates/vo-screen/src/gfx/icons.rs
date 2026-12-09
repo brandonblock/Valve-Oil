@@ -57,6 +57,7 @@ pub enum Icon {
     Play,
     Plus,
     Power,
+    Printer,
     RefreshCw,
     RotateCcw,
     Router,
@@ -204,6 +205,10 @@ const DATA: &[(Icon, &str)] = &[
     (
         Icon::Router,
         r#"<rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6.01 18H6"/><path d="M10.01 18H10"/><path d="M15 10v4"/><path d="M17.84 7.17a4 4 0 0 0-5.66 0"/><path d="M20.66 4.34a8 8 0 0 0-11.31 0"/>"#,
+    ),
+    (
+        Icon::Printer,
+        r#"<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>"#,
     ),
     (
         Icon::Scissors,

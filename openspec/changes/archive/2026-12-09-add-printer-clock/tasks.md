@@ -39,7 +39,3 @@
 - [x] 7.1 Rewrite 26.12.06.1's Clock line in `CHANGELOG.md` for the printer-wide clock, saying US printers switch to 12-hour unless Fluidd's time format was set; verify `.venv-thr/bin/python scripts/check_changed.py` passes.
 - [x] 7.2 Install the branch on the Plus 5 with `scripts/build_copy_dry_run.sh --host <ip> --install` (no motion or heat), then verify that on its zone the clock follows, that picking 12-hour in Valve Oil UI changes the VO screen within a minute and Fluidd after a reload, that a Fluidd pick ends following, that **From time zone** brings the guess back, and that the support bundle's printer details and `valve-oil/clock.json` say so.
   - 2026-12-09 on the Plus 5 (America/Chicago, Fluidd time format never set): after the install `vo-status` wrote `hours12` and recorded it, and the VO screen's top bar showed `11:57 AM`. A 24-hour pick through `api/clock` wrote `hours24`, and the panel showed `11:58` within a minute. **From time zone** brought `hours12` back. A Fluidd-style write of `iso` straight to Moonraker ended following and stayed. The support bundle said `Clock: 24-hour, chosen (iso)` and held `valve-oil/clock.json`. `GET /vo-status/api/clock` answers through the printer's nginx. Valve Oil UI's page was checked against the fake only, since headless Chrome stays on Loading against a live printer, and Fluidd's display after a reload wasn't looked at. The printer was left following its zone.
-
-## Workflow follow-up
-
-- Sync the delta spec into `openspec/specs/printer-clock/spec.md` and archive the change after review.

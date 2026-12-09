@@ -1,11 +1,12 @@
 //! Settings (mockups `SettingsScreen`, `SettingsUpdates`, `SettingsNetwork`, `NameEdit`, and `WifiJoin`, approved
 //! 2026-12-06): tabs in the top bar for the screen and the printer's identity, Valve Oil's updates and uninstall, the
-//! network, and the time zone and versions, with the on-screen keyboard for the printer's name and a Wi-Fi password. Each does what VO
+//! network, Valve Oil's printer settings, and the time zone and versions, with the on-screen keyboard for the printer's name and a Wi-Fi password. Each does what VO
 //! UI's Settings, Updates, and Network do, through the same Moonraker calls and status-service actions.
 
 pub mod about;
 pub mod edit;
 pub mod network;
+pub mod printer;
 pub mod saver;
 pub mod screen;
 pub mod time_zone;
@@ -29,6 +30,7 @@ pub enum Pane {
     Screen,
     Updates,
     Network,
+    Printer,
     About,
 }
 
@@ -87,6 +89,7 @@ impl Local {
         let pane = match v["pane"].as_str() {
             Some("updates") => Pane::Updates,
             Some("network") => Pane::Network,
+            Some("printer") => Pane::Printer,
             Some("about") => Pane::About,
             _ => Pane::Screen,
         };
@@ -129,6 +132,8 @@ pub enum Act {
     Sleep(u32),
     SleepDuringPrint(bool),
     CaselightSleep(bool),
+    /// Motors off when idle, in minutes; 0 for never.
+    MotorsOff(u32),
     /// Open or close the screensaver page.
     SaverPicker(bool),
     /// Choose the screensaver.
@@ -178,10 +183,11 @@ pub enum Act {
 }
 
 /// The tabs in the top bar, as the mockup's `Segments`.
-const PANES: [(Pane, Icon, &str); 4] = [
+const PANES: [(Pane, Icon, &str); 5] = [
     (Pane::Screen, Icon::Monitor, "Screen"),
     (Pane::Updates, Icon::RefreshCw, "Updates"),
     (Pane::Network, Icon::Wifi, "Network"),
+    (Pane::Printer, Icon::Printer, "Printer"),
     (Pane::About, Icon::Info, "About"),
 ];
 
@@ -215,6 +221,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local, title: R
         Pane::Screen => screen::draw(ui, s, look),
         Pane::Updates => updates::draw(ui, s),
         Pane::Network => network::draw(ui, s, local),
+        Pane::Printer => printer::draw(ui, s),
         Pane::About => about::draw(ui, s),
     }
     if let Some(ask) = &local.ask {
