@@ -99,12 +99,21 @@ export async function setLanguage(choice: LangChoice) {
 
 /**
  * The locale for dates, times, and lists: the browser's own when it's in the language shown, so an en-GB browser keeps
- * its date order, else the language shown.
+ * its date order. Otherwise the language shown, with the browser's region and clock, so a de-DE browser reading English
+ * gets 9 Dec, 15:04 and not Dec 9, 3:04 PM.
  */
 export function locale(): string {
   const lang = languageStore.get().lang
   const own = typeof navigator === 'undefined' ? '' : navigator.language
-  return own && own.toLowerCase().split('-')[0] === lang ? own : lang
+  if (!own) return lang
+  if (own.toLowerCase().split('-')[0] === lang) return own
+  try {
+    const region = new Intl.Locale(own).maximize().region
+    const hourCycle = new Intl.DateTimeFormat(own, { hour: 'numeric' }).resolvedOptions().hourCycle
+    return new Intl.Locale(lang, { region, hourCycle }).toString()
+  } catch {
+    return lang
+  }
 }
 
 function pick(table: Table, lang: Lang, key: string, count: unknown): string | undefined {
