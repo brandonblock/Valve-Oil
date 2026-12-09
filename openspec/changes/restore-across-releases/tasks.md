@@ -14,7 +14,7 @@
 
 ## 3. Printer
 
-- [ ] 3.1 On a test printer, install an earlier build, update to this change's build through the update path, restore the backup the update made, and check that Klipper is ready, the ledger's launcher record matches the file, and a no-change install reports nothing preserved.
+- [x] 3.1 On the Smart 5, from dev 47b469db, update to this change's build through Update now, restore the backup the update made, and check that Klipper is ready, every host file the ledger records matches the file, and a no-change install reports nothing preserved; verify the backup's ledger disagreed with two host files (the boot animation and the services program) and the restored state's agreed with all 62, and that a second round, whose backup held the earlier macro tree, installed the installed build after the restore.
 
 ## Workflow follow-up
 
