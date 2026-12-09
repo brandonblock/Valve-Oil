@@ -1956,30 +1956,58 @@ def remove_system_ledger_copy(paths: RuntimePaths) -> None:
         atomic_delete(paths.printer_data_root / KEPT_LEDGER_FILE)
 
 
-def earlier_system_ledgers(paths: RuntimePaths) -> list[dict[str, Any]]:
+def earlier_system_ledgers(paths: RuntimePaths) -> EarlierLedgers:
     """Earlier system ledgers, newest first: the copy kept in printer_data, then each config backup's installed state.
     A backup holds the state from before the install or uninstall that made it. The backups stop at the newest
     uninstall's. Its state, and every older one, describes changes that uninstall undid, so a host now as they describe
-    was made so by something else, such as the operator or a later QIDI firmware. Read by an install before it prunes
-    the backups (recovered_system_ledger). Never fails, since it only adds to what uninstall undoes."""
-    try:
-        return _earlier_system_ledgers(paths)
-    except Exception:
-        return []
+    was made so by something else, such as the operator or a later QIDI firmware. Nothing is read until
+    recovered_system_ledger asks, which it does only for a change the ledger lost. An install that may ask calls read()
+    before it prunes the backups. Never fails, since it only adds to what uninstall undoes."""
+    return EarlierLedgers(paths)
+
+
+class EarlierLedgers:
+    """The earlier ledgers of earlier_system_ledgers, read by read() and each parsed when first reached."""
+
+    def __init__(self, paths: RuntimePaths) -> None:
+        self._paths = paths
+        self._sources: list[_EarlierLedger] | None = None
+
+    def read(self) -> EarlierLedgers:
+        """Take each earlier ledger's text now, while every backup is still there. Parsing waits until it's needed."""
+        if self._sources is None:
+            try:
+                self._sources = _earlier_system_ledgers(self._paths)
+            except Exception:
+                self._sources = []
+        return self
+
+    def __iter__(self):
+        """Every earlier ledger, each parsed when it's reached."""
+        return self.holding(None)
+
+    def holding(self, operation_ids: frozenset[str] | None):
+        """The earlier ledgers that may hold a restore preimage and an outcome for one of operation_ids, or every one
+        for None. A backup whose text can't hold both is skipped without parsing it (_may_hold)."""
+        for source in self.read()._sources:
+            if operation_ids is None or source.may_hold(operation_ids):
+                ledger = source.ledger()
+                if ledger is not None:
+                    yield ledger
 
 
 EARLIER_STATE_MEMBER = "config/tltg_optimized_state.yaml"
 
 
-def _earlier_system_ledgers(paths: RuntimePaths) -> list[dict[str, Any]]:
+def _earlier_system_ledgers(paths: RuntimePaths) -> list[_EarlierLedger]:
     from .backup import list_installer_backups
     from .naming import INSTALL_BACKUP_LABEL_PREFIX
-    from .state_file import COPY_FILE, RECORD_FILE, choose_state_text, parse_installed_state, parse_state_text
+    from .state_file import COPY_FILE, RECORD_FILE, choose_state_text
     import zipfile
 
     found = []
-    with suppress(OSError, ValueError, KeyError, TypeError):
-        found.append(json.loads((paths.printer_data_root / KEPT_LEDGER_FILE).read_text(encoding="utf-8"))["system_ledger"])
+    with suppress(OSError):
+        found.append(_EarlierLedger((paths.printer_data_root / KEPT_LEDGER_FILE).read_bytes(), kept=True))
     for archive in reversed(list_installer_backups(paths.printer_data_root, install_label_prefix=INSTALL_BACKUP_LABEL_PREFIX)):
         if archive.kind == "uninstall":
             break
@@ -1991,11 +2019,84 @@ def _earlier_system_ledgers(paths: RuntimePaths) -> list[dict[str, Any]]:
                 text = (choose_state_text(member.get(RECORD_FILE), member.get(COPY_FILE))
                         or (backup.read(EARLIER_STATE_MEMBER) if EARLIER_STATE_MEMBER in names else None))
                 if text is not None:
-                    found.append(parse_installed_state(parse_state_text(text)).system_ledger)
+                    found.append(_EarlierLedger(text, kept=False))
         except Exception:  # a damaged or unreadable backup only means one source fewer
             continue
-    return [ledger for ledger in found if isinstance(ledger, dict) and ledger.get("restore_preimages")
-            and not system_ledger_needs_migration(ledger)]
+    return found
+
+
+class _EarlierLedger:
+    """The kept copy's JSON or a backup's installed state, parsed the first time it's needed."""
+
+    _UNPARSED = object()
+
+    def __init__(self, data: bytes, *, kept: bool) -> None:
+        self._data, self._kept = data, kept
+        self._ledger: Any = self._UNPARSED
+
+    def ledger(self) -> dict[str, Any] | None:
+        if self._ledger is self._UNPARSED:
+            self._ledger = None
+            from .state_file import parse_installed_state, parse_state_text
+            try:
+                ledger = (json.loads(self._data.decode("utf-8"))["system_ledger"] if self._kept
+                          else parse_installed_state(parse_state_text(self._data)).system_ledger)
+            except Exception:  # a damaged copy or state only means one source fewer
+                ledger = None
+            if isinstance(ledger, dict) and ledger.get("restore_preimages") and not system_ledger_needs_migration(ledger):
+                self._ledger = ledger
+        return self._ledger
+
+    def may_hold(self, operation_ids: frozenset[str]) -> bool:
+        # The kept copy and the JSON states are quick to parse. The YAML that releases before 26.12.06.1 wrote takes
+        # seconds on a printer, so that text is searched first.
+        if self._kept or self._ledger is not self._UNPARSED or self._data.lstrip()[:1] == b"{":
+            return True
+        try:
+            text = self._data.decode("utf-8")
+        except UnicodeDecodeError:
+            return False  # which the parse refuses too
+        return _may_hold(text, operation_ids)
+
+
+# What lets a YAML document hold a key that its text doesn't write on one line before its colon: an alias, which
+# repeats a mapping, and an explicit key ("? "), which may span lines. Text that is neither may match too, which only
+# means that state gets parsed.
+_YAML_ALIAS_OR_EXPLICIT_KEY = re.compile(r"(?<!\w)(?:\*[^\s,\[\]{}]|\?)")
+# A double-quoted key with a \x, \u, or \U escape in it, which may write an operation's name without its letters.
+_ESCAPED_KEY = re.compile(r'"((?:[^"\\\n]|\\.)*\\[xuU](?:[^"\\\n]|\\.)*)"\s*:')
+_ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|.)")
+# The characters an operation's name may have here: no escape but \x, \u, and \U writes any of them.
+_OPERATION_ID = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def _may_hold(text: str, operation_ids: frozenset[str]) -> bool:
+    """Whether a state document, in JSON or YAML, may hold both a restore preimage and an outcome for one of
+    operation_ids. A ledger that does writes the operation's name as a key twice, once in each mapping, so a text that
+    writes none of them as a key twice can't. A key is written on one line before its colon: plain, single-quoted, or
+    double-quoted, where any character may be an escape."""
+    if _YAML_ALIAS_OR_EXPLICIT_KEY.search(text):
+        return True
+    escaped: dict[str, int] = {}
+    for key in _ESCAPED_KEY.findall(text):
+        name = _ESCAPE.sub(_unescaped, key)
+        escaped[name] = escaped.get(name, 0) + 1
+    for operation_id in operation_ids:
+        if not _OPERATION_ID.fullmatch(operation_id):
+            return True
+        count = escaped.get(operation_id, 0)
+        if count + text.count(operation_id) < 2:
+            continue
+        plain = re.escape(operation_id)
+        if count + len(re.findall(f"(?:(?<!\\w){plain}|'{plain}'|\"{plain}\")\\s*:", text)) >= 2:
+            return True
+    return False
+
+
+def _unescaped(match: re.Match[str]) -> str:
+    code = int(next(filter(None, match.groups()), "0"), 16)
+    # Any other escape, or a code past Unicode, is a character no operation's name has.
+    return chr(code) if code <= 0x10FFFF else "\0"
 
 
 def _package_named(path: str) -> bool:
@@ -2006,7 +2107,7 @@ def _package_named(path: str) -> bool:
 
 def recovered_system_ledger(ledger: dict[str, Any] | None, *, manifest: Manifest, paths: RuntimePaths,
                             environ: dict[str, str], run=subprocess.run,
-                            earlier: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+                            earlier: EarlierLedgers | None = None) -> dict[str, Any] | None:
     """The ledger with what it lost to a QIDI update put back, so uninstall can undo every host change.
 
     QIDI's package deletes the installed state but leaves most host changes in place, so the install after it finds
@@ -2026,8 +2127,41 @@ def recovered_system_ledger(ledger: dict[str, Any] | None, *, manifest: Manifest
         return ledger
 
 
+def install_may_recover(prior_ledger: dict[str, Any] | None, *, manifest: Manifest, paths: RuntimePaths,
+                        environ: dict[str, str]) -> bool:
+    """Whether an install over an installed state holding prior_ledger (None without a state) may take something from
+    the earlier ledgers. It recovers into the prior ledger itself when that has restore preimages and needs no
+    migration, and anything else may have lost every change."""
+    spec = manifest.system_optimizations
+    try:
+        if (not isinstance(prior_ledger, dict) or not prior_ledger.get("restore_preimages")
+                or system_ledger_needs_migration(prior_ledger)):
+            return True
+        return (spec is not None and _system_root_allowed(paths=paths, environ=environ)
+                and bool(_lost_operations(prior_ledger, spec)))
+    except Exception:
+        return True
+
+
+def _lost(preimages: dict[str, Any], outcomes: dict[str, Any], operation_id: str) -> bool:
+    guarded = GUARDED_FILE_PATCHES.get(operation_id)
+    if operation_id in preimages or (guarded is not None and guarded.binary is not None):
+        return False  # a reviewed binary's original is rebuilt from the host by every install (_binary_original)
+    outcome = outcomes.get(operation_id)
+    # The Rockchip mount found already changed, with nothing saying Valve Oil changed it, is already_current_unowned.
+    return not isinstance(outcome, dict) or outcome.get("status") in ("already_current", "already_current_unowned")
+
+
+def _lost_operations(ledger: dict[str, Any] | None, spec: SystemOptimizationsSpec) -> frozenset[str]:
+    """The changes the ledger lost that a ledger can record. Only these can be recovered, since anything else fails
+    validate_system_ledger."""
+    base = ledger or {}
+    preimages, outcomes = dict(base.get("restore_preimages") or {}), dict(base.get("outcomes") or {})
+    return frozenset(operation_id for operation_id in _host_operation_ids(spec) if _lost(preimages, outcomes, operation_id))
+
+
 def _recovered_system_ledger(ledger: dict[str, Any] | None, *, manifest: Manifest, paths: RuntimePaths,
-                             environ: dict[str, str], run, earlier: list[dict[str, Any]]) -> dict[str, Any] | None:
+                             environ: dict[str, str], run, earlier: EarlierLedgers) -> dict[str, Any] | None:
     spec = manifest.system_optimizations
     if (spec is None or not _system_root_allowed(paths=paths, environ=environ)
             or (ledger is not None and (not isinstance(ledger, dict) or system_ledger_needs_migration(ledger)))):
@@ -2036,20 +2170,19 @@ def _recovered_system_ledger(ledger: dict[str, Any] | None, *, manifest: Manifes
     base = ledger or {}
     preimages = dict(base.get("restore_preimages") or {})
     outcomes = dict(base.get("outcomes") or {})
+    lost_operations = _lost_operations(ledger, spec)
+    if not lost_operations:
+        return ledger  # the earlier ledgers aren't read
 
     def lost(operation_id: str) -> bool:
-        guarded = GUARDED_FILE_PATCHES.get(operation_id)
-        if operation_id in preimages or (guarded is not None and guarded.binary is not None):
-            return False  # a reviewed binary's original is rebuilt from the host by every install (_binary_original)
-        outcome = outcomes.get(operation_id)
-        # The Rockchip mount found already changed, with nothing saying Valve Oil changed it, is already_current_unowned.
-        return not isinstance(outcome, dict) or outcome.get("status") in ("already_current", "already_current_unowned")
+        return _lost(preimages, outcomes, operation_id)
 
     policy = base.get("policy") or next((item["policy"] for item in earlier if isinstance(item.get("policy"), dict)),
                                         _DEFAULT_POLICY)
-    # (preimage, outcome, committed transaction) for each lost change, the newest first.
+    # (preimage, outcome, committed transaction) for each lost change, the newest first. A ledger that can't hold one
+    # for a change lost here adds nothing, so it isn't parsed.
     candidates: dict[str, list[tuple[dict[str, Any], dict[str, Any], str | None]]] = {}
-    for item in earlier:
+    for item in earlier.holding(lost_operations):
         committed = item.get("committed_transactions") if isinstance(item.get("committed_transactions"), dict) else {}
         for operation_id, preimage in item["restore_preimages"].items():
             outcome = (item.get("outcomes") or {}).get(operation_id)
