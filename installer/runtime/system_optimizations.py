@@ -20,6 +20,7 @@ from typing import Any, Callable
 from . import messages
 from . import adb_usb_only
 from . import cpu_governor
+from . import file_digest
 from . import static_build
 from . import fluidd_filament_config as filament_config
 from .fluidd_box_filaments import (
@@ -1415,7 +1416,9 @@ def _vo_services_current(root: Path) -> bool:
     """Whether the package's build of vo-services is in place."""
     program = _map_path(root, vo_services.PROGRAM_FILE)
     try:
-        return not program.is_symlink() and program.is_file() and program.read_bytes() == vo_services.bundled()
+        # Every unit that needs the program asks; within a run that hasn't changed it, the program is read once.
+        return (not program.is_symlink() and program.is_file() and program.stat().st_size == len(vo_services.bundled())
+                and file_digest.sha256_file(program) == vo_services.bundled_sha256())
     except (OSError, InstallerError):
         return False
 
@@ -2254,6 +2257,10 @@ def apply_system_optimizations(
     # The Rockchip journal stays until the installed state commits its transaction.
     rockchip_journal: dict[str, Any] | None = None
     try:
+        # Until the loop ends, a file checked again before anything was written is not read again. Each change to the
+        # host starts with the host journal, which drops what was kept; before it an operation writes only to new
+        # staging and backup paths, and the retirements below drop it themselves.
+        file_digest.begin()
         for operation_id in selected_ids:
             started_at = _now()
             guarded = GUARDED_FILE_PATCHES.get(operation_id)
@@ -2278,6 +2285,7 @@ def apply_system_optimizations(
                         )
                     )
                     applied_any = True
+                    file_digest.forget()
                 continue
             if operation_id == "dns" and _qidi_dns_hook(root):
                 if operation_id in restore_preimages:
@@ -2296,6 +2304,7 @@ def apply_system_optimizations(
                         )
                     )
                     applied_any = True
+                    file_digest.forget()
                 continue
             binary_original: dict[str, Any] | None = None
             binary_adopted = False
@@ -2388,9 +2397,12 @@ def apply_system_optimizations(
                     )
                 )
                 continue
+            # The probe's answer is the decision's below; nothing is written between them.
+            probed_needs_apply: bool | None = None
             if guarded is not None and guarded.skip_unrecognized:
                 try:
-                    _operation_needs_apply(operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates)
+                    probed_needs_apply = _operation_needs_apply(operation_id, spec=spec, root=root, run=run,
+                                                                block_qidi_updates=block_qidi_updates)
                 except InstallerError as exc:
                     reporter.line(getattr(exc, "message", str(exc)))
                     actions.append(
@@ -2571,7 +2583,8 @@ def apply_system_optimizations(
                 detected = detect_firmware(paths.firmware_manifest_path)
                 try:
                     klipper_tree.stage(tree, staging, qidi_klippy=_map_path(root, klipper_tree.QIDI_KLIPPY),
-                                       soc={"version": detected.version, "file": detected.soc_file})
+                                       soc={"version": detected.version, "file": detected.soc_file},
+                                       replacing=destination if state == klipper_tree.OUTDATED else None)
                 except BaseException:
                     with suppress(OSError):
                         klipper_tree.discard(staging)
@@ -2908,7 +2921,8 @@ def apply_system_optimizations(
                         )
                     )
                     continue
-            elif not _operation_needs_apply(operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates):
+            elif not (probed_needs_apply if probed_needs_apply is not None else _operation_needs_apply(
+                    operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates)):
                 if guarded is not None and operation_id in restore_preimages and not binary_adopted:
                     # A no-op must not adopt concurrent edits as a new owned file hash.
                     continue
@@ -2998,6 +3012,7 @@ def apply_system_optimizations(
             restore_preimages.setdefault(operation_id, preimage)
             _settle_host_journal(paths, rockchip_journal)
             applied_any = True
+        file_digest.end()
         restarts.flush()
         applied_any = _retire_services(
             restore_preimages, actions, spec=spec, root=root, sudo_password=sudo_password, run=run, reporter=reporter,
@@ -3010,6 +3025,7 @@ def apply_system_optimizations(
                 if thr_firmware.refresh_rescue_unit(paths, run=run, password=sudo_password or ""):
                     reporter.debug(event="system_optimizations.thr_rescue_unit_refreshed")
     except BaseException as exc:
+        file_digest.end()
         if current_preimages:
             last_id = next(reversed(current_preimages))
             _write_host_journal(paths, operation_id=last_id, transaction_id=uuid.uuid4().hex, phase="compensating", preimage=current_preimages[last_id], preimages=current_preimages, failure=_failure_text(exc))
@@ -5672,6 +5688,7 @@ def _write_host_journal(
     if failure is not None:
         # What made the transaction roll back, for the run that finishes the rollback.
         payload["failure"] = failure
+    file_digest.forget()
     atomic_write_text(paths.printer_data_root / SYSTEM_JOURNAL, json.dumps(payload, sort_keys=True, indent=2) + "\n", mode=0o600, force_mode=True)
 
 
@@ -5821,6 +5838,7 @@ def _restore_preimage_for_operation(
 
 def _settle_host_journal(paths: RuntimePaths, rockchip_journal: dict[str, Any] | None) -> None:
     """End an operation's journal, falling back to the Rockchip journal this transaction left pending."""
+    file_digest.forget()
     if rockchip_journal is None:
         atomic_delete(_journal_path(paths))
     else:

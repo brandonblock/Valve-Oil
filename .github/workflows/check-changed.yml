@@ -37,7 +37,11 @@ jobs:
       - &setup-python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.11'
+          # 3.9 compiles the bundle's runtime as the printers run it (scripts/build_installer_bundle.py); the last
+          # version listed is python3.
+          python-version: |
+            3.9
+            3.11
       - &base
         name: Choose what to compare with
         id: base
@@ -169,9 +173,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
+      - *setup-python
       - name: Capture short sha
         id: sha
         run: echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
@@ -189,7 +191,7 @@ jobs:
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Build dev installer bundle and USB drive image
-        run: python3 scripts/build_installer_bundle.py --output-dir dist --channel dev --build-id '${{ steps.sha.outputs.short_sha }}' --usb-image
+        run: python3 scripts/build_installer_bundle.py --output-dir dist --channel dev --build-id '${{ steps.sha.outputs.short_sha }}' --usb-image --pyc-python python3.9
       - name: Update prerelease tag
         run: |
           git tag --force prerelease "${GITHUB_SHA}"

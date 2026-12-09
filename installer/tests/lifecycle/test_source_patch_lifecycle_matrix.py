@@ -2222,6 +2222,63 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         )
         self.assertEqual(list(staging_root(paths).iterdir()), [])
 
+    def test_auto_update_refuses_an_archive_with_an_unsafe_member_and_keeps_nothing_of_it(self):
+        """The archive is unpacked in one pass, each member checked before it is written. A member outside the
+        bundle's folder, a link, or no install.sh stops the update with the installed bundle as it was, nothing
+        written outside the run's folder, and the run's folder removed."""
+        printer_root, _, _ = self._fixture("01.01.06.03")
+        bundle_root = self._installed_bundle(printer_root, "auto-update-unsafe-")
+        (bundle_root / "old.txt").write_text("old bundle", encoding="utf-8")
+        paths = resolve_runtime_paths(bundle_root=bundle_root, environ=build_env(
+            printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"))
+        enrollment_path(paths).write_text("1\n", encoding="utf-8")
+
+        def archive(*members):
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+                for name, kind in members:
+                    member = tarfile.TarInfo(name)
+                    member.type = kind
+                    payload = b"#!/bin/sh\nexit 0\n" if kind == tarfile.REGTYPE else b""
+                    if kind == tarfile.SYMTYPE:
+                        member.linkname = "/home/qidi"
+                    member.size = len(payload)
+                    tar.addfile(member, io.BytesIO(payload))
+            return buffer.getvalue()
+
+        install_sh = (f"{BUNDLE_ROOT_NAME}/install.sh", tarfile.REGTYPE)
+        for label, data in (
+                ("outside the bundle", archive(install_sh, (f"{BUNDLE_ROOT_NAME}/../escaped.txt", tarfile.REGTYPE))),
+                ("another root", archive(install_sh, ("elsewhere/escaped.txt", tarfile.REGTYPE))),
+                ("a link", archive((f"{BUNDLE_ROOT_NAME}/escaped", tarfile.SYMTYPE), install_sh)),
+                ("no install.sh", archive((f"{BUNDLE_ROOT_NAME}/escaped.txt", tarfile.REGTYPE)))):
+            with self.subTest(label):
+                checksum = hashlib.sha256(data).hexdigest()
+                child_calls = []
+
+                def urlopen(request, timeout=0):
+                    url = getattr(request, "full_url", str(request))
+                    if url.endswith(".sha256"):
+                        return _BytesResponse(f"{checksum} bundle\n".encode())
+                    if url.endswith(".tar.gz"):
+                        return _BytesResponse(data)
+                    if "printer/objects/query" in url or url.endswith("/printer/info"):
+                        return moonraker_urlopen()(request, timeout=timeout)
+                    self.fail(f"Unexpected URL: {url}")
+
+                with self.assertRaises(AutoUpdateError):
+                    run_auto_update_check(
+                        paths=paths, reporter=PlainReporter(io.StringIO()),
+                        environ={"VO_AUTO_UPDATE_CHECKSUM_URL": "https://example.invalid/latest.sha256",
+                                 "VO_AUTO_UPDATE_ARCHIVE_URL": "https://example.invalid/latest.tar.gz"},
+                        urlopen=urlopen,
+                        run=lambda command, **kwargs: child_calls.append(command) or subprocess.CompletedProcess(command, 0))
+                self.assertEqual(child_calls, [])
+                self.assertFalse((bundle_root / "escaped.txt").exists() or (bundle_root / "escaped").exists())
+                self.assertEqual((bundle_root / "old.txt").read_text(encoding="utf-8"), "old bundle")
+                self.assertEqual(list(staging_root(paths).iterdir()), [])
+                self.assertFalse(any(staging_root(paths).parent.rglob("escaped*")))
+
     def test_source_write_failure_rolls_back_source_and_marker(self):
         for firmware, source_variant, _ in RESTORE_CASES:
             with self.subTest(firmware=firmware, source_variant=source_variant):

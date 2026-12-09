@@ -18,7 +18,10 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.11'
+          # 3.9 compiles the bundle's runtime as the printers run it; the last version listed is python3.
+          python-version: |
+            3.9
+            3.11
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Run installer core tests
@@ -81,7 +84,7 @@ jobs:
           key: installer-downloads-${{ hashFiles('installer/package.yaml') }}
           restore-keys: installer-downloads-
       - name: Build release installer bundle and USB drive image
-        run: python3 scripts/build_installer_bundle.py --output-dir dist --channel release --smoke-test --usb-image
+        run: python3 scripts/build_installer_bundle.py --output-dir dist --channel release --smoke-test --usb-image --pyc-python python3.9
       - name: Create draft release and upload assets
         id: create_release
         uses: actions/github-script@v9

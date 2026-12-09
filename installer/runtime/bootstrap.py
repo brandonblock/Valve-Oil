@@ -226,7 +226,8 @@ def copy_bundle(source: Path, target: Path, owner: pwd.struct_passwd) -> Path:
     staging = target.with_name(f".{target.name}.{os.getpid()}")
     previous = target.with_name(f".{target.name}.{os.getpid()}.previous")
     shutil.rmtree(staging, ignore_errors=True)
-    shutil.copytree(source, staging, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+    # With the bundle's compiled files, which Python uses only while each source keeps its modification time and size.
+    shutil.copytree(source, staging, symlinks=True)
     for directory, dirnames, filenames in os.walk(staging):
         os.lchown(directory, owner.pw_uid, owner.pw_gid)
         for name in dirnames + filenames:

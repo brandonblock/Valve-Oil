@@ -22,12 +22,14 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Iterable
 
+from . import file_digest
 from .errors import InstallerError
 from .models import ImagePin
 
@@ -129,11 +131,7 @@ def chelper_sources_sha256(source: Path | None = None) -> str:
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while chunk := handle.read(CHUNK):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return file_digest.sha256_file(path)
 
 
 @dataclass(frozen=True)
@@ -156,12 +154,16 @@ class Plan:
         return own_modules(relative for relative, _ in self.files)
 
     def expected(self) -> dict[str, str]:
-        """Every file the tree holds, with its sha256."""
-        hashes = {relative: sha256_file(path) for relative, path in self.files}
-        hashes.update((f"klippy/{path}", pin.sha256) for path, pin in self.qidi_modules)
-        hashes[VERSION_FILE] = hashlib.sha256(_version_bytes(self.version)).hexdigest()
-        hashes[CHELPER] = CHELPER_SHA256
-        return hashes
+        """Every file the tree holds, with its sha256. The package's files are hashed once per plan, since a run checks
+        the installed tree, stages a new one, and checks it again with one plan."""
+        hashes = self.__dict__.get("_expected")
+        if hashes is None:
+            hashes = {relative: sha256_file(path) for relative, path in self.files}
+            hashes.update((f"klippy/{path}", pin.sha256) for path, pin in self.qidi_modules)
+            hashes[VERSION_FILE] = hashlib.sha256(_version_bytes(self.version)).hexdigest()
+            hashes[CHELPER] = CHELPER_SHA256
+            object.__setattr__(self, "_expected", hashes)
+        return dict(hashes)
 
 
 def plan(*, source: Path, printer: str, firmware: str, package_version: str,
@@ -323,30 +325,42 @@ def chelper_newest(destination: Path) -> bool:
         return False
 
 
-def stage(tree: Plan, target: Path, *, qidi_klippy: Path, soc: dict, chelper: Path | None = None) -> None:
+def stage(tree: Plan, target: Path, *, qidi_klippy: Path, soc: dict, chelper: Path | None = None,
+          replacing: Path | None = None) -> None:
     """Build the tree in a new directory, copying QIDI's modules as they are now and checking each against its pin,
     with the C helper library newer than its sources and the marker written last. `soc` is the firmware manifest's
-    SOC version and file, which the launcher compares at every start."""
+    SOC version and file, which the launcher compares at every start. A QIDI module the package tree being replaced
+    (`replacing`) already holds with the same bytes is linked from it rather than written again."""
     chelper = CHELPER_PAYLOAD if chelper is None else chelper
     target.mkdir(mode=0o755)
     target.chmod(0o755)
+    # What each file was written with, for the marker.
+    written: dict[str, str] = {}
     for relative, source in tree.files:
-        _copy(source, target / relative)
+        written[relative] = _copy(source, target / relative)
     for name in MOONRAKER_DIRS:
         (target / name).mkdir(mode=0o755, exist_ok=True)
+    replaced = read_marker(replacing) if replacing is not None else None
     qidi: dict[str, dict] = {}
     for relative, pin in tree.qidi_modules:
         source = qidi_klippy / relative
         before = os.stat(source, follow_symlinks=False)
-        sha256 = _copy(source, target / "klippy" / relative)
+        destination = target / "klippy" / relative
+        if _link_same_module(source, before, destination, pin, replacing, replaced, f"klippy/{relative}"):
+            sha256 = pin.sha256
+        else:
+            sha256 = _copy(source, destination)
         if sha256 != pin.sha256 or before.st_size != pin.size:
             raise KlipperTreeError(f"QIDI's {relative} changed while Valve Oil's Klipper was being installed.")
+        written[f"klippy/{relative}"] = sha256
         qidi[relative] = {"sha256": sha256, "size": before.st_size, "mtime_ns": before.st_mtime_ns}
     version = target / VERSION_FILE
     version.write_bytes(_version_bytes(tree.version))
     version.chmod(0o644)
+    written[VERSION_FILE] = hashlib.sha256(_version_bytes(tree.version)).hexdigest()
     library = target / CHELPER
-    if _copy(chelper, library) != CHELPER_SHA256:
+    written[CHELPER] = _copy(chelper, library)
+    if written[CHELPER] != CHELPER_SHA256:
         raise KlipperTreeError("The package's Klipper C helper library doesn't match its checksum.")
     # Klipper rebuilds the library when any file beside it is newer, and the printers have no compiler.
     newest = max(item.stat().st_mtime_ns for item in library.parent.iterdir() if item.is_file())
@@ -355,9 +369,8 @@ def stage(tree: Plan, target: Path, *, qidi_klippy: Path, soc: dict, chelper: Pa
         directory.chmod(0o755)
     files = {}
     for relative in tree.expected():
-        path = target / relative
-        status = path.stat()
-        files[relative] = {"sha256": sha256_file(path), "size": status.st_size, "mtime_ns": status.st_mtime_ns}
+        status = (target / relative).stat()
+        files[relative] = {"sha256": written[relative], "size": status.st_size, "mtime_ns": status.st_mtime_ns}
     marker = {
         "schema": MARKER_SCHEMA,
         "package_version": tree.package_version,
@@ -371,6 +384,34 @@ def stage(tree: Plan, target: Path, *, qidi_klippy: Path, soc: dict, chelper: Pa
     marker_path = target / MARKER
     marker_path.write_text(json.dumps(marker, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     marker_path.chmod(0o644)
+
+
+def _link_same_module(source: Path, before: os.stat_result, destination: Path, pin: ImagePin, replacing: Path | None,
+                      replaced: dict | None, relative: str) -> bool:
+    """Link QIDI's module from the tree being replaced when both it and QIDI's file hold the pinned bytes now, so an
+    update doesn't write about 50 MB of modules that haven't changed. The trees share the file until the replaced one is
+    removed; nothing writes a tree's files in place. False, and nothing linked, otherwise."""
+    if replacing is None or replaced is None:
+        return False
+    recorded = replaced["files"].get(relative)
+    old = replacing / relative
+    try:
+        status = os.stat(old, follow_symlinks=False)
+        if (not isinstance(recorded, dict) or recorded.get("sha256") != pin.sha256
+                or not stat.S_ISREG(before.st_mode) or not stat.S_ISREG(status.st_mode)
+                or before.st_size != pin.size or status.st_size != pin.size
+                or sha256_file(source) != pin.sha256 or sha256_file(old) != pin.sha256
+                or os.stat(source, follow_symlinks=False).st_mtime_ns != before.st_mtime_ns):
+            return False
+        destination.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        os.link(old, destination, follow_symlinks=False)
+    except OSError:
+        return False
+    if os.stat(destination, follow_symlinks=False).st_ino != status.st_ino:
+        destination.unlink()
+        return False
+    destination.chmod(0o644)
+    return True
 
 
 def _copy(source: Path, destination: Path) -> str:

@@ -10,6 +10,7 @@ The units of the services that have moved run `PROGRAM_FILE <subcommand>`; each 
 """
 from __future__ import annotations
 
+import hashlib
 from functools import lru_cache
 from pathlib import Path
 
@@ -41,6 +42,15 @@ def bundled() -> bytes:
     if not program.startswith(b"\x7fELF") or MARKER not in program:
         raise InstallerError(f"The package's {PAYLOAD.name} lacks its package marker.")
     return program
+
+
+def bundled_sha256() -> str:
+    return _sha256(bundled())
+
+
+@lru_cache(maxsize=2)
+def _sha256(program: bytes) -> str:
+    return hashlib.sha256(program).hexdigest()
 
 
 def recognized(content: bytes) -> bool:
