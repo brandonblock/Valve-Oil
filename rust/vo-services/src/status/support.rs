@@ -369,18 +369,16 @@ fn dated_diagnostics(path: &Path, status: &Value, now: i64) -> Option<String> {
     let ran = file.metadata().ok()?.mtime();
     let mut report = String::new();
     file.take(MAX_DIAGNOSTICS_REPORT).read_to_string(&mut report).ok()?;
-    let release = report
-        .lines()
-        .take(4)
-        .find_map(|line| line.strip_prefix("Valve Oil: "))
-        .map(|text| text.split(' ').next().unwrap_or(text));
-    let installed = status["release"]["installed"].as_str();
+    // As the printer details' first line gives it, with a dev build's commit, since dev builds share a version.
+    let release = report.lines().take(4).find_map(|line| line.strip_prefix("Valve Oil: "));
+    let details = printer_details(status);
+    let installed = details.lines().next().and_then(|line| line.strip_prefix("Valve Oil: "));
     let made = match release {
-        Some("not") | None => "on a release it doesn't name".to_string(),
-        Some(release) if Some(release) == installed => format!("on Valve Oil {release}, the release installed now"),
+        Some("not installed") | None => "on a release it doesn't name".to_string(),
+        Some(release) if Some(release) == installed => format!("on Valve Oil {release}, the build installed now"),
         Some(release) => match installed {
+            Some("not installed") | None => format!("on Valve Oil {release}. Valve Oil is not installed now"),
             Some(installed) => format!("on Valve Oil {release}. Valve Oil {installed} is installed now"),
-            None => format!("on Valve Oil {release}. Valve Oil is not installed now"),
         },
     };
     let when = match now - ran {
@@ -607,13 +605,15 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("diagnostics.txt");
-        let status = |installed: &str| json!({"release": {"installed": installed}});
-        assert_eq!(dated_diagnostics(&path, &status("26.12.06.1"), 0), None);
-        let report =
-            "Printer details:\nValve Oil: 26.11.28.1 (dev build a8dda52)\nKernel: 5.10.160\n\nValve Oil diagnostics\n";
+        let status = |installed: &str, commit: Option<&str>| {
+            json!({"release": {"installed": installed, "channel": commit.map(|_| "dev"), "commit": commit},
+                   "klipper": {}})
+        };
+        assert_eq!(dated_diagnostics(&path, &status("26.12.06.1", None), 0), None);
+        let report = "Printer details:\nValve Oil: 26.11.28.1\nKernel: 5.10.160\n\nValve Oil diagnostics\n";
         fs::write(&path, report).unwrap();
         let ran = File::open(&path).unwrap().metadata().unwrap().mtime();
-        let dated = dated_diagnostics(&path, &status("26.12.06.1"), ran + 10 * 86_400 + 5).unwrap();
+        let dated = dated_diagnostics(&path, &status("26.12.06.1", None), ran + 10 * 86_400 + 5).unwrap();
         assert_eq!(
             dated,
             format!(
@@ -622,13 +622,22 @@ mod tests {
                 vo_common::jobs::utc(ran)
             )
         );
-        let same = dated_diagnostics(&path, &status("26.11.28.1"), ran + 3 * 3600).unwrap();
+        let same = dated_diagnostics(&path, &status("26.11.28.1", None), ran + 3 * 3600).unwrap();
         assert!(same.contains(
-            ", 3 hours before this support bundle was made, on Valve Oil 26.11.28.1, the release \
-                               installed now.]\n\nPrinter details:\n"
+            ", 3 hours before this support bundle was made, on Valve Oil 26.11.28.1, the build installed now.]\n\n\
+             Printer details:\n"
         ));
+        // Dev builds share a version, so their commits tell them apart.
+        fs::write(&path, report.replace("26.11.28.1", "26.12.06.1 (dev build 0385dc6)")).unwrap();
+        let dev = dated_diagnostics(&path, &status("26.12.06.1", Some("6347f6d")), ran + 3 * 3600).unwrap();
+        assert!(dev.contains(
+            "on Valve Oil 26.12.06.1 (dev build 0385dc6). Valve Oil 26.12.06.1 (dev build 6347f6d) is installed now.]"
+        ));
+        let ran = File::open(&path).unwrap().metadata().unwrap().mtime();
+        let dev = dated_diagnostics(&path, &status("26.12.06.1", Some("0385dc6")), ran).unwrap();
+        assert!(dev.contains("on Valve Oil 26.12.06.1 (dev build 0385dc6), the build installed now.]"));
         // A clock set back since says only when it ran.
-        let earlier = dated_diagnostics(&path, &status("26.11.28.1"), ran - 60).unwrap();
+        let earlier = dated_diagnostics(&path, &status("26.12.06.1", None), ran - 60).unwrap();
         assert!(earlier.contains(&format!("finished at {}, on Valve Oil", vo_common::jobs::utc(ran))));
         assert_eq!(age_text(90), "a minute or less");
         assert_eq!(age_text(7000), "116 minutes");

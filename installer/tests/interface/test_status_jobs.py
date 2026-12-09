@@ -355,7 +355,7 @@ class Jobs(StatusCase):
         self.assertEqual(report, check["report"])
         self.assertRegex(dated, r"^\[This report is from the Diagnostics check that finished at "
                                 r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ, a minute or less before this support bundle was made, "
-                                r"on Valve Oil 26\.11\.11\.3, the release installed now\.\]$")
+                                r"on Valve Oil 26\.11\.11\.3, the build installed now\.\]$")
         # A report from an earlier release says so.
         self.printer.write(f"{STATE_DIR}/diagnostics.txt", check["report"].replace("26.11.11.3", "26.11.10.1", 1))
         ran = time.time() - 3 * 86400 - 60

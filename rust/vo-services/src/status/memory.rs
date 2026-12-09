@@ -11,7 +11,7 @@
 //! with the lowest point and how long it lasted.
 //!
 //! It walks `/proc` for a baseline at most every 10 s while available memory moves, once a minute while it holds
-//! steady, and not at all during an event. On the Plus 5 vo-status then used 0.1% of one core or less. Its buffers are
+//! steady, and not at all during an event. See rust/README.md for what it costs. Its buffers are
 //! allocated once, so it asks for no memory while memory is short. The support bundle carries the log and a snapshot
 //! taken as the bundle is made ([`bundle_snapshot`]).
 
@@ -862,9 +862,10 @@ impl Watcher {
 
 /// A change in kB as MB with one decimal and its sign.
 fn signed_megabytes(change: i64) -> String {
+    // A fall of less than 0.05 MB shows as +0.0, not -0.0.
     format!(
         "{}{}",
-        if change < 0 { "-" } else { "+" },
+        if change <= -52 { "-" } else { "+" },
         megabytes(change.unsigned_abs())
     )
 }
