@@ -2,6 +2,8 @@
 // the tab title, an accent color, and the tab icon. This file is the pure part (colors, titles, icon checks); the
 // values are kept on the printer and applied by src/state/identity.ts.
 
+import { t } from '../i18n'
+
 /** The tab title when no name is set, as index.html has it. */
 export const DEFAULT_TITLE = 'Valve Oil UI'
 
@@ -9,6 +11,16 @@ export const DEFAULT_TITLE = 'Valve Oil UI'
 export function pageTitle(name: string | null | undefined): string {
   const n = name?.trim()
   return n ? `${n} · Valve Oil` : DEFAULT_TITLE
+}
+
+/** A print running or paused and its whole percent. */
+export type TitlePrint = { state: 'printing' | 'paused'; pct: number }
+
+/** The tab title: the page title, after the print's progress while one runs or is paused. */
+export function tabTitle(name: string | null | undefined, print: TitlePrint | null): string {
+  const title = pageTitle(name)
+  if (!print) return title
+  return t(print.state === 'printing' ? 'app.tab_title.printing' : 'app.tab_title.paused', { pct: print.pct, title })
 }
 
 /** The home-screen name when no printer name is set, as index.html and manifest.json have it. */

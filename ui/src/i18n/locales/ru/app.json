@@ -22,6 +22,10 @@
   "update_banner": {
     "updating": "Valve Oil обновляет принтер."
   },
+  "tab_title": {
+    "printing": "{{pct}}% · {{title}}",
+    "paused": "Пауза · {{pct}}% · {{title}}"
+  },
   "status": {
     "offline": "Нет связи",
     "klipper_startup": "Klipper запускается",
