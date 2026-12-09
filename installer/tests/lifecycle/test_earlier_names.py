@@ -15,7 +15,8 @@ from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
 from installer.runtime.state_file import load_installed_state
 from installer.runtime.uninstall import run_uninstall
-from installer.tests.helpers import EARLIER_AUTO_UPDATE_UNITS, REPO_ROOT, build_env, homing_fixture_bytes, moonraker_urlopen, stock_printer_data
+from installer.tests.helpers import (EARLIER_AUTO_UPDATE_UNITS, REPO_ROOT, as_earlier_releases_wrote_state, build_env,
+                                     homing_fixture_bytes, moonraker_urlopen, stock_printer_data)
 
 FIRMWARE = "01.01.06.03"
 # Modules releases before 26.11.22.3 already installed under vo_ names.
@@ -42,6 +43,7 @@ class EarlierNamesTests(unittest.TestCase):
     def age(self) -> None:
         """Leave the printer as an earlier release did: the same install under the tltg names."""
         root = self.root
+        as_earlier_releases_wrote_state(root / self.manifest.state_file)
         for earlier, current, _ in earlier_names.PRINTER_DATA_MOVES:
             if (root / current).exists() and current != earlier_names.MACROS:
                 os.replace(root / current, root / earlier)

@@ -73,7 +73,14 @@ from .models import (
 from .postflight import verify_uninstall_postflight
 from .preflight import run_uninstall_preflight
 from .rollback import RollbackJournal
-from .state_file import StateValidationError, delete_state_file, load_installed_state
+from .state_file import (
+    StateValidationError,
+    delete_state_file,
+    load_installed_state,
+    remove_stale_record,
+    state_paths,
+    state_present,
+)
 from . import earlier_names
 from .system_optimizations import (
     ROCKCHIP_ROOT_SYNC_OPERATION,
@@ -134,7 +141,7 @@ def run_uninstall(
 
     pending_saved_variables_marker = saved_variable_verify_marker_path(paths)
     non_patch_markers = {
-        "state_file": state_path.exists(),
+        "state_file": state_present(state_path),
         "managed_tree": managed_tree_root.exists(),
         "include_line": include_line_path.exists()
         and has_active_line(klipper_cfg.read_text(include_line_path), include_line.line),
@@ -149,7 +156,7 @@ def run_uninstall(
 
     state = None
     state_invalid = False
-    if state_path.exists():
+    if state_present(state_path):
         try:
             state = load_installed_state(state_path)
             validate_installed_state_identity(state, manifest)
@@ -176,6 +183,8 @@ def run_uninstall(
         if install_started_path(paths).exists() and not dry_run:
             atomic_delete(install_started_path(paths))
         if not dry_run:
+            # An earlier release's uninstall removed only the state's YAML copy.
+            remove_stale_record(state_path)
             _remove_update_check(paths=paths, reporter=reporter, input_stream=input_stream, environ=env, run=run)
         reporter.emit_nothing_to_uninstall()
         reporter.debug(event="uninstall.complete", action="nothing-to-uninstall")
@@ -441,7 +450,7 @@ def _execute_uninstall(
     screen_root = touchscreen.system_root(environ)
     screen_was_running = touchscreen.running(run, screen_root)
     try:
-        touched_files = {state_path, include_line_path, saved_variable_verify_marker_path(paths)}
+        touched_files = {*state_paths(state_path), include_line_path, saved_variable_verify_marker_path(paths)}
         touched_files.update(paths.printer_data_root / entry.file for entry in state.patch_ledger)
         for path in touched_files:
             journal.track_file(path)
@@ -537,7 +546,7 @@ def _execute_uninstall(
         # The camera's crowsnest.conf flag went with the config patches; QIDI's camera entry goes back with it.
         camera.after_uninstall(paths, reporter=reporter, urlopen=urlopen)
 
-        if state_path.exists():
+        if any(path.exists() for path in state_paths(state_path)):
             journal.note_write()
             delete_state_file(state_path)
         remove_system_ledger_copy(paths)

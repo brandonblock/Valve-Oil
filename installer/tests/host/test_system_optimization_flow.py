@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import tarfile
 import types
 import unittest
 import urllib.error
@@ -1605,6 +1606,27 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertFalse(_journal_path(paths).exists())
         self.assertIn("could not be rolled back", output.getvalue())
         self.assertEqual(len(list(paths.printer_data_root.glob(f"{_journal_path(paths).name}.set-aside-*"))), 1)
+
+    def test_a_symlinked_static_gif_is_refused_even_when_its_target_matches(self):
+        # A link under QIDI's access folder must never be read or adopted as an installed GIF, even when what it
+        # points at already holds the archive's bytes.
+        paths, manifest, env, root = self._host_context()
+        spec = manifest.system_optimizations
+        access = root / spec.qidiclient_static_gifs.destination.lstrip("/")
+        with tarfile.open(paths.installer_root / spec.qidiclient_static_gifs.archive, "r:gz") as archive:
+            members = [member for member in archive.getmembers() if member.isfile()]
+            archive.extractall(access, members=members)
+        linked = access / members[0].name
+        elsewhere = root / "home/qidi/operator.gif"
+        shutil.move(str(linked), str(elsewhere))
+        linked.symlink_to(elsewhere)
+        ledger = {"policy": {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}, "restore_preimages": {}, "actions": []}
+        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=("qidiclient_static_gifs",)):
+            with self.assertRaises(SystemOptimizationApplyError) as caught:
+                apply_system_optimizations(paths=paths, spec=spec, ledger=ledger, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=env, source="test", block_qidi_updates=True, run=fake_host_run(root), urlopen=moonraker_urlopen())
+        self.assertEqual(str(caught.exception), f"Refusing to write through symlink: {linked}")
+        self.assertTrue(linked.is_symlink())
+        self.assertFalse(_journal_path(paths).exists())
 
     def test_pending_journal_recovers_past_a_gif_backup_a_power_cut_emptied(self):
         paths, manifest, env, root = self._host_context()

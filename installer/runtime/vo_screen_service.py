@@ -48,9 +48,11 @@ _BACKLIGHT = ("/bin/sh -c 'for f in /sys/class/backlight/*/brightness; do [ -e \
 
 # Started at boot like QIDI's app, and by the touchscreen helper; it starts only while it is the chosen app. It runs
 # as qidi with the framebuffer's and touchscreen's groups, off Klipper's CPUs (1 and 2), behind every print-critical
-# service, and within a CPU and memory ceiling well above its budget (1% of a core idle, 2% printing, 10 MB). A crash
-# restarts it a few times; once the start limit is hit, or at once for a panel it can't draw on (exit status 78),
-# systemd marks it failed and the fallback unit gives the screen to QIDI's app.
+# service, and within a CPU ceiling well above its budget (1% of a core idle, 2% printing). The program holds its own
+# memory to its budget (10 MB), which is measured (rust/crates/vo-screen/bench/measure.sh). The printers' kernels have
+# no memory cgroup controller, so a MemoryMax= would do nothing. A crash restarts it a few times; once the start limit
+# is hit, or at once for a panel it can't draw on (exit status 78), systemd marks it failed and the fallback unit gives
+# the screen to QIDI's app.
 UNIT_CONTENT = UNIT_MARKER + f"""\
 # Valve Oil's touchscreen app, the VO screen, when it is the touchscreen app chosen. Installed by Valve Oil.
 [Unit]
@@ -74,7 +76,6 @@ RestartPreventExitStatus=78
 Nice=10
 CPUAffinity=0 3
 CPUQuota=50%
-MemoryMax=64M
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only

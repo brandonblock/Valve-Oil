@@ -65,12 +65,14 @@ The build with every approved screen met it on 2026-12-07, measured with `rust/c
 | Max 4 | CPU (core) | Memory, peak | First frame | Tap, median, 90th percentile, worst |
 |---|---|---|---|---|
 | Home | 0.58% | 5.1 MB, 8.3 MB | 56 ms | 3.0 ms, 9.6 ms, 12.8 ms |
-| Printing (print stream) | 0.98% | 6.4 MB, 8.5 MB | 54 ms | 3.1 ms, 9.9 ms, 10.7 ms |
+| Printing (print stream) | about 0.47% (see below) | 6.4 MB, 8.5 MB | 54 ms | 3.1 ms, 9.9 ms, 10.7 ms |
 | Files with pictures | 0.42% | 6.3 MB, 8.1 MB | 52 ms | 2.8 ms, 9.2 ms, 10.8 ms |
 | Box | 0.43% | 6.6 MB, 7.4 MB | 54 ms | 2.8 ms, 8.4 ms, 11.9 ms |
 | Control | 0.30% | 5.4 MB, 7.5 MB | 49 ms | 2.7 ms, 10.9 ms, 15.2 ms |
 | Settings | 0.28% | 5.2 MB, 7.4 MB | 53 ms | 2.9 ms, 9.3 ms, 11.5 ms |
 | Standby | 0.33% | 5.9 MB, 7.4 MB | 52 ms | none (a tap wakes it) |
+
+The Printing row first read 0.98%, measured with `bench/print_relay.py` sending four status updates a second. Klipper sends one a second, and the screen then drew two frames for each update. The fix-performance-review-findings change makes each update one frame and measured Printing again on a Smart 5 with the relay at one update a second. It used 0.62% of a core there against 1.28% for this build at four a second, and the Max 4's row is scaled by that ratio. The figures are in that change's design.
 
 On the Plus 5 and Smart 5, whose panels are turned, Home for 60 seconds took 0.65% and 0.75% of a core in 6.9 MB and 6.6 MB (peaks 7.0 MB and 7.1 MB), with the first frame drawn upright 66 ms and 57 ms after starting.
 
