@@ -461,6 +461,9 @@ GUARDED_FILE_PATCHES = {
             skip_unrecognized=True,
             create_if_missing=True,
             reloads_units=True,
+            patch_options=lambda spec, root: {
+                "mainboard_uart": cpu_tuning.mainboard_uart(_map_path(root, cpu_tuning.PRINTER_CONFIG))},
+            patch_variants=cpu_tuning.PATCH_VARIANTS,
         )
         for operation in cpu_tuning.FILES
     },
