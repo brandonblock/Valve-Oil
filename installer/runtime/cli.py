@@ -337,6 +337,9 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             # Fetched before the lock: an exclusive hold stops print starts, and the network may be slow.
             channel = selected_update_channel(paths)
             latest = prefetch_latest_release(env, channel=channel)
+            # Parsed before the lock too; the loads inside it reuse the parse while package.yaml is unchanged.
+            with suppress(ValueError):
+                load_manifest(paths.installer_root / "package.yaml")
             with ExitStack() as held:
                 try:
                     held.enter_context(acquire_shared(paths.lock_path) if checking_only else acquire(paths.lock_path))

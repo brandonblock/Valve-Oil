@@ -392,7 +392,9 @@ class FfmpegPriorityTests(unittest.TestCase):
                 return shlex.split(cmd)
 
         ffmpeg = temp_path("vo-ffmpeg-") / "ffmpeg"
-        ffmpeg.write_text(f"#!{sys.executable}\nimport json, os, sys\nprint(json.dumps([os.nice(0), sys.argv[1:]]))\n")
+        # getpriority reads the priority; os.nice(0) sets it again, which macOS refuses at its lowest priority.
+        ffmpeg.write_text(f"#!{sys.executable}\nimport json, os, sys\n"
+                          "print(json.dumps([os.getpriority(os.PRIO_PROCESS, 0), sys.argv[1:]]))\n")
         ffmpeg.chmod(0o755)
         fixes = load_payload()
         self.assertTrue(fixes.apply_shell_command(types.SimpleNamespace(ShellCommandFactory=ShellCommandFactory)))
@@ -401,7 +403,8 @@ class FfmpegPriorityTests(unittest.TestCase):
                   " -pix_fmt yuv420p -an  '/tmp/timelapse/printer/timelapse_cube.mp4' -y")
         result = subprocess.run(factory.build_shell_command(render, None), capture_output=True, text=True, check=True)
         nice, arguments = json.loads(result.stdout)
-        self.assertEqual(nice, min(os.nice(0) + fixes.FFMPEG_NICE_STEPS, 19))
+        lowest = 19 if sys.platform.startswith("linux") else 20
+        self.assertEqual(nice, min(os.getpriority(os.PRIO_PROCESS, 0) + fixes.FFMPEG_NICE_STEPS, lowest))
         self.assertEqual(arguments, shlex.split(render)[1:])
         # Frame captures and the metadata extractor are left as they are.
         for other in ("wget -q --timeout=2 http://localhost/webcam/?action=snapshot -O /tmp/timelapse/frame000001.jpg",

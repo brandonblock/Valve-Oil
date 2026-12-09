@@ -54,7 +54,7 @@ class InstallerOwnershipRepairTests(unittest.TestCase):
 
     def _repair(self, root_owned: set[Path]) -> int:
         owner = os.getuid()
-        with mock.patch.object(ownership, "_owner", lambda path: 0 if path in root_owned else owner):
+        with mock.patch.object(ownership, "_owner", lambda path: 0 if Path(path) in root_owned else owner):
             return repair_installer_ownership(
                 self.paths,
                 reporter=create_reporter(io.StringIO(), prefer_plain=True),
