@@ -152,8 +152,9 @@ class CameraKeeper(AgentCase):
         self.status["print_stats"] = {"state": "printing", "info": {"current_layer": 3}}
         self.start()
         self.held(1)
-        self.streamer.drop()
+        # Taken before the drop, which the keeper can see before drop() returns.
         dropped = time.monotonic()
+        self.streamer.drop()
         second = self.held(2)[1]
         # 5 s after the stream closed.
         self.assertGreaterEqual(second.opened - dropped, 5 * self.time_scale)

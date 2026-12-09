@@ -429,6 +429,11 @@ impl Server {
         let history = self.account.history();
         {
             let mut inner = session.lock();
+            // A shell that exited between `find` and here: the page is told it ended, as its own page was.
+            if let Some(reason) = inner.ended {
+                let _ = page.peer.send_json(&ended_message(reason));
+                return;
+            }
             if let Some(other) = inner.peer.take() {
                 if other.id != page.peer.id {
                     let _ = other.send_json(&json!({"type": "elsewhere"}));
@@ -515,14 +520,10 @@ impl Server {
         let peer = {
             let mut inner = session.lock();
             let reason = inner.ending.unwrap_or(Reason::Exit(code));
+            inner.ended = Some(reason);
             let peer = inner.peer.take();
             if let Some(peer) = &peer {
-                let message = match reason {
-                    Reason::Exit(status) => json!({"type": "ended", "reason": "exit", "status": status}),
-                    Reason::End => json!({"type": "ended", "reason": "end"}),
-                    Reason::Detached | Reason::Stopping => json!({"type": "ended", "reason": "detached"}),
-                };
-                let _ = peer.send_json(&message);
+                let _ = peer.send_json(&ended_message(reason));
             }
             peer
         };
@@ -613,6 +614,15 @@ impl Server {
         for session in &self.lock().sessions {
             session.hang_up(libc::SIGKILL);
         }
+    }
+}
+
+/// What a page is told when its shell ended.
+fn ended_message(reason: Reason) -> Value {
+    match reason {
+        Reason::Exit(status) => json!({"type": "ended", "reason": "exit", "status": status}),
+        Reason::End => json!({"type": "ended", "reason": "end"}),
+        Reason::Detached | Reason::Stopping => json!({"type": "ended", "reason": "detached"}),
     }
 }
 
