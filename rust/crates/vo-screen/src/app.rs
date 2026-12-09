@@ -1,8 +1,8 @@
 //! The event loop. Moonraker's thread, the touchscreen's thread, and short-lived workers (thumbnails, the status
 //! service) send [`Event`]s; the loop applies each to the state, carries out what touches ask, and draws a frame when
-//! something changed. A change Klipper's status brings alone waits for its frame up to half a second ([`pace`]); a
-//! touch's shows at once. Nothing animates: with nothing changing, the loop sleeps until the next second's temperature
-//! sample.
+//! something changed. Klipper's status comes once a second and takes the charts' sample with it, so each update makes
+//! one frame ([`pace`]); a touch's shows at once. Nothing animates: with nothing changing, the loop sleeps until the
+//! next second's temperature sample.
 
 mod pace;
 mod print_flow;
@@ -41,7 +41,6 @@ mod files;
 /// Exit status for a panel the VO screen can't draw on: the service doesn't restart it, and QIDI's app takes the
 /// screen.
 pub const UNSUPPORTED_PANEL: u8 = 78;
-const SAMPLE: Duration = Duration::from_secs(1);
 /// How long the warning to wait for a move shows at most; it goes as soon as the move finishes.
 const WAIT_SHOWN: Duration = Duration::from_millis(3500);
 /// How often the printer's name, accent, and icon are read again, since Moonraker doesn't announce changes to them.
@@ -179,6 +178,8 @@ pub struct App {
     dirty: bool,
     /// Klipper's status changes, drawn at most twice a second.
     pace: pace::Pace,
+    /// When the charts take their sample.
+    sampler: pace::Sampler,
     loading: HashSet<String>,
     roots: HashMap<String, PathBuf>,
     /// When Settings' screensaver drawings are next made again, after new data for them.
@@ -224,6 +225,7 @@ impl App {
             hits: Vec::new(),
             dirty: true,
             pace: pace::Pace::default(),
+            sampler: pace::Sampler::new(started),
             loading: HashSet::new(),
             roots: HashMap::new(),
             saver_previews_at: None,
@@ -255,11 +257,10 @@ impl App {
     }
 
     pub fn run(&mut self, rx: Receiver<Event>) {
-        let mut next_sample = Instant::now() + SAMPLE;
         let mut next_identity = Instant::now() + IDENTITY_EVERY;
         loop {
             self.draw_if_due(Instant::now());
-            let wake = self.wake_at(next_sample);
+            let wake = self.wake_at();
             match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
                 Ok(event) => {
                     self.handle(event);
@@ -294,15 +295,7 @@ impl App {
             for call in calls {
                 self.send(call);
             }
-            if now >= next_sample {
-                next_sample += SAMPLE;
-                if next_sample < now {
-                    next_sample = now + SAMPLE;
-                }
-                self.state.printer.sample();
-                self.state.now = format::now();
-                self.dirty = true;
-            }
+            self.sample_if_due(now);
             if now >= next_identity {
                 next_identity = now + IDENTITY_EVERY;
                 self.request_identity();
@@ -321,8 +314,18 @@ impl App {
         true
     }
 
+    /// Takes the charts' sample when it is due, or with a status update that comes near its time, which then draws in
+    /// the same frame.
+    fn sample_if_due(&mut self, now: Instant) {
+        if self.sampler.take(now, self.pace.waiting()) {
+            self.state.printer.sample();
+            self.state.now = format::now();
+            self.dirty = true;
+        }
+    }
+
     /// When the loop wakes if no event comes first: the next second's sample, or anything timed before it.
-    fn wake_at(&self, next_sample: Instant) -> Instant {
+    fn wake_at(&self) -> Instant {
         [
             self.gestures.hold_due(),
             self.view.print.due(),
@@ -335,7 +338,7 @@ impl App {
         ]
         .into_iter()
         .flatten()
-        .fold(next_sample, Instant::min)
+        .fold(self.sampler.due(), Instant::min)
     }
 
     fn draw(&mut self, now: Instant) {
