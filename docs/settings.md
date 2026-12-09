@@ -17,6 +17,7 @@ Set with `SAVE_VARIABLE VARIABLE=<name> VALUE=<value>`. They survive restarts an
 | [`vo_staggered_start_heating_dwell_seconds`](print-start.md#staggered-heating) | `10` | Pause between staggered heating stages, in seconds. |
 | [`vo_pause_timeout_hours`](print-start.md#long-pauses) | `72` | Hours a print can sit paused before it's cancelled. |
 | [`vo_bed_mesh_fade_end`](print-start.md#bed-mesh-fade) | `10` | Height in mm by which the bed mesh fades out, from 1 mm. `0` applies the mesh at every height, as QIDI does. Values above `0` and below `5` count as `5`. Takes effect when Klipper next restarts. |
+| [`vo_motors_off_minutes`](print-start.md#motors-off-between-prints) | `5` | Minutes with nothing running, unless a print is running or paused, before the motors turn off: `5`, `10`, `30`, or `60`. `0` leaves them on until QIDI's 12-hour idle timeout. |
 | [`vo_box_link_monitor`](troubleshooting.md#box-link-monitor) | `0` | `1` records Box disconnect details to `vo_box_link.log`. |
 | [`vo_homing_guard`](fixes.md#xy-homing-grinding-into-the-frame) | `1` | `0` stops the guard that checks each X and Y touch is armed before it moves and ends one grinding into the frame. Max 4 only. |
 | [`vo_step_loss_monitor`](tools.md#xy-step-loss-monitor) | `1` | Pauses the print and warns when an X or Y motor slips, and cancels it during print start. `0` turns it off. Max 4 only. |

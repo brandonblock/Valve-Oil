@@ -462,6 +462,7 @@ impl App {
                 self.state.system.prefs.sleep_minutes = m;
                 self.send(commands::screen_sleep(m));
             }
+            Act::MotorsOff(m) => self.send(commands::motors_off_minutes(m)),
             Act::SaverPicker(open) => {
                 local.picker = open;
                 if open {

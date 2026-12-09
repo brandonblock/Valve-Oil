@@ -128,6 +128,11 @@ pub fn screen_sleep(minutes: u32) -> Call {
     post_item("valve_oil_ui", "vo_screen.sleep_minutes", json!(minutes))
 }
 
+/// Settings → Printer's Motors off when idle (`state/vo-settings.ts` `voSettingCommand`), in minutes, 0 for never.
+pub fn motors_off_minutes(minutes: u32) -> Call {
+    Call::gcode(format!("SAVE_VARIABLE VARIABLE=vo_motors_off_minutes VALUE={minutes}"))
+}
+
 pub fn screensaver(saver: crate::data::system::Saver) -> Call {
     post_item("valve_oil_ui", "vo_screen.screensaver", json!(saver.id()))
 }
@@ -176,6 +181,8 @@ mod tests {
             screen_sleep(30).params,
             json!({"namespace": "valve_oil_ui", "key": "vo_screen.sleep_minutes", "value": 30})
         );
+        assert_eq!(motors_off_minutes(30), Call::gcode("SAVE_VARIABLE VARIABLE=vo_motors_off_minutes VALUE=30".into()));
+        assert_eq!(motors_off_minutes(0), Call::gcode("SAVE_VARIABLE VARIABLE=vo_motors_off_minutes VALUE=0".into()));
         assert_eq!(firmware_restart().method, "printer.firmware_restart");
         assert_eq!(restart_klipper().method, "printer.restart");
     }
