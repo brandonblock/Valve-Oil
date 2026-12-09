@@ -56,6 +56,17 @@
 # on; the external spool's load, and every unload and eject, run as before,
 # so a slot loaded before the switch went off still comes out.
 #
+# The external spool's load with a Box attached: for LOAD_FILAMENT_CONTROL
+# SLOT=16 into an empty toolhead, QIDI's USB adapter always runs its
+# external-spool load (flow 6), whatever the hub and last_load_slot say
+# (harness, 2026-12-09, every 01.01.07.x, 01.01.02.x and Q2 build). That load
+# first saves last_load_slot as slot16 when it isn't, and the Max 4
+# 01.01.07.01, Plus 5 01.01.02.01 and Smart 5 builds write it as
+# VALUE='slot16', which save_variables can't parse, so the load fails. With
+# the toolhead and hub clear, a Box slot named there isn't loaded, so outside
+# a print and a running flow the external spool is recorded first, and QIDI
+# skips its own save.
+#
 # Relative positioning left over from an earlier command, such as G91 from a
 # script that stopped with an error before its G90, sent QIDI's flows'
 # absolute moves off the bed: MOVE_TO_TRASH, which sets no G90, failed with "Move out
@@ -1778,7 +1789,39 @@ class BoxFlowRecovery:
                        % slot_label("slot%d" % number))
             logging.info("vo_box_flow_recovery: %s", message)
             raise gcmd.error(message)
+        if number == 16:
+            try:
+                self._record_external_load()
+            except Exception:
+                logging.exception("vo_box_flow_recovery: external spool "
+                                  "load check failed")
         return self.originals["LOAD_FILAMENT_CONTROL"](gcmd)
+
+    def _record_external_load(self):
+        """Before the external spool's load into an empty toolhead with the
+        Box hub clear, outside a print and a running flow, saves
+        last_load_slot as the external spool when it names a Box slot, so
+        QIDI's own save of it, which some builds can't parse, is skipped."""
+        adapter = getattr(self.controller, "box_adapter", None)
+        if type(adapter).__name__ != "BoxAdapterV1":
+            return
+        tracker = self._tracker()
+        if tracker is None or self._print_state() in ("printing", "paused"):
+            return
+        if self._task() is not None and not self._flow_paused():
+            return
+        if tracker.toolhead_filament() is not False \
+                or tracker.hub_occupied() is not False:
+            return
+        last = tracker.variables().get("last_load_slot", EXTERNAL_SLOT)
+        if not last or last == EXTERNAL_SLOT:
+            return
+        logging.info("vo_box_flow_recovery: the toolhead and the Box hub are "
+                     "clear, so %s isn't loaded; recording the external "
+                     "spool before its load", slot_label(last))
+        self.gcode.run_script_from_command(
+            "SAVE_VARIABLE VARIABLE=last_load_slot VALUE='\"%s\"'"
+            % EXTERNAL_SLOT)
 
     # --------------------------------------------------- unload and eject
     def cmd_UNLOAD_FILAMENT_CONTROL(self, gcmd):

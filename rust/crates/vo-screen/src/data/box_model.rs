@@ -438,6 +438,16 @@ pub fn external_spool_unloads_with_box(b: &BoxModel) -> bool {
     b.base.box_count > 0 && b.has_controller
 }
 
+/// `externalSpoolLoadsWithBox`: with a Box, the external spool loads into an empty toolhead while the Box hub is
+/// clear. QIDI then runs its external-spool load whatever slot it last loaded: it heats, waits for the filament to be
+/// pushed into the toolhead, and purges it at the chute.
+pub fn external_spool_loads_with_box(b: &BoxModel) -> bool {
+    b.base.box_count > 0
+        && b.has_controller
+        && b.toolhead_filament == Some(false)
+        && b.hub_sensor.is_some_and(|h| h != 0.0)
+}
+
 /// `externalIdle`: the external spool's filament isn't at the toolhead, as far as the printer can tell. No sensor sees
 /// a spool on the external holder, so its saved filament is only what it will be once loaded, and it's shown as not
 /// loaded: an empty spool with the filament dimmed.
@@ -465,6 +475,7 @@ pub fn slot_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
     let external = !is_box && !b.busy && external_spool_loads(b);
     let external_with_box =
         !is_box && !b.mapping_locked && external_spool_unloads_with_box(b) && b.external_at_toolhead;
+    let external_load_with_box = !is_box && !b.mapping_locked && external_spool_loads_with_box(b);
     let mut unload = (base && at_hub_loaded) || (external && b.toolhead_filament == Some(true)) || external_with_box;
     let mut eject = base;
     // Filament stranded between the hub and the toolhead can be unloaded or ejected even while a failed flow is
@@ -475,7 +486,9 @@ pub fn slot_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
         eject = ok;
     }
     SlotActions {
-        load: (base && b.enabled && !at_hub_loaded) || (external && b.toolhead_filament == Some(false)),
+        load: (base && b.enabled && !at_hub_loaded)
+            || (external && b.toolhead_filament == Some(false))
+            || external_load_with_box,
         unload,
         eject,
         rfid: base,
@@ -524,8 +537,8 @@ pub fn shown_buttons(b: &BoxModel, slot: &Slot) -> Shown {
             return Shown { load, unload, eject: false, cut: b.can_cut && loaded };
         }
         return Shown {
-            load: false,
-            unload: external_spool_unloads_with_box(b),
+            load: external_spool_loads_with_box(b),
+            unload: b.toolhead_filament != Some(false) && external_spool_unloads_with_box(b),
             eject: false,
             cut: b.can_cut && loaded,
         };
@@ -881,6 +894,34 @@ mod tests {
         let a = slot_actions(&b, loaded);
         assert!(a.unload && a.eject && a.cut);
         assert_eq!(shown_buttons(&b, loaded), Shown { load: false, unload: true, eject: true, cut: true });
+    }
+
+    #[test]
+    fn external_spool_loads_into_an_empty_toolhead_with_the_hub_clear() {
+        // QIDI runs its external-spool load for slot 16 into an empty toolhead whatever last_load_slot says, here 1B.
+        for enable_box in [1, 0] {
+            let mut v = one_box(json!({
+                "filament_switch_sensor filament_switch_sensor": {"filament_detected": false},
+                "box_extras": {"b_endstop_state": 1, "box_button_state": 0}
+            }));
+            v["save_variables"]["variables"]["enable_box"] = json!(enable_box);
+            let b = derive(&state(v, &["VO_CUT_FILAMENT"]));
+            let ext = b.slot(EXTERNAL_SLOT).unwrap();
+            assert!(slot_actions(&b, ext).load);
+            assert_eq!(shown_buttons(&b, ext), Shown { load: true, unload: false, eject: false, cut: false });
+            assert_eq!(cmd::load(&b, EXTERNAL_SLOT), "LOAD_FILAMENT_CONTROL SLOT=16");
+        }
+        // Filament at the toolhead, through the hub, or a print: no Load.
+        for extra in [
+            json!({"box_extras": {"b_endstop_state": 1, "box_button_state": 0}}),
+            json!({"filament_switch_sensor filament_switch_sensor": {"filament_detected": false}}),
+            json!({"filament_switch_sensor filament_switch_sensor": {"filament_detected": false},
+                   "box_extras": {"b_endstop_state": 1, "box_button_state": 0}, "print_stats": {"state": "paused"}}),
+        ] {
+            let b = derive(&state(one_box(extra), &[]));
+            let ext = b.slot(EXTERNAL_SLOT).unwrap();
+            assert!(!slot_actions(&b, ext).load);
+        }
     }
 
     #[test]
