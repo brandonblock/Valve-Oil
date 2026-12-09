@@ -194,14 +194,18 @@ pub fn parse_filament_list(text: &str) -> FilamentList {
     list
 }
 
-/// The Box as VO UI shows it, from Klipper's status and, on firmware before 01.01.07.01, QIDI's filament list.
-pub fn derive(p: &Printer, list: Option<&FilamentList>) -> BoxState {
-    let box_count = p
-        .variable("box_count")
+/// How many Boxes are connected, as [`derive`] counts them (`save_variables.box_count`, at most 4).
+pub fn box_count(p: &Printer) -> usize {
+    p.variable("box_count")
         .as_f64()
         .or_else(|| p.variable("box_count").as_str().and_then(|s| s.parse().ok()))
         .unwrap_or(0.0)
-        .clamp(0.0, 4.0) as usize;
+        .clamp(0.0, 4.0) as usize
+}
+
+/// The Box as VO UI shows it, from Klipper's status and, on firmware before 01.01.07.01, QIDI's filament list.
+pub fn derive(p: &Printer, list: Option<&FilamentList>) -> BoxState {
+    let box_count = box_count(p);
     let indexes = (0..box_count * 4).chain(std::iter::once(EXTERNAL_SLOT));
     let slots: Vec<Slot> = indexes
         .map(|index| {

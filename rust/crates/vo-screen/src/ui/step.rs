@@ -48,6 +48,48 @@ pub enum Step {
     Spool(SpoolLook),
     /// A closed shape through points, filled and/or outlined (color, width, dash), as an SVG `<polygon>`.
     Polygon { points: Rc<[(f32, f32)]>, fill: Option<Color>, stroke: Option<(Color, f32, Option<(f32, f32)>)> },
+    /// The Spools screensaver's spool face-on without its turning hub holes, kept as a picture.
+    ShelfSpool(ShelfSpool),
+}
+
+/// What the Spools screensaver's spool shows besides its hub holes: its flange, the filament wound on it with its
+/// rings, the hub's disc, and the accent ring when it feeds the toolhead. Centred on a whole pixel, over the
+/// screensaver's opaque background, so the picture of it holds wherever the screensaver drifts it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ShelfSpool {
+    pub cx: i32,
+    pub cy: i32,
+    pub r: f32,
+    /// The filament's color when the slot holds filament with a known color.
+    pub color: Option<Color>,
+    pub present: bool,
+    pub loaded: bool,
+    pub accent: Color,
+    pub ink_3: Color,
+    pub background: Color,
+}
+
+impl ShelfSpool {
+    /// How far its drawing reaches from its centre, anti-aliasing included: the accent ring's edge when it feeds the
+    /// toolhead, else the flange's.
+    fn reach(&self) -> i32 {
+        let edge = if self.loaded { self.r + 4.0 + 2.5 / 2.0 } else { self.r + 1.5 / 2.0 };
+        (edge + 1.0).ceil() as i32
+    }
+
+    fn bounds(&self) -> IRect {
+        let k = self.reach();
+        IRect::new(self.cx - k, self.cy - k, 2 * k, 2 * k)
+    }
+
+    /// A hash of what it looks like, wherever it is.
+    fn look_key(&self) -> u64 {
+        let mut h = crate::gfx::hash::FxHasher::default();
+        "shelf-spool".hash(&mut h);
+        hash_f32(self.r, &mut h);
+        (self.color, self.present, self.loaded, self.accent, self.ink_3, self.background).hash(&mut h);
+        h.finish()
+    }
 }
 
 /// What a spool glyph shows: VO UI's `SpoolGlyph` without its label.
@@ -149,6 +191,10 @@ impl Step {
                     }
                 }
             }
+            Step::ShelfSpool(s) => {
+                (s.cx, s.cy).hash(h);
+                s.look_key().hash(h);
+            }
         }
     }
 
@@ -203,6 +249,7 @@ impl Step {
                 let w = stroke.map_or(0.0, |(_, w, _)| w);
                 Rect::new(x0, y0, x1 - x0, y1 - y0).inset(-w).outer().grow(1)
             }
+            Step::ShelfSpool(s) => s.bounds(),
         }
     }
 
@@ -278,8 +325,34 @@ impl Step {
                     c.polyline(&closed, *width, *color, *dash);
                 }
             }
+            Step::ShelfSpool(s) => {
+                let k = s.reach() as f32;
+                c.still(s.look_key(), s.bounds(), s.background, |c, x, y| draw_shelf_spool(c, s, x + k, y + k))
+            }
         }
     }
+}
+
+/// The Spools screensaver's spool, centred at (cx, cy), but for its hub holes, which turn.
+fn draw_shelf_spool(c: &mut Canvas, s: &ShelfSpool, cx: f32, cy: f32) {
+    let r = s.r;
+    if s.loaded {
+        c.circle(cx, cy, r + 4.0, None, Some((s.accent, 2.5, None)));
+    }
+    c.circle(cx, cy, r, Some(Color::hex(0x15181d)), Some((Color::hex(0x2a2f37), 1.5, None)));
+    match s.color.filter(|_| s.present) {
+        Some(color) => {
+            c.circle(cx, cy, r * 0.84, Some(color), None);
+            let light = (color.r as u32 + color.g as u32 + color.b as u32) > 3 * 0x99;
+            let ring = if light { Color::BLACK.with_alpha(0.13) } else { Color::WHITE.with_alpha(0.13) };
+            for k in [0.5, 0.58, 0.66, 0.74] {
+                c.circle(cx, cy, r * k, None, Some((ring.over(color), 1.0, None)));
+            }
+        }
+        None if s.present => c.circle(cx, cy, r * 0.78, None, Some((s.ink_3, 1.5, None))),
+        None => c.circle(cx, cy, r * 0.78, None, Some((Color::hex(0x3a4049), 1.5, Some((5.0, 6.0))))),
+    }
+    c.circle(cx, cy, r * 0.38, Some(Color::hex(0x20242b)), Some((Color::hex(0x2f353e), 1.0, None)));
 }
 
 /// VO UI's `SpoolGlyph` (ui/src/components/Spool.tsx) without the hub label.
