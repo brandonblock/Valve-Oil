@@ -16,6 +16,11 @@ stopped on "Section 'vo_box_dry_guard' is not a valid config section", since the
 and Valve Oil's Klipper the newer build's. The restored installed state also recorded 26.12.03.2's host files, so every
 install after it reported the newer launcher for Valve Oil's Klipper, and the other host files that had changed, as
 "modified after install" and left them as they were. The restore cases check both.
+
+Printers a restore by a release before 26.12.06.1 already left that way need the next install to repair those records:
+a host file that is byte for byte what some Valve Oil build wrote there is Valve Oil's again, recorded as it is and
+replaced by the installing build's, and uninstall then puts QIDI's originals back. A file that matches no build stays
+the operator's. The stale record cases check both.
 """
 from __future__ import annotations
 
@@ -28,14 +33,17 @@ import time
 import types
 import unittest
 import urllib.error
+import zipfile
 from pathlib import Path
 from subprocess import CompletedProcess
 from unittest import mock
 
-from installer.runtime import auto_update, klipper_tree, safety, status_service, system_optimizations, vo_services
+from installer.runtime import (auto_update, host_file_versions, klipper_tree, moonraker_file_manager, safety,
+                               status_service, system_optimizations, vo_services)
 from installer.runtime.auto_update import LOCK_HELD_ENV
 from installer.runtime.backup import list_installer_backups
 from installer.runtime.cli import resolve_runtime_paths
+from installer.runtime.compatibility import load_supported_upgrade_sources
 from installer.runtime.errors import InstallerError
 from installer.runtime.manifest import load_manifest
 from installer.runtime.models import ExtraModuleSpec
@@ -43,8 +51,9 @@ from installer.runtime.reporter import PlainReporter
 from installer.runtime.restore_helper import run_restore_helper
 from installer.runtime.rollback import clear_recovery_sentinel
 from installer.runtime.runner import run_install
-from installer.runtime.state_file import load_installed_state
-from installer.runtime.system_optimizations import SYSTEM_ROOT_ENV, SystemOptimizationError
+from installer.runtime.state_file import COPY_FILE, RECORD_FILE, load_installed_state
+from installer.runtime.system_optimizations import KEPT_LEDGER_FILE, SYSTEM_ROOT_ENV, SystemOptimizationError
+from installer.runtime.uninstall import run_uninstall
 from installer.tests.helpers import (
     REPO_ROOT,
     as_earlier_releases_wrote_state,
@@ -390,6 +399,145 @@ class FailedRunOneReleaseTests(unittest.TestCase):
             self.assertEqual(self._restore(paths, env, root, later, klipper, backup), 0)
         install.assert_not_called()
         self.assertTrue(clear_recovery_sentinel(paths.recovery_sentinel_path, printer_data_root=paths.printer_data_root))
+
+    def _stale(self, *, middle: str | None = None):
+        """What a restore by a release before 26.12.06.1 left on the Smart 5: the earlier release installed, with its
+        own launcher for Valve Oil's Klipper, cache patch of QIDI's Moonraker file_manager.py, and services program,
+        then the later release, with middle as its launcher when given, as a dev build's, then the earlier release's
+        installed state put back from the backup that install made, which records the earlier release's host files.
+        The ledger copy kept in printer_data still records the later one's. Returns the printer, with QIDI's
+        file_manager.py and the earlier release's ledger."""
+        paths, env, root, earlier, later, klipper = self._printer()
+        file_manager = root / MANIFEST.system_optimizations.moonraker_file_manager.file.lstrip("/")
+        qidi = file_manager.read_bytes()
+        cache = system_optimizations.GUARDED_FILE_PATCHES[moonraker_file_manager.OPERATION]
+        # Releases before 26.12.06.1 ran the metadata extractor without nice.
+        old, new = moonraker_file_manager._NICE_EDIT
+        earlier_cache = dataclasses.replace(cache, patch=lambda text: cache.patch(text).replace(new, old))
+        launcher = klipper_tree.launcher_source()
+        with mock.patch.object(klipper_tree, "launcher_source", return_value=launcher + "# the earlier release's\n"), \
+                mock.patch.dict(system_optimizations.GUARDED_FILE_PATCHES,
+                                {moonraker_file_manager.OPERATION: earlier_cache}):
+            self._install(paths, env, root, earlier, klipper)
+        self.assertIn(old, file_manager.read_text(encoding="utf-8"))
+        with mock.patch.object(klipper_tree, "launcher_source", return_value=middle or launcher):
+            self._install(paths, env, root, later, klipper)
+        backup = list_installer_backups(paths.printer_data_root, install_label_prefix=MANIFEST.backup.label_prefix)[-1]
+        with zipfile.ZipFile(backup.path) as archive:
+            for name in (RECORD_FILE, COPY_FILE):
+                target = paths.printer_data_root / name
+                if name in archive.namelist():
+                    target.write_bytes(archive.read(name))
+                else:
+                    target.unlink(missing_ok=True)
+        stale = load_installed_state(paths.printer_data_root / MANIFEST.state_file).system_ledger
+        self.assertEqual(stale["outcomes"][klipper_tree.LAUNCHER_OPERATION]["postflight"]["sha256"],
+                         hashlib.sha256((launcher + "# the earlier release's\n").encode()).hexdigest())
+        return paths, env, root, later, klipper, qidi, stale
+
+    def _forget_later_record(self, paths, stale) -> None:
+        """An install by a release before this fix ran after the restore, which kept the earlier record too."""
+        (paths.printer_data_root / KEPT_LEDGER_FILE).write_text(json.dumps({"system_ledger": stale}) + "\n",
+                                                                 encoding="utf-8")
+
+    def _records_disagreeing(self, paths, root) -> list[str]:
+        """The host files the installed state records with a hash they don't have."""
+        ledger = load_installed_state(paths.printer_data_root / MANIFEST.state_file).system_ledger
+        wrong = []
+        for operation_id, outcome in ledger["outcomes"].items():
+            postflight = outcome.get("postflight")
+            if operation_id in ledger["restore_preimages"] and isinstance(postflight, dict) and "sha256" in postflight:
+                path = root / postflight["path"].lstrip("/")
+                if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != postflight["sha256"]:
+                    wrong.append(postflight["path"])
+        return sorted(wrong)
+
+    def _uninstall(self, paths, env, root) -> str:
+        output = io.StringIO()
+        compatibility = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
+        run_uninstall(paths, MANIFEST, compatibility, PlainReporter(output), input_stream=io.StringIO("yes\nyes\nno\n"),
+                      urlopen=moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg"),
+                      environ=env, run=fake_host_run(root))
+        return output.getvalue()
+
+    def test_an_install_repairs_the_records_a_restore_by_an_earlier_release_left(self):
+        """The host files are the installing release's own, and nothing else records them: the install records them as
+        they are, says so for each, and uninstall then removes Valve Oil's files and puts QIDI's file_manager.py back."""
+        paths, env, root, later, klipper, qidi, stale = self._stale()
+        self._forget_later_record(paths, stale)
+        stale_files = self._records_disagreeing(paths, root)
+        file_manager = MANIFEST.system_optimizations.moonraker_file_manager.file
+        self.assertEqual(stale_files, sorted([klipper_tree.LAUNCHER_FILE, vo_services.PROGRAM_FILE, file_manager]))
+        before = self._release(paths, root)
+        output = io.StringIO()
+        run_install(paths, later, PlainReporter(output), dry_run=True, input_stream=io.StringIO(),
+                    urlopen=klipper.urlopen(paths.config_root / "saved_variables.cfg"), environ=env,
+                    run=fake_host_run(root))
+        self.assertIn(f"would repair Valve Oil's record of {klipper_tree.LAUNCHER_FILE}", output.getvalue())
+        self.assertNotIn("would preserve modified", output.getvalue())
+        self.assertEqual(self._release(paths, root), before)
+        output = io.StringIO()
+        self._install(paths, env, root, later, klipper, stream=output)
+
+        self.assertNotIn("after install and was preserved", output.getvalue())
+        self.assertEqual(sorted(line for line in output.getvalue().splitlines() if "was repaired" in line), sorted(
+            f"Valve Oil's record of {path} was out of date and was repaired." for path in stale_files))
+        self.assertEqual(self._records_disagreeing(paths, root), [])
+        after = self._release(paths, root)
+        self.assertEqual(sorted(name for name in {*before, *after}
+                                if name.startswith("system/") and before.get(name) != after.get(name)), [])
+        output = io.StringIO()
+        self._install(paths, env, root, later, klipper, stream=output)
+        self.assertNotIn("was repaired", output.getvalue())
+
+        self._uninstall(paths, env, root)
+        self.assertEqual((root / file_manager.lstrip("/")).read_bytes(), qidi)
+        for path in (klipper_tree.LAUNCHER_FILE, vo_services.PROGRAM_FILE):
+            self.assertFalse((root / path.lstrip("/")).exists(), path)
+
+    def test_an_install_repairs_a_record_of_a_file_another_build_wrote(self):
+        """The launcher is a dev build's, neither the earlier release's nor the installing one's. It is recognized from
+        the list of every build's files, or from the ledger copy kept in printer_data while that still records it, and
+        replaced with the installing release's."""
+        middle = klipper_tree.launcher_source() + "# a dev build's\n"
+        for source in ("every build's files", "the kept ledger copy"):
+            with self.subTest(source):
+                paths, env, root, later, klipper, _, stale = self._stale(middle=middle)
+                listed = set(host_file_versions._written())
+                if source == "every build's files":
+                    self._forget_later_record(paths, stale)
+                    listed.add((klipper_tree.LAUNCHER_OPERATION, hashlib.sha256(middle.encode()).hexdigest()))
+                output = io.StringIO()
+                with mock.patch.object(host_file_versions, "_written", return_value=frozenset(listed)):
+                    self._install(paths, env, root, later, klipper, stream=output)
+
+                self.assertNotIn("after install and was preserved", output.getvalue())
+                self.assertIn(f"Valve Oil's record of {klipper_tree.LAUNCHER_FILE} was out of date and was repaired.",
+                              output.getvalue())
+                launcher = root / klipper_tree.LAUNCHER_FILE.lstrip("/")
+                self.assertEqual(launcher.read_text(encoding="utf-8"), klipper_tree.launcher_source())
+                self.assertEqual(self._records_disagreeing(paths, root), [])
+                self._uninstall(paths, env, root)
+                self.assertFalse(launcher.exists())
+
+    def test_an_install_keeps_a_file_the_operator_changed_under_a_stale_record(self):
+        """A launcher no Valve Oil build wrote is the operator's, though its record is stale too: the install and
+        uninstall leave it as it is."""
+        paths, env, root, later, klipper, _, stale = self._stale()
+        self._forget_later_record(paths, stale)
+        launcher = root / klipper_tree.LAUNCHER_FILE.lstrip("/")
+        edited = klipper_tree.launcher_source() + "# the operator's own line\n"
+        launcher.write_text(edited, encoding="utf-8")
+        output = io.StringIO()
+        self._install(paths, env, root, later, klipper, stream=output)
+
+        self.assertIn("launcher for Valve Oil's Klipper was modified after install and was preserved.",
+                      output.getvalue())
+        self.assertNotIn(klipper_tree.LAUNCHER_FILE, output.getvalue())
+        self.assertEqual(launcher.read_text(encoding="utf-8"), edited)
+        self.assertEqual(self._records_disagreeing(paths, root), [klipper_tree.LAUNCHER_FILE])
+        self._uninstall(paths, env, root)
+        self.assertEqual(launcher.read_text(encoding="utf-8"), edited)
 
     def _auto_update(self, paths, env, root, later, klipper, run) -> list[str]:
         """The earlier release's update check installs the later release's bundle. Returns ["the install"] when that

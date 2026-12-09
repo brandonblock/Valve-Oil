@@ -65,6 +65,7 @@ from . import vo_screen_service
 from . import box_config
 from . import qidi_agent
 from . import vo_services
+from . import host_file_versions
 from .auto_update import current_auto_update_checksum
 from .errors import InstallerError
 from .firmware import detect_firmware, detect_supported_firmware_best_effort
@@ -1045,6 +1046,7 @@ def maybe_emit_system_dry_run(
         return
     prior_ledger = prior_state.system_ledger if prior_state is not None else None
     policy = _policy()
+    kept = _KeptRecords(paths)
     reporter.line("System optimizations dry-run:")
     for operation_id in _selected_operation_ids(manifest.system_optimizations, policy):
         if operation_id in FLUIDD_BUNDLE_OPERATIONS and _system_root_allowed(paths=paths, environ=environ):
@@ -1132,9 +1134,15 @@ def maybe_emit_system_dry_run(
             try:
                 if operation_id == qidiclient_firmware_popup.OPERATION and block_qidi_updates is None:
                     reporter.line(f"  - {operation_id}: QIDI's package updates stay blocked or allowed as they are now")
-                if _guarded_file_has_drift(operation_id, spec, root, prior.get("restore_preimages", {}), prior.get("outcomes", {})):
+                drift = _guarded_file_has_drift(operation_id, spec, root, prior.get("restore_preimages", {}),
+                                                prior.get("outcomes", {}))
+                if drift and _written_by_valve_oil(operation_id, spec=spec, root=root,
+                                                   preimage=prior["restore_preimages"][operation_id], kept=kept) is None:
                     reporter.line(f"  - would preserve modified {guarded.label}")
-                elif _dry_run_needs_apply(operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates):
+                    continue
+                if drift:
+                    reporter.line(f"  - would repair Valve Oil's record of {guarded.file(spec)}")
+                if _dry_run_needs_apply(operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates):
                     restart = {
                         "moonraker.service": " and restart Moonraker",
                         "klipper.service": " and restart Klipper",
@@ -1816,6 +1824,80 @@ def _guarded_file_has_drift(operation_id: str, spec: SystemOptimizationsSpec, ro
     )
 
 
+class _KeptRecords:
+    """The host file hashes the ledger copy kept in printer_data records, read when first asked for. A restore by a
+    release before 26.12.06.1 put an earlier installed state back without it, so until the next install it still
+    records the files that are there, from whichever build wrote them."""
+
+    _STATUSES = frozenset({"applied", "already_current", "repaired"})
+
+    def __init__(self, paths: RuntimePaths) -> None:
+        self._paths = paths
+        self._ledger: dict[str, Any] | None = None
+
+    def hashes(self, operation_id: str, preimage: dict[str, Any]) -> frozenset[str]:
+        """What the kept ledger records Valve Oil wrote for operation_id over the same original as preimage."""
+        if self._ledger is None:
+            self._ledger = {}
+            with suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
+                ledger = json.loads((self._paths.printer_data_root / KEPT_LEDGER_FILE).read_text(encoding="utf-8"))
+                if isinstance(ledger.get("system_ledger"), dict):
+                    self._ledger = ledger["system_ledger"]
+        kept = (self._ledger.get("restore_preimages") or {}).get(operation_id)
+        outcome = (self._ledger.get("outcomes") or {}).get(operation_id)
+        if (not isinstance(kept, dict) or not isinstance(outcome, dict) or not _same_original(kept, preimage)
+                or outcome.get("status") not in self._STATUSES or outcome.get("source") == "recovered"):
+            # A recovered outcome records what was there when the ledger was rebuilt, which no build may have written.
+            return frozenset()
+        sha256 = _outcome_file_sha256(outcome)
+        return frozenset({sha256}) if isinstance(sha256, str) else frozenset()
+
+
+def _same_original(preimage: dict[str, Any], other: dict[str, Any]) -> bool:
+    return (preimage.get("path") == other.get("path") and preimage.get("exists") is other.get("exists")
+            and (not preimage.get("exists") or (preimage.get("type") == other.get("type") == "file"
+                                                and preimage.get("sha256") == other.get("sha256"))))
+
+
+def _written_by_valve_oil(operation_id: str, *, spec: SystemOptimizationsSpec, root: Path, preimage: Any,
+                          kept: _KeptRecords) -> str | None:
+    """The SHA-256 of the file of a host change whose record doesn't describe it when the file is, byte for byte, what
+    some Valve Oil build wrote there over the original the record's preimage holds, so it is still Valve Oil's: this
+    build's own file in any form its options give it, a file the package creates as a release or dev build created it
+    (host_file_versions), or the file the kept ledger copy records (_KeptRecords). None for anything else, which stays
+    the operator's. A reviewed binary's ownership is decided by _binary_original instead."""
+    guarded = GUARDED_FILE_PATCHES.get(operation_id)
+    if guarded is None or guarded.binary is not None or guarded.removes or not isinstance(preimage, dict):
+        return None
+    target = _map_path(root, guarded.file(spec))
+    if _path_has_symlink_component(target, root=root) or not target.is_file():
+        return None
+    try:
+        live = _sha256_file(target)
+        original: bytes | None = b""
+        if preimage.get("exists"):
+            original = None
+            if preimage.get("type") == "file" and not _file_backup_lost(preimage):
+                original = Path(str(preimage["backup_path"])).read_bytes()
+        elif host_file_versions.created(operation_id, live):
+            return live
+    except (OSError, KeyError):
+        return None
+    if original is not None:
+        for options in guarded.patch_variants:
+            try:
+                content = guarded.encoded(guarded.patched_with(guarded.decoded(original), **options))
+            except (InstallerError, UnicodeDecodeError, ValueError, TypeError):
+                continue  # a form this build doesn't make from that original
+            if hashlib.sha256(content).hexdigest() == live:
+                return live
+    return live if live in kept.hashes(operation_id, preimage) else None
+
+
+def _repaired_message(guarded: _GuardedFilePatch, spec: SystemOptimizationsSpec) -> str:
+    return f"Valve Oil's record of {guarded.file(spec)} was out of date and was repaired."
+
+
 def _outcome_mount_options(outcome: dict[str, Any]) -> tuple[str, ...] | None:
     postflight = outcome.get("postflight")
     if not isinstance(postflight, dict):
@@ -2445,6 +2527,7 @@ def apply_system_optimizations(
     binary_superseded: list[dict[str, Any]] = []
     # The Rockchip journal stays until the installed state commits its transaction.
     rockchip_journal: dict[str, Any] | None = None
+    kept = _KeptRecords(paths)
     try:
         # Until the loop ends, a file checked again before anything was written is not read again. Each change to the
         # host starts with the host journal, which drops what was kept; before it an operation writes only to new
@@ -2453,6 +2536,9 @@ def apply_system_optimizations(
         for operation_id in selected_ids:
             started_at = _now()
             guarded = GUARDED_FILE_PATCHES.get(operation_id)
+            # The SHA-256 of a file whose record is another Valve Oil build's, taken back as Valve Oil's below. Its
+            # record is repaired by the action this run records for it, whether or not the file then changes.
+            repairing: str | None = None
             if operation_id in FLUIDD_BUNDLE_OPERATIONS and _fluidd_build_served(spec, root):
                 if operation_id in restore_preimages:
                     # Retirement is outside rollback, so the changes before it must restart cleanly first.
@@ -2522,10 +2608,13 @@ def apply_system_optimizations(
                     applied_any = True
                     continue
             if guarded is not None and _guarded_file_has_drift(operation_id, spec, root, restore_preimages, ledger.get("outcomes", {})):
-                if guarded.required:
-                    raise SystemOptimizationError(f"Required {guarded.label} was modified and was preserved.")
-                reporter.line(f"{guarded.label} was modified after install and was preserved.")
-                continue
+                repairing = _written_by_valve_oil(operation_id, spec=spec, root=root,
+                                                  preimage=restore_preimages[operation_id], kept=kept)
+                if repairing is None:
+                    if guarded.required:
+                        raise SystemOptimizationError(f"Required {guarded.label} was modified and was preserved.")
+                    reporter.line(f"{guarded.label} was modified after install and was preserved.")
+                    continue
             # What a file in a virtualenv needs before it is written: the virtualenv, and what the file imports.
             env_ready = {
                 moonraker_speedups.PATH_OPERATION: lambda: _moonraker_env_present(root) and _moonraker_speedups_current(spec, root),
@@ -3116,14 +3205,23 @@ def apply_system_optimizations(
                     continue
             elif not (probed_needs_apply if probed_needs_apply is not None else _operation_needs_apply(
                     operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates)):
-                if guarded is not None and operation_id in restore_preimages and not binary_adopted:
+                if guarded is not None and operation_id in restore_preimages and not binary_adopted and not repairing:
                     # A no-op must not adopt concurrent edits as a new owned file hash.
                     continue
-                status = "already_current"
+                status = "repaired" if repairing else "already_current"
                 if guarded is not None and not _map_path(root, guarded.file(spec)).exists():
                     status = "missing"
                     if guarded.missing_message:
                         reporter.line(guarded.missing_message)
+                postflight = (_postflight_operation(operation_id, paths=paths, spec=spec, root=root, run=run,
+                                                    block_qidi_updates=block_qidi_updates)
+                              if guarded is not None else "ok")
+                if repairing:
+                    if postflight.get("sha256") != repairing:
+                        # Changed since it was recognized: no longer known to be Valve Oil's.
+                        reporter.line(f"{guarded.label} was modified after install and was preserved.")
+                        continue
+                    reporter.line(_repaired_message(guarded, spec))
                 actions.append(
                     _action_record(
                         operation_id=operation_id,
@@ -3131,8 +3229,7 @@ def apply_system_optimizations(
                         started_at=started_at,
                         preimage=None,
                         desired=_desired(operation_id, spec),
-                        postflight=(_postflight_operation(operation_id, paths=paths, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates)
-                                    if guarded is not None else "ok"),
+                        postflight=postflight,
                         source=source,
                         reconciled=False,
                     )
@@ -3153,6 +3250,11 @@ def apply_system_optimizations(
                 )
                 if binary_original is not None:
                     binary_created.append(preimage)
+                if repairing and preimage.get("sha256") != repairing:
+                    # Changed since it was recognized: no longer known to be Valve Oil's.
+                    _discard_unreferenced_backups([preimage], restore_preimages, paths)
+                    reporter.line(f"{guarded.label} was modified after install and was preserved.")
+                    continue
             current_preimages[operation_id] = preimage
             _write_host_journal(
                 paths,
@@ -3230,6 +3332,8 @@ def apply_system_optimizations(
             restore_preimages.setdefault(operation_id, preimage)
             _settle_host_journal(paths, rockchip_journal)
             applied_any = True
+            if repairing:
+                reporter.line(_repaired_message(guarded, spec))
         file_digest.end()
         restarts.flush()
         applied_any = _retire_services(
