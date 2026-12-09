@@ -1,11 +1,12 @@
 //! The low-memory watcher: names the processes holding the printer's memory when it runs short.
 //!
-//! The printers have 486 MB and no memory cgroups, so one process that grows fast can push the rest into zram and stall
-//! Klipper, which happened in issue #594 when available memory fell from 158 MB to 19 MB in about 5 s. Klipper's `Stats`
-//! lines show the fall but not who caused it. Once a second this thread reads `/proc/meminfo`. When available memory is
-//! low, or falls fast toward low, it writes a snapshot to [`LOG`]: the time, available and free memory, swap use, and the
-//! processes holding the most memory and growing the most, with how much each grew since a baseline taken 10 to 20 s
-//! before. It writes one snapshot when an event starts, one more if memory falls a good deal further, and a line when
+//! The printers have 486 MB and no memory cgroups, so processes that grow fast can push the rest into zram and stall
+//! Klipper. In issue #594 available memory fell from 158 MB to 19 MB in about 5 s as 46 sshd processes started, one per
+//! SSH connection, and the OOM killer then killed OctoEverywhere, the biggest single process, mostly swapped out.
+//! Klipper's `Stats` lines show the fall but not who caused it. Once a second this thread reads `/proc/meminfo`. When
+//! available memory is low, or falls fast toward low, it writes a snapshot to [`LOG`]: the time, available and free
+//! memory, swap used and free, and the process names and then the single processes holding the most memory and growing
+//! the most, resident and swapped, with how much each grew since a baseline taken 10 to 20 s before. It writes one snapshot when an event starts, one more if memory falls a good deal further, and a line when
 //! memory has recovered, with the lowest point and how long it lasted.
 //!
 //! While memory is fine it walks `/proc` only every 10 s for that baseline, and not at all during an event. Its buffers
@@ -54,6 +55,8 @@ const MAX_PROCESSES: usize = 1024;
 /// The processes holding the most memory that a snapshot lists, and how many more that grew the most.
 const TOP: usize = 10;
 const GROWERS: usize = 5;
+/// The process names a snapshot lists by the memory of all their processes together.
+const GROUPS: usize = 8;
 /// Only growth of at least this much counts as growing.
 const GREW: i64 = MB as i64;
 const COMMAND_CHARS: usize = 100;
@@ -159,6 +162,42 @@ pub fn parse_status(pid: u32, text: &[u8]) -> Option<Process> {
         }
     }
     resident.then_some(process)
+}
+
+/// The processes of one name, now and in the baseline, in kB.
+#[derive(Clone, Copy, Debug)]
+struct Group {
+    name: ([u8; 16], u8),
+    count: u32,
+    rss: u64,
+    swap: u64,
+    was_count: u32,
+    was_held: u64,
+}
+
+impl Group {
+    fn new(name: ([u8; 16], u8)) -> Group {
+        Group {
+            name,
+            count: 0,
+            rss: 0,
+            swap: 0,
+            was_count: 0,
+            was_held: 0,
+        }
+    }
+
+    fn held(&self) -> u64 {
+        self.rss + self.swap
+    }
+
+    fn growth(&self) -> i64 {
+        self.held() as i64 - self.was_held as i64
+    }
+
+    fn name(&self) -> &str {
+        std::str::from_utf8(&self.name.0[..usize::from(self.name.1)]).unwrap_or("?")
+    }
 }
 
 /// How much a process grew since the baseline, in kB.
@@ -430,6 +469,7 @@ pub struct Watcher {
     current: Vec<Process>,
     changes: Vec<Change>,
     order: Vec<u16>,
+    by_name: Vec<Group>,
     /// The baselines: `older` is 10 to 20 s old once both are taken, and a snapshot compares with it.
     older: Vec<Process>,
     older_at: Option<f64>,
@@ -449,6 +489,7 @@ impl Watcher {
             current: Vec::with_capacity(MAX_PROCESSES),
             changes: Vec::with_capacity(MAX_PROCESSES),
             order: Vec::with_capacity(MAX_PROCESSES),
+            by_name: Vec::with_capacity(MAX_PROCESSES),
             older: Vec::with_capacity(MAX_PROCESSES),
             older_at: None,
             newer: Vec::with_capacity(MAX_PROCESSES),
@@ -547,10 +588,11 @@ impl Watcher {
         let _ = writeln!(self.text, "{title}");
         let _ = writeln!(
             self.text,
-            "Available {} MB, free {} MB, swap used {} of {} MB.",
+            "Available {} MB, free {} MB. Swap {} MB used and {} MB free of {} MB.",
             megabytes(info.available),
             megabytes(info.free),
             megabytes(info.swap_used()),
+            megabytes(info.swap_free),
             megabytes(info.swap_total)
         );
         if let Err(error) = self.proc_fs.walk(&mut self.current) {
@@ -572,12 +614,14 @@ impl Watcher {
                 },
             });
         }
-        match baseline_at {
-            Some(at) => {
+        let over = baseline_at.map(|at| (self.now() - at) / scaled(1.0));
+        self.groups(over);
+        match over {
+            Some(seconds) => {
                 let _ = writeln!(
                     self.text,
-                    "Processes holding the most memory (resident and swapped), and the change over the last {:.0} s:",
-                    (self.now() - at) / scaled(1.0)
+                    "Processes holding the most memory (resident and swapped), and the change over the last \
+                     {seconds:.0} s:"
                 );
             }
             None => {
@@ -592,18 +636,26 @@ impl Watcher {
         self.order.clear();
         self.order.extend(0..self.current.len() as u16);
         let current = &self.current;
-        self.order
-            .sort_unstable_by_key(|index| std::cmp::Reverse(current[usize::from(*index)].held()));
-        let mut listed = [u32::MAX; TOP];
-        for (at, slot) in listed.iter_mut().enumerate().take(self.order.len()) {
+        self.order.sort_unstable_by_key(|index| {
+            let process = &current[usize::from(*index)];
+            (std::cmp::Reverse(process.held()), process.pid)
+        });
+        // The pids and names listed, so the processes that grew the most besides list one of each name: the table by
+        // name above counts the rest.
+        let mut listed = [(u32::MAX, ([0u8; 16], 0u8)); TOP + GROWERS];
+        for (at, slot) in listed.iter_mut().enumerate().take(self.order.len().min(TOP)) {
             let index = usize::from(self.order[at]);
-            *slot = self.current[index].pid;
+            let process = &self.current[index];
+            *slot = (process.pid, (process.name, process.name_length));
             self.row(index);
         }
         let (current, changes) = (&self.current, &self.changes);
         self.order.sort_unstable_by_key(|index| {
-            let index = usize::from(*index);
-            std::cmp::Reverse(changes[index].growth(current[index].held()))
+            let process = &current[usize::from(*index)];
+            (
+                std::cmp::Reverse(changes[usize::from(*index)].growth(process.held())),
+                process.pid,
+            )
         });
         let mut grew = 0;
         for at in 0..self.order.len() {
@@ -611,9 +663,15 @@ impl Watcher {
             if grew == GROWERS || self.changes[index].growth(self.current[index].held()) < GREW {
                 break;
             }
-            if listed.contains(&self.current[index].pid) {
+            let process = &self.current[index];
+            let name = (process.name, process.name_length);
+            if listed
+                .iter()
+                .any(|(pid, shown)| *pid == process.pid || (*pid != u32::MAX && *shown == name))
+            {
                 continue;
             }
+            listed[TOP + grew] = (process.pid, name);
             if grew == 0 {
                 let _ = writeln!(self.text, "Grew the most besides those:");
             }
@@ -628,16 +686,106 @@ impl Watcher {
         );
     }
 
+    /// The processes by name, as many connections to one server each start their own process: their count, memory,
+    /// and change, those holding the most and then those grown the most besides. `over` is how long ago the baseline
+    /// was taken, None without one.
+    fn groups(&mut self, over: Option<f64>) {
+        self.by_name.clear();
+        for process in &self.current {
+            let name = (process.name, process.name_length);
+            let at = match self.by_name.iter().position(|group| group.name == name) {
+                Some(at) => at,
+                None => {
+                    self.by_name.push(Group::new(name));
+                    self.by_name.len() - 1
+                }
+            };
+            let group = &mut self.by_name[at];
+            group.count += 1;
+            group.rss += process.rss;
+            group.swap += process.swap;
+        }
+        let baseline = match (self.older_at, self.newer_at) {
+            (Some(_), _) => &self.older,
+            _ => &self.newer,
+        };
+        for process in baseline.iter().filter(|_| over.is_some()) {
+            let name = (process.name, process.name_length);
+            if let Some(group) = self.by_name.iter_mut().find(|group| group.name == name) {
+                group.was_count += 1;
+                group.was_held += process.held();
+            }
+        }
+        match over {
+            Some(seconds) => {
+                let _ = writeln!(
+                    self.text,
+                    "Programs holding the most memory, by process name, and the change over the last {seconds:.0} s:"
+                );
+            }
+            None => {
+                let _ = writeln!(self.text, "Programs holding the most memory, by process name:");
+            }
+        }
+        let _ = writeln!(
+            self.text,
+            "{:>11} {:>8} {:>8} {:>9}  NAME",
+            "PROCESSES", "RSS MB", "SWAP MB", "CHANGE MB"
+        );
+        self.by_name
+            .sort_unstable_by_key(|group| (std::cmp::Reverse(group.held()), group.name));
+        let known = over.is_some();
+        let listed = self.by_name.len().min(GROUPS);
+        for at in 0..listed {
+            self.group_row(at, known);
+        }
+        if known && self.by_name.len() > listed {
+            self.by_name[listed..].sort_unstable_by_key(|group| (std::cmp::Reverse(group.growth()), group.name));
+            for (grew, at) in (listed..self.by_name.len()).enumerate() {
+                if grew == GROWERS || self.by_name[at].growth() < GREW {
+                    break;
+                }
+                if grew == 0 {
+                    let _ = writeln!(self.text, "Grew the most besides those:");
+                }
+                self.group_row(at, known);
+            }
+        }
+    }
+
+    fn group_row(&mut self, at: usize, known: bool) {
+        let group = self.by_name[at];
+        let count = if known && group.count != group.was_count {
+            format!(
+                "{} ({:+})",
+                group.count,
+                i64::from(group.count) - i64::from(group.was_count)
+            )
+        } else {
+            group.count.to_string()
+        };
+        let change = if known {
+            signed_megabytes(group.growth())
+        } else {
+            "?".to_string()
+        };
+        let _ = writeln!(
+            self.text,
+            "{:>11} {:>8} {:>8} {:>9}  {}",
+            count,
+            megabytes(group.rss),
+            megabytes(group.swap),
+            change,
+            group.name()
+        );
+    }
+
     fn row(&mut self, index: usize) {
         let process = self.current[index];
         let change = match self.changes[index] {
             Change::Unknown => "?".to_string(),
             Change::New => "new".to_string(),
-            Change::By(change) => format!(
-                "{}{}",
-                if change < 0 { "-" } else { "+" },
-                megabytes(change.unsigned_abs())
-            ),
+            Change::By(change) => signed_megabytes(change),
         };
         let _ = write!(
             self.text,
@@ -676,6 +824,15 @@ impl Watcher {
         }
         std::mem::take(&mut self.text)
     }
+}
+
+/// A change in kB as MB with one decimal and its sign.
+fn signed_megabytes(change: i64) -> String {
+    format!(
+        "{}{}",
+        if change < 0 { "-" } else { "+" },
+        megabytes(change.unsigned_abs())
+    )
 }
 
 /// kB as MB with one decimal.
@@ -871,7 +1028,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    fn process_tree(dir: &Path, processes: &[(u32, &str, u64, u64, &str)]) {
+    fn process_tree<C: AsRef<str>>(dir: &Path, processes: &[(u32, &str, u64, u64, C)]) {
         let _ = fs::remove_dir_all(dir);
         fs::create_dir_all(dir.join("sys")).unwrap();
         fs::create_dir_all(dir.join("2")).unwrap();
@@ -884,7 +1041,7 @@ mod tests {
                 format!("Name:\t{name}\nVmRSS:\t{rss} kB\nVmSwap:\t{swap} kB\n"),
             )
             .unwrap();
-            fs::write(folder.join("cmdline"), command.replace(' ', "\0") + "\0").unwrap();
+            fs::write(folder.join("cmdline"), command.as_ref().replace(' ', "\0") + "\0").unwrap();
         }
     }
 
@@ -893,64 +1050,75 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vo-memory-proc-{}", std::process::id()));
         let log = dir.with_extension("log");
         let mut watcher = Watcher::new(&dir, log.clone());
-        process_tree(
-            &dir,
-            &[
-                (100, "klippy", 60 * MB, 0, "python3 klippy.py"),
-                (200, "moonraker", 50 * MB, 0, "python3 moonraker.py"),
-                (300, "small", 2 * MB, 0, "small"),
-            ],
-        );
+        let mut before = vec![
+            (
+                100,
+                "python",
+                60 * MB,
+                0,
+                "/home/qidi/klippy-env/bin/python klippy.py".to_string(),
+            ),
+            (200, "moonraker", 50 * MB, 0, "python3 moonraker.py".to_string()),
+            (300, "python3", 46 * MB, 0, "python3 -m octoeverywhere".to_string()),
+            (400, "sshd", 2 * MB, 0, "/usr/sbin/sshd -D".to_string()),
+        ];
+        process_tree(&dir, &before);
         fs::write(
             dir.join("meminfo"),
-            "MemFree: 50000 kB\nMemAvailable: 200000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n",
+            "MemFree: 50000 kB\nMemAvailable: 200000 kB\nSwapTotal: 241660 kB\nSwapFree: 241660 kB\n",
         )
         .unwrap();
         watcher.tick();
         assert!(!log.exists());
-        // The hog starts, moonraker is pushed to swap, and `small` grows by 3 MB.
-        process_tree(
-            &dir,
-            &[
-                (100, "klippy", 60 * MB, 0, "python3 klippy.py"),
-                (200, "moonraker", 20 * MB, 25 * MB, "python3 moonraker.py"),
-                (300, "small", 5 * MB, 0, "small"),
-                (400, "hog", 140 * MB, 0, "python3 /dev/shm/hog.py --mb 140"),
-            ],
-        );
+        // #594: a burst of SSH connections, each its own sshd of about 7 MB, pushes OctoEverywhere out to swap, so it
+        // is the biggest single process but the sshd processes together hold the most and grew the most.
+        before[1].3 = 20 * MB;
+        before[1].2 = 30 * MB;
+        before[2].2 = 6 * MB;
+        before[2].3 = 104 * MB;
+        for pid in 1000..1024 {
+            before.push((pid, "sshd", 7 * MB, 0, "sshd: root [priv]".to_string()));
+        }
+        process_tree(&dir, &before);
         fs::write(
             dir.join("meminfo"),
-            "MemFree: 3000 kB\nMemAvailable: 40000 kB\nSwapTotal: 241660 kB\nSwapFree: 200000 kB\n",
+            "MemFree: 3000 kB\nMemAvailable: 40000 kB\nSwapTotal: 241660 kB\nSwapFree: 117000 kB\n",
         )
         .unwrap();
         watcher.tick();
         let text = fs::read_to_string(&log).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert!(lines[0].starts_with("== "), "{text}");
-        assert_eq!(lines[1], "Available memory fell 156.2 MB in 0 s, to 39.1 MB.");
-        assert_eq!(lines[2], "Available 39.1 MB, free 2.9 MB, swap used 40.7 of 236.0 MB.");
-        assert!(lines[3].starts_with("Processes holding the most memory (resident and swapped), and the change"));
         assert_eq!(
-            lines[5],
-            "    400    140.0      0.0       new  hog              python3 /dev/shm/hog.py --mb 140"
+            lines[1..15],
+            [
+                "Available memory fell 156.2 MB in 0 s, to 39.1 MB.",
+                "Available 39.1 MB, free 2.9 MB. Swap 121.7 MB used and 114.3 MB free of 236.0 MB.",
+                "Programs holding the most memory, by process name, and the change over the last 0 s:",
+                "  PROCESSES   RSS MB  SWAP MB CHANGE MB  NAME",
+                "   25 (+24)    170.0      0.0    +168.0  sshd",
+                "          1      6.0    104.0     +64.0  python3",
+                "          1     60.0      0.0      +0.0  python",
+                "          1     30.0     20.0      +0.0  moonraker",
+                "Processes holding the most memory (resident and swapped), and the change over the last 0 s:",
+                "    PID   RSS MB  SWAP MB CHANGE MB  NAME             COMMAND",
+                "    300      6.0    104.0     +64.0  python3          python3 -m octoeverywhere",
+                "    100     60.0      0.0      +0.0  python           /home/qidi/klippy-env/bin/python klippy.py",
+                "    200     30.0     20.0      +0.0  moonraker        python3 moonraker.py",
+                "   1000      7.0      0.0       new  sshd             sshd: root [priv]",
+            ],
+            "{text}"
         );
-        assert_eq!(
-            lines[6],
-            "    100     60.0      0.0      +0.0  klippy           python3 klippy.py"
-        );
-        assert_eq!(
-            lines[7],
-            "    200     20.0     25.0      -5.0  moonraker        python3 moonraker.py"
-        );
-        assert_eq!(lines[8], "    300      5.0      0.0      +3.0  small            small");
-        assert!(lines[9].starts_with("(4 processes read in "), "{text}");
+        // Seven of the sshd processes are among the ten biggest, and none is listed again as grown.
+        assert_eq!(lines.len(), 23, "{text}");
+        assert!(lines[21].starts_with("(28 processes read in "), "{text}");
         // No baseline is taken during the event, and a bundle's snapshot says it's under way.
         let now = watcher.bundle_snapshot();
         assert!(
             now.contains("When this support bundle was made. Memory has been low since "),
             "{now}"
         );
-        assert!(now.contains("+3.0  small"), "{now}");
+        assert!(now.contains("   25 (+24)    170.0      0.0    +168.0  sshd"), "{now}");
         fs::remove_dir_all(&dir).unwrap();
         fs::remove_file(&log).unwrap();
     }

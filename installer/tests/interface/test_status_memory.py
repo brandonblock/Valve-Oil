@@ -40,6 +40,7 @@ class Memory(StatusCase):
         self.printer.write("/proc/2/status", "Name:\tkthreadd\nState:\tS (sleeping)\n")
         self.process(812, "python", 60, "/home/qidi/klippy-env/bin/python /home/qidi/klipper/klippy/klippy.py")
         self.process(900, "moonraker", 50, "/home/qidi/moonraker-env/bin/python moonraker.py")
+        self.process(950, "python3", 1, "python3 -m octoeverywhere")
         self.meminfo(200)
         self.start()
         # Baselines are taken every 10 s (0.5 s here) while memory is fine, and nothing is logged.
@@ -53,8 +54,17 @@ class Memory(StatusCase):
         lines = text.splitlines()
         self.assertRegex(lines[0], r"^== \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \(local \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d\)$")
         self.assertRegex(lines[1], r"^Available memory fell 160\.0 MB in [1-5] s, to 40\.0 MB\.$")
-        self.assertEqual(lines[2], "Available 40.0 MB, free 5.0 MB, swap used 30.0 of 236.0 MB.")
-        rows = [line.split(None, 5) for line in lines[5:8]]
+        self.assertEqual(lines[2], "Available 40.0 MB, free 5.0 MB. Swap 30.0 MB used and 206.0 MB free of 236.0 MB.")
+        # The processes by name: two python3 processes, the hog among them.
+        self.assertEqual(lines[3][:len("Programs holding the most memory")], "Programs holding the most memory")
+        self.assertEqual([line.split() for line in lines[5:8]], [
+            ["2", "(+1)", "141.0", "0.0", "+140.0", "python3"],
+            ["1", "60.0", "0.0", "+0.0", "python"],
+            ["1", "20.0", "30.0", "+0.0", "moonraker"],
+        ])
+        # Then each process.
+        self.assertTrue(lines[8].startswith("Processes holding the most memory"), text)
+        rows = [line.split(None, 5) for line in lines[10:13]]
         self.assertEqual(rows, [
             ["1234", "140.0", "0.0", "new", "python3", "python3 /dev/shm/hog.py"],
             ["812", "60.0", "0.0", "+0.0", "python", "/home/qidi/klippy-env/bin/python /home/qidi/klipper/klippy/klippy.py"],
