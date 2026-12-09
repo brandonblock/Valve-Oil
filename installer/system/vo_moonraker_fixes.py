@@ -965,6 +965,8 @@ def apply_file_reads(module):
 # ---- ffmpeg priority --------------------------------------------------------
 
 def _runs_ffmpeg(cmd):
+    if "ffmpeg" not in cmd:
+        return False
     import shlex
     try:
         program = shlex.split(cmd)[:1]
