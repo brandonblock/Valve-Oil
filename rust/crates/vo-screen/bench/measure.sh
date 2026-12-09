@@ -1,7 +1,7 @@
 #!/bin/sh
 # Measures the VO screen against its budget on a printer that isn't printing: CPU, memory, time to the first frame,
-# and tap-to-panel time for scripted taps, on each screen it is asked for. Stops QIDI's touchscreen app while it runs
-# and starts it again after, and puts the backlight back as it was.
+# and tap-to-panel time for scripted taps, on each screen it is asked for. Stops the touchscreen app that runs, the
+# installed VO screen or QIDI's app, while it runs and starts it again after, and puts the backlight back as it was.
 #
 #   sh measure.sh DIR [SECONDS] [SCREENS]
 #
@@ -22,13 +22,19 @@ cd "$DIR" || exit 1
 BRIGHTNESS=$(cat "$BACKLIGHT" 2>/dev/null || echo "")
 VO_PID=""
 RELAY_PID=""
+APPS=""
+for app in vo-screen qidi-client; do
+  systemctl is-active --quiet "$app" && APPS="$APPS $app"
+done
 
 restore() {
   [ -n "$VO_PID" ] && kill "$VO_PID" 2>/dev/null
   [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null
   [ -n "$BRIGHTNESS" ] && echo "$BRIGHTNESS" > "$BACKLIGHT" 2>/dev/null
-  systemctl --no-ask-password start qidi-client
-  echo "qidi-client: $(systemctl is-active qidi-client)"
+  for app in $APPS; do
+    systemctl --no-ask-password start "$app"
+    echo "$app: $(systemctl is-active "$app")"
+  done
 }
 trap restore EXIT INT TERM
 
@@ -104,7 +110,9 @@ run() {
   echo "$name: CPU ${cpu}% over ${SECONDS_EACH} s, RSS ${rss_idle} kB on the screen, ${rss} kB after taps (peak ${hwm} kB, program pages ${file} kB), first frame ${first} ms, first frame with Klipper ${ready} ms, tap to panel ${taps}"
 }
 
-systemctl --no-ask-password stop qidi-client || exit 1
+for app in $APPS; do
+  systemctl --no-ask-password stop "$app" || exit 1
+done
 sleep 1
 for screen in $SCREENS; do
   if [ "$screen" = printing ]; then
