@@ -6,11 +6,13 @@
 //! Klipper's `Stats` lines show the fall but not who caused it. Once a second this thread reads `/proc/meminfo`. When
 //! available memory is low, or falls fast toward low, it writes a snapshot to [`LOG`]: the time, available and free
 //! memory, swap used and free, and the process names and then the single processes holding the most memory and growing
-//! the most, resident and swapped, with how much each grew since a baseline taken 10 to 20 s before. It writes one snapshot when an event starts, one more if memory falls a good deal further, and a line when
-//! memory has recovered, with the lowest point and how long it lasted.
+//! the most, resident and swapped, with how much each grew since a baseline taken before the fall. It writes one
+//! snapshot when an event starts, one more if memory falls a good deal further, and a line when memory has recovered,
+//! with the lowest point and how long it lasted.
 //!
-//! While memory is fine it walks `/proc` only every 10 s for that baseline, and not at all during an event. Its buffers
-//! are allocated once, so it asks for no memory while memory is short. The support bundle carries the log and a snapshot
+//! It walks `/proc` for a baseline at most every 10 s while available memory moves, once a minute while it holds
+//! steady, and not at all during an event. On the Plus 5 vo-status then used 0.1% of one core or less. Its buffers are
+//! allocated once, so it asks for no memory while memory is short. The support bundle carries the log and a snapshot
 //! taken as the bundle is made ([`bundle_snapshot`]).
 
 use std::ffi::{CStr, CString};
@@ -48,7 +50,11 @@ const DEEPER: u64 = 32 * MB;
 const RECOVERED: u64 = 96 * MB;
 const RECOVERED_SECONDS: f64 = 10.0;
 const SAMPLE_SECONDS: f64 = 1.0;
+/// A baseline at most every 10 s while available memory moves by [`MOVED`] or more since the last, and otherwise every
+/// minute, so an idle printer's processes are read once a minute.
 const BASELINE_SECONDS: f64 = 10.0;
+const STEADY_SECONDS: f64 = 60.0;
+const MOVED: u64 = 8 * MB;
 /// One baseline in this many reads every pid, the rest only those with memory of their own.
 const FULL_EVERY: u32 = 6;
 
@@ -482,11 +488,14 @@ pub struct Watcher {
     changes: Vec<Change>,
     order: Vec<u16>,
     by_name: Vec<Group>,
-    /// The baselines: `older` is 10 to 20 s old once both are taken, and a snapshot compares with it.
+    /// The baselines: once both are taken a snapshot compares with `older`, from before `newer`, which may have caught the
+    /// start of the fall.
     older: Vec<Process>,
     older_at: Option<f64>,
     newer: Vec<Process>,
     newer_at: Option<f64>,
+    /// Available memory when the newer baseline was taken.
+    newer_available: u64,
     baselines: u32,
     text: String,
 }
@@ -507,6 +516,7 @@ impl Watcher {
             older_at: None,
             newer: Vec::with_capacity(MAX_PROCESSES),
             newer_at: None,
+            newer_available: 0,
             baselines: 0,
             text: String::with_capacity(16 * 1024),
         }
@@ -565,8 +575,12 @@ impl Watcher {
                 log(&format!("Couldn't write the memory log: {error}"));
             }
         }
-        let due = self.newer_at.is_none_or(|taken| at - taken >= scaled(BASELINE_SECONDS));
+        let moved = info.available.abs_diff(self.newer_available) >= MOVED;
+        let due = self
+            .newer_at
+            .is_none_or(|taken| at - taken >= scaled(if moved { BASELINE_SECONDS } else { STEADY_SECONDS }));
         if self.detector.event().is_none() && due {
+            self.newer_available = info.available;
             std::mem::swap(&mut self.older, &mut self.newer);
             self.older_at = self.newer_at;
             // A full walk every minute notes new kernel threads, and pids reused.
