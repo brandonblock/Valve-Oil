@@ -102,7 +102,14 @@ from .process_restart import (
 from .postflight import verify_install_postflight
 from .preflight import run_install_config_preflight, run_install_environment_preflight
 from .rollback import RollbackJournal
-from .state_file import StateValidationError, load_installed_state, write_installed_state
+from .state_file import (
+    StateValidationError,
+    load_installed_state,
+    remove_stale_record,
+    state_paths,
+    state_present,
+    write_installed_state,
+)
 from .system_optimizations import (
     SystemOptimizationRecoveryError,
     discard_legacy_system_ledger_migration,
@@ -204,12 +211,13 @@ def run_install(
     state_path = paths.printer_data_root / manifest.state_file
     if not dry_run:
         recover_pending_legacy_system_ledger_migration(paths, state_path)
+        remove_stale_record(state_path)
     prior_state = None
     compatibility = load_supported_upgrade_sources(
         paths.installer_root / "supported_upgrade_sources.yaml"
     )
     validate_manifest_compatibility(manifest, compatibility)
-    if state_path.exists():
+    if state_present(state_path):
         try:
             prior_state = load_installed_state(state_path)
         except StateValidationError as exc:
@@ -573,7 +581,7 @@ def _execute_install(
                     created_paths=migrated_paths,
                 ),
             )
-        touched_files = {state_path}
+        touched_files = set(state_paths(state_path))
         touched_files.update(paths.printer_data_root / spec.file for spec in manifest.install.ensure_lines)
         touched_files.update(paths.printer_data_root / patch.file for patch in active_patches)
         touched_files.update(paths.printer_data_root / patch.file for patch in active_section_patches)

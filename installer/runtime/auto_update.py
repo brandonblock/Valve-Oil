@@ -52,7 +52,7 @@ from .path_safety import ensure_external_path_has_no_symlink_components
 from .postflight import verify_install_postflight
 from .process_restart import ProcessRestartError, restart_entries, restart_pending
 from .manifest import ManifestValidationError, load_manifest
-from .state_file import StateValidationError, load_installed_state
+from .state_file import StateValidationError, copy_path, load_installed_state, read_state_bytes
 from .naming import (
     has_marker,ARCHIVE_NAME, BUNDLE_ROOT_NAME, CACHE_DIRECTORY, LEGACY_BUNDLE_ROOT_NAME, LEGACY_CACHE_DIRECTORIES,
                      REPOSITORY_URL)
@@ -65,6 +65,10 @@ DEV_ARCHIVE_NAME = "valve-oil-dev.tar.gz"
 DEFAULT_DEV_ARCHIVE_URL = f"{REPOSITORY_URL}/releases/download/prerelease/{DEV_ARCHIVE_NAME}"
 DEFAULT_DEV_CHECKSUM_URL = f"{DEFAULT_DEV_ARCHIVE_URL}.sha256"
 LOCK_HELD_ENV = "VO_INSTALLER_LOCK_HELD"
+# Set for the install that this release's update check or firmware update starts and reads the installed state after,
+# since this release reads a pointer in the state's YAML copy (state_file.POINTER_SCHEMA_VERSION). Such an install
+# started without it has a parent from before 26.12.06.1, which needs the whole state there.
+STATE_POINTER_READER_ENV = "VO_STATE_POINTER_READER"
 # Who asked for an install's QIDI firmware update, as its status-file run kind: "automatic", "update_now", or by default
 # "install" (firmware_update.py).
 KIND_ENV = "VO_FIRMWARE_UPDATE_KIND"
@@ -709,7 +713,7 @@ def run_latest_installer(
             run=run,
             cwd=str(paths.bundle_root),
             text=True,
-            env={**os.environ, **environ, LOCK_HELD_ENV: "1"},
+            env={**os.environ, **environ, LOCK_HELD_ENV: "1", STATE_POINTER_READER_ENV: "1"},
         )
         if result.returncode != 0:
             raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
@@ -726,7 +730,7 @@ def run_latest_installer(
 def _installed_state_bytes(paths: RuntimePaths) -> bytes | None:
     try:
         manifest = load_manifest(paths.installer_root / "package.yaml")
-        return (paths.printer_data_root / manifest.state_file).read_bytes()
+        return read_state_bytes(paths.printer_data_root / manifest.state_file)
     except (ManifestValidationError, OSError):
         return None
 
@@ -913,7 +917,7 @@ def installed_release(paths: RuntimePaths, manifest=None) -> str | None:
     try:
         manifest = manifest or load_manifest(paths.installer_root / "package.yaml")
         state_path_ = paths.printer_data_root / manifest.state_file
-        if not state_path_.is_file() or state_path_.is_symlink():
+        if not copy_path(state_path_).is_file() or copy_path(state_path_).is_symlink():
             return None
         return load_installed_state(state_path_).package_version
     except (ManifestValidationError, StateValidationError, OSError):
@@ -929,7 +933,7 @@ def _installation_requires_reconciliation(paths: RuntimePaths) -> bool:
 
     detected_firmware = firmware_key(manifest, detected)
     installed_state_path = paths.printer_data_root / manifest.state_file
-    if not installed_state_path.is_file() or installed_state_path.is_symlink():
+    if not copy_path(installed_state_path).is_file() or copy_path(installed_state_path).is_symlink():
         return True
     try:
         installed_state = load_installed_state(installed_state_path)

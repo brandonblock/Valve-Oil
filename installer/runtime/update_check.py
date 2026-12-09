@@ -36,6 +36,7 @@ from .errors import InstallerError
 from .firmware import detect_firmware_version_best_effort, detect_supported_firmware
 from .fs_atomic import atomic_delete, atomic_write_text
 from .manifest import load_manifest
+from .state_file import RECORD_FILE, state_present
 from .valve_oil_status import Blocker, PendingItem
 
 # The boards the check last tried to bring to their pinned image, by version and release; see the module docstring.
@@ -89,8 +90,9 @@ def installed(paths, *, enrolled: bool) -> bool:
     try:
         state_file = load_manifest(paths.installer_root / "package.yaml").state_file
     except (InstallerError, ValueError):
-        state_file = "config/vo_state.yaml"
-    return enrolled or (paths.printer_data_root / state_file).exists() or board_firmware.admission_path(paths).exists()
+        state_file = RECORD_FILE
+    return (enrolled or state_present(paths.printer_data_root / state_file)
+            or board_firmware.admission_path(paths).exists())
 
 
 def discover(paths, *, enrolled: bool, latest_version: str | None, reconciliation_required: bool,
