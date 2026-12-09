@@ -103,6 +103,12 @@ enum Req {
     Saver(saver::SaverReq),
     /// Moonraker timelapse settings.
     Timelapse,
+    /// Persisted caselight-slept state read on connect.
+    CaselightSlept,
+    /// Restoring the case light after standby.
+    CaselightRestore,
+    /// Background caselight sleep command or DB persistence update.
+    CaselightBg,
 }
 
 /// Runs the VO screen on the touchscreen until it's stopped.
@@ -792,6 +798,7 @@ impl App {
                 self.view.control.inflight = 0;
                 self.view.control.forced = None;
                 self.files_reset();
+                self.caselight_disconnected();
                 self.dirty = true;
             }
             Incoming::Notify { method, params } => self.notify(&method, &params),
@@ -815,11 +822,17 @@ impl App {
         );
         // The VO screen's brightness and sleep, which VO UI may change too.
         self.request("server.database.get_item", json!({"namespace": "valve_oil_ui", "key": "vo_screen"}), Req::Screen);
+        self.request(
+            "server.database.get_item",
+            json!({"namespace": "valve_oil_ui", "key": "vo_screen_caselight_slept"}),
+            Req::CaselightSlept,
+        );
     }
 
     /// Klipper is ready: learn its objects and subscribe; the rest is read once the subscription is answered.
     fn klippy_ready(&mut self) {
         self.listing = true;
+        self.caselight_klippy_lost();
         self.request("printer.objects.list", Value::Null, Req::Objects);
     }
 
@@ -837,11 +850,7 @@ impl App {
                 if self.state.spoolman {
                     self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId);
                 }
-                if components.iter().any(|c| c == "timelapse") {
-                    self.request("machine.timelapse.get_settings", Value::Null, Req::Timelapse);
-                } else {
-                    self.state.timelapse_enabled = false;
-                }
+                self.timelapse_component(components.iter().any(|c| c == "timelapse"));
                 if self.state.printer.klippy == Klippy::Ready && !self.listing {
                     self.klippy_ready();
                 }
@@ -869,7 +878,10 @@ impl App {
                 }
             }
             Req::Resubscribe => self.state.printer.merge(&v["status"]),
-            Req::Settings => self.state.printer.set_settings(&v["status"]["configfile"]["settings"]),
+            Req::Settings => {
+                self.state.printer.set_settings(&v["status"]["configfile"]["settings"]);
+                self.caselight_settings_ready();
+            }
             Req::TempStore => self.state.printer.load_temperature_store(&v),
             Req::Commands => {
                 self.state.commands =
@@ -892,9 +904,10 @@ impl App {
             Req::Screen => self.screen_prefs(Some(&v["value"])),
             Req::System(r) => self.system_reply(r, v),
             Req::Saver(r) => self.saver_reply(r, v),
-            Req::Timelapse => {
-                self.state.timelapse_enabled = v["enabled"].as_bool().unwrap_or(false);
-            }
+            Req::Timelapse => self.timelapse_reply(Some(&v)),
+            Req::CaselightSlept => self.caselight_slept_loaded(v["value"].as_bool().unwrap_or(false)),
+            Req::CaselightRestore => self.caselight_restore_done(true, None),
+            Req::CaselightBg => {}
             Req::Roots => {
                 for root in v.as_array().into_iter().flatten() {
                     if let (Some(name), Some(path)) = (root["name"].as_str(), root["path"].as_str()) {
@@ -968,6 +981,10 @@ impl App {
             // A key that was never saved means the default (Moonraker answers -32601 over its socket, 404 over HTTP).
             Req::Fluidd | Req::Identity => {}
             Req::Screen => self.screen_prefs(None),
+            Req::CaselightSlept | Req::CaselightBg => {}
+            Req::Settings => self.caselight_settings_ready(),
+            Req::Timelapse => self.timelapse_reply(None),
+            Req::CaselightRestore => self.caselight_restore_done(false, Some(message)),
             // Klipper isn't ready, or is restarting: asked again in 2 seconds.
             Req::System(_) => {}
             // Without Moonraker's history, the screensavers that need it show the clock.
@@ -1001,6 +1018,13 @@ impl App {
         match method {
             "notify_status_update" => {
                 self.state.printer.merge(&params[0]);
+                if let Some(v) = params[0]
+                    .get(crate::data::lights::CASELIGHT_PIN)
+                    .and_then(|o| o.get("value"))
+                    .and_then(Value::as_f64)
+                {
+                    self.caselight_status_changed(v);
+                }
                 self.after_status();
                 self.pace.status();
             }
@@ -1011,10 +1035,12 @@ impl App {
             }
             "notify_klippy_shutdown" => {
                 self.state.printer.klippy = Klippy::Shutdown;
+                self.caselight_klippy_lost();
                 self.dirty = true;
             }
             "notify_klippy_disconnected" => {
                 self.state.printer.klippy = Klippy::Disconnected;
+                self.caselight_klippy_lost();
                 self.dirty = true;
             }
             "notify_history_changed" => {
@@ -1023,7 +1049,6 @@ impl App {
             }
             "notify_filelist_changed" => self.files_changed(params),
             "notify_active_spool_set" => self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId),
-            "notify_timelapse_event" => self.request("machine.timelapse.get_settings", Value::Null, Req::Timelapse),
             // Console lines, for a failed Box step's error; the next frame shows it.
             "notify_gcode_response" => {
                 if let Some(line) = params[0].as_str() {

@@ -523,7 +523,7 @@
     "brightness": "Brillo",
     "brightness_sub": "El brillo de la VO screen.",
     "sleep": "Reposo sin uso",
-    "sleep_sub": "Muestra el salvapantallas tras este tiempo sin tocarla, solo entre impresiones.",
+    "sleep_sub": "Muestra el salvapantallas tras este tiempo sin tocarla.",
     "sleep_never": "Nunca",
     "sleep_minutes": "{{minutes}} min",
     "screensaver": "Salvapantallas",

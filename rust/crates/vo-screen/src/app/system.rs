@@ -6,6 +6,7 @@
 
 use super::{App, Event, Req};
 use crate::data::commands;
+use crate::data::lights;
 use crate::data::printer::Klippy;
 use crate::data::status_service::{self, Answer};
 use crate::data::system::ScreenPrefs;
@@ -82,8 +83,58 @@ pub struct Local {
     sliding: bool,
     /// The brightness the backlight was last set to.
     backlight: Option<f64>,
-    /// True when standby turned `output_pin caselight` off so wake restores it.
-    caselight_slept: bool,
+    /// Standby case-light lifecycle: tracks sleep turn-off, external overrides, and pending restore retries.
+    caselight_sleep: CaselightSleep,
+    /// True while a `SET_PIN` restore command is in flight to Moonraker.
+    caselight_restore_inflight: bool,
+    /// Waiting for a fresh `machine.timelapse.get_settings` reply before deciding whether standby turns the light off.
+    caselight_sleep_pending: bool,
+    /// True once `configfile.settings` has been loaded for the current Klipper session.
+    settings_ready: bool,
+    /// Whether Moonraker reported the `timelapse` component on connect.
+    has_timelapse: bool,
+    /// True while `machine.timelapse.get_settings` is in flight.
+    timelapse_inflight: bool,
+    /// Whether a print was running at the previous tick, to refresh timelapse settings on print start.
+    was_printing: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaselightSleep {
+    /// Standby did not turn the case light off (or it was already restored or changed externally).
+    Idle,
+    /// Standby sent `SET_PIN 0` and is waiting for Klipper to report `value <= 0`.
+    TurningOff,
+    /// Klipper confirmed `value <= 0` after standby turned the case light off.
+    Off,
+    /// Wake or startup requested restoring the light, waiting until Moonraker, Klipper, and settings are ready.
+    PendingRestore,
+}
+
+impl CaselightSleep {
+    fn is_slept(self) -> bool {
+        matches!(self, CaselightSleep::TurningOff | CaselightSleep::Off)
+    }
+
+    fn needs_restore(self) -> bool {
+        self != CaselightSleep::Idle
+    }
+
+    /// Updates sleep state from a live `output_pin caselight` status notification while asleep.
+    /// Returns `true` if an external change cancelled the pending wake restore.
+    fn on_status_while_asleep(&mut self, value: f64) -> bool {
+        match (*self, value > 0.0) {
+            (CaselightSleep::TurningOff, false) => {
+                *self = CaselightSleep::Off;
+                false
+            }
+            (CaselightSleep::Off, true) => {
+                *self = CaselightSleep::Idle;
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Local {
@@ -103,7 +154,13 @@ impl Local {
             held_standby: false,
             sliding: false,
             backlight: None,
-            caselight_slept: false,
+            caselight_sleep: CaselightSleep::Idle,
+            caselight_restore_inflight: false,
+            caselight_sleep_pending: false,
+            settings_ready: false,
+            has_timelapse: false,
+            timelapse_inflight: false,
+            was_printing: false,
         }
     }
 }
@@ -189,10 +246,14 @@ impl App {
         }
     }
 
-    fn print_active(&self) -> bool {
+    fn print_paused(&self) -> bool {
+        self.state.printer.text("print_stats", "state") == "paused"
+    }
+
+    fn print_running(&self) -> bool {
         let p = &self.state.printer;
-        matches!(p.text("print_stats", "state"), "printing" | "paused")
-            || p.get("virtual_sdcard", "is_active").as_bool() == Some(true)
+        let state = p.text("print_stats", "state");
+        state == "printing" || (state != "paused" && p.get("virtual_sdcard", "is_active").as_bool() == Some(true))
     }
 
     fn visible_pane(&self) -> Option<Pane> {
@@ -267,23 +328,39 @@ impl App {
         }
 
         // Standby: after the sleep time without a touch while Klipper is ready and Moonraker is connected,
-        // between prints unless `sleep_during_print` is enabled.
-        let print_active = self.print_active();
-        let can_sleep = self.state.printer.klippy == Klippy::Ready
-            && self.state.connected
-            && (!print_active || self.state.system.prefs.sleep_during_print);
+        // between prints unless `sleep_during_print` is enabled. A paused print always wakes the screen.
+        let print_paused = self.print_paused();
+        let print_running = self.print_running();
+        if print_running && !self.sys.was_printing {
+            self.refresh_timelapse();
+        }
+        self.sys.was_printing = print_running;
+
+        let can_sleep = can_enter_standby(
+            self.state.printer.klippy == Klippy::Ready,
+            self.state.connected,
+            print_paused,
+            print_running,
+            self.state.system.prefs.sleep_during_print,
+        );
         if !can_sleep {
             self.sys.active_at = now;
         }
         let minutes = self.state.system.prefs.sleep_minutes;
         if self.view.standby && (!can_sleep || minutes == 0) && !self.sys.held_standby {
             self.view.standby = false;
+            self.sys.caselight_sleep_pending = false;
             self.sys.active_at = now;
             self.dirty = true;
             self.wake_caselight();
             self.apply_backlight();
-        } else if self.view.standby && print_active && self.state.timelapse_enabled && self.sys.caselight_slept {
+        } else if self.view.standby
+            && print_running
+            && self.state.timelapse_enabled
+            && self.sys.caselight_sleep.is_slept()
+        {
             // A timelapse print started while the screen was already asleep: restore the case light.
+            self.sys.caselight_sleep_pending = false;
             self.wake_caselight();
         } else if !self.view.standby
             && can_sleep
@@ -299,7 +376,18 @@ impl App {
             self.pressed = None;
             self.sys.standby_key = None;
             self.dirty = true;
-            self.sleep_caselight(print_active);
+            if print_running
+                && self.sys.has_timelapse
+                && self.state.system.prefs.caselight_sleep
+                && lights::has_caselight(&self.state.printer)
+                && lights::caselight_on(&self.state.printer)
+            {
+                // Re-read timelapse settings right before turning off the light during a print.
+                self.sys.caselight_sleep_pending = true;
+                self.refresh_timelapse();
+            } else {
+                self.sleep_caselight(print_running);
+            }
             self.saver_load();
             self.apply_backlight();
         }
@@ -312,6 +400,7 @@ impl App {
             self.sys.held_standby = false;
             if self.view.standby {
                 self.view.standby = false;
+                self.sys.caselight_sleep_pending = false;
                 self.dirty = true;
                 self.wake_caselight();
                 self.apply_backlight();
@@ -369,43 +458,131 @@ impl App {
         }
     }
 
-    fn caselight_scale(&self) -> f64 {
-        self.state
-            .printer
-            .settings
-            .get("output_pin caselight")
-            .and_then(|v| v.get("scale"))
-            .and_then(Value::as_f64)
-            .filter(|s| s.is_finite() && *s > 0.0)
-            .unwrap_or(1.0)
+    fn persist_caselight_slept(&mut self, slept: bool) {
+        if self.state.connected {
+            let call = commands::caselight_slept(slept);
+            self.request(call.method, call.params, Req::CaselightBg);
+        }
     }
 
-    fn sleep_caselight(&mut self, print_active: bool) {
-        self.sys.caselight_slept = false;
-        let has_light = self.state.printer.has("output_pin caselight");
-        let value = self.state.printer.num("output_pin caselight", "value").unwrap_or(0.0);
+    fn sleep_caselight(&mut self, print_running: bool) {
+        if self.sys.caselight_sleep != CaselightSleep::Idle {
+            return;
+        }
+        let has_light = lights::has_caselight(&self.state.printer);
+        let value = self.state.printer.num(lights::CASELIGHT_PIN, "value").unwrap_or(0.0);
         if should_sleep_caselight(
             self.state.system.prefs.caselight_sleep,
-            print_active,
+            print_running,
             self.state.timelapse_enabled,
             has_light,
             value,
         ) {
-            self.sys.caselight_slept = true;
-            self.send(commands::set_pin("caselight", 0.0));
+            self.sys.caselight_sleep = CaselightSleep::TurningOff;
+            let call = commands::set_pin("caselight", 0.0);
+            self.request(call.method, call.params, Req::CaselightBg);
+            self.persist_caselight_slept(true);
         }
     }
 
     fn wake_caselight(&mut self) {
-        if !std::mem::take(&mut self.sys.caselight_slept) {
+        if !self.sys.caselight_sleep.needs_restore() {
             return;
         }
-        if self.state.printer.klippy == Klippy::Ready
-            && self.state.connected
-            && self.state.printer.has("output_pin caselight")
-            && self.state.printer.num("output_pin caselight", "value").unwrap_or(0.0) <= 0.0
+        self.sys.caselight_sleep = CaselightSleep::PendingRestore;
+        self.try_restore_caselight();
+    }
+
+    fn try_restore_caselight(&mut self) {
+        if self.sys.caselight_sleep != CaselightSleep::PendingRestore
+            || self.sys.caselight_restore_inflight
+            || !self.state.connected
+            || self.state.printer.klippy != Klippy::Ready
+            || !self.sys.settings_ready
         {
-            self.send(commands::set_pin("caselight", self.caselight_scale()));
+            return;
+        }
+        if !lights::has_caselight(&self.state.printer) {
+            self.sys.caselight_sleep = CaselightSleep::Idle;
+            self.persist_caselight_slept(false);
+            return;
+        }
+        self.sys.caselight_restore_inflight = true;
+        let call = commands::set_pin("caselight", lights::caselight_scale(&self.state.printer));
+        self.request(call.method, call.params, Req::CaselightRestore);
+    }
+
+    pub(super) fn caselight_restore_done(&mut self, ok: bool, error: Option<&str>) {
+        self.sys.caselight_restore_inflight = false;
+        if ok {
+            if self.sys.caselight_sleep == CaselightSleep::PendingRestore {
+                self.sys.caselight_sleep = CaselightSleep::Idle;
+                self.persist_caselight_slept(false);
+            }
+        } else if let Some(msg) = error {
+            self.note(format_args!("caselight restore failed: {msg}"));
+        }
+    }
+
+    pub(super) fn caselight_status_changed(&mut self, value: f64) {
+        if self.view.standby && self.sys.caselight_sleep.on_status_while_asleep(value) {
+            self.persist_caselight_slept(false);
+        }
+    }
+
+    pub(super) fn caselight_slept_loaded(&mut self, slept: bool) {
+        if slept && self.sys.caselight_sleep == CaselightSleep::Idle && !self.view.standby {
+            self.sys.caselight_sleep = CaselightSleep::PendingRestore;
+            self.try_restore_caselight();
+        }
+    }
+
+    pub(super) fn caselight_settings_ready(&mut self) {
+        self.sys.settings_ready = true;
+        self.try_restore_caselight();
+    }
+
+    pub(super) fn caselight_klippy_lost(&mut self) {
+        self.sys.settings_ready = false;
+    }
+
+    pub(super) fn caselight_disconnected(&mut self) {
+        self.sys.settings_ready = false;
+        self.sys.caselight_restore_inflight = false;
+        self.sys.timelapse_inflight = false;
+        self.sys.caselight_sleep_pending = false;
+    }
+
+    pub(super) fn timelapse_component(&mut self, present: bool) {
+        self.sys.has_timelapse = present;
+        if present {
+            self.refresh_timelapse();
+        } else {
+            self.state.timelapse_enabled = false;
+        }
+    }
+
+    fn refresh_timelapse(&mut self) {
+        if self.state.connected && self.sys.has_timelapse && !self.sys.timelapse_inflight {
+            self.sys.timelapse_inflight = true;
+            self.request("machine.timelapse.get_settings", Value::Null, Req::Timelapse);
+        }
+    }
+
+    pub(super) fn timelapse_reply(&mut self, v: Option<&Value>) {
+        self.sys.timelapse_inflight = false;
+        if let Some(v) = v {
+            self.state.timelapse_enabled = v["enabled"].as_bool().unwrap_or(false);
+        }
+        let print_running = self.print_running();
+        if std::mem::take(&mut self.sys.caselight_sleep_pending) && self.view.standby {
+            self.sleep_caselight(print_running);
+        } else if self.view.standby
+            && print_running
+            && self.state.timelapse_enabled
+            && self.sys.caselight_sleep.is_slept()
+        {
+            self.wake_caselight();
         }
     }
 
@@ -428,6 +605,9 @@ impl App {
         let prefs = v.map(ScreenPrefs::from_value).unwrap_or_default();
         if prefs != self.state.system.prefs {
             self.state.system.prefs = prefs;
+            if !self.state.system.prefs.caselight_sleep && self.sys.caselight_sleep.is_slept() {
+                self.wake_caselight();
+            }
             self.dirty = true;
         }
         self.apply_backlight();
@@ -1020,19 +1200,29 @@ mod tests {
     }
 }
 
+fn can_enter_standby(
+    klippy_ready: bool,
+    connected: bool,
+    print_paused: bool,
+    print_running: bool,
+    sleep_during_print: bool,
+) -> bool {
+    klippy_ready && connected && !print_paused && (!print_running || sleep_during_print)
+}
+
 fn should_sleep_caselight(
     caselight_sleep: bool,
-    print_active: bool,
+    print_running: bool,
     timelapse_enabled: bool,
     has_caselight: bool,
     caselight_value: f64,
 ) -> bool {
-    caselight_sleep && has_caselight && caselight_value > 0.0 && !(print_active && timelapse_enabled)
+    caselight_sleep && has_caselight && caselight_value > 0.0 && !(print_running && timelapse_enabled)
 }
 
 #[cfg(test)]
 mod caselight_tests {
-    use super::should_sleep_caselight;
+    use super::{can_enter_standby, should_sleep_caselight, CaselightSleep};
 
     #[test]
     fn sleeps_caselight_when_idle_or_printing_without_timelapse() {
@@ -1047,5 +1237,34 @@ mod caselight_tests {
         assert!(!should_sleep_caselight(false, false, false, true, 1.0));
         assert!(!should_sleep_caselight(true, false, false, false, 1.0));
         assert!(!should_sleep_caselight(true, false, false, true, 0.0));
+    }
+
+    #[test]
+    fn paused_print_prevents_standby_even_when_sleep_during_print_is_on() {
+        assert!(can_enter_standby(true, true, false, false, false));
+        assert!(!can_enter_standby(true, true, false, true, false));
+        assert!(can_enter_standby(true, true, false, true, true));
+        assert!(!can_enter_standby(true, true, true, false, true));
+        assert!(!can_enter_standby(true, true, true, true, true));
+        assert!(!can_enter_standby(false, true, false, false, true));
+        assert!(!can_enter_standby(true, false, false, false, true));
+    }
+
+    #[test]
+    fn caselight_sleep_state_tracks_confirmation_and_external_override() {
+        let mut st = CaselightSleep::TurningOff;
+        // Touch before Klipper reports 0 still needs restore.
+        assert!(st.needs_restore());
+        // Klipper confirming our own SET_PIN 0 moves to Off without cancelling restore.
+        assert!(!st.on_status_while_asleep(0.0));
+        assert_eq!(st, CaselightSleep::Off);
+        assert!(st.needs_restore());
+        // Someone turning the light on from elsewhere while asleep cancels the restore.
+        assert!(st.on_status_while_asleep(1.0));
+        assert_eq!(st, CaselightSleep::Idle);
+        assert!(!st.needs_restore());
+        // Turning it back off from elsewhere leaves it Idle so waking doesn't turn it back on.
+        assert!(!st.on_status_while_asleep(0.0));
+        assert_eq!(st, CaselightSleep::Idle);
     }
 }

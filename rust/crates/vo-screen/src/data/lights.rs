@@ -262,7 +262,7 @@ pub fn preview_led(
     progress: Option<f64>,
 ) -> Option<Color> {
     let effect = effect?;
-    let b = (brightness / 100.0).clamp(0.15, 1.0);
+    let b = (brightness / 100.0).clamp(0.0, 1.0);
     let (r, g, bl) = (rgb.0 as f64, rgb.1 as f64, rgb.2 as f64);
     let col = |k: f64| {
         Color::rgb(
@@ -418,5 +418,14 @@ mod tests {
             Some(Color::rgb(255, 255, 255))
         );
         assert_eq!(preview_led(Some(Effect::Status), 6, 7, 0.0, rgb, 100.0, Speed::Normal, 1, Some(0.5)), None);
+        // Low brightness scales linearly down to 0, matching VO UI's previewColor().
+        assert_eq!(
+            preview_led(Some(Effect::Solid), 0, 7, 0.0, (200, 100, 50), 0.0, Speed::Normal, 1, None),
+            Some(Color::rgb(0, 0, 0))
+        );
+        assert_eq!(
+            preview_led(Some(Effect::Solid), 0, 7, 0.0, (200, 100, 50), 5.0, Speed::Normal, 1, None),
+            Some(Color::rgb(10, 5, 3))
+        );
     }
 }

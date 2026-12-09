@@ -188,9 +188,9 @@ The VO screen SHALL show the printer's name, accent color, and icon as VO UI set
 - **THEN** the VO screen shows that icon at the top of its rail and offers no control to change it
 
 ### Requirement: Standby and case light on sleep
-After the idle time the operator sets, the VO screen SHALL show the operator's screensaver while no print is active (or while a print is active when sleeping during prints is enabled), provided Klipper is ready and Moonraker is connected. Off SHALL turn the backlight off, and a screensaver with nothing to show SHALL show the clock. A touch SHALL wake the VO screen at the operator's brightness without acting on what was under the finger.
+After the idle time the operator sets, the VO screen SHALL show the operator's screensaver while no print is running or paused (or while a print is running when sleeping during prints is enabled), provided Klipper is ready and Moonraker is connected. A paused print SHALL wake the VO screen even when sleeping during prints is enabled. Off SHALL turn the backlight off, and a screensaver with nothing to show SHALL show the clock. A touch SHALL wake the VO screen at the operator's brightness without acting on what was under the finger.
 
-When the VO screen sleeps with case-light sleep enabled and the case light is on—except during a print when timelapse is enabled—Valve Oil SHALL turn `output_pin caselight` off with `SET_PIN` without using QIDI's `SMART_STATUS` or `ui:sleep` events, and SHALL restore `output_pin caselight` when waking (or if a timelapse print starts while asleep) only if sleep turned it off.
+When the VO screen sleeps with case-light sleep enabled and the case light is on—except during a print when timelapse is enabled—Valve Oil SHALL turn `output_pin caselight` off with `SET_PIN` without using QIDI's `SMART_STATUS` or `ui:sleep` events, persist that state so reconnects and service restarts still restore the light, clear it if the light is changed from elsewhere while asleep, and restore `output_pin caselight` when waking (or if a timelapse print starts while asleep) based on that state.
 
 #### Scenario: Idle printer
 - **WHEN** no print is running, paused, or starting and nobody touches the screen for the set idle time

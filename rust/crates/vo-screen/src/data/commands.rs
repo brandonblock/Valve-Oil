@@ -135,6 +135,11 @@ pub fn caselight_sleep(enabled: bool) -> Call {
     post_item("valve_oil_ui", "vo_screen.caselight_sleep", json!(enabled))
 }
 
+/// Persists whether standby turned the case light off so restarts and reconnects still restore it.
+pub fn caselight_slept(slept: bool) -> Call {
+    post_item("valve_oil_ui", "vo_screen_caselight_slept", json!(slept))
+}
+
 pub fn set_pin(pin: &str, value: f64) -> Call {
     Call::gcode(format!("SET_PIN PIN={pin} VALUE={value}"))
 }
