@@ -31,6 +31,13 @@ SYSTEM_RESTORE_PROMPT_INSTRUCTION = "Type Y/YES to restore DNS, APT, service, an
 SYSTEM_RESTORE_SKIPPED = "System setting restore skipped."
 SYSTEM_RESTORE_COMPLETE = "System settings restored."
 SYSTEM_RESTORE_FAILED = "Could not restore system settings."
+# restore.sh with a backup another build of Valve Oil made (restore_helper._install_over_restored).
+RESTORE_INSTALLING = ("The backup holds Valve Oil {backup}'s configuration, and Valve Oil {installed} is installed. "
+                      "Installing {installed} over it, as an update would, keeping the backup's settings.")
+RESTORE_INSTALLING_SAME_VERSION = ("The backup holds another build of Valve Oil {version}'s configuration. Installing the "
+                                   "installed build over it, as an update would, keeping the backup's settings.")
+RESTORE_INSTALL_FAILED = ("The backup was restored, but installing Valve Oil over it did not finish. Run ./install.sh "
+                          "to finish it.")
 HOST_REBOOT_BOOT_ID_FAILED = "Could not read the host boot ID."
 HOST_REBOOT_MARKER_INVALID = "The pending host reboot marker is invalid."
 HOST_REBOOT_PROMPT = "Schedule a printer host OS reboot to verify the Rockchip repair?"

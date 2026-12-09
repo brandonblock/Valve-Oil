@@ -147,6 +147,8 @@ cd ~/valve-oil && ./restore.sh --backup /home/qidi/printer_data/<backup-name>.zi
 
 Restore refuses while a print is running or paused, or a heater is on. It stops Klipper, puts the backup's files back, and starts Klipper again. It uses `sudo` with QIDI's default password, `qiditech`, and asks for yours if it has been changed.
 
+A backup made by an update holds the configuration of the release before it. Restore can't put that release's Klipper and programs back, so after restoring such a backup it installs the release the printer has over it, as an update would. Klipper then starts, with your settings from the backup.
+
 If restore completed and the recovery sentinel is still present, clear it with:
 
 ```bash

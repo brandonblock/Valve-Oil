@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
+import json
 import os
 import subprocess
 from datetime import datetime, timezone
@@ -10,7 +11,7 @@ from typing import Callable, TextIO
 
 import yaml
 
-from . import printer_disruption, safety
+from . import messages, printer_disruption, safety
 from .backup import (
     format_backup_display_timestamp,
     list_installer_backups,
@@ -25,15 +26,24 @@ from .backup import (
     requires_external_backup_manifest,
     UNKNOWN_FIRMWARE_TOKEN,
 )
+from .board_firmware import existing_installation
 from .board_guard import critical_window, detached
 from .firmware import detect_firmware, firmware_key, supported_printer
 from .manifest import source_patch_variants_for_firmware
-from .models import Manifest, RuntimePaths
+from .models import InstalledState, Manifest, RuntimePaths
 from .path_safety import ensure_external_path_has_no_symlink_components
 from .process_restart import read_printer_info, write_restart_marker
 from .interaction import maybe_restart_pending_service
 from .rollback import RollbackJournal
-from .state_file import parse_state_text, snapshot_state
+from .state_file import (
+    StateValidationError,
+    load_installed_state,
+    parse_installed_state,
+    parse_state_text,
+    snapshot_state,
+    state_present,
+    write_installed_state,
+)
 from .sudo import authenticate_sudo, run_sudo
 
 
@@ -42,6 +52,8 @@ DebugFn = Callable[..., None]
 KLIPPER_SERVICE = "klipper.service"
 # Ctrl-C between stopping Klipper and starting it again would leave the printer without Klipper.
 CTRL_C_REFUSED = "A backup is being restored, so Ctrl-C is ignored until Klipper runs again."
+# The installed state when there is no record of the host's Valve Oil changes to carry into it (_host_record).
+_NO_RECORD = object()
 
 
 @dataclass(frozen=True)
@@ -144,6 +156,22 @@ def run_restore_helper(
         allow_halted=True,
         **({"urlopen": urlopen} if urlopen is not None else {}),
     )
+    state_path = paths.printer_data_root / manifest.state_file
+    installed = _loaded_state(state_path)
+    # The restore puts back the configuration, not the host files, so the restored state keeps the record of the host
+    # as it is. A recovery that must match its backup exactly takes the backup's.
+    host_record = _NO_RECORD if paths.recovery_sentinel_path.exists() else _host_record(paths, installed)
+    restored = _snapshot_installed_state(backup_snapshot)
+    # A backup another build of Valve Oil made holds that build's configuration, which Valve Oil's Klipper and modules
+    # installed now may not start. On a printer with Valve Oil installed, the installed release is installed over it
+    # afterwards, keeping the backup's settings. Without Valve Oil, as after an uninstall, install.sh installs it, with
+    # the board firmware this doesn't.
+    bring_forward = (
+        restored is not None
+        and not paths.recovery_sentinel_path.exists()
+        and existing_installation(paths, manifest)
+        and (installed is None or _release_records(restored) != _release_records(installed))
+    )
     process_id = None
     if restart_targets:
         process_id, _ = read_printer_info(
@@ -172,6 +200,7 @@ def run_restore_helper(
             _restore_files(
                 paths=paths, manifest=manifest, selection=selection, backup_snapshot=backup_snapshot,
                 external=external, restart_targets=restart_targets, process_id=process_id,
+                host_record=host_record,
             )
         finally:
             if klipper_password is not None:
@@ -191,7 +220,7 @@ def run_restore_helper(
         backup_path=selection.path,
         restored_files=len(backup_snapshot),
     )
-    if external:
+    if external and not bring_forward:
         activated = maybe_restart_pending_service(
             paths=paths,
             allowed_entries=allowed,
@@ -201,12 +230,99 @@ def run_restore_helper(
         )
         if not activated:
             reporter.line("Source restoration completed; Klipper activation remains pending.")
-    elif klipper_password is not None:
+    elif klipper_password is not None and not bring_forward:
         reporter.line("Klipper was started again with the restored configuration.")
     reporter.emit_restore_complete(
         verified_path=str(paths.printer_data_root / manifest.backup.source_directory)
     )
+    if bring_forward:
+        _install_over_restored(
+            paths=paths, manifest=manifest, restored=restored, reporter=reporter, input_stream=input_stream,
+            urlopen=urlopen, run=run, environ=environ,
+        )
     return 0
+
+
+def _install_over_restored(*, paths, manifest, restored: InstalledState, reporter, input_stream, urlopen, run,
+                           environ) -> None:
+    """Install the installed release over a configuration another build of Valve Oil wrote, as install.sh would, so the
+    configuration, Valve Oil's Klipper and modules, and the host files are one release again. The operator's settings
+    in the restored configuration stay, as an update keeps them. The Klipper restart the restore left pending is the
+    install's."""
+    from . import startup_rfid_skip
+    from .board_firmware import load_board_admission
+    from .runner import block_qidi_package_updates, run_install
+
+    if restored.package_version == manifest.package.version:
+        reporter.line(messages.RESTORE_INSTALLING_SAME_VERSION.format(version=manifest.package.version))
+    else:
+        reporter.line(messages.RESTORE_INSTALLING.format(backup=restored.package_version,
+                                                         installed=manifest.package.version))
+    reporter.debug(event="restore.install.start", backup_version=restored.package_version,
+                   installed_version=manifest.package.version)
+    try:
+        with startup_rfid_skip.skipped_during(paths):
+            run_install(
+                paths,
+                manifest,
+                reporter,
+                input_stream=input_stream,
+                environ=dict(environ),
+                block_qidi_updates=block_qidi_package_updates(load_board_admission(paths)),
+                run=run,
+                **({"urlopen": urlopen} if urlopen is not None else {}),
+            )
+    except BaseException:
+        reporter.line(messages.RESTORE_INSTALL_FAILED)
+        raise
+    reporter.debug(event="restore.install.complete")
+
+
+def _loaded_state(state_path: Path) -> InstalledState | None:
+    """The installed state, or None when there is none or this release can't read it."""
+    if not state_present(state_path):
+        return None
+    try:
+        return load_installed_state(state_path)
+    except StateValidationError:
+        return None
+
+
+def _host_record(paths: RuntimePaths, installed: InstalledState | None):
+    """The record of Valve Oil's host changes as the host is now: the installed state's, else the copy kept beside it
+    in printer_data (system_optimizations.keep_system_ledger_copy). _NO_RECORD when there is neither, as after an
+    uninstall."""
+    if installed is not None:
+        return installed.system_ledger
+    from .system_optimizations import KEPT_LEDGER_FILE
+
+    try:
+        ledger = json.loads((paths.printer_data_root / KEPT_LEDGER_FILE).read_text(encoding="utf-8"))["system_ledger"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return _NO_RECORD
+    return ledger if isinstance(ledger, dict) else _NO_RECORD
+
+
+def _snapshot_installed_state(snapshot: dict[str, SnapshotEntry]) -> InstalledState | None:
+    """The installed state a backup holds, or None when it holds none or this release can't read it."""
+    data = snapshot_state(snapshot)
+    if data is None:
+        return None
+    try:
+        return parse_installed_state(parse_state_text(data))
+    except (StateValidationError, ValueError, yaml.YAMLError):
+        return None
+
+
+def _release_records(state: InstalledState) -> tuple:
+    """What an installed state records of the Valve Oil configuration a release wrote: its version, its macro tree,
+    its patches, and its Klipper source. Two states that agree here are the same release's configuration."""
+    return (
+        state.package_version,
+        state.managed_tree,
+        sorted((entry.id, entry.file, entry.section, entry.option, entry.desired) for entry in state.patch_ledger),
+        sorted((item.id, item.destination, item.desired_sha256) for item in state.source_patches),
+    )
 
 
 def _klipper_stop_password(*, run, environ, reporter, input_stream) -> str | None:
@@ -231,6 +347,7 @@ def _restore_files(
     external,
     restart_targets,
     process_id,
+    host_record=_NO_RECORD,
 ) -> None:
     journal = RollbackJournal(
         paths.recovery_sentinel_path,
@@ -257,6 +374,7 @@ def _restore_files(
                 "Restore verification failed. "
                 + describe_snapshot_difference(runtime_snapshot, backup_snapshot)
             )
+        _keep_host_record(paths, manifest, host_record, journal=journal)
         if restart_targets:
             assert process_id is not None
             journal.note_write()
@@ -275,6 +393,23 @@ def _restore_files(
             exc, backup_label=selection.label, backup_zip_path=selection.path
         )
         raise
+
+
+def _keep_host_record(paths: RuntimePaths, manifest: Manifest, host_record, *, journal: RollbackJournal) -> None:
+    """Put the record of the host's Valve Oil changes into the restored installed state in place of the backup's. The
+    host files are as the installed release left them, and a record of another release's would call them modified
+    after install, so no install or uninstall would replace or remove them."""
+    state_path = paths.printer_data_root / manifest.state_file
+    if host_record is _NO_RECORD or not state_present(state_path):
+        return
+    try:
+        restored = load_installed_state(state_path)
+    except StateValidationError:
+        return  # the install or uninstall that reads it says what is wrong with it
+    if restored.system_ledger == host_record:
+        return
+    journal.note_write()
+    write_installed_state(state_path, replace(restored, system_ledger=host_record))
 
 
 def _validate_external_restore_firmware(
