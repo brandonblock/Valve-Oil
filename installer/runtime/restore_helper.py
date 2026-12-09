@@ -54,6 +54,9 @@ KLIPPER_SERVICE = "klipper.service"
 CTRL_C_REFUSED = "A backup is being restored, so Ctrl-C is ignored until Klipper runs again."
 # The installed state when there is no record of the host's Valve Oil changes to carry into it (_host_record).
 _NO_RECORD = object()
+# How long the install after a restore waits for the Klipper the restore started to read as idle or halted. On the
+# Smart 5 Moonraker answered "Klippy Host not connected" for the first seconds, and the install stopped on it.
+SETTLE_SECONDS = 90.0
 
 
 @dataclass(frozen=True)
@@ -261,6 +264,8 @@ def _install_over_restored(*, paths, manifest, restored: InstalledState, reporte
     reporter.debug(event="restore.install.start", backup_version=restored.package_version,
                    installed_version=manifest.package.version)
     try:
+        safety.ensure_printer_idle(paths.moonraker_url, wait_seconds=SETTLE_SECONDS, allow_halted=True,
+                                   **({"urlopen": urlopen} if urlopen is not None else {}))
         with startup_rfid_skip.skipped_during(paths):
             run_install(
                 paths,

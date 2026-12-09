@@ -24,12 +24,15 @@ import hashlib
 import io
 import json
 import shutil
+import time
+import types
 import unittest
+import urllib.error
 from pathlib import Path
 from subprocess import CompletedProcess
 from unittest import mock
 
-from installer.runtime import auto_update, klipper_tree, status_service, system_optimizations, vo_services
+from installer.runtime import auto_update, klipper_tree, safety, status_service, system_optimizations, vo_services
 from installer.runtime.auto_update import LOCK_HELD_ENV
 from installer.runtime.backup import list_installer_backups
 from installer.runtime.cli import resolve_runtime_paths
@@ -80,6 +83,8 @@ class _Klipper:
     def __init__(self, paths, root: Path, modules: tuple[str, ...]):
         self.paths, self.root, self.modules = paths, root, modules
         self.pid, self.state = 100, "ready"
+        # Reads of Klipper's state still to answer as while it starts: Moonraker's "Klippy Host not connected".
+        self.starting = 0
 
     def start(self) -> None:
         self.pid += 1
@@ -120,7 +125,13 @@ class _Klipper:
 
         def urlopen(request, timeout=0):
             url = getattr(request, "full_url", str(request))
+            if self.starting and "/machine/" not in url and "/server/" not in url:
+                self.starting -= 1
+                if "/printer/info" in url:
+                    return _Response({"result": {"state": "startup", "process_id": self.pid}})
+                raise urllib.error.HTTPError(url, 503, "Klippy Host not connected", None, None)
             if "/machine/services/restart" in url:
+                self.starting = 0
                 self.start()
                 return moonraker(request, timeout)
             if "/printer/info" in url:
@@ -304,7 +315,8 @@ class FailedRunOneReleaseTests(unittest.TestCase):
         return paths, env, root, later, klipper, backup.path
 
     def _restore(self, paths, env, root, later, klipper, backup: Path) -> int:
-        """restore.sh with the later release's bundle, Klipper running: it stops Klipper and starts it again."""
+        """restore.sh with the later release's bundle, Klipper running: it stops Klipper and starts it again, and
+        Klipper takes a few reads of its state to start, as on the Smart 5."""
         host_run = fake_host_run(root)
 
         def run(command, **kwargs):
@@ -313,12 +325,14 @@ class FailedRunOneReleaseTests(unittest.TestCase):
             result = host_run(command, **kwargs)
             if list(command)[-2:] == ["start", "klipper.service"]:
                 klipper.start()
+                klipper.starting = 4
             return result
 
-        with mock.patch.object(vo_services, "bundled", return_value=vo_services.bundled()):
+        clock = types.SimpleNamespace(monotonic=time.monotonic, sleep=lambda _seconds: None)
+        with mock.patch.object(safety, "time", clock):
             return run_restore_helper(paths, later, stream=io.StringIO(), input_stream=io.StringIO("RESTORE\n"),
-                                      backup_path=str(backup), urlopen=klipper.urlopen(paths.config_root / "saved_variables.cfg"),
-                                      run=run, environ=env)
+                                      backup_path=str(backup), run=run, environ=env,
+                                      urlopen=klipper.urlopen(paths.config_root / "saved_variables.cfg"))
 
     def test_a_restore_across_an_update_starts_klipper_on_one_release_with_the_backups_settings(self):
         """The backup an update made holds the earlier release's configuration, which loads a module the later
