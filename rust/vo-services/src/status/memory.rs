@@ -49,6 +49,8 @@ const RECOVERED: u64 = 96 * MB;
 const RECOVERED_SECONDS: f64 = 10.0;
 const SAMPLE_SECONDS: f64 = 1.0;
 const BASELINE_SECONDS: f64 = 10.0;
+/// One baseline in this many reads every pid, the rest only those with memory of their own.
+const FULL_EVERY: u32 = 6;
 
 /// More processes than a printer runs; past this a walk stops counting.
 const MAX_PROCESSES: usize = 1024;
@@ -341,6 +343,8 @@ struct ProcFs {
     root: CString,
     path: Vec<u8>,
     buffer: Vec<u8>,
+    /// The pids without memory of their own, kernel threads and zombies, from the last full walk, by pid.
+    kernel: Vec<u32>,
 }
 
 impl ProcFs {
@@ -351,6 +355,7 @@ impl ProcFs {
             root,
             path: Vec::with_capacity(length + 32),
             buffer: vec![0; READ_BYTES],
+            kernel: Vec::with_capacity(MAX_PROCESSES),
         }
     }
 
@@ -399,9 +404,14 @@ impl ProcFs {
         parse_meminfo(self.read(None, "meminfo").ok()?)
     }
 
-    /// Every process with memory of its own, by pid.
-    fn walk(&mut self, into: &mut Vec<Process>) -> io::Result<()> {
+    /// Every process with memory of its own, by pid. A full walk reads every pid's `status` and notes those without
+    /// memory; a walk that isn't full skips those, as about 70 of a printer's 120 pids are kernel threads and each read
+    /// costs about 0.1 ms on the printers.
+    fn walk(&mut self, into: &mut Vec<Process>, full: bool) -> io::Result<()> {
         into.clear();
+        if full {
+            self.kernel.clear();
+        }
         // SAFETY: the directory stream is used only between opendir and closedir, and each entry's name only before
         // the next readdir.
         let dir = unsafe { libc::opendir(self.root.as_ptr()) };
@@ -425,17 +435,19 @@ impl ProcFs {
             if into.len() == MAX_PROCESSES {
                 break;
             }
-            if let Some(process) = self
-                .read(Some(pid), "status")
-                .ok()
-                .and_then(|text| parse_status(pid, text))
-            {
-                into.push(process);
+            if !full && self.kernel.binary_search(&pid).is_ok() {
+                continue;
+            }
+            match self.read(Some(pid), "status").map(|text| parse_status(pid, text)) {
+                Ok(Some(process)) => into.push(process),
+                Ok(None) if full && self.kernel.len() < MAX_PROCESSES => self.kernel.push(pid),
+                _ => {}
             }
         }
         // SAFETY: opened above and closed once.
         unsafe { libc::closedir(dir) };
         into.sort_unstable_by_key(|process| process.pid);
+        self.kernel.sort_unstable();
         Ok(())
     }
 
@@ -475,6 +487,7 @@ pub struct Watcher {
     older_at: Option<f64>,
     newer: Vec<Process>,
     newer_at: Option<f64>,
+    baselines: u32,
     text: String,
 }
 
@@ -494,6 +507,7 @@ impl Watcher {
             older_at: None,
             newer: Vec::with_capacity(MAX_PROCESSES),
             newer_at: None,
+            baselines: 0,
             text: String::with_capacity(16 * 1024),
         }
     }
@@ -555,7 +569,13 @@ impl Watcher {
         if self.detector.event().is_none() && due {
             std::mem::swap(&mut self.older, &mut self.newer);
             self.older_at = self.newer_at;
-            if self.proc_fs.walk(&mut self.newer).is_ok() {
+            // A full walk every minute notes new kernel threads, and pids reused.
+            self.baselines += 1;
+            if self
+                .proc_fs
+                .walk(&mut self.newer, self.baselines % FULL_EVERY == 1)
+                .is_ok()
+            {
                 self.newer_at = Some(at);
             } else {
                 self.newer.clear();
@@ -595,7 +615,7 @@ impl Watcher {
             megabytes(info.swap_free),
             megabytes(info.swap_total)
         );
-        if let Err(error) = self.proc_fs.walk(&mut self.current) {
+        if let Err(error) = self.proc_fs.walk(&mut self.current, true) {
             let _ = writeln!(self.text, "The processes couldn't be read: {error}\n");
             return;
         }
@@ -1133,8 +1153,16 @@ mod tests {
         proc_fs.command(7, &mut text);
         assert_eq!(text, format!("{}...", "x".repeat(COMMAND_CHARS)));
         let mut all = Vec::new();
-        proc_fs.walk(&mut all).unwrap();
+        proc_fs.walk(&mut all, true).unwrap();
         assert_eq!(all.iter().map(|process| process.pid).collect::<Vec<_>>(), [7]);
+        assert_eq!(proc_fs.kernel, [2]);
+        // A walk that isn't full skips the kernel thread, so it misses a process that took its pid until the next.
+        fs::write(dir.join("2/status"), "Name:\tnew\nVmRSS:\t5 kB\n").unwrap();
+        proc_fs.walk(&mut all, false).unwrap();
+        assert_eq!(all.iter().map(|process| process.pid).collect::<Vec<_>>(), [7]);
+        proc_fs.walk(&mut all, true).unwrap();
+        assert_eq!(all.iter().map(|process| process.pid).collect::<Vec<_>>(), [2, 7]);
+        assert!(proc_fs.kernel.is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
 }
