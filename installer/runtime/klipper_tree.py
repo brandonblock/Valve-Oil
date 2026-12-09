@@ -23,6 +23,7 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import lru_cache
@@ -39,9 +40,9 @@ TREE_ROOT = "/home/qidi/vo-klipper"
 CHELPER_PAYLOAD_SUBDIR = "system/klipper_tree"
 CHELPER_PAYLOAD = Path(__file__).resolve().parents[1] / CHELPER_PAYLOAD_SUBDIR / "c_helper.so"
 # klipper/klippy/chelper's sources and the library scripts/build_klipper_chelper.py builds from them.
-CHELPER_SOURCES_SHA256 = "04666904448380a572f1389d9503a52eb16d00459fd08201fc1d6b93a17da92a"
-CHELPER_SHA256 = "eb12203c91c4e3f767785d4b3ecc9b6704ab10edc1b00de41c37f83023954d2c"
-CHELPER_SIZE = 416232
+CHELPER_SOURCES_SHA256 = "847a3e69f4ed40a6ae518d038ee99526e2ed422e68e279950ae8cfaad39fbb5f"
+CHELPER_SHA256 = "35e7a1ed68664cc4fc5dd1bad377e84d98269e2e2a356864bb95707bfd4c229f"
+CHELPER_SIZE = 421296
 # The upstream release the tree is built on (klipper/README.md); klippy/.version adds the package version.
 KLIPPER_VERSION = "v0.14.0"
 
@@ -111,6 +112,7 @@ CURRENT = "current"
 OUTDATED = "outdated"
 FOREIGN = "foreign"
 CHUNK = 1 << 20
+COMPILE_TIMEOUT = 600
 
 
 class KlipperTreeError(InstallerError):
@@ -326,11 +328,12 @@ def chelper_newest(destination: Path) -> bool:
 
 
 def stage(tree: Plan, target: Path, *, qidi_klippy: Path, soc: dict, chelper: Path | None = None,
-          replacing: Path | None = None) -> None:
+          replacing: Path | None = None, python: Path | None = None) -> None:
     """Build the tree in a new directory, copying QIDI's modules as they are now and checking each against its pin,
     with the C helper library newer than its sources and the marker written last. `soc` is the firmware manifest's
     SOC version and file, which the launcher compares at every start. A QIDI module the package tree being replaced
-    (`replacing`) already holds with the same bytes is linked from it rather than written again."""
+    (`replacing`) already holds with the same bytes is linked from it rather than written again. With `python`,
+    Klipper's Python, the tree's modules are compiled with it, so Klipper's first start on the tree needn't."""
     chelper = CHELPER_PAYLOAD if chelper is None else chelper
     target.mkdir(mode=0o755)
     target.chmod(0o755)
@@ -358,6 +361,8 @@ def stage(tree: Plan, target: Path, *, qidi_klippy: Path, soc: dict, chelper: Pa
     version.write_bytes(_version_bytes(tree.version))
     version.chmod(0o644)
     written[VERSION_FILE] = hashlib.sha256(_version_bytes(tree.version)).hexdigest()
+    if python is not None:
+        compile_modules(target, python)
     library = target / CHELPER
     written[CHELPER] = _copy(chelper, library)
     if written[CHELPER] != CHELPER_SHA256:
@@ -384,6 +389,16 @@ def stage(tree: Plan, target: Path, *, qidi_klippy: Path, soc: dict, chelper: Pa
     marker_path = target / MARKER
     marker_path.write_text(json.dumps(marker, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     marker_path.chmod(0o644)
+
+
+def compile_modules(target: Path, python: Path) -> None:
+    """Write the bytecode Klipper would write on its first start on the tree, which took about 7 s of it on the
+    printers. The files record the tree's installed path, so tracebacks name it. A module that doesn't compile is
+    left for Klipper to report as it would without this, and so is any other failure here."""
+    with suppress(OSError, subprocess.SubprocessError):
+        subprocess.run([str(python), "-I", "-m", "compileall", "-q", "-s", str(target), "-p", TREE_ROOT,
+                        str(target / "klippy")], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=COMPILE_TIMEOUT, check=False)
 
 
 def _link_same_module(source: Path, before: os.stat_result, destination: Path, pin: ImagePin, replacing: Path | None,

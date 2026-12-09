@@ -28,8 +28,6 @@ import json
 import logging
 import os
 import threading
-import urllib.error
-import urllib.request
 
 CHOICE_FILE = ".vo_klipper.json"
 STATUS_FILE = ".vo_klipper_status.json"
@@ -92,6 +90,7 @@ class KlipperSwitch:
         self.software_version = _text(start_args.get("software_version"))
         self.print_stats = None
         self.asking = None
+        self.ready_writer = None
         self.read_next = 0.
         self.state = None
         self.printer.register_event_handler("klippy:connect", self._connect)
@@ -122,7 +121,10 @@ class KlipperSwitch:
             logging.info("vo_klipper: Klipper didn't stay ready; no ready "
                          "acknowledgement for this start")
             return self.printer.get_reactor().NEVER
-        self._write_ready()
+        # On its own thread: the write waits for the printer's storage.
+        self.ready_writer = threading.Thread(
+            target=self._write_ready, name="vo-klipper-ready", daemon=True)
+        self.ready_writer.start()
         return self.printer.get_reactor().NEVER
 
     def _write_ready(self):
@@ -238,6 +240,10 @@ class KlipperSwitch:
     def _ask(self, choice):
         # Runs on its own thread: the status service checks what it can't
         # from here, such as an install running, before Klipper restarts.
+        # Imported here, not at every Klipper start: urllib.request is about
+        # 0.5 s and 6 MB of the printer's Klipper otherwise.
+        import urllib.error
+        import urllib.request
         request = urllib.request.Request(
             SWITCH_URL, method="POST",
             data=json.dumps({"use": choice, "source": "console"}).encode(),

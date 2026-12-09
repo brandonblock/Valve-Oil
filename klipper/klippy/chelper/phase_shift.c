@@ -42,7 +42,11 @@
 
 struct ps_table {
     int n;
+    // The segment the last lookup found. Only the stepper's own thread
+    // looks up while it generates steps.
+    int hint;
     double v[PS_NSPD], mag[PS_NSPD], pha[PS_NSPD];  // mm/s, mm, rad
+    double inv_dv[PS_NSPD];      // 1 / (v[j] - v[j - 1])
 };
 
 struct phase_shift {
@@ -50,6 +54,9 @@ struct phase_shift {
     int mute;                    // homing or probing move, no shift
     double origin, angle0, k;
     double vmin, vfull, vfade0, vfade1, vband;
+    // Reciprocals of the gain and direction ramps' widths, as multiplying
+    // costs less than dividing for every step
+    double inv_full, inv_fade, inv_band;
     struct ps_table t[2][PS_MAXH];  // [dir 0=neg,1=pos][harmonic slot]
 };
 
@@ -104,7 +111,7 @@ ps_smoothstep(double u)
 
 // Polar interpolation of a speed table, holding the end values
 static inline void
-ps_lookup(const struct ps_table *t, double av, double *mag, double *pha)
+ps_lookup(struct ps_table *t, double av, double *mag, double *pha)
 {
     int n = t->n;
     if (n <= 0) {
@@ -122,10 +129,17 @@ ps_lookup(const struct ps_table *t, double av, double *mag, double *pha)
         *pha = t->pha[n - 1];
         return;
     }
-    int j = 1;
+    // The speed changes little from one step to the next, so the search
+    // starts at the last segment when the speed is at or past its start.
+    // The speeds ascend, so it finds the segment a search from the first
+    // one finds.
+    int j = t->hint;
+    if (j < 1 || j > n - 1 || av <= t->v[j - 1])
+        j = 1;
     while (j < n - 1 && av > t->v[j])
         j++;
-    double u = (av - t->v[j - 1]) / (t->v[j] - t->v[j - 1]);
+    t->hint = j;
+    double u = (av - t->v[j - 1]) * t->inv_dv[j];
     *mag = t->mag[j - 1] + u * (t->mag[j] - t->mag[j - 1]);
     *pha = t->pha[j - 1] + u * (t->pha[j] - t->pha[j - 1]);
 }
@@ -143,15 +157,14 @@ ps_shift(struct phase_shift *ps, double pos, double v)
         return 0.;
     double gain = 1.;
     if (ps->vfull > ps->vmin)
-        gain = ps_smoothstep((av - ps->vmin) / (ps->vfull - ps->vmin));
+        gain = ps_smoothstep((av - ps->vmin) * ps->inv_full);
     if (ps->vfade1 > ps->vfade0)
-        gain *= 1. - ps_smoothstep((av - ps->vfade0)
-                                   / (ps->vfade1 - ps->vfade0));
+        gain *= 1. - ps_smoothstep((av - ps->vfade0) * ps->inv_fade);
     if (gain <= 0.)
         return 0.;
     double w = v > 0. ? 1. : 0.;
     if (ps->vband > 0.)
-        w = ps_smoothstep((v + ps->vband) / (2. * ps->vband));
+        w = ps_smoothstep((v + ps->vband) * ps->inv_band);
     double angle = ps->angle0 + ps->k * (pos - ps->origin);
     double shift = 0.;
     int i, d;
@@ -241,6 +254,9 @@ phase_shift_set_params(struct phase_shift *ps, double origin, double angle0
     ps->vfade0 = vfade0;
     ps->vfade1 = vfade1;
     ps->vband = vband;
+    ps->inv_full = vfull > vmin ? 1. / (vfull - vmin) : 0.;
+    ps->inv_fade = vfade1 > vfade0 ? 1. / (vfade1 - vfade0) : 0.;
+    ps->inv_band = vband > 0. ? 1. / (2. * vband) : 0.;
 }
 
 // Returns 0, or -1 with nothing changed if out of the built limits
@@ -271,7 +287,9 @@ phase_shift_set_table(struct phase_shift *ps, int dir, int slot, int n
         t->v[i] = v[i];
         t->mag[i] = mag_mm[i];
         t->pha[i] = pha[i];
+        t->inv_dv[i] = i ? 1. / (v[i] - v[i - 1]) : 0.;
     }
+    t->hint = 1;
     t->n = n;
     return 0;
 }

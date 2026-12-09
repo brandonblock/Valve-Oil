@@ -218,6 +218,12 @@ def get_git_version(from_file=True):
 
     # Obtain version info from "git" program
     gitdir = os.path.join(klippy_src, '..')
+    # Valve Oil: the installed tree has no repository, only .version, so
+    # don't run git at every start to find that out.
+    if not os.path.exists(os.path.join(gitdir, '.git')):
+        if from_file:
+            git_info["version"] = get_version_from_file(klippy_src)
+        return git_info
     prog_desc = ('git', '-C', gitdir, 'describe', '--always',
                  '--tags', '--long', '--dirty')
     prog_status = ('git', '-C', gitdir, 'status', '--porcelain', '--ignored',

@@ -33,7 +33,7 @@ from installer.runtime import cpu_tuning
 from installer.runtime import box_config as box_monitor
 from installer.runtime import qidi_agent
 from installer.runtime import klipper_chelper, klipper_tree, qidiclient_firmware_popup
-from installer.runtime import moonraker_fixes
+from installer.runtime import klipper_jinja_cache, moonraker_fixes
 from installer.runtime import restart_on_exit
 from installer.runtime import webcam_id
 from installer.runtime import wifi_wait
@@ -158,6 +158,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         fixes_module = system_root / moonraker_fixes.MODULE_FILE.lstrip("/")
         fixes_path = system_root / moonraker_fixes.PATH_FILE.lstrip("/")
         fixes_mqtt = system_root / moonraker_fixes.MQTT_FILE.lstrip("/")
+        template_module = system_root / klipper_jinja_cache.MODULE_FILE.lstrip("/")
+        template_path = system_root / klipper_jinja_cache.PATH_FILE.lstrip("/")
         screen_state = system_root / "systemd" / f"{remote_screen.UNIT}.json"
         asvc = system_root / moonraker_allowed_services.FILE.lstrip("/")
         asvc_before = asvc.read_bytes()
@@ -391,6 +393,9 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertEqual(fixes_module.read_bytes(), moonraker_fixes.MODULE_PAYLOAD.read_bytes())
             self.assertEqual(fixes_mqtt.read_bytes(), moonraker_fixes.MQTT_PAYLOAD.read_bytes())
             self.assertEqual(fixes_path.read_text(encoding="utf-8"), moonraker_fixes.PATH_CONTENT)
+            # Klipper's Python imports the template cache through its path file.
+            self.assertEqual(template_module.read_bytes(), klipper_jinja_cache.MODULE_PAYLOAD.read_bytes())
+            self.assertEqual(template_path.read_text(encoding="utf-8"), klipper_jinja_cache.PATH_CONTENT)
             self.assertEqual(json.loads(screen_state.read_text(encoding="utf-8"))["enabled"], "enabled")
             # Without a package Fluidd build, nginx keeps serving QIDI's patched bundle.
             self.assertEqual(nginx_site.read_bytes(), nginx_site_before)
@@ -678,6 +683,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             # regardless of policy is always undone. Moonraker stays unreachable for a while after restoration restarts
             # it, and the pending Klipper restart still runs once it answers again.
             moonraker_down = 0
+            # The template cache Klipper wrote goes with the module that reads it.
+            (paths.printer_data_root / klipper_jinja_cache.CACHE_NAME).write_bytes(b"cache")
 
             # Enrollment goes before the check's timer, so a check that outlives the uninstall can't install anything.
             auto_update.enable_auto_updates(paths=paths, reporter=PlainReporter(io.StringIO()))
@@ -756,6 +763,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertFalse(fixes_module.exists())
             self.assertFalse(fixes_path.exists())
             self.assertFalse(fixes_mqtt.exists())
+            self.assertFalse(template_module.exists() or template_path.exists())
+            self.assertFalse((paths.printer_data_root / klipper_jinja_cache.CACHE_NAME).exists())
             self.assertEqual(json.loads(screen_state.read_text(encoding="utf-8"))["enabled"], "disabled")
             for dropin in restart_on_exit.FILES.values():
                 self.assertFalse((system_root / dropin.lstrip("/")).exists())

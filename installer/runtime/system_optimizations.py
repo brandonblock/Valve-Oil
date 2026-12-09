@@ -31,6 +31,7 @@ from .fluidd_box_filaments import (
 )
 from .klipper_box_config import OPERATION as KLIPPER_BOX_OPERATION, patch_box_config
 from . import klipper_chelper
+from . import klipper_jinja_cache
 from . import klipper_tree
 from .klipper_print_stats_manager import OPERATION as KLIPPER_PRINT_STATS_OPERATION, patch_print_stats_manager
 from .fluidd_filament_config import OPERATION as FILAMENT_CONFIG_OPERATION
@@ -380,6 +381,24 @@ GUARDED_FILE_PATCHES = {
         file=lambda spec: moonraker_fixes.PATH_FILE,
         patch=moonraker_fixes.patch_path_file,
         restart_service=moonraker_fixes.RESTART_SERVICE,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    klipper_jinja_cache.MODULE_OPERATION: _GuardedFilePatch(
+        label="Klipper template cache module",
+        file=lambda spec: klipper_jinja_cache.MODULE_FILE,
+        patch=klipper_jinja_cache.patch_module,
+        restart_service=klipper_jinja_cache.RESTART_SERVICE,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    klipper_jinja_cache.PATH_OPERATION: _GuardedFilePatch(
+        label="Klipper template cache path file",
+        file=lambda spec: klipper_jinja_cache.PATH_FILE,
+        patch=klipper_jinja_cache.patch_path_file,
+        restart_service=klipper_jinja_cache.RESTART_SERVICE,
         missing_message=None,
         skip_unrecognized=True,
         create_if_missing=True,
@@ -1452,6 +1471,14 @@ def _moonraker_fixes_module_current(root: Path) -> bool:
     return True
 
 
+def _klipper_jinja_cache_module_current(root: Path) -> bool:
+    module = _map_path(root, klipper_jinja_cache.MODULE_FILE)
+    try:
+        return not module.is_symlink() and module.read_text(encoding="utf-8") == klipper_jinja_cache.module_source()
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
 def _klippy_env_present(root: Path) -> bool:
     site_packages = _map_path(root, moonraker_speedups.KLIPPER_SITE_PACKAGES)
     return not _path_has_symlink_component(site_packages, root=root) and site_packages.is_dir()
@@ -2347,6 +2374,8 @@ def apply_system_optimizations(
                 moonraker_fixes.MQTT_OPERATION: lambda: _moonraker_env_present(root),
                 moonraker_fixes.MODULE_OPERATION: lambda: _moonraker_env_present(root),
                 moonraker_fixes.PATH_OPERATION: lambda: _moonraker_env_present(root) and _moonraker_fixes_module_current(root),
+                klipper_jinja_cache.MODULE_OPERATION: lambda: _klippy_env_present(root),
+                klipper_jinja_cache.PATH_OPERATION: lambda: _klippy_env_present(root) and _klipper_jinja_cache_module_current(root),
                 # Klipper never starts through a launcher that isn't in place.
                 klipper_tree.DROPIN_OPERATION: lambda: _klipper_launcher_current(root),
                 # A moved service's unit never runs, and its Python file never goes, without the program in place.
@@ -2585,9 +2614,11 @@ def apply_system_optimizations(
                     klipper_tree.discard(leftover)
                 detected = detect_firmware(paths.firmware_manifest_path)
                 try:
+                    klippy_python = _map_path(root, klipper_tree.KLIPPY_PYTHON)
                     klipper_tree.stage(tree, staging, qidi_klippy=_map_path(root, klipper_tree.QIDI_KLIPPY),
                                        soc={"version": detected.version, "file": detected.soc_file},
-                                       replacing=destination if state == klipper_tree.OUTDATED else None)
+                                       replacing=destination if state == klipper_tree.OUTDATED else None,
+                                       python=klippy_python if not _is_fake_root(root) and klippy_python.is_file() else None)
                 except BaseException:
                     with suppress(OSError):
                         klipper_tree.discard(staging)
@@ -3603,6 +3634,10 @@ def _restore_guarded_file(guarded: _GuardedFilePatch, preimage: dict[str, Any], 
         restarts.unit_removed(guarded.service_unit)
     _restore_file_preimage(preimage, paths=paths, root=root, sudo_password=sudo_password, run=run,
                            durable=guarded.binary is not None or guarded.raw)
+    if preimage.get("path") == klipper_jinja_cache.MODULE_FILE and not preimage.get("exists"):
+        # Klipper writes its template cache once ready; the cache goes with the module that reads it.
+        with suppress(OSError):
+            (paths.printer_data_root / klipper_jinja_cache.CACHE_NAME).unlink()
     unit = PurePosixPath(str(preimage.get("path", "")))
     if not preimage.get("exists") and unit.parent == PurePosixPath("/etc/systemd/system") and unit.suffix in {".service", ".timer", ".socket"}:
         # A removed unit whose last run failed stays listed as failed until the next boot otherwise.
@@ -4669,6 +4704,9 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         moonraker_fixes.MQTT_OPERATION,
         moonraker_fixes.MODULE_OPERATION,
         moonraker_fixes.PATH_OPERATION,
+        # The path file imports the module, so it goes after it and restoration removes it first.
+        klipper_jinja_cache.MODULE_OPERATION,
+        klipper_jinja_cache.PATH_OPERATION,
         FILAMENT_CONFIG_OPERATION,
         FLUIDD_BUILD_OPERATION,
         VALVE_OIL_UI_OPERATION,
@@ -4756,7 +4794,7 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         moonraker_used_extruders.OPERATION, qidiclient_firmware_popup.OPERATION, klipper_chelper.OPERATION,
         moonraker_speedups.PATH_OPERATION,
         moonraker_speedups.KLIPPER_PATH_OPERATION, moonraker_fixes.MQTT_OPERATION, moonraker_fixes.MODULE_OPERATION,
-        moonraker_fixes.PATH_OPERATION,
+        moonraker_fixes.PATH_OPERATION, klipper_jinja_cache.MODULE_OPERATION, klipper_jinja_cache.PATH_OPERATION,
         restart_on_exit.MOONRAKER_OPERATION, restart_on_exit.KLIPPER_OPERATION,
         webcam_id.OPERATION, wifi_wait.OPERATION, wifi_wait.RULE_OPERATION, *service_priority.SERVICES, *cpu_tuning.FILES, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION,
         adb_usb_only.OPERATION, remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION, remote_screen.NGINX_OPERATION,
@@ -5254,6 +5292,8 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             moonraker_fixes.MQTT_OPERATION,
             moonraker_fixes.MODULE_OPERATION,
             moonraker_fixes.PATH_OPERATION,
+            klipper_jinja_cache.MODULE_OPERATION,
+            klipper_jinja_cache.PATH_OPERATION,
             *service_priority.SERVICES,
             *cpu_tuning.FILES,
             ZRAM_SWAP_OPERATION,
