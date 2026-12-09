@@ -5,17 +5,21 @@ import { App } from './App'
 import { startPrinterConnection } from './state/printer'
 import { startUpdateCheck } from './lib/update-check'
 import { startValveOilStatus } from './state/valve-oil'
-import { initLanguage, languageStore } from './i18n'
+import { clockStore, initLanguage, languageStore } from './i18n'
 import { useStore } from './lib/store'
 
 startPrinterConnection()
 startUpdateCheck()
 startValveOilStatus()
 
-/** Remounts the app when the language changes, so every message is looked up again. Printer state lives in stores. */
+/**
+ * Remounts the app when the language or clock changes, so every message and time is made again. Printer state lives in
+ * stores.
+ */
 function Root() {
   const lang = useStore(languageStore, (s) => s.lang)
-  return <App key={lang} />
+  const clock = useStore(clockStore, (s) => s)
+  return <App key={`${lang} ${clock}`} />
 }
 
 void initLanguage().then(() =>

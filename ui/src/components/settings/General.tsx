@@ -6,7 +6,7 @@ import { setTheme, useThemePreference } from '../../lib/theme'
 import { deleteItem, getItem, VALVE_OIL_UI } from '../../state/database'
 import { Row, SettingsCard, TextField, UiToggleRow } from './common'
 import { useUiSetting } from './fluidd'
-import { browserLanguage, LANGUAGES, languageStore, setLanguage, t, type LangChoice } from '../../i18n'
+import { browserLanguage, clockStore, LANGUAGES, languageStore, locale, setClock, setLanguage, t, type ClockChoice, type LangChoice } from '../../i18n'
 import { useStore } from '../../lib/store'
 import { poll, statusRequest, valveOil } from '../../state/valve-oil'
 import { voBrowserTimezone, VoStatusRequestError } from '../../qidi/vo-status'
@@ -32,6 +32,7 @@ export function GeneralSettings() {
         <ColorRow />
         <IconRow />
         <LanguageRow />
+        <ClockRow />
         <Row title={t('settings.general.theme')} sub={t('settings.general.theme_sub')}>
           <Segmented
             label={t('settings.general.theme')}
@@ -103,7 +104,7 @@ function TimeZoneRow() {
       setSaving(false)
     }
   }
-  const clock = status && zoneClock(status.zone, now)
+  const clock = status && zoneClock(status.zone, locale(), now)
   const offered = status && browser && browser !== status.zone && status.zones.includes(browser) ? browser : null
   return (
     <Row id="time-zone" title={t('settings.general.time_zone')} sub={clock ? t('settings.general.time_zone_sub_clock', { time: clock }) : t('settings.general.time_zone_sub')}>
@@ -142,6 +143,21 @@ function LanguageRow() {
             {l.name}
           </option>
         ))}
+      </select>
+    </Row>
+  )
+}
+
+/** 12- or 24-hour times, or the browser's. Kept in this browser; Fluidd has its own. */
+function ClockRow() {
+  const choice = useStore(clockStore, (s) => s)
+  const sample = (clock: ClockChoice) => new Date(2000, 0, 1, 15, 4).toLocaleTimeString(locale(clock), { hour: 'numeric', minute: '2-digit' })
+  return (
+    <Row title={t('settings.general.clock')} sub={t('settings.general.clock_sub')}>
+      <select className="field w-auto" aria-label={t('settings.general.clock')} value={choice} onChange={(e) => setClock(e.target.value as ClockChoice)}>
+        <option value="auto">{t('settings.general.clock_auto', { example: sample('auto') })}</option>
+        <option value="12">{t('settings.general.clock_12', { example: sample('12') })}</option>
+        <option value="24">{t('settings.general.clock_24', { example: sample('24') })}</option>
       </select>
     </Row>
   )
