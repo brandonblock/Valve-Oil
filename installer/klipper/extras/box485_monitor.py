@@ -28,14 +28,16 @@
 #   every 30 s instead of every 2 s, and looks for RS-485 hardware itself
 #   every minute instead of every 10 s, to keep Klipper's main loop free.
 #
-# The report is rewritten every 10 minutes while recording. Klipper's main
-# loop only reads the printer objects for it; the kernel log, the hashes of
-# QIDI's modules, the JSON, and the file are handled by a worker thread, and
-# the slow parts are cached: the hashes until a module file changes, the
-# kernel log and USB details until the USB serial devices change. Done in the
-# main loop each time, they held it for about 0.45 s, longer than the steps
-# Valve Oil's Klipper kept queued in 26.11.29.1, and the Max 4's X/Y motors
-# slipped (issue #479).
+# The report is rewritten every 10 minutes while recording, and when
+# VO_RS_BOX_REPORT asks for it. Klipper's main loop only reads the printer
+# objects for it; the kernel log, the hashes of QIDI's modules, the JSON, and
+# the file are handled by a worker thread, which VO_RS_BOX_REPORT waits for
+# while Klipper's main loop runs on. The hashes are kept until a module file
+# changes, and the kernel log and USB details until the USB serial devices
+# change, though VO_RS_BOX_REPORT reads the kernel log again.
+# Done in the main loop each time, they held it for about 0.45 s, longer
+# than the steps Valve Oil's Klipper kept queued in 26.11.29.1, and the Max
+# 4's X/Y motors slipped (issue #479).
 
 import hashlib
 import json
@@ -64,6 +66,10 @@ REPORT_INTERVAL = 600.0
 # Identical frames for one address and command are written once, then again
 # with a repeat count when the payload changes or after this many seconds.
 FRAME_REPEAT_INTERVAL = 60.0
+# Characters of the report redacted in one piece.
+REDACT_PIECE = 4096
+# How often VO_RS_BOX_REPORT looks whether the worker has written the report.
+REPORT_WAIT_INTERVAL = 0.05
 VENDOR_HISTORY = 200
 
 # QIDI's modules are compiled with Cython, so a log record names the Python
@@ -74,6 +80,12 @@ RS485_LINE = re.compile(
     r"(?<![\d.])485(?!\d)|\u3010(\u901a\u4fe1|send_wait_respond|Hall)"
     r"|\u6362\u6599\u67b6|\u7f13\u51b2\u5668|_ACK\b|STATUS_REPORT|UUID"
     r"|uuid|[Rr]ack|[Bb]uffer")
+# Every RS485_LINE match contains one of these. Klipper logs every record through the handler here, and these substring
+# tests turn away the lines that can't match several times faster than the
+# regex, whose leading lookbehind keeps it from scanning for a literal.
+RS485_HINTS = ("485", "\u3010", "\u6362\u6599\u67b6", "\u7f13\u51b2\u5668",
+               "_ACK", "STATUS_REPORT", "UUID", "uuid", "Rack", "rack",
+               "Buffer", "buffer")
 BOX_LINE = re.compile(
     r"(?i)box|slot|T_MANAGER|filament|rfid|dry|\u6599\u76d2|\u8fdb\u6599"
     r"|\u9000\u6599")
@@ -105,13 +117,33 @@ DMESG_WORDS = ("ch341", "ch343", "cp210", "ftdi", "pl2303", "ttyusb",
                "usb-serial", "usbserial")
 
 
-def _crc16_arc(data):
-    crc = 0
-    for byte in data:
-        crc ^= byte
+def _crc16_arc_table():
+    table = []
+    for byte in range(256):
+        crc = byte
         for _ in range(8):
             crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+        table.append(crc)
+    return tuple(table)
+
+
+CRC16_ARC_TABLE = _crc16_arc_table()
+
+
+def _crc16_arc(data):
+    crc = 0
+    table = CRC16_ARC_TABLE
+    for byte in data:
+        crc = (crc >> 8) ^ table[(crc ^ byte) & 0xFF]
     return crc
+
+
+def _rs485_line(message):
+    """RS485_LINE.search(message), testing for its text first."""
+    for hint in RS485_HINTS:
+        if hint in message:
+            return RS485_LINE.search(message) is not None
+    return False
 
 
 def _sha256(path):
@@ -181,6 +213,23 @@ class Redactor:
         raw = str(raw).strip().strip("'\"").lower()
         if len(raw) >= 8 and raw not in self._ids:
             self._ids[raw] = self.label(raw)
+
+    def lines(self, value):
+        """text() for a long multi-line value, such as the report, a few
+        thousand characters at a time. No id or serial number spans lines, so
+        the result is the same, and the report's worker thread lets Klipper's
+        main loop run between the pieces instead of holding the GIL for the
+        whole report in one regex call."""
+        pieces, piece, size = [], [], 0
+        for line in str(value).split("\n"):
+            piece.append(line)
+            size += len(line) + 1
+            if size >= REDACT_PIECE:
+                pieces.append(self.text("\n".join(piece)))
+                piece, size = [], 0
+        if piece or not pieces:
+            pieces.append(self.text("\n".join(piece)))
+        return "\n".join(pieces)
 
     def text(self, value):
         value = str(value)
@@ -618,7 +667,7 @@ class Box485Monitor:
             message = str(record.msg)
         if message.startswith(IGNORED_LINES):
             return
-        if not RS485_LINE.search(message) and not (
+        if not _rs485_line(message) and not (
                 self._active and BOX_LINE.search(message)):
             return
         line = "%s %s: %s" % (
@@ -670,17 +719,28 @@ class Box485Monitor:
                     pass
                 self._handle = None
 
-    def _write_report(self, background=False, statuses=None):
+    def _write_report(self, background=False, statuses=None, wait=False):
         """Reads the printer objects for the report here, in Klipper's main
         loop, and leaves the rest to _finish_report: in a worker thread with
-        `background`, or before returning without it, as for VO_RS_BOX_REPORT
-        and at shutdown, where the report must be there when this returns."""
+        `background`; in a worker thread that Klipper's main loop runs on
+        beside until it is done with `wait`, as for VO_RS_BOX_REPORT; or
+        before returning, at shutdown and disconnect, where the report must
+        be there when this returns."""
         report = self._report(statuses)
         nodes = report.pop("_serial_nodes")
         # The salt file is made at most once, here rather than in the worker.
         self.redactor._salt_bytes()
         self._last_report = self.reactor.monotonic()
         thread = self._report_thread
+        if wait:
+            # A report the worker is still writing would land after this one.
+            # Nothing else starts a worker between this wait's end and the
+            # next line, and samples meanwhile find this one running.
+            self._wait_for(thread)
+            thread = self._report_thread = _start_thread(
+                self._finish_report, report, nodes, True)
+            self._wait_for(thread)
+            return
         if not background:
             # A report the worker is still writing would land after this one.
             if thread is not None:
@@ -693,12 +753,16 @@ class Box485Monitor:
         self._report_thread = _start_thread(
             self._finish_report, report, nodes, False)
 
+    def _wait_for(self, thread):
+        while thread is not None and thread.is_alive():
+            self.reactor.pause(self.reactor.monotonic() + REPORT_WAIT_INTERVAL)
+
     def _finish_report(self, report, nodes, refresh):
         with self._report_lock:
             try:
                 report["vendor_files_sha256"] = self._vendor_files()
                 report["dmesg_usb_serial"] = self._dmesg(nodes, refresh)
-                text = self.redactor.text(json.dumps(
+                text = self.redactor.lines(json.dumps(
                     report, indent=2, sort_keys=True, default=repr))
                 temporary = self.report_path + ".tmp"
                 with open(temporary, "w", encoding="utf-8") as handle:
@@ -1067,7 +1131,7 @@ class Box485Monitor:
             self._check(self.reactor.monotonic())
         except Exception:
             logging.exception("vo_box485_monitor: check failed")
-        self._write_report()
+        self._write_report(wait=True)
         if self._conflict is not None:
             gcmd.respond_raw(self._conflict_message())
         if self._signals or self._active:

@@ -61,6 +61,10 @@ class Spoolman:
         self.gcode = self.printer.lookup_object("gcode")
         self.webhooks = self.printer.lookup_object("webhooks")
         self.synced = UNSET
+        # The saved variables the last sync found nothing left to do for.
+        # Every save replaces them, so while they are the same object the
+        # check twice a second has nothing to do.
+        self.settled = None
         self.timer = None
         self.gcode.register_command(
             "VO_SPOOLMAN_SLOT", self.cmd_VO_SPOOLMAN_SLOT,
@@ -149,6 +153,8 @@ class Spoolman:
     def _check(self, eventtime):
         if self.printer.is_shutdown():
             return self.reactor.NEVER
+        if self.settled is not None and self.settled is self._variables():
+            return eventtime + CHECK_INTERVAL
         try:
             self.sync()
         except Exception:
@@ -156,6 +162,7 @@ class Spoolman:
         return eventtime + CHECK_INTERVAL
 
     def sync(self):
+        variables = self.settled = self._variables()
         spools = self.spools()
         if not spools and not self.tags()[0]:
             self.synced = UNSET
@@ -166,6 +173,7 @@ class Spoolman:
         spool = spools.get(slot)
         if self.synced == (slot, spool):
             return
+        self.settled = None
         try:
             self.webhooks.call_remote_method(SET_ACTIVE_METHOD,
                                              spool_id=spool)
@@ -174,6 +182,7 @@ class Spoolman:
             # again on the next check.
             return
         self.synced = (slot, spool)
+        self.settled = variables
         logging.info("vo_spoolman: %s loaded, active spool %s",
                      slot_label(slot), spool)
 

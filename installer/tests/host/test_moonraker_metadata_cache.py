@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import logging
@@ -17,6 +18,7 @@ from types import SimpleNamespace
 import unittest
 import zipfile
 
+from installer.runtime import moonraker_file_manager
 from installer.runtime.moonraker_file_manager import patch_file_manager
 from installer.runtime.moonraker_used_extruders import patch_used_extruders
 from installer.runtime.system_optimizations import _patched_moonraker_metadata_text
@@ -31,6 +33,20 @@ class MetadataCacheTests(unittest.TestCase):
             cwd=REPO_ROOT, capture_output=True, text=True, timeout=3,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_an_earlier_releases_cache_patch_takes_the_extractor_priority(self):
+        # Printers updating from an earlier release have its patched class, which ran the extractor at Moonraker's
+        # nice -5; the update must change only the priority, as a patch of QIDI's source would.
+        stock = "from __future__ import annotations\n" + (
+            REPO_ROOT / "installer/tests/fixtures/moonraker_metadata_storage.py").read_text()
+        patched = patch_file_manager(stock)
+        before, after = moonraker_file_manager._NICE_EDIT
+        earlier = patched.replace(after, before)
+        _, _, earlier_class = moonraker_file_manager._source_span(earlier, "MetadataStorage")
+        self.assertEqual(hashlib.sha256(earlier_class.encode()).hexdigest(),
+                         moonraker_file_manager.EARLIER_PATCHED_CLASS_SHA256)
+        for newline in ("\n", "\r\n"):
+            self.assertEqual(patch_file_manager(earlier.replace("\n", newline)), patched.replace("\n", newline))
 
 
 ORCA_GCODE_FOOTER = "; filament used [mm] = 0.00, 120.50, 0.00, 33.10\n; filament_colour = #111111;#222222;#333333;#444444\n"
@@ -135,6 +151,8 @@ async def exercise_cache():
 
         def build_command(command, callback, **kwargs):
             args = shlex.split(command)
+            # The extractor runs below Moonraker's priority, with its arguments as QIDI's code gives them.
+            assert args[:4] == ['nice', '-n', '5', sys.executable], args
             filename = args[args.index('-f') + 1]
             if Path(filename).suffix.lower() == '.3mf':
                 assert '-m' in args and Path(args[args.index('-m') + 1]) == root / filename

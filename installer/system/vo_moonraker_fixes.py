@@ -62,13 +62,23 @@
 # copy would, so every comparison, message, and log line stays QIDI's. This
 # applies only to the QIDI files listed in STATUS_UPDATE_SHA256.
 #
+# Every program Moonraker starts runs at Moonraker's own priority, nice -5,
+# which Valve Oil gives Moonraker so it answers ahead of the touchscreen and
+# the camera. A timelapse render, ffmpeg encoding the print's frames on two
+# threads for minutes after the print, then took most of CPUs 0 and 3 from
+# Moonraker, and nearly all of them from the VO screen and Valve Oil's
+# services at nice 10. Here an ffmpeg Moonraker starts runs FFMPEG_NICE_STEPS
+# below Moonraker, at nice 10 like those services, with the same command line
+# otherwise, so the video it makes is the same.
+#
 # The .pth file imports this module in every Python started from Moonraker's
 # virtualenv, so importing it only registers import hooks for Moonraker's
 # MQTT component and for moonraker.components.database,
 # moonraker.components.extensions, moonraker.components.dbus_manager,
-# moonraker.components.file_manager.file_manager, and
-# moonraker.components.moonraker_status_update, and the modules the fixes
-# use are imported when Moonraker loads those components.
+# moonraker.components.file_manager.file_manager,
+# moonraker.components.moonraker_status_update, and
+# moonraker.components.shell_command, and the modules the fixes use are
+# imported when Moonraker loads those components.
 
 import sys
 
@@ -78,6 +88,9 @@ EXTENSIONS_MODULE = "moonraker.components.extensions"
 DBUS_MODULE = "moonraker.components.dbus_manager"
 FILE_MANAGER_MODULE = "moonraker.components.file_manager.file_manager"
 STATUS_UPDATE_MODULE = "moonraker.components.moonraker_status_update"
+SHELL_COMMAND_MODULE = "moonraker.components.shell_command"
+NICE = "/usr/bin/nice"
+FFMPEG_NICE_STEPS = 15
 # QIDI's moonraker_status_update.py, by sha256: Max 4 01.01.06.03 and both
 # 01.01.06.04 builds; Max 4 01.01.06.05, 01.01.07.01, and 01.01.07.02, Plus 5
 # 01.01.02.01 and 01.01.02.02, and Smart 5 01.01.02.01.
@@ -591,7 +604,12 @@ FILE_MANAGER_SHA256 = frozenset({
     # 01.01.07.02, Plus 5 01.01.02.01 and 01.01.02.02, Smart 5 01.01.02.01,
     # and Q2 01.01.03.04.
     "b0c26fdb2930911ff3c018f3cd68380bbf74682a64049a39a004b66e19d27302",
-    # Each as Valve Oil's 3MF metadata patch leaves it.
+    # Each as Valve Oil's 3MF metadata patch leaves it, with the metadata
+    # extractor below Moonraker's priority.
+    "29bef2dd414ec0092635f247bcdeb7608ebd079d2c844a69db21a8ef7da64a02",
+    "becc283c71d1a5e269f17140550d2ad1c9d86b8ed83eb32eb3799d99b58813de",
+    # Each as an earlier release's patch left it, until this release's
+    # replaces it.
     "1e6fc075f918040a61c8efab1cbe292230d146041279b3efbc3d0acd36841a7e",
     "981394a8f615c4037f487f5de34c6cc75c677d7f7d4a96a0dbea35243d992fe7",
 })
@@ -944,6 +962,47 @@ def apply_file_reads(module):
     return True
 
 
+# ---- ffmpeg priority --------------------------------------------------------
+
+def _runs_ffmpeg(cmd):
+    if "ffmpeg" not in cmd:
+        return False
+    import shlex
+    try:
+        program = shlex.split(cmd)[:1]
+    except ValueError:
+        return False
+    return bool(program) and os.path.basename(program[0]) == "ffmpeg"
+
+
+def _ffmpeg_niced(build):
+    """ShellCommandFactory.build_shell_command: an ffmpeg command started
+    through nice, any other command as it is."""
+    def build_shell_command(self, cmd, *args, **kwargs):
+        if isinstance(cmd, str) and _runs_ffmpeg(cmd):
+            cmd = f"{NICE} -n {FFMPEG_NICE_STEPS} {cmd}"
+        return build(self, cmd, *args, **kwargs)
+    build_shell_command._vo_niced = build
+    return build_shell_command
+
+
+def apply_shell_command(module):
+    """Patch Moonraker's moonraker.components.shell_command after it is
+    imported."""
+    _imports()
+    factory = getattr(module, "ShellCommandFactory", None)
+    build = vars(factory).get("build_shell_command") \
+        if isinstance(factory, type) else None
+    if not callable(build) or not os.access(NICE, os.X_OK):
+        logging.info("vo_moonraker_fixes: ffmpeg left at Moonraker's "
+                     "priority; Moonraker's shell_command code or nice "
+                     "differs from what this fix is for")
+        return False
+    if not hasattr(build, "_vo_niced"):
+        factory.build_shell_command = _ffmpeg_niced(build)
+    return True
+
+
 class _Finder:
     """Patches one of QIDI's Moonraker modules once, when Moonraker imports
     it."""
@@ -987,7 +1046,8 @@ def install():
                                (EXTENSIONS_MODULE, apply_extensions),
                                (DBUS_MODULE, apply_dbus),
                                (FILE_MANAGER_MODULE, apply_file_manager),
-                               (STATUS_UPDATE_MODULE, apply_status_update)):
+                               (STATUS_UPDATE_MODULE, apply_status_update),
+                               (SHELL_COMMAND_MODULE, apply_shell_command)):
         if module_name not in installed:
             sys.meta_path.insert(0, _Finder(module_name, patch))
 
