@@ -19,6 +19,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
+      # The printers' Python 3.9 compiles the bundle's runtime; setup-python has no 3.9 for the runner image, so uv
+      # installs a standalone build of it.
+      - uses: astral-sh/setup-uv@v6
+      - name: Install Python 3.9 for the bundle
+        run: |
+          uv python install 3.9
+          echo "VO_PYC_PYTHON=$(uv python find 3.9)" >> "$GITHUB_ENV"
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Run installer core tests
@@ -81,7 +88,7 @@ jobs:
           key: installer-downloads-${{ hashFiles('installer/package.yaml') }}
           restore-keys: installer-downloads-
       - name: Build release installer bundle and USB drive image
-        run: python3 scripts/build_installer_bundle.py --output-dir dist --channel release --smoke-test --usb-image
+        run: python3 scripts/build_installer_bundle.py --output-dir dist --channel release --smoke-test --usb-image --pyc-python "$VO_PYC_PYTHON"
       - name: Create draft release and upload assets
         id: create_release
         uses: actions/github-script@v9

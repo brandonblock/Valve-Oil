@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import re
-from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
 import yaml
 
+from . import yaml_twin
 from .backup import CONFIG_BACKUP_IGNORED_SYMLINKS
 from .klipper_cfg import OPTION_ABSENT
 from .models import (
@@ -66,16 +66,22 @@ def load_manifest(path: Path) -> Manifest:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ManifestValidationError(f"Could not read manifest: {path}") from exc
-    try:
-        return _parse_manifest_text(text)
-    except yaml.YAMLError as exc:
-        raise ManifestValidationError(f"Could not parse manifest: {path}") from exc
+    manifest = _MANIFESTS.get(text)
+    if manifest is None:
+        # The bundle's JSON twin of the same text reads in milliseconds where YAML takes seconds on the printer.
+        found, raw = yaml_twin.load(path, text)
+        try:
+            manifest = parse_manifest(raw if found else yaml.safe_load(text))
+        except yaml.YAMLError as exc:
+            raise ManifestValidationError(f"Could not parse manifest: {path}") from exc
+        if len(_MANIFESTS) >= 4:
+            _MANIFESTS.pop(next(iter(_MANIFESTS)))
+        _MANIFESTS[text] = manifest
+    return manifest
 
 
 # The parsed manifest is immutable, so one parse serves every load of the same text.
-@lru_cache(maxsize=4)
-def _parse_manifest_text(text: str) -> Manifest:
-    return parse_manifest(yaml.safe_load(text))
+_MANIFESTS: dict[str, Manifest] = {}
 
 
 def parse_manifest(raw: Any) -> Manifest:

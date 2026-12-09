@@ -26,6 +26,7 @@ class StatusPrinter(Klipper):
         self.reactor = Reactor()
         # A command that waits pauses, which is when Klipper's other work, and the save thread, get to run.
         self.pauses = []
+        self.paused = threading.Event()
         self.reactor.on_pause = self.pause
         self.console, self.restarts = [], []
         self.commands = {}
@@ -47,6 +48,7 @@ class StatusPrinter(Klipper):
 
     def pause(self, waketime):
         self.pauses.append(threading.current_thread())
+        self.paused.set()
         thread = self.module._save_thread
         if thread is not None:
             thread.join(5)
@@ -367,7 +369,9 @@ class PendingConfigSplitTest(PendingConfigLegacyTest):
         # command still ends only once printer.cfg is written and on storage.
         self.config.set("probe", "z_offset", "0.250")
         synced = []
-        with mock.patch.object(os, "system", side_effect=lambda command: synced.append(
+        # The save holds until the command has paused once, so the thread is still running when the command first
+        # looks, however fast the host.
+        with mock.patch.object(os, "system", side_effect=lambda command: self.printer.paused.wait(5) and synced.append(
                 (command, threading.current_thread()))):
             self.printer.run("SAVE_CONFIG_QD")
             self.assertEqual(self.disk()["probe"]["z_offset"], "0.250")

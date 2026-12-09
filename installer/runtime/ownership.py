@@ -54,7 +54,7 @@ def repair_installer_ownership(
         name, gid = user.pw_name, user.pw_gid
     except KeyError:
         name, gid = str(uid), printer_data.st_gid
-    wrong = [path for path in installer_entries(paths) if _owner(path) not in (None, uid)]
+    wrong = _entries_not_owned_by(paths, uid)
     if not wrong:
         return 0
     try:
@@ -75,8 +75,26 @@ def repair_installer_ownership(
     return len(wrong)
 
 
-def installer_entries(paths: RuntimePaths) -> list[Path]:
-    """Every installer-created path, without following symbolic links."""
+def _entries_not_owned_by(paths: RuntimePaths, uid: int) -> list[Path]:
+    """Every installer-created path, without following symbolic links, that another user owns. The bundle and the
+    add-ons' environments run to thousands of entries, so they are walked by name, with a Path made only for an entry
+    that is wrong."""
+    wrong: list[Path] = []
+    for root in _installer_roots(paths):
+        if _owner(root) not in (None, uid):
+            wrong.append(root)
+        if root.is_symlink() or not root.is_dir():
+            continue
+        for directory, dirnames, filenames in os.walk(root):
+            for name in dirnames + filenames:
+                entry = os.path.join(directory, name)
+                if _owner(entry) not in (None, uid):
+                    wrong.append(Path(entry))
+    return wrong
+
+
+def _installer_roots(paths: RuntimePaths) -> list[Path]:
+    """The installer's top-level entries. They and everything under them are installer-created."""
     roots: list[Path] = []
     for directory in (paths.printer_data_root, paths.config_root):
         roots.extend(_named_children(directory))
@@ -85,19 +103,12 @@ def installer_entries(paths: RuntimePaths) -> list[Path]:
                                  extra_names=(BUNDLE_ROOT_NAME, *HOME_NAMES)))
     extras = paths.managed_klipper_root / "klippy" / "extras"
     roots.extend(path for path in _named_children(extras) if path.name.endswith(".py"))
-    entries: list[Path] = []
-    for root in dict.fromkeys(roots):
-        entries.append(root)
-        if root.is_symlink() or not root.is_dir():
-            continue
-        for directory, dirnames, filenames in os.walk(root):
-            entries.extend(Path(directory) / name for name in dirnames + filenames)
-    return entries
+    return list(dict.fromkeys(roots))
 
 
-def _owner(path: Path) -> int | None:
+def _owner(path: Path | str) -> int | None:
     try:
-        return path.lstat().st_uid
+        return os.lstat(path).st_uid
     except OSError:
         return None
 

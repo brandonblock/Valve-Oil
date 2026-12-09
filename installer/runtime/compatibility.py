@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from . import yaml_twin
 from .manifest import ManifestValidationError, validate_relative_path
 from .models import (
     AllowedPatchTarget,
@@ -26,18 +26,24 @@ def load_supported_upgrade_sources(path: Path) -> UpgradeSources:
         raise CompatibilityValidationError(
             f"Could not read supported upgrade sources: {path}"
         ) from exc
-    try:
-        return _parse_upgrade_sources_text(text)
-    except yaml.YAMLError as exc:
-        raise CompatibilityValidationError(
-            f"Could not parse supported upgrade sources: {path}"
-        ) from exc
+    sources = _UPGRADE_SOURCES.get(text)
+    if sources is None:
+        # The bundle's JSON twin of the same text, as for the manifest (yaml_twin.py).
+        found, raw = yaml_twin.load(path, text)
+        try:
+            sources = parse_supported_upgrade_sources(raw if found else yaml.safe_load(text))
+        except yaml.YAMLError as exc:
+            raise CompatibilityValidationError(
+                f"Could not parse supported upgrade sources: {path}"
+            ) from exc
+        if len(_UPGRADE_SOURCES) >= 4:
+            _UPGRADE_SOURCES.pop(next(iter(_UPGRADE_SOURCES)))
+        _UPGRADE_SOURCES[text] = sources
+    return sources
 
 
 # The parsed envelope is immutable, so one parse serves every load of the same text.
-@lru_cache(maxsize=4)
-def _parse_upgrade_sources_text(text: str) -> UpgradeSources:
-    return parse_supported_upgrade_sources(yaml.safe_load(text))
+_UPGRADE_SOURCES: dict[str, UpgradeSources] = {}
 
 
 def parse_supported_upgrade_sources(raw: Any) -> UpgradeSources:
