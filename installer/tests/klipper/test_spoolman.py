@@ -12,11 +12,16 @@ FIRST, SECOND, THIRD = "1a2b3c4d", "5e6f7a8b", "9c0d1e2f"  # tag hashes, as vo_b
 
 
 class SaveVariables:
+    """Klipper's saved variables: every save, SAVE_VARIABLE or a QIDI Box module's, leaves a new dict."""
+
     def __init__(self, variables):
         self.allVariables = variables
 
+    def save(self, name, value):
+        self.allVariables = dict(self.allVariables, **{name: value})
+
     def cmd_SAVE_VARIABLE(self, gcmd):
-        self.allVariables[gcmd.params["VARIABLE"]] = ast.literal_eval(gcmd.params["VALUE"])
+        self.save(gcmd.params["VARIABLE"], ast.literal_eval(gcmd.params["VALUE"]))
 
 
 class Webhooks:
@@ -108,7 +113,7 @@ class SpoolmanTests(unittest.TestCase):
         self.assertEqual(self.status(module)["spools"], {"slot1": 30})
         self.assertEqual(self.status(module)["needs_spool"], ["slot0"])
         self.assertIn("1A", Printer.console[-1])
-        self.printer.save_variables.allVariables["last_load_slot"] = "slot0"  # the auto-reload
+        self.printer.save_variables.save("last_load_slot", "slot0")  # the auto-reload
         self.tick()
         self.assertIsNone(self.printer.webhooks.active)
 
@@ -129,7 +134,7 @@ class SpoolmanTests(unittest.TestCase):
         self.slot(SPOOL=30)  # Fluidd's Change spool, which the Moonraker patch passes on for the loaded slot
         self.read(2, FIRST)
         self.assertEqual(self.status(module)["spools"], {"slot1": 30, "slot2": 63})
-        self.printer.save_variables.allVariables["last_load_slot"] = "slot2"
+        self.printer.save_variables.save("last_load_slot", "slot2")
         self.tick()
         self.assertEqual(self.printer.webhooks.active, 63)
         self.read(0, SECOND)

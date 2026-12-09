@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+import random
 import shutil
 import sys
 import tempfile
@@ -420,6 +421,7 @@ class Rs485Printer:
         self.module.time = self.clock = WallClock()
         self.module.subprocess = self.dmesg = Dmesg()
         self.worker = ReportWorker()
+        self.real_threads = real_threads
         if not real_threads:
             self.module._start_thread = self.worker.start
         # QIDI's firmware manifest is under /home/qidi; this printer has none.
@@ -445,6 +447,17 @@ class Rs485Printer:
         self.monitor = self.printer.objects["vo_box485_monitor"]
         self.console, self.reactor = self.printer.gcode.console, self.printer.reactor
         self.advance, self.send_event = self.printer.advance, self.printer.send_event
+        # A command that waits pauses, which is when the report's worker gets to run.
+        self.reactor.on_pause = self.while_klipper_waits
+
+    def while_klipper_waits(self, waketime):
+        if self.real_threads:
+            thread = self.monitor._report_thread
+            if thread is not None:
+                thread.join(waketime - self.reactor.now)
+        else:
+            self.worker.finish()
+        self.reactor.now = waketime
 
     def ready(self):
         self.send_event("klippy:ready")
@@ -607,10 +620,17 @@ class Box485MonitorTest(unittest.TestCase):
         self.assertEqual(printer.report()["vendor_files_sha256"]["box_protocol.so"],
                          hashlib.sha256(b"new firmware").hexdigest())
 
-        # VO_RS_BOX_REPORT and shutdown read the kernel log again and write the report before they return.
+        # VO_RS_BOX_REPORT reads the kernel log again and writes the report before it returns, in the worker while
+        # Klipper's main loop runs on.
+        seen = []
+        printer.reactor.on_pause = lambda waketime: (
+            seen.append((printer.dmesg.runs, len(hashed), len(printer.worker.waiting()))),
+            printer.while_klipper_waits(waketime))
         printer.run("VO_RS_BOX_REPORT")
+        self.assertEqual(seen[0], (2, 4, 1))
         self.assertEqual(printer.dmesg.runs, 3)
         self.assertEqual(printer.worker.waiting(), [])
+        # At shutdown the report is written before Klipper goes on.
         printer.send_event("klippy:shutdown")
         self.assertEqual(printer.dmesg.runs, 4)
 
@@ -624,10 +644,15 @@ class Box485MonitorTest(unittest.TestCase):
         printer.advance(600.)
         self.assertEqual(len(printer.worker.waiting()), 1)
 
+        order = []
+        printer.reactor.on_pause = lambda waketime: (
+            order.append([job.is_alive() for job in printer.worker.jobs]), printer.while_klipper_waits(waketime))
         printer.run("VO_RS_BOX_REPORT")
 
+        # The command waited for the report already being written, then for its own.
+        self.assertEqual(order, [[True], [False, True]])
         self.assertEqual(printer.worker.waiting(), [])
-        self.assertEqual(len(printer.worker.jobs), 1)
+        self.assertEqual(len(printer.worker.jobs), 2)
         self.assertTrue(printer.report()["detected"])
 
     def test_the_report_is_written_by_a_worker_thread(self) -> None:
@@ -642,6 +667,29 @@ class Box485MonitorTest(unittest.TestCase):
         thread.join(5.)
         self.assertFalse(thread.is_alive())
         self.assertTrue(printer.report()["detected"])
+
+    def test_log_lines_and_report_redaction_take_their_shortcuts_without_changing_the_result(self) -> None:
+        # Klipper logs every record through the monitor's handler, so lines that can't be QIDI's RS-485 lines are
+        # turned away by substring before the regex; and the report is redacted a piece at a time so its worker lets
+        # Klipper's main loop run. Both must give exactly what the whole regex gives.
+        module = load_extra("box485_monitor", "extras.vo_box485_monitor")
+        rng = random.Random(485)
+        alphabet = "0123456789.abcdefABCDEF _Rrack uffer UUID ACK STATUS_REPORT 485 \u3010\u901a\u4fe1 Hall \u6362\u6599\u67b6"
+        lines = ["Stats 12.0: mcu: bytes_read=485", "box485: retry 1.485", "4851 frames", "Buffer full", "a_ACK",
+                 "\u3010Hall\u3011", "track back", "_ACKS", "ttyUSB0 485"]
+        lines += ["".join(rng.choice(alphabet) for _ in range(rng.randrange(1, 60))) for _ in range(20000)]
+        for line in lines:
+            self.assertEqual(module._rs485_line(line), module.RS485_LINE.search(line) is not None, line)
+
+        redactor = module.Redactor(str(new_home(self, "vo-box485-salt-") / "salt"))
+        redactor.add(RS485_CHIP)
+        chip = RS485_CHIP.hex()
+        report = json.dumps({"rows": ["%s %s usb-1a86_USB_Serial_%08d-if00 %s" % (
+            chip.upper() if row % 3 else chip, "%024x" % row, row, "x" * rng.randrange(300)) for row in range(400)]},
+            indent=2)
+        self.assertGreater(len(report), 10 * module.REDACT_PIECE)
+        self.assertEqual(redactor.lines(report), redactor.text(report))
+        self.assertEqual(redactor.lines(""), redactor.text(""))
 
     def test_each_sign_of_rs485_hardware_starts_the_recording_and_asks_the_operator_once(self) -> None:
         signs = {

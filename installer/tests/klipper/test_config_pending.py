@@ -19,9 +19,14 @@ from installer.tests.klipper.test_save_variables_fast import (
 
 
 class StatusPrinter(Klipper):
+    command_error = ConfigError
+
     def __init__(self, module, cfg, native=None):
         self.module, self.cfg = module, cfg
         self.reactor = Reactor()
+        # A command that waits pauses, which is when Klipper's other work, and the save thread, get to run.
+        self.pauses = []
+        self.reactor.on_pause = self.pause
         self.console, self.restarts = [], []
         self.commands = {}
         if native is None:
@@ -39,6 +44,12 @@ class StatusPrinter(Klipper):
 
     def lookup_object(self, name):
         return self if name == "gcode" else self.configfile
+
+    def pause(self, waketime):
+        self.pauses.append(threading.current_thread())
+        thread = self.module._save_thread
+        if thread is not None:
+            thread.join(5)
 
     def native_save(self, gcmd):
         # Pre-split QIDI's save-without-restart path writes the autosave snapshot.
@@ -349,3 +360,37 @@ class PendingConfigLegacyTest(unittest.TestCase):
 
 class PendingConfigSplitTest(PendingConfigLegacyTest):
     split = True
+
+    def test_qidis_save_without_restart_runs_beside_klippers_main_loop(self):
+        # QIDI's SAVE_CONFIG_QD, run by QIDI's calibration macros, parses the include tree twice and runs sync, over
+        # 2 s on the printer: longer than a heater may go without an update. It runs as it is in a thread now, and the
+        # command still ends only once printer.cfg is written and on storage.
+        self.config.set("probe", "z_offset", "0.250")
+        synced = []
+        with mock.patch.object(os, "system", side_effect=lambda command: synced.append(
+                (command, threading.current_thread()))):
+            self.printer.run("SAVE_CONFIG_QD")
+            self.assertEqual(self.disk()["probe"]["z_offset"], "0.250")
+        self.assertEqual([command for command, _thread in synced], ["sync"])
+        self.assertNotIn(threading.current_thread(), [thread for _command, thread in synced])
+        self.assertTrue(self.printer.pauses)
+        self.printer.finish_saves()
+        self.printer.callbacks()
+        self.assertEqual(self.pending(), {})
+
+    def test_qidis_save_without_restart_still_stops_on_its_errors(self):
+        # A pending value that an included file also sets is refused before anything is written, with QIDI's error.
+        (self.path.parent / "probe.cfg").write_text("[probe]\nz_offset = 1.0\n")
+        self.path.write_text("[include probe.cfg]\n" + PRINTER_CFG)
+        self.config.set("probe", "z_offset", "0.250")
+        before = self.path.read_text()
+        with mock.patch.object(os, "system"):
+            with self.assertRaises(Exception) as direct:
+                self.config.autosave.cmd_SAVE_CONFIG_QD(types.SimpleNamespace(error=ConfigError))
+            with self.assertRaises(Exception) as command:
+                self.printer.run("SAVE_CONFIG_QD")
+        self.assertEqual((type(command.exception), str(command.exception)),
+                         (type(direct.exception), str(direct.exception)))
+        self.assertIn("conflicts with included value", str(command.exception))
+        self.assertEqual(self.path.read_text(), before)
+        self.assertEqual(self.pending(), {"probe": {"z_offset": "0.250"}})
