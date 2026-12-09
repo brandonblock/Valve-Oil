@@ -24,6 +24,11 @@ pub trait Panel {
     /// Writes `bgra` (premultiplied, opaque, `region.w * region.h` pixels of blue, green, red, alpha bytes) to
     /// `region` of the upright screen.
     fn write(&mut self, region: IRect, bgra: &[u8]);
+
+    /// Puts what was written on the display, once the first frame is in. Err with why it couldn't.
+    fn show(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// A frame being recorded: drawing steps in paint order and touch targets, topmost last.

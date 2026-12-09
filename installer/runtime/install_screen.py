@@ -34,7 +34,9 @@ from .errors import InstallerError
 from .fs_atomic import atomic_write_text
 from .sudo import SudoError, authenticate_sudo, run_sudo
 
-MARKER = ".vo_install_screen"  # in printer_data while an install holds the app stopped
+# In printer_data while an install holds the app stopped: the installer's process id, then the boot id, since the
+# boot animation (installer/system/vo_boot_animation.py) ignores a marker an install left when the printer restarted.
+MARKER = ".vo_install_screen"
 WATCHER_UNIT_PREFIX = "vo-install-screen-"
 # Without a description, systemd-run makes one from the command line, and systemd writes it unescaped into the transient
 # unit file; a systemctl daemon-reload while the install runs then reads the script's lines as broken settings.
@@ -173,7 +175,7 @@ def _take(*, paths, reporter, environ, input_stream, run, urlopen, draw, root, r
         return None  # the install's own checks say why
     marker = paths.printer_data_root / MARKER
     try:
-        atomic_write_text(marker, f"{os.getpid()}\n", mode=0o644)
+        atomic_write_text(marker, f"{os.getpid()}\n{_boot_id(paths)}\n", mode=0o644)
     except OSError:
         return None
     watcher = run_sudo(["systemd-run", f"--unit={WATCHER_UNIT_PREFIX}{os.getpid()}",
@@ -205,6 +207,13 @@ def _take(*, paths, reporter, environ, input_stream, run, urlopen, draw, root, r
     update_screen.light(lambda command: run_sudo(command, run=run, password=password, timeout=60), reporter=reporter)
     draw(update_screen.INSTALLING, reporter=reporter)
     return password
+
+
+def _boot_id(paths) -> str:
+    try:
+        return paths.boot_id_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
 def _give_back(*, paths, reporter, run, password: str, draw, root) -> None:
