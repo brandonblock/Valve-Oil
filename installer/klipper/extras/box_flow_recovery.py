@@ -695,7 +695,7 @@ class BoxFlowRecovery:
         if print_stats is None:
             return None
         # The state get_status reports, without building the rest of the
-        # status: this runs for each move dropped in a cancelled part.
+        # status. This runs for each move dropped in a cancelled part.
         state = getattr(print_stats, "state", None)
         if isinstance(state, str):
             return state

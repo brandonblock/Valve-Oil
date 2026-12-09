@@ -73,9 +73,9 @@ _PLAIN = (str, int, float, bool, type(None))
 
 
 def _plain_copy(value):
-    """copy.deepcopy of saved values: dicts, lists, and tuples of plain
-    values copied directly, several times faster; anything else, or a dict
-    or list held twice, by copy.deepcopy."""
+    """copy.deepcopy of saved values. Dicts, lists, and tuples of plain
+    values are copied directly, several times faster, and anything else, or
+    a dict or list held twice, by copy.deepcopy."""
     def copied(value):
         kind = type(value)
         if kind in _PLAIN:
@@ -90,7 +90,7 @@ def _plain_copy(value):
             return [copied(item) for item in value]
         if kind is tuple:
             items = tuple(copied(item) for item in value)
-            # As copy.deepcopy: a tuple whose items copy to themselves is
+            # As with copy.deepcopy, a tuple whose items copy to themselves is
             # returned as it is.
             if all(new is old for new, old in zip(items, value)):
                 return value
@@ -106,7 +106,7 @@ def _plain_copy(value):
 def _file_text(items):
     """saved_variables.cfg's text for (name, value text) pairs, the bytes
     ConfigParser writes for them, or None when ConfigParser would do more
-    than lowercase the names: a name of other characters, or a value with
+    than lowercase the names, for a name of other characters or a value with
     "%", which it checks, or a line break, which it indents."""
     lines = {}
     for name, text in items:
@@ -280,8 +280,8 @@ class SaveVariablesFast:
 
     def _unchanged(self, current, varname, value):
         """Whether a Box save of varname would find value already saved,
-        from the last full check of these saved variables: the answer that
-        check gives again for a lowercase name already saved, a value of the
+        from the last full check of these saved variables. That check gives the
+        same answer again for a lowercase name already saved, a value of the
         same type and text, and the same variables since."""
         checked, count = self._checked
         if current is not checked or len(current) != count \

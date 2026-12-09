@@ -12,7 +12,7 @@ FIRST, SECOND, THIRD = "1a2b3c4d", "5e6f7a8b", "9c0d1e2f"  # tag hashes, as vo_b
 
 
 class SaveVariables:
-    """Klipper's saved variables: every save, SAVE_VARIABLE or a QIDI Box module's, leaves a new dict."""
+    """Klipper's saved variables. Every save, SAVE_VARIABLE or a QIDI Box module's, leaves a new dict."""
 
     def __init__(self, variables):
         self.allVariables = variables

@@ -363,7 +363,7 @@ class PendingConfigSplitTest(PendingConfigLegacyTest):
 
     def test_qidis_save_without_restart_runs_beside_klippers_main_loop(self):
         # QIDI's SAVE_CONFIG_QD, run by QIDI's calibration macros, parses the include tree twice and runs sync, over
-        # 2 s on the printer: longer than a heater may go without an update. It runs as it is in a thread now, and the
+        # 2 s on the printer, longer than a heater may go without an update. It runs as it is in a thread now, and the
         # command still ends only once printer.cfg is written and on storage.
         self.config.set("probe", "z_offset", "0.250")
         synced = []

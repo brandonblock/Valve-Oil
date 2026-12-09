@@ -176,7 +176,7 @@ AES_MUL2, AES_MUL3, AES_MUL9, AES_MUL11, AES_MUL13, AES_MUL14 = (
     _gmul_table(factor) for factor in (2, 3, 9, 11, 13, 14))
 AES_SHIFT_ROWS = tuple(i % 4 + 4 * ((i // 4 + i % 4) % 4) for i in range(16))
 AES_INV_SHIFT_ROWS = tuple(i % 4 + 4 * ((i // 4 - i % 4) % 4) for i in range(16))
-# Round keys by key: aes128_ecb is only used with Creality's two keys.
+# Round keys by key. aes128_ecb is only used with Creality's two keys.
 _AES_ROUND_KEYS = {}
 
 
@@ -203,7 +203,7 @@ def _aes_round_keys(key):
 
 def aes128_ecb(key, data, decrypt=False):
     """AES-128 in ECB mode (FIPS-197), for Creality tags; the printer's Python
-    has no AES library. Its column mixing reads multiplication tables: it
+    has no AES library. Its column mixing reads multiplication tables. It
     runs in Klipper's main loop for each poll of a Creality, blank, or copied
     tag, and multiplying bit by bit took about 33 ms a tag on the printer."""
     round_keys = _aes_round_keys(key)
@@ -242,7 +242,7 @@ def aes128_ecb(key, data, decrypt=False):
 
 
 # The latest Creality keys and records worked out, by UID and by stored
-# blocks: QIDI polls a tag every 0.3 s and reads it until two answers agree.
+# blocks. QIDI polls a tag every 0.3 s and reads it until two answers agree.
 _CREALITY_CACHE = collections.OrderedDict()
 CREALITY_CACHE_SIZE = 8
 
@@ -603,7 +603,7 @@ class FilamentDatabase:
     def _plan(self, record, move_out):
         """For each readable file: (path, its new entries, its record items,
         catalog names added, names put back, names moved out)."""
-        # Parsed here, for this merge only: see filament_catalog.
+        # Parsed here, for this merge only (see filament_catalog).
         catalog = self.catalog["filaments"]
         plans = {}
         for nozzle in DATABASE_NOZZLES:
@@ -700,7 +700,7 @@ class FilamentDatabase:
 
     def _find_index(self):
         """The entries with a filament ID, by name and by lowercased name,
-        built again only when entries() reads the file again: find runs in
+        built again only when entries() reads the file again. find runs in
         Klipper's main loop for each poll of a vendor tag."""
         entries = self.entries()
         if self.index[0] is not entries:

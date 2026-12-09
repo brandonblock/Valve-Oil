@@ -912,9 +912,9 @@ class LoopBlockWatcherTest(unittest.TestCase):
         watcher = self.watcher()
         taken = []
         watcher.frames = lambda: taken.append(1) or {1: self.frame}
-        # A loop that goes round often: the next look is when its current pass would reach 0.1 s.
+        # A loop that goes round often is looked at next when its current pass would reach 0.1 s.
         self.assertAlmostEqual(watcher.check(10.03), 0.07)
-        # Asleep in one pass for a second: its stack is taken once, and a pass after it is looked at again.
+        # Asleep in one pass for a second, its stack is taken once, and a pass after it is looked at again.
         self.frame = _check_fd_activity()
         for step in range(1, 20):
             self.assertEqual(watcher.check(10.1 + step * .05), klipper_health.BLOCK_CHECK_INTERVAL)

@@ -32,9 +32,9 @@
 # VO_RS_BOX_REPORT asks for it. Klipper's main loop only reads the printer
 # objects for it; the kernel log, the hashes of QIDI's modules, the JSON, and
 # the file are handled by a worker thread, which VO_RS_BOX_REPORT waits for
-# while Klipper's main loop runs on. The slow parts are cached: the hashes
-# until a module file changes, the kernel log and USB details until the USB
-# serial devices change (VO_RS_BOX_REPORT reads the kernel log again).
+# while Klipper's main loop runs on. The hashes are kept until a module file
+# changes, and the kernel log and USB details until the USB serial devices
+# change, though VO_RS_BOX_REPORT reads the kernel log again.
 # Done in the main loop each time, they held it for about 0.45 s, longer
 # than the steps Valve Oil's Klipper kept queued in 26.11.29.1, and the Max
 # 4's X/Y motors slipped (issue #479).

@@ -1,6 +1,6 @@
 ## Why
 
-Klipper sends the boards their steps from its main loop, and on the Max 4 a block of the loop has slipped the closed-loop X and Y motors (issues #454, #479). The 2026-12-08 performance review found work in Valve Oil's own Klipper modules that still holds the loop: QIDI's `SAVE_CONFIG_QD` for over 2 s, `VO_RS_BOX_REPORT` for 0.2 to 0.5 s, the endstop sync analysis for about 0.1 s at the end of each two-Box main load, and the Box modules' variable saves for 80 to 110 ms at a Box print start. Other module work costs CPU at idle or start-up for nothing: the block watcher's wakes take 0.78% of a core idle on the Smart 5, and the filament catalog keeps about 0.3 to 0.6 MB parsed for one read at start-up.
+Klipper sends the boards their steps from its main loop, and on the Max 4 a block of the loop has slipped the closed-loop X and Y motors (issues #454, #479). The 2026-12-08 performance review found work in Valve Oil's own Klipper modules that still holds the loop. QIDI's `SAVE_CONFIG_QD` held it for over 2 s, `VO_RS_BOX_REPORT` for 0.2 to 0.5 s, the endstop sync analysis for about 0.1 s at the end of each two-Box main load, and the Box modules' variable saves for 80 to 110 ms at a Box print start. Other module work costs CPU at idle or start-up for nothing. The block watcher's wakes take 0.78% of a core idle on the Smart 5, and the filament catalog keeps about 0.3 to 0.6 MB parsed for one read at start-up.
 
 ## What Changes
 
@@ -12,7 +12,7 @@ Klipper sends the boards their steps from its main loop, and on the Max 4 a bloc
 - The filament catalog's filaments stay unparsed text until the start-up merge reads them.
 - The block watcher sleeps with `time.sleep`, wakes when a block could first need sampling, and takes a sleeping loop's stack once per sleep.
 - The command stall check reads the serial counters Klipper's stats pass already parsed each second.
-- Smaller items: the Box modules' `.so` hashes are kept across RESTART by file stat, the RS-485 log handler tests for its regex's text first, the RS-485 frame CRC uses a table, the report is redacted a piece at a time, the RFID status no longer deep-copies its job, a dropped move in a cancelled part reads `print_stats.state` directly, and Spoolman's twice-a-second check skips while the saved variables are unchanged.
+- Among smaller items, the Box modules' `.so` hashes are kept across RESTART by file stat, the RS-485 log handler tests for its regex's text first, the RS-485 frame CRC uses a table, the report is redacted a piece at a time, the RFID status no longer deep-copies its job, a dropped move in a cancelled part reads `print_stats.state` directly, and Spoolman's twice-a-second check skips while the saved variables are unchanged.
 
 ## Capabilities
 

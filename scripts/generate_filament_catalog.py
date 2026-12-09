@@ -53,7 +53,7 @@ HEADER = ("# Anycubic, Elegoo, Bambu Lab, and Creality filaments for QIDI's fila
           "\n"
           "class _Catalog(dict):\n"
           "    \"\"\"The catalog. Its filaments, most of it, are parsed each time CATALOG[\"filaments\"] is read and not\n"
-          "    kept: only the filament database merge at Klipper's start reads them.\"\"\"\n"
+          "    kept. Only the filament database merge at Klipper's start reads them.\"\"\"\n"
           "\n"
           "    def __missing__(self, key):\n"
           "        if key == \"filaments\":\n"
@@ -80,7 +80,7 @@ def read_catalog() -> dict:
 
 
 def catalog_text(catalog: dict) -> str:
-    """The module: the tag tables parsed at import, the filaments kept as text."""
+    """The module's text, with the tag tables parsed at import and the filaments kept as text."""
     tables = {key: value for key, value in catalog.items() if key != "filaments"}
     return (HEADER + TABLES[0] + json.dumps(tables, indent=1, ensure_ascii=False) + "\n" + TABLES[1]
             + FILAMENTS[0] + json.dumps(catalog["filaments"], indent=1, ensure_ascii=False) + "\n" + FILAMENTS[1])

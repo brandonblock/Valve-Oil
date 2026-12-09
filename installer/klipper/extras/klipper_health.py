@@ -447,7 +447,7 @@ def _preemptions(status):
 def _system_snapshot(cache=[None, None]):
     """How often each Klipper thread has been preempted, and the text of
     /proc/interrupts and /proc/softirqs, which _parse_system turns into
-    per-CPU counts: only a failed sync reads them, so every sync's start
+    per-CPU counts. Only a failed sync reads them, so every sync's start
     reads the files but leaves the parsing to that. A snapshot taken in the
     last SYSTEM_SNAPSHOT_REUSE seconds is reused."""
     now = time.monotonic()
@@ -506,8 +506,8 @@ def sync_timing(trsyncs):
     serial code does; a sync on one board renews from its own reports.
     A two-board sync, such as a Box feed's, can have thousands of reports,
     and this runs in Klipper's main loop when the move ends, so the loops
-    are kept short: Klipper's clock conversions inline, and for two boards
-    only the other board's deadline renewed by each report."""
+    are kept short, with Klipper's clock conversions inline, and for two
+    boards only the other board's deadline renewed by each report."""
     boards = []
     for name, trsync in trsyncs:
         sync = getattr(trsync, "_vo_sync", None)
@@ -556,7 +556,7 @@ def sync_timing(trsyncs):
     timeouts = {name: sync["timeout"] for name, _m, _c, sync in boards}
     expire = {name: status[name] + timeouts[name] for name in status}
     if len(boards) == 2:
-        # Each report renews only the other board: a board's own reports
+        # Each report renews only the other board. A board's own reports
         # leave the earliest of the other boards' reports, which renews it,
         # where it was when it was last looked at.
         first, second = status
@@ -598,7 +598,7 @@ def sync_timing(trsyncs):
 
 def _release_timing(trsyncs):
     """Drop a reported sync's timing reports and host snapshot, thousands of
-    reports after a long Box feed, which nothing reads again: a later
+    reports after a long Box feed, which nothing reads again. A later
     failure of the same endstop reads its own sync, and the last reports
     stay for its report."""
     for _name, trsync in trsyncs:
@@ -1130,7 +1130,7 @@ class LoopBlockWatcher:
         self.thread.start()
 
     def _run(self):
-        # time.sleep, not Event.wait with a timeout: on Python 3.9 each of
+        # time.sleep, not Event.wait with a timeout. On Python 3.9 each of
         # those builds and waits on a new lock, about three times the CPU
         # of a sleep on the printer, 10 to 20 times a second. The watcher
         # stops within one sleep of being told to.
