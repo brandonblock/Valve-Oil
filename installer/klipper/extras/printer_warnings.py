@@ -44,6 +44,10 @@
 # leaves box.cfg and Klipper as they are until the printer is idle, and says so
 # in BOX_CHANGE_FILE, read at the same pace.
 #
+# Also says when Valve Oil reset the probe's Z offset to QIDI's value and the
+# operator hasn't acknowledged it yet, from vo_probe_offset_notice
+# (installer/klipper/extras/probe_offset_notice.py).
+#
 #   warnings  a list of {"id", "level", "title", "message"}, with level
 #             "warning" or "error", and "url" for a board's prefilled
 #             support issue; empty when nothing is wrong
@@ -596,6 +600,26 @@ class PrinterWarnings:
             })
         return warnings
 
+    def _probe_offset(self):
+        notice = self.printer.lookup_object("vo_probe_offset_notice", None)
+        if notice is None or not notice.pending():
+            return []
+        status = notice.get_status()
+        message = ""
+        if status["from"] is not None and status["to"] is not None:
+            message = ("It was %.3f mm and is now QIDI's %.3f mm, so prints"
+                       " come out %.3f mm %s the bed than before. "
+                       % (status["from"], status["to"], abs(status["adjust"]),
+                          "closer to" if status["adjust"] > 0
+                          else "farther from"))
+        message += ("Set the Z offset only with the print Z offset from now"
+                    " on. Prints won't start until you acknowledge it in the"
+                    " dialog Valve Oil UI, the VO screen, and Fluidd show, or"
+                    " with VO_PROBE_OFFSET_ACKNOWLEDGE.")
+        return [{"id": "probe_offset_reset", "level": "error",
+                 "title": "Valve Oil reset the probe's Z offset.",
+                 "message": message}]
+
     def get_status(self, eventtime=None):
         try:
             if eventtime is None or eventtime >= self.settled_next:
@@ -603,7 +627,8 @@ class PrinterWarnings:
                 self.settled_warnings = (
                     self._input_shaper() + self._box_firmware()
                     + self._klipper(eventtime))
-            warnings = (self._step_loss() + self._closed_loop()
+            warnings = (self._probe_offset() + self._step_loss()
+                        + self._closed_loop()
                         + self.settled_warnings
                         + self._unknown_filament(eventtime)
                         + self._box_humidity()

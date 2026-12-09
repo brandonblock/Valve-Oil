@@ -56,6 +56,7 @@ from . import service_priority
 from . import webcam_id
 from . import wifi_wait
 from . import zram_swap
+from . import sshd_limits
 from . import printer_disruption
 from . import boot_screen
 from . import login_banner
@@ -134,7 +135,7 @@ ZRAM_SWAP_UPDATE_PREIMAGE = {"path": zram_swap.DESTINATION, "exists": True, "pre
 # host change, because install makes them regardless of policy.
 OPTIONAL_OPERATIONS = frozenset({
     "dns", "apt_sources", "qidiclient_static_gifs", ROCKCHIP_ROOT_SYNC_OPERATION, ZRAM_SWAP_OPERATION, zram_swap.UNIT_OPERATION,
-    cpu_governor.OPERATION, adb_usb_only.OPERATION,
+    cpu_governor.OPERATION, adb_usb_only.OPERATION, sshd_limits.OPERATION,
 })
 # QIDI's bundle is patched only while nginx serves it; serving the package build retires these patches.
 FLUIDD_BUNDLE_OPERATIONS = (FLUIDD_BOX_OPERATION, FLUIDD_SERVICE_WORKER_OPERATION)
@@ -166,9 +167,12 @@ SERVICE_NAMES = {
     cpu_tuning.TUNING_UNIT: "QIDI's CPU tuning",
     cpu_tuning.IRQBALANCE_UNIT: "irqbalance",
     adb_usb_only.SERVICE: "ADB over USB",
+    sshd_limits.SERVICE: "SSH",
 }
 # Restarted only when already running: a restart that only applies a setting doesn't start a stopped service.
 TRY_RESTART_SERVICES = frozenset({adb_usb_only.SERVICE})
+# Reloaded instead: the service rereads its settings and keeps its open connections.
+RELOAD_SERVICES = frozenset({sshd_limits.SERVICE})
 STEP_LABELS = {
     ROCKCHIP_ROOT_SYNC_OPERATION: "Speeding up file writes on the printer's storage",
     "dns": "Updating DNS settings",
@@ -229,6 +233,9 @@ class _GuardedFilePatch:
     restarts_units: tuple[str, ...] = ()
     # A directory the package created for the file, removed with the file when it is empty.
     directory: str | None = None
+    # A command, run as root once the file is in place, that fails when the host can't use it: the file goes back as
+    # it was and the run goes on without it.
+    check: tuple[str, ...] = ()
 
     def patched(self, text: str | bytes, *, spec: SystemOptimizationsSpec, root: Path) -> str | bytes:
         return self.patched_with(text, **(self.patch_options(spec, root) if self.patch_options is not None else {}))
@@ -497,6 +504,20 @@ GUARDED_FILE_PATCHES = {
         skip_unrecognized=True,
         create_if_missing=True,
         restart_optional=True,
+    ),
+    # sshd -t checks the whole config with the file in place; the reload, of a running sshd, applies it.
+    sshd_limits.OPERATION: _GuardedFilePatch(
+        label="SSH connection limits",
+        file=lambda spec: sshd_limits.FILE,
+        patch=sshd_limits.patch_dropin,
+        restart_service=sshd_limits.SERVICE,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        restart_optional=True,
+        patch_options=lambda spec, root: {"included": sshd_limits.includes_dropins(_map_path(root, sshd_limits.SSHD_CONFIG))},
+        patch_variants=sshd_limits.PATCH_VARIANTS,
+        check=sshd_limits.CHECK,
     ),
     cpu_governor.OPERATION: _GuardedFilePatch(
         label="CPU governor settings",
@@ -833,6 +854,10 @@ class SystemOptimizationRecoveryError(SystemOptimizationError):
         self.ledger = ledger
 
 
+class _FileRejected(SystemOptimizationError):
+    """A guarded file's check failed with the file in place."""
+
+
 def maybe_apply_system_optimizations(
     *,
     paths: RuntimePaths,
@@ -1127,6 +1152,7 @@ def maybe_emit_system_dry_run(
                         cpu_tuning.TUNING_UNIT: " and pin the toolhead and USB interrupts",
                         cpu_tuning.IRQBALANCE_UNIT: " and restart irqbalance",
                         adb_usb_only.SERVICE: " and restart ADB if it's running",
+                        sshd_limits.SERVICE: " and reload SSH",
                     }.get(guarded.restart_service or "", "")
                     reporter.line(f"  - would apply {operation_id}{restart}")
                 else:
@@ -3136,17 +3162,42 @@ def apply_system_optimizations(
                 preimage=preimage,
                 preimages=current_preimages,
             )
-            _apply_operation(
-                operation_id,
-                paths=paths,
-                spec=spec,
-                root=root,
-                sudo_password=sudo_password,
-                run=run,
-                preimage=preimage,
-                restarts=restarts,
-                block_qidi_updates=block_qidi_updates,
-            )
+            try:
+                _apply_operation(
+                    operation_id,
+                    paths=paths,
+                    spec=spec,
+                    root=root,
+                    sudo_password=sudo_password,
+                    run=run,
+                    preimage=preimage,
+                    restarts=restarts,
+                    block_qidi_updates=block_qidi_updates,
+                )
+            except _FileRejected as exc:
+                # The host can't use the file, so it goes back as it was and the rest of the run goes ahead.
+                _restore_guarded_file_preimage(operation_id, preimage, paths=paths, root=root,
+                                               sudo_password=sudo_password, run=run, restarts=restarts)
+                del current_preimages[operation_id]
+                _settle_host_journal(paths, rockchip_journal)
+                _discard_unreferenced_backups([preimage], restore_preimages, paths)
+                reporter.line(exc.message)
+                if operation_id in restore_preimages:
+                    # The earlier release's file is back, and its outcome still describes it.
+                    continue
+                actions.append(
+                    _action_record(
+                        operation_id=operation_id,
+                        status="rejected",
+                        started_at=started_at,
+                        preimage=None,
+                        desired=_desired(operation_id, spec),
+                        postflight={"path": guarded.file(spec)},
+                        source=source,
+                        reconciled=False,
+                    )
+                )
+                continue
             postflight = _postflight_operation(
                 operation_id,
                 paths=paths,
@@ -3523,6 +3574,13 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
             staged.unlink(missing_ok=True)
         else:
             run_sudo_ignore_failure(["rm", "-f", staged_path], run=run, password=sudo_password or "")
+    if guarded.check:
+        result = run_sudo(list(guarded.check), run=run, password=sudo_password or "", stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT)
+        if result.returncode != 0:
+            said = next((line.strip() for line in (result.stdout or "").splitlines() if line.strip()), "")
+            raise _FileRejected(f"`{' '.join(guarded.check)}` rejected the {guarded.label}"
+                                + (f" ({said})" if said else "") + f", so {path} was put back as it was.")
     if guarded.service_unit:
         # enable reads the unit file itself; each reload takes seconds on the printer, so one before the restarts
         # loads every new unit.
@@ -4230,7 +4288,8 @@ def _service_state_is_disabled(state: dict[str, Any]) -> bool:
 
 def _restart_service(service: str, *, paths: RuntimePaths, sudo_password: str | None, run, required: bool = False) -> None:
     # Klipper, Moonraker, and the touchscreen app are never restarted during a print (printer_disruption.py).
-    command = printer_disruption.systemctl(paths, "try-restart" if service in TRY_RESTART_SERVICES else "restart", service)
+    verb = "reload" if service in RELOAD_SERVICES else "try-restart" if service in TRY_RESTART_SERVICES else "restart"
+    command = printer_disruption.systemctl(paths, verb, service)
     if required:
         run_sudo_or_raise(command, messages.SYSTEM_OPTIMIZATIONS_FAILED, run=run, password=sudo_password or "")
     else:
@@ -4294,7 +4353,8 @@ class _ServiceRestarts:
             if service == KLIPPER_SERVICE and self._paths.restart_marker_path.exists():
                 continue
             if self._reporter is not None:
-                self._reporter.line(f"  Restarting {SERVICE_NAMES.get(service, service)}...")
+                action = "Reloading" if service in RELOAD_SERVICES else "Restarting"
+                self._reporter.line(f"  {action} {SERVICE_NAMES.get(service, service)}...")
             _restart_service(service, paths=self._paths, sudo_password=self._sudo_password, run=self._run,
                              required=pending[service])
             if service == MOONRAKER_SERVICE and not self._moonraker_answers() and pending[service]:
@@ -4871,7 +4931,7 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         remote_screen.NGINX_OPERATION,
     ]
     if enabled:
-        ids.extend(["dns", "apt_sources", "qidiclient_static_gifs", adb_usb_only.OPERATION])
+        ids.extend(["dns", "apt_sources", "qidiclient_static_gifs", adb_usb_only.OPERATION, sshd_limits.OPERATION])
         ids.extend(f"service_{service}" for service in spec.services.disable)
         # The unit goes after the modules it loads, so restoration stops it first.
         ids.extend([ZRAM_SWAP_OPERATION, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION])
@@ -4930,7 +4990,8 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         moonraker_fixes.PATH_OPERATION, klipper_jinja_cache.MODULE_OPERATION, klipper_jinja_cache.PATH_OPERATION,
         restart_on_exit.MOONRAKER_OPERATION, restart_on_exit.KLIPPER_OPERATION,
         webcam_id.OPERATION, wifi_wait.OPERATION, wifi_wait.RULE_OPERATION, *service_priority.SERVICES, *cpu_tuning.FILES, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION,
-        adb_usb_only.OPERATION, remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION, remote_screen.NGINX_OPERATION,
+        adb_usb_only.OPERATION, sshd_limits.OPERATION, remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION,
+        remote_screen.NGINX_OPERATION,
         addons_service.UNIT_OPERATION, addons_service.SERVER_OPERATION,
         status_service.UNIT_OPERATION, status_service.SERVER_OPERATION,
         ssh_console.SERVICE_OPERATION, ssh_console.SOCKET_OPERATION,
@@ -5433,6 +5494,7 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             zram_swap.UNIT_OPERATION,
             cpu_governor.OPERATION,
             adb_usb_only.OPERATION,
+            sshd_limits.OPERATION,
             FILAMENT_CONFIG_OPERATION,
             *STATIC_BUILDS,
             KLIPPER_TREE_OPERATION,

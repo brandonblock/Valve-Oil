@@ -249,6 +249,7 @@ install:
       - "box_humidity.cfg"
       - "box_runout_continue.cfg"
       - "print_guard.cfg"
+      - "probe_offset_notice.cfg"
       - "box_circulation.cfg"
       - "box_rfid.cfg"
       - "box_flow_recovery.cfg"
@@ -334,6 +335,9 @@ install:
     - id: print_guard
       source: "klipper/extras/print_guard.py"
       destination: "klippy/extras/vo_print_guard.py"
+    - id: probe_offset_notice
+      source: "klipper/extras/probe_offset_notice.py"
+      destination: "klippy/extras/vo_probe_offset_notice.py"
     - id: part_fan
       source: "klipper/extras/part_fan.py"
       destination: "klippy/extras/vo_part_fan.py"
@@ -975,10 +979,10 @@ system_optimizations:
     service_worker: /home/qidi/fluidd/sw.js
   # The project's Fluidd fork release; the bundle builder downloads and verifies it.
   fluidd_build:
-    version: v1.37.7-vo-d2cdf1b
-    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-d2cdf1b/fluidd.zip
+    version: v1.37.7-vo-96b7980
+    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-96b7980/fluidd.zip
     archive: system/fluidd.zip
-    sha256: 141854b80cc046ee99ceef047881724156bf81d1cd5e07c312947d6ce5790f8e
+    sha256: fa281cf697d1114f55a10d62615188f2d1084000be4771f7599113311d218db8
   # Valve Oil UI; the bundle builder builds it from source and adds the archive's sha256 to the bundled manifest.
   valve_oil_ui:
     source: ui

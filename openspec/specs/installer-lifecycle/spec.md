@@ -735,6 +735,24 @@ The THR transfer SHALL require supported firmware, idle ready state, zero heater
 - **WHEN** the installer runs with `--dry-run`
 - **THEN** it reports the proposed THR work without service changes, serial access, or firmware backup creation
 
+### Requirement: Probe Z offset back at QIDI's value once
+The first install or update SHALL leave printer.cfg's `[probe_air]` `z_offset` at its firmware's stock value, with no SAVE_CONFIG copy, and record the check in `~/printer_data/.vo_probe_offset_reset.json`. Only a printer whose used offset differed SHALL get a reset to acknowledge. Until then prints SHALL refuse to start, and Valve Oil UI, the VO screen, and Fluidd SHALL show a dialog only acknowledging closes. Later runs SHALL leave the offset alone.
+
+#### Scenario: Changed offset
+- **WHEN** the offset Klipper uses isn't the stock value, which is the section's option, or the block's when SAVE_CONFIG commented out the section's line
+- **THEN** the section holds the stock value, the block's copy is gone, and the record holds the old and stock values unacknowledged
+- **AND** every dialog says what changed and to set the Z offset only with the print Z offset
+- **AND** a print start fails with a message naming `VO_PROBE_OFFSET_ACKNOWLEDGE` until someone acknowledges it in a dialog or with that command
+
+#### Scenario: Stock offset saved by SAVE_CONFIG
+- **WHEN** the section's line is commented out and the block holds the stock value
+- **THEN** the section holds the stock value again, the block's copy is gone, and the record says nothing was reset
+- **AND** no dialog shows and prints start as before
+
+#### Scenario: Offset set after the check
+- **WHEN** a later install or update runs on a printer with the record
+- **THEN** printer.cfg's probe offset is left as the operator set it
+
 ### Requirement: Package-owned Klipper extra modules
 Install and update SHALL place each bundled package-owned Klipper extra module, together with Valve Oil's configuration section that loads it, and uninstall SHALL remove the module only when it still matches the bundled payload.
 
@@ -1040,6 +1058,7 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 #### Scenario: The tree is installed for supported firmware
 - **WHEN** install or update runs on firmware listed under `system_optimizations.klipper_tree.qidi_modules` and QIDI's live compiled modules match that list
 - **THEN** it stages the tree with the printer's overlay, every package extra module, copies of QIDI's compiled modules, and the prebuilt C helper library as the newest file in its directory, writes the tree's marker last, and moves it into place, keeping the replaced tree until the host transaction ends
+- **AND** it compiles the tree's Python modules with Klipper's Python before moving it into place, so Klipper's first start on the tree doesn't, and a module that doesn't compile is left for Klipper to report
 - **AND** it installs the launcher and the `klipper.service` drop-in that starts Klipper through it
 - **AND** QIDI's `~/klipper` is left unchanged
 
@@ -1087,6 +1106,31 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 #### Scenario: The tree's C helper library is reproducible
 - **WHEN** `scripts/build_klipper_chelper.py` builds `klipper/klippy/chelper` with the printers' toolchain
 - **THEN** the library and the digest of its sources match the package's pinned build
+- **AND** the tree's prepared C declarations are the ones cffi makes from the declarations in `klippy/chelper/__init__.py`
+
+#### Scenario: Klipper starts without parsing its C declarations
+- **WHEN** Valve Oil's Klipper opens its C helper library
+- **THEN** it uses the prepared declarations when they record a digest of its current declarations, and parses the declarations as before when they don't or can't be loaded
+
+### Requirement: Klipper's compiled templates kept between starts
+Normal install and update SHALL make Klipper keep each G-code template it compiles, in memory across `RESTART`, `FIRMWARE_RESTART`, and `SAVE_CONFIG` and in `~/printer_data/.vo_klipper_jinja_cache` across Klipper starts, for QIDI's Klipper and Valve Oil's alike, independently of optional OS optimization policy, without replacing anything in QIDI's Klipper virtualenv, and SHALL keep the change reversible. A template SHALL run the code Jinja2 compiles from its text.
+
+#### Scenario: Install adds the cache beside QIDI's virtualenv
+- **WHEN** QIDI's Python 3.9 Klipper virtualenv exists
+- **THEN** the installer adds the cache module to it, and only then a path file that imports it when that Python starts, before Klipper reads its configuration, and Klipper restarts once
+- **AND** an existing module or path file that is not the package's is left unchanged and reported
+
+#### Scenario: A start reuses the templates the last one compiled
+- **WHEN** Klipper becomes ready after a start that compiled any template
+- **THEN** it writes the templates its configuration uses to the cache file, and the next start compiles only templates whose text, Jinja2 version, or Python version differ
+
+#### Scenario: Macro edits and bad cache files
+- **WHEN** an operator edits a macro, or the cache file is damaged, truncated, or written by another Jinja2 or Python
+- **THEN** Klipper compiles the changed or unreadable templates as it would without the cache, and a template that fails to compile reports the same error and is not kept
+
+#### Scenario: Uninstall removes the cache
+- **WHEN** uninstall finds the package's path file and module
+- **THEN** it removes the path file, then the module and the cache file, and restarts Klipper, leaving QIDI's virtualenv as it was
 
 ### Requirement: Klipper and Moonraker come back after exiting outside systemd
 Normal install and update SHALL make systemd start Klipper and Moonraker again when their processes exit without systemd stopping them, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.
@@ -1923,3 +1967,36 @@ An install SHALL keep a copy of QIDI's firmware manifest and board images for th
 #### Scenario: Folder that doesn't match
 - **WHEN** an install finds update-folder files that don't match any restore set for the firmware
 - **THEN** the earlier copy is kept as it was if it is for the installed firmware, and removed otherwise
+
+### Requirement: The installed state is JSON that earlier releases still read
+Valve Oil SHALL record its installed state as JSON in the file `installer/package.yaml` `state.record_file` names, `config/vo_state.json`, and SHALL write the same text to `config/vo_state.yaml` before it. That text SHALL read back as the same state through the YAML parser of every release from 26.11.11.2 on. `config/vo_state.yaml` SHALL decide whether there is an installed state and which state counts. Uninstall SHALL remove both files.
+
+#### Scenario: An update from an earlier release
+- **WHEN** an install runs over a state an earlier release wrote, in YAML in `config/vo_state.yaml` only
+- **THEN** it reads that state, and leaves the same JSON text in both files
+- **AND** an earlier release's install, uninstall, restore, and update check read either file as the same state
+
+#### Scenario: A failed update leaves the earlier release's state
+- **WHEN** an install over an earlier release's state fails and puts its configuration back
+- **THEN** `config/vo_state.yaml` is as that release wrote it and there is no `config/vo_state.json`
+
+#### Scenario: The two files differ
+- **WHEN** `config/vo_state.yaml` differs from `config/vo_state.json`, as after an earlier release wrote it following a downgrade, or a run that stopped between the two writes
+- **THEN** the state in `config/vo_state.yaml` counts, in the printer, its backups, and its snapshots, and the next write puts it in both files
+- **AND** when `config/vo_state.yaml` instead holds a later release's pointer naming `config/vo_state.json`, the record counts, and without the record the state is refused as unreadable
+
+#### Scenario: Only the record is left
+- **WHEN** `config/vo_state.json` is there without `config/vo_state.yaml`, as an earlier release's uninstall leaves it
+- **THEN** there is no installed state, and the next install or uninstall removes the record
+
+#### Scenario: A state earlier releases would read differently
+- **WHEN** a state holds a fractional number, or a key longer than earlier releases' parser reads
+- **THEN** writing it fails before either file changes, and characters that parser refuses or changes are written as escapes
+- **AND** `scripts/check_release_manifest_loads.py` fails when a published release's own code reads a state this release writes differently, by the name the new package description gives or, from 26.11.22.3 on, by its own
+
+### Requirement: A run reads the installed state once and writes it only when it changes
+An installer run, including the hourly update check, SHALL parse the installed state at most once while neither of its files changes, and SHALL NOT write either file, or the copy of the system ledger kept beside the config folder, when what it would write is already there.
+
+#### Scenario: The hourly check on an idle printer
+- **WHEN** the update check runs, and on an enrolled idle printer whose release is current goes on to reconcile the system changes, which change nothing
+- **THEN** it parses the installed state once, and neither state file nor the ledger's copy is written

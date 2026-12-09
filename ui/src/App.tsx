@@ -30,6 +30,7 @@ import { AskHost, Loading, confirm, useModalFocus } from './components/ui'
 import { LogoMark } from './components/Logo'
 import { PrinterLogo } from './components/PrinterLogo'
 import { NotificationsButton } from './components/Notifications'
+import { ProbeOffsetNoticeDialog } from './components/ProbeOffsetNotice'
 import { HealthButton } from './components/Panels'
 import { useUiSetting } from './components/settings/fluidd'
 import { HomeScreen } from './screens/Home'
@@ -155,6 +156,8 @@ export function App() {
           <BedScrewsDialog />
         </>
       )}
+      {/* A probe Z offset reset holds prints until someone acknowledges it, so it covers every screen. */}
+      <ProbeOffsetNoticeDialog />
       <AskHost />
       <SshConsoleHost />
       <ScreenHost />

@@ -31,6 +31,4 @@
 
 ## 6. On a Max 4 (for the operator)
 
-- [ ] 6.1 With Spools chosen and sleep at 1 minute on a Max 4 with a Box, read the VO screen's CPU from `/proc/<pid>/stat` over 120 s asleep, three times, before and after this build.
 - [ ] 6.2 With Gallery chosen and timelapse pictures from recent 1080p prints, read `VmRSS` and `VmHWM` before sleep, 30 s into standby, and after waking, before and after this build.
-- [ ] 6.3 During a print, leave Settings → Screen open with sleep at 5 minutes and count the VO screen's requests to the status service (`ss -Htan state time-wait '( dport = :7133 )'`, sampled each minute) for 10 minutes: about 6 a minute for the first 5 minutes, none after, and one at the next touch.

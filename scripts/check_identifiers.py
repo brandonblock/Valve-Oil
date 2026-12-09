@@ -46,7 +46,8 @@ QIDI_COMPILED_COMMANDS = {"RESET_MOTOR_POSITION_ERROR"}
 # QIDI's and the system's units, and the tltg- units earlier releases installed, which the installer removes.
 SYSTEM_UNITS = {
     "algo_app", "cpufrequtils", "crowsnest", "irqbalance", "klipper", "makerbase-webcam", "makerbase-wlan0",
-    "moonraker", "nginx", "qidi-client", "qidi-tuning", "rockchip", "usbdevice", "systemd-journald", "systemd-udev-trigger",
+    "moonraker", "nginx", "qidi-client", "qidi-tuning", "rockchip", "ssh", "usbdevice", "systemd-journald",
+    "systemd-udev-trigger",
 }
 EARLIER_UNITS = {
     "tltg-addons", "tltg-boot-animation", "tltg-box-monitor", "tltg-firmware-update", "tltg-optimized-auto-update",

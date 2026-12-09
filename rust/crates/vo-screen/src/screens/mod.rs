@@ -14,6 +14,7 @@ pub mod preheat;
 pub mod print_flow;
 pub mod print_setup;
 pub mod printing;
+pub mod probe_notice;
 pub mod qbox;
 pub mod saver;
 pub mod settings;
@@ -72,6 +73,8 @@ pub struct View {
     pub standby: bool,
     /// A message at the top of the content area for a few seconds, as VO UI's toasts.
     pub toast: Option<crate::ui::toast::Toast>,
+    /// The probe Z offset notice's acknowledgement, while the notice shows.
+    pub probe_notice: probe_notice::Ack,
 }
 
 /// What a touch asks for.
@@ -116,6 +119,8 @@ pub enum Action {
     Klipper(klipper::Act),
     /// Something in Settings.
     Settings(settings::Act),
+    /// On the probe Z offset notice, over every screen.
+    ProbeNotice(probe_notice::Act),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.
@@ -318,6 +323,10 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
         // Over everything but the rail and the top bar, as VO UI's toasts are over its dialogs.
         let area = Rect::new(frame::RAIL, frame::BAR, 800.0 - frame::RAIL, 480.0 - frame::BAR);
         crate::ui::toast::toast(&mut ui, area, toast, Action::DismissToast);
+    }
+    // Over everything, the frame and toasts too, until Klipper says it was acknowledged.
+    if let Some(notice) = probe_notice::shown(s) {
+        probe_notice::draw(&mut ui, &notice, &view.probe_notice);
     }
     ui.finish()
 }
