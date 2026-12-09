@@ -5,7 +5,7 @@ import { CircleHelp } from 'lucide-react'
 import { usePopup } from '../../lib/browser'
 import { t, type MessageKey } from '../../i18n'
 
-export const HELP_TOPICS = ['mesh', 'leveling', 'soak', 'probe_accuracy', 'z_offset', 'load_cell', 'endstops', 'live', 'shake', 'peaks', 'input_shaper', 'belts', 'vibrations', 'axes_map'] as const
+export const HELP_TOPICS = ['mesh', 'leveling', 'soak', 'probe_accuracy', 'load_cell', 'endstops', 'live', 'shake', 'peaks', 'input_shaper', 'belts', 'vibrations', 'axes_map'] as const
 export type HelpTopic = (typeof HELP_TOPICS)[number]
 
 export const helpKey = (topic: HelpTopic, part: 'title' | 'what' | 'use') => `tune.help.${topic}.${part}` as MessageKey

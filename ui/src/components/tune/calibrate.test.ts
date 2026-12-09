@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { consoleLines, lastProbeAccuracy, tiltScrews } from './calibrate'
+import { consoleLines, lastProbeAccuracy, sampleScale, tiltScrews } from './calibrate'
 import { meshProfiles, meshScale, meshStats } from './mesh'
 
 const lines = (...texts: string[]) => consoleLines(texts.map((text, time) => ({ text, time })))
@@ -16,8 +16,43 @@ describe('lastProbeAccuracy', () => {
     expect(r).toMatchObject({ range: 0.01, deviation: 0.002658, samples: 20, at: 'X195 Y195' })
   })
 
+  it('keeps each sample when the console holds the whole run', () => {
+    const r = lastProbeAccuracy(
+      lines(
+        '// PROBE_ACCURACY at X:195.000 Y:195.000 Z:10.000 (samples=3 retract=2.000 speed=5.0 lift_speed=5.0)\n',
+        '// probe at 195.000,195.000 is z=0.012500',
+        '// probe at 195.000,195.000 is z=0.010000',
+        '// probe at 195.000,195.000 is z=0.011250',
+        '// probe accuracy results: maximum 0.012500, minimum 0.010000, range 0.002500, average 0.011250, median 0.011250, standard deviation 0.001021',
+      ),
+    )
+    expect(r?.points).toEqual([0.0125, 0.01, 0.01125])
+  })
+
+  it('draws no samples from a partial run', () => {
+    const r = lastProbeAccuracy(
+      lines(
+        '// PROBE_ACCURACY at X:195.000 Y:195.000 Z:10.000 (samples=20 retract=2.000 speed=5.0 lift_speed=5.0)\n',
+        '// probe at 195.000,195.000 is z=0.012500',
+        '// probe accuracy results: maximum 0.012500, minimum 0.002500, range 0.010000, average 0.007875, median 0.007500, standard deviation 0.002658',
+      ),
+    )
+    expect(r?.points).toEqual([])
+  })
+
   it('is null without a result', () => {
     expect(lastProbeAccuracy(lines('// probe at 195.000,195.000 is z=0.012500'))).toBeNull()
+  })
+})
+
+describe('sampleScale', () => {
+  it('holds every sample within three round steps', () => {
+    expect(sampleScale([-3.75, 0, 3.75])).toEqual({ step: 2, limit: 6 })
+    expect(sampleScale([-40, 12])).toEqual({ step: 20, limit: 60 })
+  })
+
+  it('keeps one step either side when every sample is the same', () => {
+    expect(sampleScale([0, 0, 0])).toEqual({ step: 1, limit: 1 })
   })
 })
 

@@ -49,11 +49,15 @@ The pending-save notice SHALL give its heading a full-width row above the change
 - **AND** dismissing it sends no save command
 
 ### Requirement: Tune groups calibrations by what they measure
-Tune SHALL show three tabs. Bed holds the bed mesh, bed soak, Z tilt and bed screws. Probe holds probe accuracy, Z offset, the load-cell check and endstops. Motion holds the accelerometer's tools. A tab or tool SHALL show only when the printer has what it needs. Old links to Tune's Calibrate tab SHALL open Probe, and old links to the bed soak tab SHALL open Bed.
+Tune SHALL show three tabs. Bed holds the bed mesh, bed soak, Z tilt and bed screws. Probe holds probe accuracy, the load-cell check and endstops, and charts each probe accuracy sample against the samples' median. Tune SHALL NOT offer the probe's Z offset calibration. Motion holds the accelerometer's tools. A tab or tool SHALL show only when the printer has what it needs. Old links to Tune's Calibrate tab SHALL open Probe, and old links to the bed soak tab SHALL open Bed.
 
 #### Scenario: Operator opens Tune
 - **WHEN** the operator opens Tune on a printer with a probe, a bed mesh and a `[resonance_tester]` section
 - **THEN** Tune shows Bed, Probe and Motion, and each calibration appears on exactly one of them
+
+#### Scenario: Probe accuracy result
+- **WHEN** a probe accuracy run has finished and the console still holds every one of its samples
+- **THEN** Probe charts each of the run's samples in order with its range, and shows the run's range, deviation, average, median, lowest and highest
 
 #### Scenario: Printer without an accelerometer test
 - **WHEN** the printer has no `[resonance_tester]` section
