@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import collections
 import copy
+import importlib.util
 import json
+import random
 import sys
 import types
 import unittest
+from unittest import mock
 
+from installer.tests.helpers import REPO_ROOT
 from installer.tests.klipper_fakes import load_extra
 
 
@@ -378,6 +382,104 @@ class LoadCellProbeSyncFailureTest(unittest.TestCase):
         self.assertEqual(self.messages, [])
         self.assertIsNone(health.sync_summary)
 
+    def test_a_failed_sync_logs_thread_preemptions_and_interrupts_during_it(self) -> None:
+        proc = {
+            "/proc/self/task/100/status": "Name:\tpython3\nvoluntary_ctxt_switches:\t900\nnonvoluntary_ctxt_switches:\t40\n",
+            "/proc/self/task/101/status": "Name:\tpython3\nnonvoluntary_ctxt_switches:\t7",
+            "/proc/interrupts": ("           CPU0       CPU1\n 21:       6000          0     GICv2  ttyS1\n"
+                                 " 30:        100        200     GICv2  ehci_hcd:usb1\n 40:  5  5  GICv2  eth0\n"),
+            "/proc/softirqs": "                    CPU0       CPU1\n      TIMER:      10      20\n     NET_RX:       1       1\n",
+        }
+        klipper_health._system_snapshot.__defaults__[0][:] = [None, None]
+        with mock.patch.object(klipper_health, "_read", lambda path: proc.get(path)), \
+                mock.patch.object(klipper_health.os, "listdir", lambda path: ["100", "101"]):
+            self.timed_boards()
+            self.run_sync([.002, .002, .002, .045], thr_result=4)
+            proc["/proc/self/task/100/status"] = proc["/proc/self/task/100/status"].replace("40", "52")
+            proc["/proc/interrupts"] = proc["/proc/interrupts"].replace("6000", "6090").replace("200 ", "203 ")
+            proc["/proc/softirqs"] = proc["/proc/softirqs"].replace("20\n", "26\n")
+            klipper_health._system_snapshot.__defaults__[0][:] = [None, None]
+            self.endstop.error = "WEIGHT sensor error"
+            with self.assertLogs(level="INFO") as logs, self.assertRaises(RuntimeError):
+                self.endstop.home_wait(3.)
+        detail = "\n".join(logs.output)
+        self.assertIn("Klipper threads preempted: main +0, others 100:+12", detail)
+        self.assertIn("interrupts per CPU: ehci_hcd:usb1 0/3, ttyS1 90/0", detail)
+        self.assertIn("softirqs per CPU: TIMER 0/6", detail)
+
+    def test_sync_figures_follow_klippers_renewals_for_any_number_of_boards(self) -> None:
+        # A two-Box Box feed's sync has thousands of reports, worked through in Klipper's main loop when it ends, so
+        # the figures take shortcuts; they have to give what renewing each board as Klipper's serial code does gives.
+        source = REPO_ROOT / "klipper/klippy/clocksync.py"
+        spec = importlib.util.spec_from_file_location("vo_test_clocksync", source)
+        clocksync = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(clocksync)
+        reactor = types.SimpleNamespace(register_timer=lambda callback, waketime=None: None)
+        rng = random.Random(1)
+
+        def board(name, freq, timeout, start):
+            clock = clocksync.ClockSync(reactor)
+            clock.mcu_freq = freq
+            clock.last_clock = int(rng.uniform(1, 9) * 2**32) + rng.randrange(freq)
+            clock.clock_est = (start - 1., float(clock.last_clock), float(freq))
+            mcu = types.SimpleNamespace(_clocksync=clock, _serial=None, get_name=lambda: name)
+            trsync = types.SimpleNamespace(get_mcu=lambda: mcu)
+            trsync._vo_sync = {"start": start, "timeout": timeout, "link": {}, "timing": []}
+            return name, trsync
+
+        def renewals(trsyncs):
+            """Every board's deadline renewed at each report from the other boards' latest send times."""
+            figures, events, status, timeouts = {}, [], {}, {}
+            for name, trsync in trsyncs:
+                sync, clock = trsync._vo_sync, trsync.get_mcu()._clocksync
+                figures[name] = {"spare": None, "from": None, "delay": None, "link": {}}
+                status[name], timeouts[name] = sync["start"], sync["timeout"]
+                for receive_time, report_clock, can_trigger, _reason in sync["timing"]:
+                    if not can_trigger:
+                        events.append((receive_time, name, None))
+                        continue
+                    sent = clock.estimate_clock_systime(clock.clock32_to_clock64(report_clock))
+                    events.append((receive_time, name, sent))
+                    delay = receive_time - sent
+                    if figures[name]["delay"] is None or delay > figures[name]["delay"]:
+                        figures[name]["delay"] = delay
+            events.sort(key=lambda event: event[0])
+            expire = {name: status[name] + timeouts[name] for name in status}
+            for receive_time, sender, sent in events:
+                if sent is None:
+                    break
+                status[sender] = sent
+                for name in expire:
+                    earliest, source = min([(status[o], o) for o in status if o != name] or [(status[name], name)])
+                    renewed = earliest + timeouts[name]
+                    if renewed - expire[name] < klipper_health.MIN_EXTEND * timeouts[name]:
+                        continue
+                    spare = expire[name] - receive_time
+                    if figures[name]["spare"] is None or spare < figures[name]["spare"]:
+                        figures[name]["spare"], figures[name]["from"] = spare, source
+                    expire[name] = renewed
+            return figures
+
+        for count in (1, 2, 2, 2, 3):
+            for _ in range(30):
+                start = rng.uniform(100., 1000.)
+                timeout = rng.choice((0.025, 0.050, 0.250))
+                trsyncs = [board(name, freq, timeout, start) for name, freq in
+                           zip(("mcu_box1", "mcu_box2", "THR"), (72000000, 64000000, 168000000))][:count]
+                for _name, trsync in trsyncs:
+                    clock = trsync.get_mcu()._clocksync
+                    sent = start
+                    for _ in range(rng.randrange(0, 400)):
+                        sent += timeout * .3 * rng.uniform(.5, 1.5)
+                        report = (sent + rng.uniform(0., timeout * 1.2), (clock.last_clock + int(
+                            (sent - start + 1.) * clock.mcu_freq)) & 0xffffffff, 1, 0)
+                        trsync._vo_sync["timing"].append(report)
+                    if rng.random() < .3:
+                        trsync._vo_sync["timing"].append((sent + timeout, 0, 0, 4))
+                expected = renewals(trsyncs)
+                self.assertTrue(all(klipper_health._klippers_clocksync(t.get_mcu()._clocksync) for _n, t in trsyncs))
+                self.assertEqual(klipper_health.sync_timing(trsyncs), expected)
+
     def test_other_probe_errors_are_not_reported(self) -> None:
         self.endstop.error = "Probe triggered prior to movement"
 
@@ -506,9 +608,11 @@ class CommandStallTest(unittest.TestCase):
         self.counters = {"send_seq": 100, "receive_seq": 100,
                          "bytes_read": 5000, "bytes_retransmit": 9}
         self.now = [1000.]
+        self.fresh_reads = []
 
         class Serial:
             def stats(self, eventtime):
+                test.fresh_reads.append(eventtime)
                 return " ".join("%s=%d" % item for item in test.counters.items()) \
                     + " srtt=0.001 rto=0.025"
 
@@ -523,7 +627,17 @@ class CommandStallTest(unittest.TestCase):
             def is_fileoutput(self):
                 return False
 
-        mcus = [("mcu", MCU("mcu", None)), ("mcu THR", MCU("THR", Serial()))]
+        class StatsMCU(MCU):
+            """Klipper's MCU, whose stats pass parses the serial counters into a new last_stats every second."""
+
+            def get_status(self, eventtime=None):
+                return {"mcu_version": "v0.14", "last_stats": test.last_stats}
+
+        if self.klippers_stats:
+            self.last_stats = None
+            mcus = [("mcu", MCU("mcu", None)), ("mcu THR", StatsMCU("THR", Serial()))]
+        else:
+            mcus = [("mcu", MCU("mcu", None)), ("mcu THR", MCU("THR", Serial()))]
         self.handlers = {}
         health = object.__new__(klipper_health.KlipperHealth)
         health.printer = types.SimpleNamespace(
@@ -540,12 +654,16 @@ class CommandStallTest(unittest.TestCase):
         health._next_report = float("inf")
         self.health = health
 
+    klippers_stats = False
+
     def tick(self, seconds=1., sent=0, acked=0, read=40, resent=0):
         self.now[0] += seconds
         self.counters["send_seq"] += sent
         self.counters["receive_seq"] += acked
         self.counters["bytes_read"] += read
         self.counters["bytes_retransmit"] += resent
+        if self.klippers_stats:
+            self.last_stats = dict(self.counters, srtt=0.001, rto=0.025)
         self.health._sample(self.now[0])
 
     def test_boards_without_a_serial_link_are_not_watched(self) -> None:
@@ -667,6 +785,31 @@ class CommandStallTest(unittest.TestCase):
         self.assertTrue(self.messages[1].startswith("THR took no commands"))
 
 
+class CommandStallFromKlippersStatsTest(CommandStallTest):
+    """The same, with the counters Klipper's own stats pass has parsed each second rather than parsing them again."""
+
+    klippers_stats = True
+
+    def tearDown(self) -> None:
+        # Only a shutdown reads the counters at once.
+        if "shutdown" not in self._testMethodName:
+            self.assertEqual(self.fresh_reads, [])
+
+    def test_a_reading_klipper_has_not_renewed_counts_once(self) -> None:
+        # The stats pass and this sample both run once a second; a sample that comes first sees last second's counters
+        # again, which must not end a run of resends and start another.
+        self.tick(sent=5, acked=5)
+        for _ in range(3):
+            # Two seconds of resends, with a sample between them that finds the stats pass hasn't run yet.
+            self.tick(sent=27, acked=27, resent=56)
+            self.now[0] += .5
+            self.health._sample(self.now[0])
+            self.tick(seconds=.5, sent=27, acked=27, resent=56)
+            self.tick(sent=27, acked=27)
+        self.assertEqual(self.health.command_stalls[0].loss.total, 3)
+        self.assertEqual(len(self.messages), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -763,6 +906,26 @@ class LoopBlockWatcherTest(unittest.TestCase):
         self.assertEqual(len(self.logged), 1)
         self.assertEqual([(end, round(duration, 2)) for end, duration in watcher.history],
                          [(11.2, 0.2), (12.7, 0.7)])
+
+    def test_the_watcher_wakes_only_as_often_as_a_block_could_need_sampling(self) -> None:
+        # The watcher runs for as long as Klipper does, idle included; on the Smart 5 it took 0.78% of a core idle.
+        watcher = self.watcher()
+        taken = []
+        watcher.frames = lambda: taken.append(1) or {1: self.frame}
+        # A loop that goes round often is looked at next when its current pass would reach 0.1 s.
+        self.assertAlmostEqual(watcher.check(10.03), 0.07)
+        # Asleep in one pass for a second, its stack is taken once, and a pass after it is looked at again.
+        self.frame = _check_fd_activity()
+        for step in range(1, 20):
+            self.assertEqual(watcher.check(10.1 + step * .05), klipper_health.BLOCK_CHECK_INTERVAL)
+        self.assertEqual(len(taken), 1)
+        self.reactor._recent_eventtime = 11.1
+        self.frame = render_macro()
+        self.run_block(watcher, 11.2, 11.8)
+        self.reactor._recent_eventtime = 11.8
+        watcher.check(11.81)
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn("blocked for 0.70 s", self.logged[0])
 
     def test_a_klipper_that_does_not_note_its_loop_passes_is_not_watched(self) -> None:
         self.assertFalse(klipper_health.LoopBlockWatcher.supported(Reactor()))

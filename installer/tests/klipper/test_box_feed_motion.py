@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import ast
+import hashlib
+import os
+import tempfile
 import unittest
 
 from installer.tests.klipper_fakes import CommandError, load_extra
@@ -115,6 +118,21 @@ class Config:
 
 ENDSTOPS_E = [(object(), "e_endstop")]
 ENDSTOPS_B = [(object(), "b_endstop")]
+
+
+class BuildHashTest(unittest.TestCase):
+    def test_a_replaced_box_stepper_is_hashed_again(self):
+        # The hash is kept for RESTART, FIRMWARE_RESTART, and SAVE_CONFIG, which keep the module loaded; a QIDI update
+        # that replaces box_stepper.so between them must still be recognized as the build it is.
+        module = load_extra("box_feed_motion")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, "box_stepper.so")
+        for content in (b"first build", b"first build", b"second build!", b"second build!"):
+            if not os.path.exists(path) or open(path, "rb").read() != content:
+                with open(path, "wb") as handle:
+                    handle.write(content)
+            self.assertEqual(module._hash_file(path), hashlib.sha256(content).hexdigest())
 
 
 class BoxFeedMotionTests(unittest.TestCase):

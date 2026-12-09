@@ -307,6 +307,27 @@ def _slot_number(slot):
     return None
 
 
+# Hashes by path, with the file's inode, size, and modification time:
+# multi_color_controller.so is about 5 MB, about 40 ms to hash on the
+# printer, and a RESTART, FIRMWARE_RESTART, or SAVE_CONFIG keeps this module
+# loaded.
+_HASHES = {}
+
+
+def _hash_file(path):
+    info = os.stat(path)
+    key = (info.st_ino, info.st_size, info.st_mtime_ns)
+    cached = _HASHES.get(path)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    _HASHES[path] = (key, digest.hexdigest())
+    return digest.hexdigest()
+
+
 def source_hash(func):
     try:
         source = inspect.getsource(func)
@@ -673,6 +694,11 @@ class BoxFlowRecovery:
         print_stats = self.printer.lookup_object("print_stats", None)
         if print_stats is None:
             return None
+        # The state get_status reports, without building the rest of the
+        # status. This runs for each move dropped in a cancelled part.
+        state = getattr(print_stats, "state", None)
+        if isinstance(state, str):
+            return state
         return print_stats.get_status(self.reactor.monotonic()).get("state")
 
     def _task(self):
@@ -692,8 +718,7 @@ class BoxFlowRecovery:
         path = getattr(module, "__file__", None)
         if not path:
             return None
-        with open(path, "rb") as f:
-            return hashlib.sha256(f.read()).hexdigest()
+        return _hash_file(path)
 
     def _fix_external_wipe(self):
         # QIDI's adapters fill method_map when Klipper is ready, possibly after
