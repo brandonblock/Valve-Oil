@@ -20,6 +20,7 @@ from installer.runtime.legacy_manual_install import INSTALL_STARTED_FILE
 from installer.runtime.manifest import load_manifest
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
+from installer.runtime.state_file import state_paths
 from installer.runtime.system_optimizations import SYSTEM_JOURNAL, SYSTEM_ROOT_ENV, recover_pending_system_optimization
 from installer.runtime.uninstall import run_uninstall
 from installer.tests.helpers import (
@@ -99,7 +100,7 @@ class PowerCutRecoveryTests(unittest.TestCase):
         self.assertNotIn("[include vo-macros/*.cfg]", text)
         self.assertTrue(klipper_cfg.has_section(text, SENSOR))
         self.assertEqual((paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes(), stock_homing)
-        self.assertFalse((paths.printer_data_root / MANIFEST.state_file).exists())
+        self.assertFalse(any(path.exists() for path in state_paths(paths.printer_data_root / MANIFEST.state_file)))
         self.assertFalse((paths.printer_data_root / SYSTEM_JOURNAL).exists())
         self.assertFalse((paths.printer_data_root / INSTALL_STARTED_FILE).exists())
 
@@ -108,7 +109,9 @@ class PowerCutRecoveryTests(unittest.TestCase):
             "before anything is changed": _written(INSTALL_STARTED_FILE),
             "after the Klipper restart was recorded": _written(".vo_klipper_restart_required"),
             "after printer.cfg was changed": _written("printer.cfg"),
-            "before the state was written": _about_to_write(Path(MANIFEST.state_file).name),
+            # The state's YAML copy is written first, then the JSON record.
+            "before the state was written": _about_to_write(Path(MANIFEST.state_file).with_suffix(".yaml").name),
+            "between the state's copy and its record": _written(Path(MANIFEST.state_file).with_suffix(".yaml").name),
             "during the system changes": _written(SYSTEM_JOURNAL),
         }
         for name, moment in moments.items():
@@ -116,7 +119,8 @@ class PowerCutRecoveryTests(unittest.TestCase):
                 paths, env, root = self._printer()
                 stock_homing = (paths.managed_klipper_root / "klippy/extras/homing.py").read_bytes()
                 self._cut(lambda: self._install(paths, env, root), moment)
-                if name not in ("before anything is changed", "during the system changes"):
+                if name not in ("before anything is changed", "between the state's copy and its record",
+                                "during the system changes"):
                     # Uninstall can't undo a new install that has no state yet, and says to finish it first.
                     with self.assertRaises(UnfinishedInstallError):
                         self._uninstall(paths, env, root)

@@ -5,6 +5,7 @@ from typing import Iterable
 
 from .errors import PathSafetyError
 from .models import Manifest, RuntimePaths
+from .state_file import state_paths
 
 
 
@@ -98,7 +99,7 @@ def _manifest_runtime_targets(*, paths: RuntimePaths, manifest: Manifest) -> set
     targets: set[Path] = {
         paths.config_root,
         paths.printer_data_root / manifest.backup.source_directory,
-        paths.printer_data_root / manifest.state_file,
+        *state_paths(paths.printer_data_root / manifest.state_file),
         paths.printer_data_root / manifest.managed_tree.destination,
     }
     targets.update(paths.printer_data_root / path for path in manifest.install.ensure_directories)
