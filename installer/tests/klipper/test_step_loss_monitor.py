@@ -40,6 +40,22 @@ class Status:
         return self.status
 
 
+class PrintStats(Status):
+    """print_stats: the monitor reads its state, not its status."""
+
+    @property
+    def state(self):
+        return self.status["state"]
+
+
+class SaveVariables(Status):
+    """save_variables: its status holds allVariables itself."""
+
+    @property
+    def allVariables(self):
+        return self.status["variables"]
+
+
 class Stepper:
     def __init__(self, name):
         self.name = name
@@ -52,6 +68,12 @@ class Stepper:
 
 
 class CoreXYKinematics:
+    def __init__(self, toolhead):
+        self.toolhead = toolhead
+
+    def get_status(self, eventtime=None):
+        return {"homed_axes": self.toolhead.status["homed_axes"]}
+
     def get_steppers(self):
         return [Stepper("stepper_x"), Stepper("stepper_y"), Stepper("stepper_z")]
 
@@ -62,7 +84,7 @@ class Toolhead(Status):
         self.position = [100., 100., 5., 0.]
 
     def get_kinematics(self):
-        return CoreXYKinematics()
+        return CoreXYKinematics(self)
 
     def wait_moves(self):
         pass
@@ -154,7 +176,7 @@ class Printer:
         self.cl = ClInterface()
         self.trapq = TrapQ()
         self.toolhead = Toolhead(homed_axes="xyz")
-        self.print_stats = Status(state="printing")
+        self.print_stats = PrintStats(state="printing")
         self.status_manager = Status(main_status="printing")
         self.sdcard = SdCard(self.print_stats)
         self.handlers = {}
@@ -166,7 +188,7 @@ class Printer:
             "print_stats": self.print_stats,
             "print_stats_manager": self.status_manager,
             "virtual_sdcard": self.sdcard,
-            "save_variables": Status(variables={
+            "save_variables": SaveVariables(variables={
                 "vo_step_loss_recovery": 1 if recovery else 0}),
         }
         # enabled=None leaves the monitor's variable unset, as on a printer

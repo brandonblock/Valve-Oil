@@ -472,6 +472,19 @@ class PinRequestTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         self.assertAlmostEqual(self.sent[0][1], 100. + klipper_fixes.PIN_MIN_TIME)
 
+    def test_an_empty_queue_leaves_step_flushes_alone(self) -> None:
+        fan = self.fan()
+        klipper_fixes._fan_set_speed_from_command(fan, 1.)
+        self.plan(102.5)
+        self.flush_steps(102.6)
+        timer, = self.reactor.timers
+        self.assertEqual(timer.waketime, self.Reactor.NEVER)
+        # Empty again: each later step flush returns before reading a clock.
+        self.mcu.estimated_print_time = None
+        self.flush_steps(103.)
+        self.assertEqual(timer.waketime, self.Reactor.NEVER)
+        self.assertEqual(self.sent, [(100., 102.5, 1.)])
+
     def test_pending_requests_are_dropped_at_shutdown(self) -> None:
         fan = self.fan()
         klipper_fixes._fan_set_speed_from_command(fan, 1.)

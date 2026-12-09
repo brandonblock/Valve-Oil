@@ -209,13 +209,14 @@ class BedMesh:
         factor = self.get_z_factor(newpos[2])
         if self.z_mesh is None or not factor:
             # No mesh calibrated, or mesh leveling phased out.
-            x, y, z = newpos[:3]
             if self.log_fade_complete:
                 self.log_fade_complete = False
                 logging.info(
                     "bed_mesh fade complete: Current Z: %.4f fade_target: %.4f "
-                    % (z, self.fade_target))
-            self.toolhead.move([x, y, z + self.fade_target] + newpos[3:], speed)
+                    % (newpos[2], self.fade_target))
+            pos = list(newpos)
+            pos[2] += self.fade_target
+            self.toolhead.move(pos, speed)
         else:
             self.splitter.build_move(self.last_position, newpos, factor)
             while not self.splitter.traverse_complete:
@@ -1271,12 +1272,15 @@ class MoveSplitter:
         self.next_pos = tuple(next_pos)
         self.current_pos = list(prev_pos)
         self.z_factor = factor
-        self.z_offset = self._calc_z_offset(prev_pos)
+        # Valve Oil: the Z offset at the start is only compared against
+        # while a long move is traversed, so split() looks it up there.
+        self.z_offset = None
         self.traverse_complete = False
         self.distance_checked = 0.
         axes_d = [np - pp for np, pp in zip(self.next_pos, self.prev_pos)]
         self.total_move_length = math.sqrt(sum([d*d for d in axes_d[:3]]))
-        self.axis_move = [not isclose(d, 0., abs_tol=1e-10) for d in axes_d]
+        # Valve Oil: as "not isclose(d, 0., abs_tol=1e-10)", for finite d
+        self.axis_move = [abs(d) > 1e-10 for d in axes_d]
     def _calc_z_offset(self, pos):
         z = self.z_mesh.calc_z(pos[0], pos[1])
         offset = self.fade_offset
@@ -1297,6 +1301,8 @@ class MoveSplitter:
                 # X and/or Y axis move, traverse if necessary
                 while self.distance_checked + self.move_check_distance \
                         < self.total_move_length:
+                    if self.z_offset is None:
+                        self.z_offset = self._calc_z_offset(self.prev_pos)
                     self.distance_checked += self.move_check_distance
                     self._set_next_move(self.distance_checked)
                     next_z = self._calc_z_offset(self.current_pos)
@@ -1425,13 +1431,30 @@ class ZMesh:
     def get_y_coordinate(self, index):
         return self.mesh_y_min + self.mesh_y_dist * index
     def calc_z(self, x, y):
-        if self.mesh_matrix is not None:
-            tbl = self.mesh_matrix
-            tx, xidx = self._get_linear_index(x + self.mesh_offsets[0], 0)
-            ty, yidx = self._get_linear_index(y + self.mesh_offsets[1], 1)
-            z0 = lerp(tx, tbl[yidx][xidx], tbl[yidx][xidx+1])
-            z1 = lerp(tx, tbl[yidx+1][xidx], tbl[yidx+1][xidx+1])
-            return lerp(ty, z0, z1)
+        tbl = self.mesh_matrix
+        if tbl is not None:
+            # Valve Oil: _get_linear_index() and lerp() written out
+            mesh_offsets = self.mesh_offsets
+            coord = x + mesh_offsets[0]
+            mesh_min = self.mesh_x_min
+            mesh_dist = self.mesh_x_dist
+            xidx = int(math.floor((coord - mesh_min) / mesh_dist))
+            xidx = min(self.mesh_x_count - 2, max(0, xidx))
+            tx = (coord - (mesh_min + mesh_dist * xidx)) / mesh_dist
+            tx = min(1., max(0., tx))
+            coord = y + mesh_offsets[1]
+            mesh_min = self.mesh_y_min
+            mesh_dist = self.mesh_y_dist
+            yidx = int(math.floor((coord - mesh_min) / mesh_dist))
+            yidx = min(self.mesh_y_count - 2, max(0, yidx))
+            ty = (coord - (mesh_min + mesh_dist * yidx)) / mesh_dist
+            ty = min(1., max(0., ty))
+            row0 = tbl[yidx]
+            row1 = tbl[yidx+1]
+            omtx = 1. - tx
+            z0 = omtx * row0[xidx] + tx * row0[xidx+1]
+            z1 = omtx * row1[xidx] + tx * row1[xidx+1]
+            return (1. - ty) * z0 + ty * z1
         else:
             # No mesh table generated, no z-adjustment
             return 0.

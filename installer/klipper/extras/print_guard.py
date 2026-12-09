@@ -46,10 +46,11 @@ class PrintGuard:
                                             desc=self.gcode.gcode_help.get(name))
 
     def _print_active(self):
-        eventtime = self.printer.get_reactor().monotonic()
         print_stats = self.printer.lookup_object("print_stats", None)
         sd = self.printer.lookup_object("virtual_sdcard", None)
-        return ((print_stats is not None and print_stats.get_status(eventtime).get("state")
+        # print_stats' state, not its status, which also works out the
+        # filament used.
+        return ((print_stats is not None and print_stats.state
                  in ("printing", "paused", "extracting"))
                 or (sd is not None and sd.is_active()))
 

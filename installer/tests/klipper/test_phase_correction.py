@@ -510,7 +510,7 @@ class Printer:
             "configfile": types.SimpleNamespace(status_raw_config={"printer": {"kinematics": "corexy"}}),
             "webhooks": types.SimpleNamespace(register_endpoint=self.endpoints.__setitem__),
             "save_variables": types.SimpleNamespace(allVariables=self.variables),
-            "print_stats": types.SimpleNamespace(get_status=lambda e: {"state": self.print_state}),
+            "print_stats": type("PrintStats", (), {"state": property(lambda stats: self.print_state)})(),
             "idle_timeout": types.SimpleNamespace(get_status=lambda e: {"state": "Idle"}),
             "stepper_enable": types.SimpleNamespace(lookup_enable=self.enable_lines.__getitem__),
             "resonance_tester": types.SimpleNamespace(accel_chip_names=[("xy", "lis2dw")],

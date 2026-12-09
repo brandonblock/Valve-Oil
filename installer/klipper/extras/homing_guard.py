@@ -101,7 +101,6 @@ DETECTOR_TIMEOUT = 0.6
 # How long to wait for one 0xF2 reply.
 READ_TIMEOUT = 0.6
 ARM_ATTEMPTS = 2
-WAIT_STEP = 0.005
 
 
 def _is_true(value):
@@ -196,6 +195,10 @@ class HomingGuard:
         # driver, each with the time it arrived.
         self.acks = {}
         self.homing_reads = {}
+        # arm() calls running, and the completion an arming wait sleeps on
+        # until the next arming reply.
+        self.arming = 0
+        self.arm_waiter = None
         for name in STEPPERS:
             self.printer.register_event_handler(
                 "cl:" + name, self._make_rx_handler(name))
@@ -204,6 +207,8 @@ class HomingGuard:
         self.printer.register_event_handler(
             "homing:homing_move_end", self._move_end)
         self.printer.register_event_handler("klippy:ready", self._ready)
+        self.printer.register_event_handler("klippy:shutdown",
+                                            self._wake_arm_wait)
         self.home_shift = HomeShift(self.printer)
         self.homed_axes = HomedAxes(self.printer)
 
@@ -359,6 +364,12 @@ class HomingGuard:
                 logging.exception("vo_homing_guard: reply failed")
 
         def handler(data):
+            # Every step-loss read's reply comes here too. With no touch
+            # watched, no question of the guard's waiting and no arming,
+            # _rx would drop it, so it skips the trip through the reactor.
+            if self.touch is None and self.waiting is None \
+                    and not self.arming:
+                return
             data = bytes(data)
             self.reactor.register_async_callback(
                 lambda eventtime: rx(eventtime, data))
@@ -424,13 +435,24 @@ class HomingGuard:
                 self.homing_reads[name] = (now, tuple(data[3:6]))
         elif len(data) == 5:
             self.acks[(name, data[2])] = (now, data[3])
+        self._wake_arm_wait()
+
+    def _wake_arm_wait(self):
+        waiter = self.arm_waiter
+        if waiter is not None:
+            self.arm_waiter = None
+            waiter.complete(None)
 
     def _wait(self, until, done):
+        # Wakes at each arming reply, at shutdown, and at until.
         while not done():
             now = self.reactor.monotonic()
             if now >= until or self.printer.is_shutdown():
                 return done()
-            self.reactor.pause(min(until, now + WAIT_STEP))
+            waiter = self.arm_waiter = self.reactor.completion()
+            waiter.wait(until)
+            if self.arm_waiter is waiter:
+                self.arm_waiter = None
         return True
 
     def _reads_homing(self, name):
@@ -516,6 +538,13 @@ class HomingGuard:
         if self.cl is None or name not in STEPPERS or not self._enabled():
             run_arm()
             return
+        self.arming += 1
+        try:
+            self._arm(name, run_arm)
+        finally:
+            self.arming -= 1
+
+    def _arm(self, name, run_arm):
         if self._upgrading():
             raise self.printer.command_error(
                 "A closed-loop motor firmware upgrade is running, so homing %s"

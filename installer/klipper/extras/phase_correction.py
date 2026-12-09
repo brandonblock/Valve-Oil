@@ -428,6 +428,10 @@ class PhaseCorrection:
         # the printer is next idle, the setup check keeps its answer from
         # before the home, rather than switching the correction off and on.
         self.setup_held = False
+        # The motors whose setup one _settle has checked: nothing else runs
+        # from _apply's last pause to the end of its status, so one check
+        # each does.
+        self.settle_checked = None
         self.session = None
         self.stop_requested = False
         self.idle_timer = None
@@ -647,8 +651,13 @@ class PhaseCorrection:
             return None
         if self.setup_held and motor.setup_diffs is not None:
             return motor.setup_diffs
+        checked = self.settle_checked
+        if checked is not None and motor.name in checked:
+            return motor.setup_diffs
         motor.setup_diffs = fingerprint_diff(entry[0],
                                              motor.source.fingerprint())
+        if checked is not None:
+            checked.add(motor.name)
         return motor.setup_diffs
 
     def _check_setup(self):
@@ -795,11 +804,16 @@ class PhaseCorrection:
 
     def _settle(self):
         """Apply, announce and publish, at a safe point."""
+        outer = self.settle_checked
+        self.settle_checked = set()
         try:
-            self._apply()
+            try:
+                self._apply()
+            finally:
+                self._announce()
+                self._update_status()
         finally:
-            self._announce()
-            self._update_status()
+            self.settle_checked = outer
 
     def _settle_quietly(self):
         """_settle from an event or timer, where an error would stop
@@ -896,6 +910,9 @@ class PhaseCorrection:
             if self._printing() or self.session is not None:
                 return
             self.toolhead.wait_moves()
+            if self.settle_checked is not None:
+                # A setup changed while this waited is checked afresh.
+                self.settle_checked.clear()
             self._read(motor, home=False)
             if not self._busy(self.reactor.monotonic()):
                 self._settle_quietly()
@@ -926,8 +943,9 @@ class PhaseCorrection:
     def _printing(self):
         now = self.reactor.monotonic()
         stats = self.printer.lookup_object('print_stats', None)
-        if stats is not None and stats.get_status(now).get('state') in (
-                'printing', 'paused'):
+        # print_stats' state, not its status, which also works out the
+        # filament used.
+        if stats is not None and stats.state in ('printing', 'paused'):
             return True
         pause = self.printer.lookup_object('pause_resume', None)
         return bool(pause is not None
