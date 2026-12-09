@@ -3,10 +3,12 @@
 real Moonraker except Klipper's status, which it replaces with a print's (the nozzle and bed holding, the chamber
 warming, the toolhead moving, progress, layers, and filament used), once a second as Klipper sends it through
 Moonraker.
-Nothing is sent to Klipper, so nothing moves or heats.
+Nothing is sent to Klipper, so nothing moves or heats. With `--status real` it passes Klipper's status through too,
+and `--screensaver NAME` answers the VO screen's saved preferences with that screensaver (and `--sleep MINUTES` with
+that sleep time), so standby can be measured with each one without saving a choice on the printer.
 
     python3 print_relay.py --listen /tmp/vo-print.sock [--moonraker ~/printer_data/comms/moonraker.sock]
-        [--file 3DBenchy.gcode.3mf]
+        [--file 3DBenchy.gcode.3mf] [--status print|real] [--screensaver clock|off|logo|gallery|spools|stats|rain] [--sleep 1]
 
 Then run the VO screen with VO_MOONRAKER_SOCKET=/tmp/vo-print.sock. Stdlib only, Python 3.7 or later.
 """
@@ -65,11 +67,12 @@ def frames(sock, buffer):
     return parts[:-1], parts[-1]
 
 
-def serve(client, upstream_path, filename):
+def serve(client, upstream_path, filename, fake_print, screensaver, sleep=None):
     upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     upstream.connect(upstream_path)
     lock = threading.Lock()
     subscribe_ids = set()
+    prefs_ids = set()
     job = Print(filename)
     subscribed = threading.Event()
     done = threading.Event()
@@ -88,8 +91,12 @@ def serve(client, upstream_path, filename):
             for m in messages:
                 try:
                     request = json.loads(m)
-                    if request.get("method") == "printer.objects.subscribe":
+                    if request.get("method") == "printer.objects.subscribe" and fake_print:
                         subscribe_ids.add(request.get("id"))
+                    params = request.get("params") or {}
+                    if (screensaver and request.get("method") == "server.database.get_item"
+                            and params.get("namespace") == "valve_oil_ui" and params.get("key") == "vo_screen"):
+                        prefs_ids.add(request.get("id"))
                 except ValueError:
                     pass
                 upstream.sendall(m + ETX)
@@ -107,8 +114,19 @@ def serve(client, upstream_path, filename):
                     message = json.loads(m)
                 except ValueError:
                     continue
-                if message.get("method") == "notify_status_update":
+                if message.get("method") == "notify_status_update" and fake_print:
                     continue  # the print's status replaces Klipper's
+                if message.get("id") in prefs_ids:
+                    prefs_ids.discard(message.get("id"))
+                    message.pop("error", None)
+                    result = message.setdefault("result", {"namespace": "valve_oil_ui", "key": "vo_screen"})
+                    value = result.get("value") if isinstance(result.get("value"), dict) else {}
+                    value["screensaver"] = screensaver
+                    if sleep is not None:
+                        value["sleep_minutes"] = sleep
+                    result["value"] = value
+                    send(json.dumps(message).encode())
+                    continue
                 if message.get("id") in subscribe_ids and "result" in message:
                     status = message["result"].setdefault("status", {})
                     for name, fields in job.status(time.time()).items():
@@ -131,7 +149,8 @@ def serve(client, upstream_path, filename):
                 break
         done.set()
 
-    threads = [threading.Thread(target=f, daemon=True) for f in (from_client, from_moonraker, inject)]
+    workers = (from_client, from_moonraker, inject) if fake_print else (from_client, from_moonraker)
+    threads = [threading.Thread(target=f, daemon=True) for f in workers]
     for t in threads:
         t.start()
     done.wait()
@@ -147,6 +166,9 @@ def main():
     parser.add_argument("--listen", required=True)
     parser.add_argument("--moonraker", default=os.path.expanduser("~/printer_data/comms/moonraker.sock"))
     parser.add_argument("--file", default="3DBenchy.gcode.3mf")
+    parser.add_argument("--status", choices=("print", "real"), default="print")
+    parser.add_argument("--screensaver")
+    parser.add_argument("--sleep", type=int)
     args = parser.parse_args()
     if os.path.exists(args.listen):
         os.unlink(args.listen)
@@ -155,7 +177,7 @@ def main():
     server.listen(4)
     while True:
         client, _ = server.accept()
-        threading.Thread(target=serve, args=(client, args.moonraker, args.file), daemon=True).start()
+        threading.Thread(target=serve, args=(client, args.moonraker, args.file, args.status == "print", args.screensaver, args.sleep), daemon=True).start()
 
 
 if __name__ == "__main__":

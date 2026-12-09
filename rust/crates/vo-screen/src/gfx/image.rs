@@ -208,6 +208,50 @@ impl Image {
         Image::from_bgra(image_id(&(self.id, w, h)), w, h, out)
     }
 
+    /// A canvas's pixels (`sw` by `sh`, as the canvas keeps them) shrunk to `w` by `h`, the same pixels
+    /// [`Image::resized`] gives for a picture of them, without copying them into one first: each new pixel's source
+    /// span is worked out as `resized` works it out, and summed in integers. A size that isn't smaller goes through
+    /// `resized`.
+    pub fn shrunk(id: u64, src: &[u32], sw: usize, sh: usize, w: usize, h: usize) -> Image {
+        let (sx, sy) = (sw as f32 / w.max(1) as f32, sh as f32 / h.max(1) as f32);
+        if sw == 0 || sh == 0 || w == 0 || h == 0 || src.len() != sw * sh || !(sx > 1.0 || sy > 1.0) {
+            let bgra = bytemuck::cast_slice::<u32, u8>(src).to_vec();
+            let img = Image::from_bgra(id, sw, sh, bgra).resized(w, h);
+            return Image { id, ..img };
+        }
+        let span = |i: usize, k: f32, n: usize| {
+            let a = (i as f32 * k) as usize;
+            let b = (((i + 1) as f32 * k).ceil() as usize).min(n);
+            (a, b.max(a + 1))
+        };
+        let cols: Vec<(usize, usize)> = (0..w).map(|x| span(x, sx, sw)).collect();
+        let mut out = vec![0u8; w * h * 4];
+        let mut acc = vec![[0u32; 4]; w];
+        for y in 0..h {
+            let (y0, y1) = span(y, sy, sh);
+            acc.fill([0; 4]);
+            for row in src[y0 * sw..y1 * sw].chunks_exact(sw) {
+                for (a, &(x0, x1)) in acc.iter_mut().zip(&cols) {
+                    for p in &row[x0..x1] {
+                        let b = p.to_ne_bytes();
+                        a[0] += b[0] as u32;
+                        a[1] += b[1] as u32;
+                        a[2] += b[2] as u32;
+                        a[3] += b[3] as u32;
+                    }
+                }
+            }
+            for (x, (a, &(x0, x1))) in acc.iter().zip(&cols).enumerate() {
+                let n = ((x1 - x0) * (y1 - y0)) as u32;
+                for c in 0..4 {
+                    // Rounded half up, as resized's division and round() give for these sums.
+                    out[(y * w + x) * 4 + c] = ((2 * a[c] + n) / (2 * n)) as u8;
+                }
+            }
+        }
+        Image::from_bgra(id, w, h, out)
+    }
+
     /// CSS `grayscale(1)` with `opacity`, as VO UI's faded thumbnail behind the part printed so far.
     pub fn grayscale(&self, opacity: f32) -> Image {
         let mut bgra = self.bgra.clone();
@@ -287,6 +331,34 @@ mod tests {
             Image::new(1, 2, 2, [[0, 0, 0, 255], [255, 255, 255, 255], [0, 0, 0, 255], [255, 255, 255, 255]].concat());
         let one = img.resized(1, 1);
         assert_eq!(one.bgra(), vec![128, 128, 128, 255]);
+    }
+
+    #[test]
+    fn shrinking_a_canvas_matches_resizing_a_picture_of_it() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for (sw, sh, w, h) in
+            [(800, 480, 184, 110), (800, 480, 60, 36), (97, 41, 30, 13), (64, 64, 63, 20), (8, 8, 16, 4)]
+        {
+            // Runs of one color with noise between, as drawings have, and every channel's extremes.
+            let src: Vec<u32> = (0..sw * sh)
+                .map(|i| match next() % 4 {
+                    0 => 0xffff_ffff,
+                    1 => 0xff00_0000 | (i as u32 / 7).wrapping_mul(0x0101_0101) & 0x00ff_ffff,
+                    _ => 0xff00_0000 | (next() as u32 & 0x00ff_ffff),
+                })
+                .collect();
+            let picture = Image::from_bgra(1, sw, sh, bytemuck::cast_slice::<u32, u8>(&src).to_vec());
+            let resized = picture.resized(w, h);
+            let shrunk = Image::shrunk(1, &src, sw, sh, w, h);
+            assert_eq!((shrunk.width, shrunk.height, shrunk.opaque), (resized.width, resized.height, resized.opaque));
+            assert!(shrunk.bgra() == resized.bgra(), "{sw}x{sh} to {w}x{h}");
+        }
     }
 
     #[test]

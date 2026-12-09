@@ -143,7 +143,8 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     if settings.picker || (tab == Tab::Settings && settings.pane == crate::screens::settings::Pane::Screen) {
         let r = crate::ui::frame::Renderer::new();
         let look = crate::screens::Look::new(&s.identity);
-        s.saver.previews = crate::screens::settings::saver::previews(&s, &look, &r.fonts, &r.icons);
+        let previews = crate::screens::settings::saver::previews(&mut s, &look, &r.fonts, &r.icons);
+        s.saver.previews = previews;
     }
     (s, View { tab, dialog, files, setup, print, qbox, control, preheat, settings, standby, toast })
 }

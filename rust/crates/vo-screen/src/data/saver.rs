@@ -74,8 +74,9 @@ pub struct SaverData {
     /// Seconds printed on each of the last seven local days, today last.
     pub week: Option<[f64; 7]>,
     pub rain: Option<Rain>,
-    /// Each screensaver drawn small for Settings' screensaver page, and smaller for its row on Settings → Screen.
-    pub previews: Vec<(crate::data::system::Saver, Rc<Image>, Rc<Image>)>,
+    /// Screensavers drawn small for Settings' screensaver page, and smaller for its row on Settings → Screen, while
+    /// Settings shows them.
+    pub previews: Vec<crate::screens::settings::saver::Preview>,
     /// When the data was last asked for.
     pub asked_at: Option<f64>,
 }
@@ -276,23 +277,50 @@ pub fn fit(w: usize, h: usize, bw: usize, bh: usize) -> (usize, usize) {
     (((w as f64 * k).round() as usize).max(1), ((h as f64 * k).round() as usize).max(1))
 }
 
-/// A timelapse JPEG decoded and fitted inside [`PHOTO_BOX`].
+/// A timelapse JPEG decoded and fitted inside [`PHOTO_BOX`]. libjpeg-turbo decodes it already scaled down, to the
+/// smallest of its eighths that leaves at least [`PHOTO_OVERSAMPLE`] source pixels across each pixel drawn, straight
+/// into the canvas's byte order, and that is averaged down to the box as a full-size decode was. A 1080p frame takes
+/// about 2 MB on the way instead of 17.
 pub fn decode_photo(path: &Path) -> Option<Image> {
     let meta = std::fs::metadata(path).ok()?;
     if meta.len() > MAX_PICTURE {
         return None;
     }
     let data = std::fs::read(path).ok()?;
-    let img: turbojpeg::Image<Vec<u8>> = turbojpeg::decompress(&data, turbojpeg::PixelFormat::RGBA).ok()?;
-    let (w, h) = (img.width, img.height);
-    let mut rgba = Vec::with_capacity(w * h * 4);
-    for row in 0..h {
-        rgba.extend_from_slice(&img.pixels[row * img.pitch..row * img.pitch + w * 4]);
-    }
+    let mut decoder = turbojpeg::Decompressor::new().ok()?;
+    let header = decoder.read_header(&data).ok()?;
+    let (fw, fh) = fit(header.width, header.height, PHOTO_BOX.0, PHOTO_BOX.1);
+    let factor = photo_scale(header.width, header.height, fw, fh);
+    decoder.set_scaling_factor(factor).ok()?;
+    let (w, h) = (factor.scale(header.width), factor.scale(header.height));
+    let mut bgra = vec![0u8; w * h * 4];
+    let out = turbojpeg::Image {
+        pixels: bgra.as_mut_slice(),
+        width: w,
+        pitch: w * 4,
+        height: h,
+        format: turbojpeg::PixelFormat::BGRA,
+    };
+    decoder.decompress(&data, out).ok()?;
+    drop(data);
     let id = image_id(&(path, meta.len(), meta.modified().ok()));
-    let full = Image::new(id, w, h, rgba);
-    let (fw, fh) = fit(w, h, PHOTO_BOX.0, PHOTO_BOX.1);
-    Some(full.resized(fw, fh))
+    let decoded = Image::from_bgra(id, w, h, bgra);
+    Some(decoded.resized(fw, fh))
+}
+
+/// Source pixels a decoded photo keeps across each pixel it's drawn at, at least.
+const PHOTO_OVERSAMPLE: usize = 2;
+
+/// The smallest scale libjpeg-turbo offers, up to whole size, that keeps [`PHOTO_OVERSAMPLE`] source pixels for each
+/// of `fw` by `fh`, or whole size when none does.
+fn photo_scale(w: usize, h: usize, fw: usize, fh: usize) -> turbojpeg::ScalingFactor {
+    let mut factors: Vec<_> =
+        turbojpeg::Decompressor::supported_scaling_factors().into_iter().filter(|f| f.num() <= f.denom()).collect();
+    factors.sort_by_key(|f| f.num() * 840 / f.denom());
+    factors
+        .into_iter()
+        .find(|f| f.scale(w) >= fw * PHOTO_OVERSAMPLE && f.scale(h) >= fh * PHOTO_OVERSAMPLE)
+        .unwrap_or(turbojpeg::ScalingFactor::ONE)
 }
 
 /// A slicer thumbnail decoded at [`THUMB_SIDE`] (or, for test fixtures, an SVG).
@@ -326,6 +354,74 @@ pub fn picture(gcodes: Option<&Path>, timelapse: Option<&Path>, item: &GalleryIt
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The old decode: whole size, then averaged down.
+    fn decode_photo_whole(path: &Path) -> Image {
+        let data = std::fs::read(path).unwrap();
+        let img = turbojpeg::decompress(&data, turbojpeg::PixelFormat::RGBA).unwrap();
+        let (w, h) = (img.width, img.height);
+        let mut rgba = Vec::with_capacity(w * h * 4);
+        for row in 0..h {
+            rgba.extend_from_slice(&img.pixels[row * img.pitch..row * img.pitch + w * 4]);
+        }
+        let (fw, fh) = fit(w, h, PHOTO_BOX.0, PHOTO_BOX.1);
+        Image::new(1, w, h, rgba).resized(fw, fh)
+    }
+
+    /// How a scaled decode compares with a whole one, for `VO_SCREEN_PHOTOS` (a folder of JPEGs):
+    /// `VO_SCREEN_PHOTOS=dir cargo test -p vo-screen --release -- --ignored photo_decode --nocapture`.
+    #[test]
+    #[ignore]
+    fn photo_decode_against_a_whole_decode() {
+        let dir = std::env::var("VO_SCREEN_PHOTOS").expect("VO_SCREEN_PHOTOS");
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let (a, b) = (decode_photo(&path).unwrap(), decode_photo_whole(&path));
+            assert_eq!((a.width, a.height), (b.width, b.height));
+            // Both side by side, for a look, with `VO_SCREEN_PHOTOS_OUT` (a folder).
+            if let Some(out) = std::env::var_os("VO_SCREEN_PHOTOS_OUT") {
+                let mut rgba = Vec::new();
+                for y in 0..a.height {
+                    for img in [&a, &b] {
+                        for px in img.bgra()[y * img.width * 4..(y + 1) * img.width * 4].chunks_exact(4) {
+                            rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
+                        }
+                    }
+                }
+                let name = path.file_name().unwrap().to_string_lossy().replace(".jpg", ".png");
+                let file = std::fs::File::create(std::path::Path::new(&out).join(name)).unwrap();
+                let mut enc = png::Encoder::new(file, (a.width * 2) as u32, a.height as u32);
+                enc.set_color(png::ColorType::Rgba);
+                enc.write_header().unwrap().write_image_data(&rgba).unwrap();
+            }
+            let (mut sq, mut worst, mut off) = (0f64, 0u8, 0usize);
+            for (x, y) in a.bgra().iter().zip(b.bgra()) {
+                let d = x.abs_diff(*y);
+                sq += (d as f64).powi(2);
+                worst = worst.max(d);
+                off += (d > 8) as usize;
+            }
+            let mse = sq / a.bgra().len() as f64;
+            let psnr = 10.0 * (255f64.powi(2) / mse.max(1e-9)).log10();
+            let t = std::time::Instant::now();
+            for _ in 0..5 {
+                decode_photo(&path);
+            }
+            let scaled = t.elapsed() / 5;
+            let t = std::time::Instant::now();
+            for _ in 0..5 {
+                decode_photo_whole(&path);
+            }
+            let whole = t.elapsed() / 5;
+            println!(
+                "{}: {}x{}, PSNR {psnr:.1} dB, largest difference {worst}, channels off by more than 8: {off}, \
+                 {scaled:?} against {whole:?}",
+                path.display(),
+                a.width,
+                a.height
+            );
+        }
+    }
 
     #[test]
     fn the_gallery_takes_finished_prints_with_their_filament() {

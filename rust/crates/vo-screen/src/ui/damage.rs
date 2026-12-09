@@ -13,9 +13,21 @@ use crate::gfx::hash::FxHashMap;
 const WHOLE_SHARE: f64 = 0.6;
 const WHOLE_SLACK: f64 = 1.2;
 
+/// The tallies [`damage`] counts steps in, kept between frames so a frame doesn't allocate them again.
+#[derive(Default)]
+pub struct Tallies {
+    counts: FxHashMap<u64, i32>,
+    gone: FxHashMap<u64, i32>,
+}
+
 /// The areas to redraw to turn `old` into `new` on a `screen`-sized panel.
 pub fn damage(old: &[Item], new: &[Item], screen: IRect) -> Vec<IRect> {
-    let mut seeds = changed(old, new);
+    damage_with(&mut Tallies::default(), old, new, screen)
+}
+
+/// [`damage`], counting in tallies kept from frame to frame.
+pub fn damage_with(tallies: &mut Tallies, old: &[Item], new: &[Item], screen: IRect) -> Vec<IRect> {
+    let mut seeds = changed(tallies, old, new);
     if seeds.is_empty() {
         return seeds;
     }
@@ -63,8 +75,10 @@ pub fn damage(old: &[Item], new: &[Item], screen: IRect) -> Vec<IRect> {
 }
 
 /// Bounds of the steps only one of the two frames has, counting repeats.
-fn changed(old: &[Item], new: &[Item]) -> Vec<IRect> {
-    let mut counts: FxHashMap<u64, i32> = FxHashMap::default();
+fn changed(tallies: &mut Tallies, old: &[Item], new: &[Item]) -> Vec<IRect> {
+    let Tallies { counts, gone } = tallies;
+    counts.clear();
+    gone.clear();
     for item in old {
         *counts.entry(item.hash).or_default() += 1;
     }
@@ -76,7 +90,7 @@ fn changed(old: &[Item], new: &[Item]) -> Vec<IRect> {
         }
     }
     // What's left of the old frame is gone from the new one.
-    let mut gone: FxHashMap<u64, i32> = counts.into_iter().filter(|(_, n)| *n > 0).collect();
+    gone.extend(counts.iter().filter(|(_, n)| **n > 0).map(|(k, n)| (*k, *n)));
     for item in old.iter().rev() {
         if let Some(n) = gone.get_mut(&item.hash) {
             if *n > 0 {
