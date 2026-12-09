@@ -275,6 +275,16 @@ describe('shownButtons', () => {
     expect(shown(b, SLOT_2A)).toEqual({ load: true, unload: false, eject: true, cut: false })
   })
 
+  it('hides Load with Use QIDI Box off and keeps Unload and Eject for a slot loaded before it went off', () => {
+    // A Box slot's Load drives the Box whatever Use QIDI Box says, and with the Box's tube off for the external spool
+    // it fed the slot's filament out of the hub (2026-12-09).
+    const b = box({ commands: VALVE_OIL_COMMANDS, variables: { enable_box: 0, last_load_slot: 'slot5' }, status: { ...inlets(SLOT_2A, SLOT_2B), box_extras: { b_endstop_state: 0 } } })
+    expect(slotActions(b, slotByIndex(b, SLOT_2A)!).load).toBe(false)
+    expect(shown(b, SLOT_2A)).toEqual({ load: false, unload: false, eject: true, cut: false })
+    expect(slotActions(b, slotByIndex(b, SLOT_2B)!)).toMatchObject({ unload: true, eject: true })
+    expect(shown(b, SLOT_2B)).toEqual({ load: false, unload: true, eject: true, cut: true })
+  })
+
   it('shows an empty slot none of them', () => {
     expect(shown(box({ commands: VALVE_OIL_COMMANDS }), SLOT_2B)).toEqual({ load: false, unload: false, eject: false, cut: false })
   })

@@ -14,6 +14,8 @@ A normal print end restores the default tool mapping, T0 → 1A, T1 → 1B, and 
 
 **Use QIDI Box** decides whether prints load filament from the Box. Switch it on the QIDI Box card in Valve Oil UI or on the VO screen's Box tab. It applies to every later print, including prints sent straight from a slicer, until you switch it back. It can't be changed during a print.
 
+While **Use QIDI Box** is off, the Box loads nothing. A Box slot's Load is hidden in Valve Oil UI, on the VO screen, and on Fluidd's Box card, and a load from the touchscreen or the console says `Use QIDI Box is off` and doesn't move or heat anything. Turn **Use QIDI Box** on to load a slot. Unload and Eject still work, so a slot loaded before you turned it off can come out of the toolhead.
+
 For one print, choose **External spool** for a filament in Valve Oil UI's print dialog or on the VO screen before starting. Every filament in the file then prints from the external spool, and **Use QIDI Box** is on again after the print ends.
 
 When a print starts with **Use QIDI Box** on, filament at the toolhead, and the Box hub empty, the filament can only be the external spool's, so the Box doesn't try to load a slot:

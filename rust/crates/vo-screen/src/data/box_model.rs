@@ -31,6 +31,8 @@ pub struct BoxModel {
     pub base: BoxState,
     pub ready: bool,
     pub has_controller: bool,
+    /// Use QIDI Box (`enabled`). Off, the Box loads nothing, so a slot has no Load.
+    pub enabled: bool,
     pub auto_reload: bool,
     pub reload_groups: HashMap<usize, ReloadGroup>,
     pub last_load_slot: Option<usize>,
@@ -396,6 +398,7 @@ pub fn derive(s: &State) -> BoxModel {
     BoxModel {
         ready,
         has_controller,
+        enabled: qbox::box_enabled(p),
         auto_reload,
         reload_groups: if auto_reload { reload_groups(&base.slots) } else { HashMap::new() },
         last_load_slot: slot_number(p.variable("last_load_slot")),
@@ -472,7 +475,7 @@ pub fn slot_actions(b: &BoxModel, slot: &Slot) -> SlotActions {
         eject = ok;
     }
     SlotActions {
-        load: (base && !at_hub_loaded) || (external && b.toolhead_filament == Some(false)),
+        load: (base && b.enabled && !at_hub_loaded) || (external && b.toolhead_filament == Some(false)),
         unload,
         eject,
         rfid: base,
@@ -532,7 +535,9 @@ pub fn shown_buttons(b: &BoxModel, slot: &Slot) -> Shown {
     }
     // At the toolhead: QIDI's hub sensor has it from this slot, stranded filament from it, or QIDI's loaded slot.
     let at_toolhead = a.unload || (!a.load && b.base.loaded == Some(slot.index));
-    Shown { load: !at_toolhead, unload: at_toolhead, eject: true, cut: b.can_cut && at_toolhead }
+    // With Use QIDI Box off the Box loads nothing, so Load is hidden. Unload and Eject stay, for a slot loaded before
+    // the switch was turned off.
+    Shown { load: !at_toolhead && b.enabled, unload: at_toolhead, eject: true, cut: b.can_cut && at_toolhead }
 }
 
 /// `slotOverline`: the slot, its tools, and whether it's loaded.
@@ -801,7 +806,7 @@ mod tests {
             "webhooks": {"state": "ready"},
             "print_stats": {"state": "standby"},
             "multi_color_controller": {"task": {"current_queue": [], "current_step": "", "is_paused": false}},
-            "save_variables": {"variables": {"box_count": 1, "slot_sync": "slot1", "last_load_slot": "slot1", "value_t0": "slot0", "value_t1": "slot1"}},
+            "save_variables": {"variables": {"box_count": 1, "enable_box": 1, "slot_sync": "slot1", "last_load_slot": "slot1", "value_t0": "slot0", "value_t1": "slot1"}},
             "box_extras": {"b_endstop_state": 0, "box_button_state": 0},
             "filament_switch_sensor filament_switch_sensor": {"filament_detected": true},
             "box_stepper slot0": {"runout_button": 0},
@@ -858,6 +863,24 @@ mod tests {
         let down = derive(&down);
         let a = slot_actions(&down, down.slot(1).unwrap());
         assert!(!a.load && !a.unload && !a.rfid && !a.cut && !a.edit);
+    }
+
+    #[test]
+    fn use_qidi_box_off_hides_load_and_keeps_unload_and_eject() {
+        // A Box slot's Load drives the Box whatever Use QIDI Box says, and with its tube off for the external spool
+        // the Box fed the slot's filament out of the hub (2026-12-09). Off, slots have no Load, and a slot loaded
+        // before the switch went off still unloads and ejects.
+        let mut v = one_box(json!({}));
+        v["save_variables"]["variables"]["enable_box"] = json!(0);
+        let b = derive(&state(v, &["VO_CUT_FILAMENT"]));
+        assert!(!b.enabled);
+        let waiting = b.slot(0).unwrap();
+        assert!(!slot_actions(&b, waiting).load && slot_actions(&b, waiting).eject);
+        assert_eq!(shown_buttons(&b, waiting), Shown { load: false, unload: false, eject: true, cut: false });
+        let loaded = b.slot(1).unwrap();
+        let a = slot_actions(&b, loaded);
+        assert!(a.unload && a.eject && a.cut);
+        assert_eq!(shown_buttons(&b, loaded), Shown { load: false, unload: true, eject: true, cut: true });
     }
 
     #[test]

@@ -48,6 +48,14 @@
 # print. T_MANAGER now runs only while a print is running or paused; otherwise
 # it says to load the slot instead.
 #
+# Box loads with Use QIDI Box off: QIDI's LOAD_FILAMENT_CONTROL of a Box
+# slot ignores enable_box, so with the Box's tube taken off for the external
+# spool a load from any client fed the slot's filament out of the hub
+# (operator klippy.log, Plus 5, 2026-12-09, from Fluidd's Box card). While
+# enable_box isn't 1, a Box slot's load is refused with how to turn the Box
+# on; the external spool's load, and every unload and eject, run as before,
+# so a slot loaded before the switch went off still comes out.
+#
 # Relative positioning left over from an earlier command, such as G91 from a
 # script that stopped with an error before its G90, sent QIDI's flows'
 # absolute moves off the bed: MOVE_TO_TRASH, which sets no G90, failed with "Move out
@@ -664,6 +672,7 @@ class BoxFlowRecovery:
         self._fix_external_wipe()
         for name, handler in (
                 ("FLOW_STOP", self.cmd_FLOW_STOP),
+                ("LOAD_FILAMENT_CONTROL", self.cmd_LOAD_FILAMENT_CONTROL),
                 ("UNLOAD_FILAMENT_CONTROL", self.cmd_UNLOAD_FILAMENT_CONTROL),
                 ("EJECT_FILAMENT_CONTROL", self.cmd_EJECT_FILAMENT_CONTROL),
                 ("T_MANAGER", self.cmd_T_MANAGER),
@@ -1749,6 +1758,27 @@ class BoxFlowRecovery:
         if self._print_state() == "printing":
             self.gcode.run_script_from_command("PAUSE")
         return True
+
+    # ------------------------------------------------------------ Box loads
+    def _box_enabled(self):
+        save_vars = self.printer.lookup_object("save_variables", None)
+        variables = getattr(save_vars, "allVariables", None) or {}
+        try:
+            return int(str(variables.get("enable_box", 0)).strip()) == 1
+        except ValueError:
+            return False
+
+    def cmd_LOAD_FILAMENT_CONTROL(self, gcmd):
+        number = gcmd.get_int("SLOT", None)
+        if number is not None and 0 <= number < 16 \
+                and not self._box_enabled():
+            message = ("Box load of %s not run: Use QIDI Box is off, so the "
+                       "Box loads nothing. Turn Use QIDI Box on to load "
+                       "from the Box. Unload and eject still work."
+                       % slot_label("slot%d" % number))
+            logging.info("vo_box_flow_recovery: %s", message)
+            raise gcmd.error(message)
+        return self.originals["LOAD_FILAMENT_CONTROL"](gcmd)
 
     # --------------------------------------------------- unload and eject
     def cmd_UNLOAD_FILAMENT_CONTROL(self, gcmd):

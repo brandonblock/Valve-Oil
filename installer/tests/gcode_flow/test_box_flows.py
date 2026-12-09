@@ -433,6 +433,41 @@ class BoxFlowTests(checks.FlowTestCase):
                 self.assertEqual(printer.vendor.codes, ["QDE_004_005"])
                 self.assertFalse(printer.is_shutdown())
 
+    def test_use_qidi_box_off_refuses_a_box_load_and_still_unloads_and_ejects(self):
+        """QIDI's LOAD_FILAMENT_CONTROL of a Box slot ignores enable_box. With the Box's tube taken off for the external
+        spool and Use QIDI Box off, a Load on Fluidd's Box card heated to 275 °C and fed 1D out of the hub into the
+        printer until the operator's emergency stop (operator klippy.log, Plus 5, 2026-12-09). Off, a Box slot's load
+        moves and heats nothing and says to turn the Box on; a slot loaded before the switch went off still unloads,
+        and an eject still runs."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id, case="load"):
+                box = BoxSetup(boxes=1, enable_box=0, tools={0: "slot0", 1: "slot1"}, loaded_slot=EMPTY_SLOT,
+                               hub=None)
+                printer = self.printer(printer_id, box)
+                printer.set_filament_detected(False)
+                printer.trace.clear()
+                with self.assertRaisesRegex(printer.command_error, "Box load of 1B not run: Use QIDI Box is off"):
+                    printer.command("LOAD_FILAMENT_CONTROL SLOT=1")
+                self.assertEqual(printer.toolhead.moves, [])
+                self.assertEqual(printer.toolhead.extruder.heater.targets, [])
+                self.assertIsNone(printer.status("multi_color_controller")["task"]["flow_id"])
+                self.assertNotEqual(printer.variables()["last_load_slot"], "slot1")
+            with self.subTest(printer=printer_id, case="unload"):
+                printer = self.printer(printer_id, BoxSetup(**dict(LOADED, enable_box=0)))
+                printer.command("UNLOAD_FILAMENT_CONTROL SLOT=0")
+                checks.assert_no_errors(self, printer)
+                self.assert_parked_off(printer)
+                self.assertEqual(checks.cuts(printer), 1)
+                self.assertFalse(printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
+            with self.subTest(printer=printer_id, case="eject"):
+                box = BoxSetup(boxes=1, enable_box=0, tools={0: "slot0", 1: "slot1"}, loaded_slot=EMPTY_SLOT,
+                               hub=None)
+                printer = self.printer(printer_id, box)
+                printer.set_filament_detected(False)
+                printer.command("EJECT_FILAMENT_CONTROL SLOT=1")
+                checks.assert_no_errors(self, printer)
+                self.assertIsNone(printer.status("multi_color_controller")["task"]["flow_id"])
+
     def test_an_external_spool_unload_on_a_box_printer_cuts_and_parks(self):
         """With the external spool loaded (last_load_slot slot16) an unload runs QIDI's external flow 7: park at the
         chute, cut and pull 60 mm back, wipe, and park with the heater off."""

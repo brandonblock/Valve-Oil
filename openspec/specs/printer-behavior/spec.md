@@ -943,6 +943,21 @@ With a USB Box attached and Use QIDI Box on, when print start finds filament at 
 - **WHEN** the hub sensor detects filament or reports nothing, the toolhead sensor detects nothing, Use QIDI Box is off, no Box is attached, or the Box adapter is not the USB adapter
 - **THEN** print start prepares filament as it did before
 
+### Requirement: QIDI Box slots load only with Use QIDI Box on
+Valve Oil's configuration SHALL refuse `LOAD_FILAMENT_CONTROL` of a Box slot, from any client, while Use QIDI Box is off, moving and heating nothing and saying in the console that Use QIDI Box is off and how to turn it on. The external spool's load, and every unload and eject, SHALL run as before.
+
+#### Scenario: A Box slot's load with Use QIDI Box off
+- **WHEN** `LOAD_FILAMENT_CONTROL SLOT=<n>` names a Box slot while saved `enable_box` is not 1
+- **THEN** the command fails with that message, no vendor Box flow starts, nothing moves, and no heater target changes
+
+#### Scenario: A slot loaded before Use QIDI Box was turned off
+- **WHEN** a Box slot's filament is at the toolhead and Use QIDI Box is off
+- **THEN** its unload and eject run as they do with Use QIDI Box on
+
+#### Scenario: Use QIDI Box on
+- **WHEN** a Box slot's load runs with saved `enable_box` 1
+- **THEN** the vendor load runs unchanged
+
 ### Requirement: QIDI Box tool change only during a print
 Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused. Otherwise it SHALL move nothing and the console SHALL say how to load a slot instead. During a print, a vendor tool-change step that raises an error instead of failing SHALL pause the tool-change flow on that step and pause the print, as a failed step does, unless Klipper has shut down.
 

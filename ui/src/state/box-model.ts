@@ -240,7 +240,7 @@ export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
     eject = ok
   }
   return {
-    load: (base && !atHubLoaded) || (external && box.toolheadFilament === false),
+    load: (base && box.enabled && !atHubLoaded) || (external && box.toolheadFilament === false),
     unload,
     eject,
     rfid: base,
@@ -257,7 +257,8 @@ export type ShownButtons = { load: boolean; unload: boolean; eject: boolean; cut
 
 /**
  * Which of Load, Unload, Eject, and Cut a slot shows: only those that fit where its filament is. Unload and Eject once
- * it's at the toolhead, Load and Eject while it's at its slot, and Cut only for the filament at the toolhead. An empty
+ * it's at the toolhead, Load and Eject while it's at its slot (Eject alone with Use QIDI Box off), and Cut only for
+ * the filament at the toolhead. An empty
  * slot has none of them. With no Box, the external spool shows Load or Unload as the toolhead sensor says, and both
  * when it says nothing. The VO screen's `shown_buttons` is the same.
  */
@@ -271,7 +272,9 @@ export function shownButtons(box: BoxState, slot: QidiBoxSlot): ShownButtons {
   if (!slot.present) return { load: false, unload: false, eject: false, cut: false }
   // At the toolhead: the hub sensor has it from this slot, stranded filament from it, or QIDI's loaded slot.
   const atToolhead = a.unload || (!a.load && box.loadedSlot === slot.index)
-  return { load: !atToolhead, unload: atToolhead, eject: true, cut: box.canCut && atToolhead }
+  // With Use QIDI Box off the Box loads nothing (vo_box_flow_recovery refuses it), so Load is hidden. Unload and
+  // Eject stay, for a slot loaded before the switch was turned off.
+  return { load: !atToolhead && box.enabled, unload: atToolhead, eject: true, cut: box.canCut && atToolhead }
 }
 
 function strandedHint(box: BoxState, slot: QidiBoxSlot) {
