@@ -5,10 +5,12 @@ cases also hold the installer and the launcher to the same marker."""
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import io
 import json
 import os
 import shutil
+import sys
 import types
 import unittest
 from pathlib import Path
@@ -168,6 +170,29 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(started["args"], ["/home/qidi/klippy-env/bin/python", *QIDI_ARGS[1:]])
         self.assertEqual(self.status()["code"], "arguments_unrecognized")
 
+    def test_a_tree_staged_with_its_bytecode_still_starts(self):
+        # Install compiles the tree with Klipper's Python, so Klipper's first start on it reads bytecode instead of
+        # compiling every module. The bytecode is beside the files the marker records and changes none of them.
+        for python in (Path(sys.executable), self.root / "missing-python"):
+            with self.subTest(python=python.name):
+                manifest, tree_source = fake_klipper_tree(self.root, load_manifest(REPO_ROOT / "installer/package.yaml"),
+                                                          FIRMWARE, unit=False)
+                shutil.rmtree(self.tree)
+                with tree_source:
+                    tree = klipper_tree.plan(
+                        source=klipper_tree.TREE_SOURCE, printer="max4", firmware=FIRMWARE, package_version="test",
+                        extra_modules=(), qidi_modules=manifest.system_optimizations.klipper_tree.modules_for(FIRMWARE),
+                    )
+                    klipper_tree.stage(tree, self.tree, qidi_klippy=self.qidi, soc=SOC, python=python)
+                    self.assertEqual(klipper_tree.state(self.tree, tree), klipper_tree.CURRENT)
+                    modules = [path for path in self.tree.rglob("*.py")]
+                    compiled = [Path(importlib.util.cache_from_source(str(path))).is_file() for path in modules]
+                    self.assertTrue(modules)
+                    # A Python that can't run leaves the tree as it would be without the bytecode.
+                    self.assertEqual(compiled, [python.exists()] * len(modules))
+                    self.assertEqual(self.start()["args"][1], str(self.tree / "klippy/klippy.py"))
+                    self.assertEqual(self.status()["running"], "valve_oil")
+
     def test_three_starts_without_ready_fall_back_until_chosen_again(self):
         for attempt in (1, 2, 3):
             self.start()
@@ -261,6 +286,25 @@ class InstallHoldTests(unittest.TestCase):
 
 
 class PackageTreeTests(unittest.TestCase):
+    def test_the_prepared_c_declarations_are_the_trees_own(self):
+        # chelper loads _chelper_cdef.py in place of parsing its declarations at every start, and only while it was
+        # made from them; scripts/build_klipper_chelper.py makes it again after they change.
+        chelper = klipper_tree.TREE_SOURCE / "klippy/chelper"
+        source = load_source("vo_chelper_under_test", chelper / "__init__.py")
+        prepared = (chelper / "_chelper_cdef.py").read_text(encoding="utf-8")
+        self.assertIn(f"\nDEFS_SHA256 = {source.defs_sha256()!r}\n", prepared)
+        try:
+            import cffi
+        except ImportError:
+            return
+        ffi = cffi.FFI()
+        for declarations in source.defs_all:
+            ffi.cdef(declarations)
+        ffi.set_source("_chelper_cdef", None)
+        generated = temp_path("vo-chelper-cdef-") / "_chelper_cdef.py"
+        ffi.emit_python_code(str(generated))
+        self.assertIn(generated.read_text(encoding="utf-8"), prepared)
+
     def test_the_package_tree_has_moonrakers_config_and_docs_folders(self):
         # Moonraker warns `Supplied path (/home/qidi/vo-klipper/config) for (config_examples) is invalid` without them.
         for name in klipper_tree.MOONRAKER_DIRS:

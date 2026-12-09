@@ -1414,6 +1414,8 @@ class KlipperSwitchTest(unittest.TestCase):
         for timer in list(sim.reactor.timers):
             if timer.waketime <= sim.reactor.now:
                 timer.waketime = timer.callback(sim.reactor.now)
+        if sim.switch.ready_writer is not None:
+            sim.switch.ready_writer.join(10)
         return sim
 
     def command(self, sim, **params):
