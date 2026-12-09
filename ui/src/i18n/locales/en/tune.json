@@ -127,27 +127,18 @@
     "endstops": "Endstops",
     "refresh": "Refresh",
     "refresh_endstops": "Refresh endstops",
-    "endstop": "Endstop {{name}}",
     "triggered": "TRIGGERED",
     "open": "OPEN",
-    "endstops_empty": "Use the refresh button to update endstop status.",
-    "endstops_note": "The nozzle is the Z probe. QUERY_PROBE can't check its load cell; use the load-cell check instead.",
     "probe_accuracy": "Probe accuracy",
     "samples": "Samples",
     "run_center": "Run at bed center",
     "run_here": "Run here",
-    "accuracy_hint_center": "Homes, moves to the middle of the bed at Z10, and probes the same spot again and again. The range and deviation show how repeatable the probe is.",
-    "accuracy_hint_here": "Probes the same spot again and again. The range and deviation show how repeatable the probe is.",
     "samples_count_one": "{{count}} sample",
     "samples_count_other": "{{count}} samples",
-    "z_offset": "Probe Z offset",
-    "z_offset_hint": "PROBE_CALIBRATE probes the bed, then you lower the nozzle onto a sheet of paper. The difference becomes the probe's Z offset, saved with Save config.",
-    "probe_calibrate": "Probe calibrate",
-    "z_endstop_calibrate": "Z endstop calibrate"
-  },
-  "probe": {
-    "saved": "Saved",
-    "new": "New"
+    "no_run": "No run yet",
+    "samples_chart": "Each sample against the median",
+    "sample_tip": "Sample {{n}}: {{off}} µm",
+    "axis_um": "{{v}} µm"
   },
   "load_cell": {
     "title": "Nozzle load-cell check",
@@ -159,9 +150,9 @@
     "rule_reach": "Make sure you can reach the nozzle and it's clear of the bed. Don't home to prepare.",
     "rule_prompts": "Follow the prompts here: press lightly upward on the nozzle only when told to. Never force it.",
     "start": "Start the check",
+    "duration": "About 40 s · no motion",
     "measuring": "Measuring...",
     "press_hint": "Press lightly upward only at PRESS, and let go when told to stop.",
-    "about": "Checks that the nozzle load cell, which is both the probe and the Z endstop, responds to light pressure. No motion.",
     "metrics": "Signal change {{change}} counts (needed {{needed}}); baseline noise {{noise}}; release error {{release}}.",
     "caution": "A detected response does not verify the homing trigger. For any other result, don't press harder, and don't home or probe until the cause is understood."
   },
@@ -446,22 +437,17 @@
     },
     "probe_accuracy": {
       "title": "Probe accuracy",
-      "what": "Probes the same spot many times and reports how much the readings spread.",
+      "what": "Homes, moves to the middle of the bed at Z10, and probes the same spot again and again. The chart shows each sample above or below their median, and the shaded band is the range.",
       "use": "A standard deviation under about 0.005 mm is good. A larger spread usually means a dirty nozzle or bed, or something loose on the toolhead. Clean the nozzle tip and run it again."
-    },
-    "z_offset": {
-      "title": "Z offset",
-      "what": "Sets how far the nozzle is from the bed when the probe triggers, by lowering the nozzle onto a sheet of paper.",
-      "use": "Lower the nozzle until the paper drags slightly, accept, then save the config. Change it only when first layers are always too squashed or too high, not for one bad print."
     },
     "load_cell": {
       "title": "Load-cell check",
-      "what": "Checks that the nozzle's load cell feels a light press on the nozzle. Nothing moves.",
+      "what": "Checks that the nozzle's load cell, which is both the probe and the Z endstop, feels a light press on the nozzle. Nothing moves.",
       "use": "Press the nozzle up gently when asked. If it doesn't register, clean the nozzle and check the toolhead's cable before probing, because probing depends on it."
     },
     "endstops": {
       "title": "Endstops",
-      "what": "Shows whether each endstop is triggered right now.",
+      "what": "Shows whether each endstop is triggered right now. The nozzle is the Z probe, and this can't check its load cell. Use the load-cell check for that.",
       "use": "Press a switch by hand and refresh. It should read triggered while held and open when let go. One that never changes points at its wiring or switch."
     },
     "live": {
