@@ -203,10 +203,17 @@ export type SlotActions = { load: boolean; unload: boolean; eject: boolean; rfid
 
 /**
  * With no Box connected, the external spool loads and unloads through QIDI's controller, as from the touchscreen:
- * LOAD_FILAMENT_CONTROL and UNLOAD_FILAMENT_CONTROL with slot 16. With a Box, the Box card leaves loading it to the
- * Box's own flows.
+ * LOAD_FILAMENT_CONTROL and UNLOAD_FILAMENT_CONTROL with slot 16.
  */
 export const externalSpoolLoads = (box: BoxState) => box.boxCount === 0 && box.hasController
+
+/**
+ * With a Box connected, the external spool has Load into an empty toolhead while the Box hub is clear. QIDI then runs
+ * its external-spool load whatever slot it last loaded: it heats, waits for the filament to be pushed into the
+ * toolhead, and purges it at the chute.
+ */
+export const externalSpoolLoadsWithBox = (box: BoxState) =>
+  box.boxCount > 0 && box.hasController && box.toolheadFilament === false && box.hubSensor != null && box.hubSensor !== 0
 
 /**
  * With a Box connected, the external spool has Unload, offered for filament at the toolhead while the Box hub is clear
@@ -230,6 +237,7 @@ export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
   // The external spool loads into an empty toolhead and unloads what the toolhead sensor detects.
   const external = !isBox && !box.busy && externalSpoolLoads(box)
   const externalWithBox = !isBox && !box.mappingLocked && externalSpoolUnloadsWithBox(box) && box.externalAtToolhead
+  const externalLoadWithBox = !isBox && !box.mappingLocked && externalSpoolLoadsWithBox(box)
   let unload = (base && atHubLoaded) || (external && box.toolheadFilament === true) || externalWithBox
   let eject = base
   // Filament stranded between the hub and the toolhead can be unloaded or ejected even while a failed flow is paused,
@@ -240,7 +248,7 @@ export function slotActions(box: BoxState, slot: QidiBoxSlot): SlotActions {
     eject = ok
   }
   return {
-    load: (base && !atHubLoaded) || (external && box.toolheadFilament === false),
+    load: (base && box.enabled && !atHubLoaded) || (external && box.toolheadFilament === false) || externalLoadWithBox,
     unload,
     eject,
     rfid: base,
@@ -257,7 +265,8 @@ export type ShownButtons = { load: boolean; unload: boolean; eject: boolean; cut
 
 /**
  * Which of Load, Unload, Eject, and Cut a slot shows: only those that fit where its filament is. Unload and Eject once
- * it's at the toolhead, Load and Eject while it's at its slot, and Cut only for the filament at the toolhead. An empty
+ * it's at the toolhead, Load and Eject while it's at its slot (Eject alone with Use QIDI Box off), and Cut only for
+ * the filament at the toolhead. An empty
  * slot has none of them. With no Box, the external spool shows Load or Unload as the toolhead sensor says, and both
  * when it says nothing. The VO screen's `shown_buttons` is the same.
  */
@@ -266,12 +275,14 @@ export function shownButtons(box: BoxState, slot: QidiBoxSlot): ShownButtons {
   if (slot.index === QIDI_BOX_EXTERNAL_SLOT) {
     const cut = box.canCut && box.loadedSlot === slot.index
     if (externalSpoolLoads(box)) return { load: box.toolheadFilament !== true, unload: box.toolheadFilament !== false, eject: false, cut }
-    return { load: false, unload: externalSpoolUnloadsWithBox(box), eject: false, cut }
+    return { load: externalSpoolLoadsWithBox(box), unload: box.toolheadFilament !== false && externalSpoolUnloadsWithBox(box), eject: false, cut }
   }
   if (!slot.present) return { load: false, unload: false, eject: false, cut: false }
   // At the toolhead: the hub sensor has it from this slot, stranded filament from it, or QIDI's loaded slot.
   const atToolhead = a.unload || (!a.load && box.loadedSlot === slot.index)
-  return { load: !atToolhead, unload: atToolhead, eject: true, cut: box.canCut && atToolhead }
+  // With Use QIDI Box off the Box loads nothing (vo_box_flow_recovery refuses it), so Load is hidden. Unload and
+  // Eject stay, for a slot loaded before the switch was turned off.
+  return { load: !atToolhead && box.enabled, unload: atToolhead, eject: true, cut: box.canCut && atToolhead }
 }
 
 function strandedHint(box: BoxState, slot: QidiBoxSlot) {

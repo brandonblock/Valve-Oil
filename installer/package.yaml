@@ -971,10 +971,10 @@ system_optimizations:
     service_worker: /home/qidi/fluidd/sw.js
   # The project's Fluidd fork release; the bundle builder downloads and verifies it.
   fluidd_build:
-    version: v1.37.7-vo-b0156d5
-    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-b0156d5/fluidd.zip
+    version: v1.37.7-vo-d2cdf1b
+    url: https://github.com/thelegendtubaguy/fluidd/releases/download/v1.37.7-vo-d2cdf1b/fluidd.zip
     archive: system/fluidd.zip
-    sha256: d846cb028cfe09d1409f9acf6f505fd7bc0faba132540ee5957e53049f1bbcbb
+    sha256: 141854b80cc046ee99ceef047881724156bf81d1cd5e07c312947d6ce5790f8e
   # Valve Oil UI; the bundle builder builds it from source and adds the archive's sha256 to the bundled manifest.
   valve_oil_ui:
     source: ui

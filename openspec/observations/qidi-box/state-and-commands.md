@@ -174,6 +174,8 @@ Max 4 `01.01.07.02` (`QD_MAX4_01.01.07.02_20261123_Release.zip`) changes `box2ba
 
 `.07.01`'s `TaskQueueManager.FLOW_MAP` and its pause, stop, and retry are the stand-ins in `installer/tests/gcode_flow/qidi.py`, run by the Box flow tests.
 
+`06.03`–`06.05`'s controller has no `LOAD_FILAMENT_CONTROL`. Its `_decide_flow_id("LOAD", 16, …)` picks flow `6` (`EXT_HEAT`, `EXT_LOAD`, `EXT_BITE`, `EXT_WIPE`) with the toolhead empty, whatever `last_load_slot` holds (harness, 2026-12-09).
+
 The `.04` harness recorded flows `0`–`9` only, with `EXT_LOAD` before `EXT_BITE` and a `WAIT_USER` step between the extruder and Box halves of flows `8` and `9`.
 
 Firmware `.04` fake-manager `_decide_flow_id()` results:
@@ -216,6 +218,17 @@ Firmware `.04` fake-manager `_decide_flow_id()` results:
   | `UNLOAD` | filament | clear | another slot | `-1` |
   | `UNLOAD` | empty | any | any | `0` |
 
+- **Harness-recovered (2026-12-09, `multi_color_controller.so` `b7e3bc21…` (Max 4 `.07.01`, Plus 5 `01.01.02.01`), `f87e3141…` (Max 4 `.07.02`, Plus 5 `01.01.02.02`, Q2), and `caee552f…` (Smart 5 `01.01.02.01`), fake objects):** `cmd_LOAD_FILAMENT_CONTROL` passes `SLOT` as an integer to `box_adapter.flow_decision_func("LOAD", slot)` and starts the flow it returns. For slot `16`, the external spool, `BoxAdapterV1` decides by the same three inputs:
+
+  | Toolhead | Hub | `last_load_slot` | Flow |
+  |---|---|---|---:|
+  | empty | any | any | `6` |
+  | filament | any | `slot16` or missing | `6` |
+  | filament | filament | a Box slot | `9` |
+  | filament | clear | a Box slot | `-1` |
+
+  It sets `target_load_slot` `slot16` and `current_flow_temp` from the saved slot 16 filament and vendor (`get_max_temp_id`). Flow `6` is `EXT_HEAT`, `EXT_BITE`, `EXT_LOAD`, `EXT_WIPE`; the Smart 5's flows `6`, `9`, and `12` have no `EXT_BITE`.
+- **Harness-recovered (same builds):** `ExternalAdapter.bite()` (the Smart 5's `load_filament()`) saves `last_load_slot` `slot16` unless it already is, then returns `True` when the toolhead sensor detects filament. Otherwise it registers a reactor callback 5 s on that sends `FLOW_RETRY`, responds `No filament detected. Please insert filament and try again.`, and returns `False`, so the flow pauses and retries itself until filament comes. `f87e3141…` saves `VALUE='"slot16"'`; `b7e3bc21…` and `caee552f…` save `VALUE='slot16'`, which Klipper's parser hands `save_variables` as bare `slot16`, and the save fails with `Unable to parse 'slot16' as a literal`. The other builds' `load_filament()` sends `G92 E0`, `G1 E80 F400`, `M400`. The steps are the stand-ins in `installer/tests/gcode_flow/qidi.py`.
 - **Runtime-confirmed (operator `klippy.log`, issue 380, 2026-11-30 and 2026-12-01, Max 4 `01.01.07.02`, one USB Box, package `26.11.23.3`):** five touchscreen load or unload attempts of the external spool, made while the operator printed from it with Fluidd showing Box slot 1A as loaded, each logged `传感器状态错误，请先清理耗材。` ("sensor state error, clear the filament first") and moved nothing.
 - **Unresolved:** which decision produced that message. The sensor states and `last_load_slot` weren't captured; it fits the table's flow `-1` rows, whose handling the harness didn't record.
 - **Harness-recovered:** `BoxAdapterV1.unload_filament()` sends `MOVE_TO_TRASH`, then returns `True` with nothing else when the hub is clear. With filament at the hub and `last_load_slot` `slot16` or missing, it responds `无法识别到已进料耗材` ("can't identify the loaded filament") and returns `False`, so the flow pauses with `Step BOX_UNLOAD failed. Pausing flow.` Otherwise it sends `M109 S<current_flow_temp>` and calls `extruder_unload_single_func()` on `box_stepper <target_unload_slot>`, or on `last_load_slot` when `target_unload_slot` is empty, as it is in flow `10`.

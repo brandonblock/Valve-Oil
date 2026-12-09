@@ -83,6 +83,10 @@ VO UI's Box card and the VO screen's Box tab SHALL show whether Use QIDI Box is 
 - **WHEN** a print is running or paused
 - **THEN** the switch shows the current setting and can't be changed
 
+#### Scenario: Box slots while Use QIDI Box is off
+- **WHEN** Use QIDI Box is off
+- **THEN** VO UI's Box card and the VO screen's Box tab show no Load for any Box slot, and still show Unload and Eject where the slot's filament allows them
+
 #### Scenario: Either UI shows the same setting
 - **WHEN** Use QIDI Box changes from any client
 - **THEN** VO UI's Box card and the VO screen's Box tab both show the new setting

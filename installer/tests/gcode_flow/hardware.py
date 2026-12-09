@@ -104,6 +104,15 @@ class Reactor:
         self.timers.append(timer)
         return timer
 
+    def register_callback(self, callback, waketime=NOW):
+        """Run `callback(eventtime)` once at `waketime`, as Klipper's reactor does."""
+        def once(eventtime):
+            self.unregister_timer(timer)
+            callback(eventtime)
+            return self.NEVER
+        timer = self.register_timer(once, waketime)
+        return timer
+
     def update_timer(self, timer, waketime):
         timer.waketime = waketime
 
