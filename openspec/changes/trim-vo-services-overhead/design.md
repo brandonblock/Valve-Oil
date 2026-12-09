@@ -20,7 +20,7 @@ The performance review's vo-services lane (findings 1 to 9 and N1 to N4, with th
 
 ### Unit states and the timer from one command each
 
-The update check's service and the two touchscreen apps were three `busctl get-property ... ActiveState` calls with two 3 s caches, both shorter than the 10 s poll. One `systemctl show --property=ActiveState --value` now reads all three (the check's service only while its timer file exists, the VO screen only while its unit file does, as before), one line per unit in order, kept 3 s. A unit waiting to restart still reads `activating` and counts as running, and a stopping one still doesn't. The timer's next time asked `NextElapseUSecRealtime`, which is always 0 for this monotonic-only timer, and then `NextElapseUSecMonotonic`. One `busctl get-property` asks both and prints a line each. The cgroup test the reviewer proposed would have changed both edge cases, so it isn't used.
+The update check's service and the two touchscreen apps were three `busctl get-property ... ActiveState` calls with two 3 s caches, both shorter than the 10 s poll. One `systemctl is-active` now reads all three (the check's service only while its timer file exists, the VO screen only while its unit file does, as before), one line per unit in order, kept 3 s. `systemctl show --property=ActiveState` would read the same states, but systemd sends it every property of each unit, which on a Plus 5 cost `dbus-daemon` and PID 1 37 ms a call against 10 ms for one `busctl`, so it saved less than it cost there. A unit waiting to restart still reads `activating` and counts as running, and a stopping one still doesn't. The timer's next time asked `NextElapseUSecRealtime`, which is always 0 for this monotonic-only timer, and then `NextElapseUSecMonotonic`. One `busctl get-property` asks both and prints a line each. The cgroup test the reviewer proposed would have changed both edge cases, so it isn't used.
 
 ### frpc asked about when systemd records a start
 
@@ -55,4 +55,33 @@ The add-ons page polls every 10 s, every 2 s while a change runs, and each poll 
 
 ## Measurements
 
-See tasks.md for the printer measurements, before and after.
+On a Plus 5 (QIDI's Klipper, idle, nothing moving or heating), dev's program and this change's each ran `vo-services status` beside the installed service, on ports of their own, from a test root in `/dev/shm` whose state folder was a copy and whose other paths linked to the printer's own. Each was polled with `GET api/status` once a second for 60 s at time scale 0.1, which is 10 minutes of the 10 s poll a Settings screen makes, with its caches and the launcher check's minute scaled the same way. CPU is the process with the commands it started and reaped, and the `usage_usec` of `dbus.service`, `init.scope`, and `moonraker.service` over the same window. Two rounds each, alternating:
+
+| Plus 5, 10 minutes of polling | dev | this change |
+|---|---|---|
+| vo-status and its commands | 14.40, 14.33 s | 3.77, 3.77 s |
+| dbus-daemon and PID 1 | 1.38, 1.40 s | 1.10, 1.16 s |
+| Moonraker | 8.39, 8.45 s | 6.17, 6.13 s |
+| All three, as a share of one core over 10 minutes | 4.0% | 1.8% |
+| Answer, mean (median, worst) | 1.94 s (1.85, 3.46), 1.89 s (1.80, 3.48) | 0.77 s (0.75, 1.13), 0.74 s (0.74, 1.11) |
+| Private memory at the end | 3.43 MB | 3.66 MB |
+
+Both programs ran from memory, as `/dev/shm` doesn't allow running a file, so the private memory includes the program's own pages for both. A first round read the three units with `systemctl show`, which cut vo-status's own CPU to 5.1 s but raised dbus-daemon's and PID 1's to 2.5 s, so it was replaced with `systemctl is-active`.
+
+Unit costs, measured as `qidi` at nice 19 (child CPU, then dbus-daemon and PID 1), on the Plus 5 and a Smart 5 (Valve Oil's Klipper):
+
+| | Plus 5 | Smart 5 |
+|---|---|---|
+| Launcher `--check` | 0.58 to 0.60 s CPU | 0.64 to 0.65 s CPU |
+| `busctl get-property` of one unit's `ActiveState` | 53 + 10 ms | 48 + 10 ms |
+| `busctl get-property` of the timer's two times | 46 + 13 ms | 47 + 12 ms |
+| `systemctl show --property=ActiveState --value` of three units | 44 + 38 ms | 45 + 37 ms |
+| `systemctl is-active` of three units | 22 + 15 ms | not measured |
+| `systemctl is-active frpc.service` | 22 + 13 ms | 22 + 14 ms |
+| `find` with a stat of each of the trees' 954 to 1074 files, more than the fingerprint reads | 120 ms | 120 ms |
+| `addons.sh list --json` | 7.96 s CPU | 8.30 s CPU |
+| A plain `objects/query` through Moonraker, 12 at random phases | 0.64 s mean | 0.50 s mean |
+| Two queries in a row, as the status asked | 1.48 s mean | 1.56 s mean |
+| `GET api/status` of the installed service, 10 at random phases | 1.59 s mean | 1.90 s mean |
+
+Both printers' job logs are under 200 bytes, so the log tail changes nothing there. On a Mac the windowed tail read a 200 kB log in 0.10 ms against 0.26 ms whole, and a 5 MB log in 0.09 ms against 5.4 ms. Reading a 922-byte `notify_proc_stat_update` took 1.4 µs for its method against 7.6 µs whole.

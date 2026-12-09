@@ -1,6 +1,7 @@
 //! The `ActiveState` of the units the status reports on (the update check's service and the touchscreen apps), read
-//! from systemd with one `systemctl show` for all of them, which needs no privilege. Kept for a few seconds, as each
-//! read starts a process.
+//! from systemd with one `systemctl is-active` for all of them, which needs no privilege. Kept for a few seconds, as
+//! each read starts a process. `is-active` asks systemd for each unit's `ActiveState` alone; `systemctl show` would have
+//! systemd send every property of each unit, which costs it more than the three `busctl` this replaced.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -70,7 +71,7 @@ fn read(units: &[&str]) -> Vec<Option<String>> {
     if units.is_empty() {
         return Vec::new();
     }
-    let mut args = vec!["show", "--property=ActiveState", "--value"];
+    let mut args = vec!["is-active"];
     args.extend_from_slice(units);
     let unread = vec![None; units.len()];
     let Ok(output) = command::run(Path::new("systemctl"), &args, TIMEOUT) else {
@@ -79,19 +80,29 @@ fn read(units: &[&str]) -> Vec<Option<String>> {
     parse(&output, units.len()).unwrap_or(unread)
 }
 
-/// One value per unit, in order: systemctl puts an empty line between units, and an `ActiveState` is never empty.
+/// One state per unit, in order. `is-active` exits with 3 when a unit isn't active, so the status says nothing; a line
+/// per unit that names a state is the answer.
 fn parse(output: &command::Output, count: usize) -> Option<Vec<Option<String>>> {
-    if !output.success() {
+    const STATES: [&str; 8] = [
+        "active",
+        "reloading",
+        "inactive",
+        "failed",
+        "activating",
+        "deactivating",
+        "maintenance",
+        "unknown",
+    ];
+    if output.timed_out {
         return None;
     }
     let states: Vec<Option<String>> = output
         .stdout
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(|line| Some(line.to_string()))
+        .map(|line| STATES.contains(&line).then(|| line.to_string()))
         .collect();
-    (states.len() == count).then_some(states)
+    (states.len() == count && states.iter().all(Option::is_some)).then_some(states)
 }
 
 #[cfg(test)]
@@ -109,7 +120,7 @@ mod tests {
     #[test]
     fn each_unit_has_its_line() {
         assert_eq!(
-            parse(&output(0, "activating\n\nactive\n\ninactive\n"), 3),
+            parse(&output(3, "activating\nactive\ninactive\n"), 3),
             Some(vec![
                 Some("activating".into()),
                 Some("active".into()),
@@ -117,6 +128,6 @@ mod tests {
             ])
         );
         assert_eq!(parse(&output(0, "active\n"), 2), None);
-        assert_eq!(parse(&output(1, "active\n\nactive\n"), 2), None);
+        assert_eq!(parse(&output(1, "Failed to connect to bus\n"), 1), None);
     }
 }

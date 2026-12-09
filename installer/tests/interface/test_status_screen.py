@@ -114,8 +114,7 @@ class ScreenUnits(StatusCase):
         body = self.status()
         self.assertEqual((body["check"]["running"], body["screen"]["running"]), (True, "valve_oil"))
         self.assertEqual(self.printer.calls("systemctl"), [[
-            "systemctl", "show", "--property=ActiveState", "--value", "vo-auto-update.service", "vo-screen.service",
-            "qidi-client.service"]])
+            "systemctl", "is-active", "vo-auto-update.service", "vo-screen.service", "qidi-client.service"]])
         self.assertFalse([call for call in self.printer.calls("busctl") if "ActiveState" in call])
 
 

@@ -8,7 +8,7 @@
 
 - [x] 2.1 Ask the heaters' targets with the print state from the heaters Klipper listed last, asking again as before when the list changed or a target is missing; verify in `test_status.py` (one query per poll after the first) and `test_status_klipper.py` (the socket fallback).
 - [x] 2.2 Run the launcher's `--check` when its minute runs out only if the fingerprint of what it reads changed, and take the fingerprint at once for a switch; verify in `test_status_klipper.py` that no Python starts with nothing changed and one starts within 60 s of a change to a tree file or a QIDI module.
-- [x] 2.3 Read the three units' states with one `systemctl show` and the timer's two times with one `busctl`; verify in `test_status.py` and `test_status_screen.py`.
+- [x] 2.3 Read the three units' states with one `systemctl is-active` and the timer's two times with one `busctl`; verify in `test_status.py` and `test_status_screen.py`.
 - [x] 2.4 Read a job log's tail from its end; verify the equivalence unit test in `vo-common`.
 - [x] 2.5 Read `/proc/locks` once per answer, and the boot ID and the test environment once per process.
 

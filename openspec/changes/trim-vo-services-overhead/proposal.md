@@ -18,7 +18,7 @@ A performance review of Valve Oil's services found that what they cost is mostly
 - Valve Oil's Klipper answers a plain `objects/query` at once from the objects' status, and keeps subscriptions on their pass. Box temperatures in the answer are held as the subscription last reported them.
 - The status asks Klipper's print state and the heaters' targets in one query, from the heaters Klipper listed last time; a heater list that changed, or a target missing, asks again as before.
 - When the launcher check's minute runs out, the status service compares a fingerprint of the stat of every file the check reads and starts the Python only when it changed. A Klipper switch compares it at once.
-- One `systemctl show` reads the update check's service and both touchscreen apps' states, and one `busctl` reads both of the timer's times.
+- One `systemctl is-active` reads the update check's service and both touchscreen apps' states, and one `busctl` reads both of the timer's times.
 - `vo-qidi-block` asks systemd about frpc when systemd's invocation record for it changes (each start and restart makes a new one), while its control group has a process, and every 5 minutes, or every 30 s as before where systemd keeps no such records.
 - `vo-addons` keeps the list in `~/.cache/valve-oil/addons/list.json` with what it was read from and the program's identity, uses it at start when both still hold, and reads each installed add-on's service state with one `systemctl is-active` per list request.
 - Tailscale's and ZeroTier's state is kept for one poll, 10 s, and dropped after their actions and finished add-on changes.
