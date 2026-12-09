@@ -93,8 +93,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--build-id")
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--cache-dir", help=f"where downloads are cached by checksum (default: {DOWNLOAD_CACHE})")
-    parser.add_argument("--pyc-python", help="the Python 3.9 that compiles the bundle's runtime, as the printers "
-                        "run it (default: python3.9 on PATH, or this Python when it is 3.9); without one the bundle "
+    parser.add_argument("--pyc-python", default=os.environ.get("VO_PYC_PYTHON") or None,
+                        help="the Python 3.9 that compiles the bundle's runtime, as the printers run it (default: "
+                        "$VO_PYC_PYTHON, python3.9 on PATH, or this Python when it is 3.9); without one the bundle "
                         "has no compiled files and each printer compiles them on the first run")
     parser.add_argument("--usb-image", action="store_true",
                         help="also build the USB drive image (scripts/usb_drive_image.py)")
