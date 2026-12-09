@@ -7,12 +7,16 @@ watcher that gives the app back if this process dies) and drives the same instal
     checking -> what it found (or update available / up to date) -> each question -> ready -> installing -> done
 
 Nothing changes before Install on the ready screen. A printer that is busy, on firmware this release doesn't support,
-or with a board it doesn't admit gets a screen that says why, and the touchscreen goes back to QIDI's app when the
-operator quits. When a run ends, its log is copied to the drive before the next screen shows. After an install the
+or with a board it doesn't admit gets a screen that says why, and the touchscreen goes back to the app the operator
+chose when the operator quits. When a run ends, its log is copied to the drive before the next screen shows. After an install the
 finish screen waits for the drive to come out and restarts the printer; Restart now restarts it with the drive in.
 
 On a firmware the release updates from, the QIDI firmware update the install starts takes the screen over and finishes
 the install itself, as it does for an SSH install; it uses QIDI's package from the drive (qidi_package.fetch).
+
+Started from the VO screen (usb_start.py, through the status service) there was no Offline Update: the hand-off status
+says `result=untouched`, QIDI's update folder is as it was, and only the repair every installer run makes of a missing
+firmware manifest applies to it.
 
 The UI is touch_ui's: ui.show(screen, **fields) draws a screen and returns its buttons, ui.wait(buttons, timeout)
 returns the one tapped, ui.update(**fields) redraws what changed.
@@ -39,6 +43,8 @@ DRIVE_LOG_NAME = "valve-oil-install.log"  # at the drive's root, where the finis
 # match its SHA256SUMS: QIDI's update folder was emptied by the Offline Update and could not be put back.
 NO_RESTORE_SET_MARKERS = (Path("/home/qidi/update/.valve-oil-no-restore-set"),)
 HANDOFF_STATUS = ".cache/valve-oil/usb/restore"  # in the printer user's home
+# The hand-off status's result when the VO screen started the run, without QIDI's Offline Update (usb_start.py).
+UNTOUCHED = "untouched"
 # Also in the printer user's home: the launcher stopped QIDI's app to show its starting screen (installer/usb/launch.sh),
 # and the session takes the app over from it.
 TOUCHSCREEN_STOPPED = ".cache/valve-oil/usb/touchscreen-stopped"
@@ -92,6 +98,8 @@ class Session:
         self._last_snapshot = None
         self._footer = f"Valve Oil {manifest.package.version} · USB installer"
         self._update_folder_restored = False
+        # Started from the VO screen: QIDI's Offline Update didn't empty the update folder.
+        self.untouched = self._handoff_status().get("result") == UNTOUCHED
         # The printer the hand-off's zip was for, as its starting screen names it, until the firmware says.
         printer = next((printer for printer in manifest.printers
                         if printer.id == self._handoff_status().get("printer")), None)
@@ -126,7 +134,7 @@ class Session:
         self._where = printer.display_name
         if any(marker.exists() for marker in self.no_restore_set_markers):
             return self._unsupported(emptied=True)
-        if not self._update_folder_restored:
+        if not self._update_folder_restored and not self.untouched:
             self._restore_update_folder()
         try:
             # The install itself refuses a halted Klipper unless Valve Oil is installed and may be what halted it.
@@ -415,7 +423,7 @@ class Session:
 
     def _not_restarted(self, detail: str) -> str:
         """The printer would stop at its boot logo if it restarted: say so instead of restarting. Try again checks again,
-        as after the files were repaired over SSH; Quit gives the screen back to QIDI's app, still not restarted."""
+        as after the files were repaired over SSH; Quit gives the screen back to the chosen app, still not restarted."""
         from . import boot_path
 
         self.copy_log_to_drive()
@@ -517,13 +525,15 @@ class Session:
                  f"Supports {supported[0]} to {supported[-1]}" if supported else "")]
         text = ("Nothing has been changed. A newer Valve Oil may support it: download the latest USB installer from "
                 "github.com/thelegendtubaguy/valve-oil and try again.")
+        emptied_by = ("The printer's update folder has no QIDI files" if self.untouched
+                      else "QIDI's Offline Update emptied the printer's update folder")
         if emptied and not supported_now:
-            text = ("Nothing else has been changed, but QIDI's Offline Update emptied the printer's update folder. To "
+            text = (f"Nothing else has been changed, but {emptied_by[0].lower()}{emptied_by[1:]}. To "
                     f"get its files back, download QIDI firmware {found} for this printer from {FIRMWARE_DOWNLOAD_URL} "
                     "and unzip it into /home/qidi/update. A newer Valve Oil may support this firmware: download the "
                     "latest USB installer from github.com/thelegendtubaguy/valve-oil.")
         elif emptied:
-            text = ("QIDI's Offline Update emptied the printer's update folder, and neither this drive, Valve Oil's "
+            text = (f"{emptied_by}, and neither this drive, Valve Oil's "
                     f"copy on the printer, nor this project's mirror had QIDI's files for firmware {found}. Nothing "
                     "else was changed. Connect the printer to the internet and run the drive again, or download QIDI "
                     f"firmware {found} for this printer from {FIRMWARE_DOWNLOAD_URL} and unzip it into "
@@ -597,7 +607,19 @@ class Session:
 
     # ---- drawing -----------------------------------------------------------------------------------------------------
 
+    def _back_label(self) -> str:
+        """Where the touchscreen goes when the operator leaves: the app the operator chose."""
+        from . import touchscreen
+
+        try:
+            unit = touchscreen.chosen_unit(self.paths, touchscreen.system_root(self.env))
+        except Exception:  # an unreadable choice or check: the start checks still pick the app
+            unit = touchscreen.QIDI_APP
+        return "Back to the VO screen" if unit == touchscreen.VO_SCREEN else "Back to QIDI's screen"
+
     def _show(self, screen: str, *, buttons=None, **fields):
+        if screen in ("unsupported", "board_not_supported"):
+            fields.setdefault("back_label", self._back_label())
         fields.setdefault("footer", self._footer)
         fields.setdefault("where", self._where)
         try:
@@ -644,7 +666,7 @@ def run(*, paths, manifest, env, reporter, drive: Path, dispatch, ui=None, run=s
             ui = touch_ui.open(reporter, sudo=lambda command: run_sudo(command, run=run, password=password, timeout=60),
                                root=lambda command: popen_sudo(command, password=password))
         if ui is None or not getattr(ui, "touch_available", True):
-            # Without the screen, or touches, nobody can answer: QIDI's app gets the screen back.
+            # Without the screen, or touches, nobody can answer: the chosen app gets the screen back.
             reporter.line("The USB installer needs the touchscreen, which could not be used. Nothing was changed.")
             if ui is not None:
                 ui.close()

@@ -155,10 +155,13 @@ Each release publishes `valve-oil-usb-<version>.zip` for a FAT32 drive. It holds
 
 QIDI's app installs the printer's zip as a firmware update. The package in it installs no files. It puts QIDI's own update files back in `~/update`, copies the bundle from the drive, and starts the installer in the background, which takes the touchscreen over.
 
+The VO screen's **Install from USB drive** asks `vo-status` to run the installed release's `bootstrap.py usb-start`. It checks the zip, copies the bundle from the drive the same way, and starts the same installer, without QIDI's app or `dpkg`, and leaves `~/update` alone.
+
 | What | Change |
 |---|---|
 | `valve-oil-usb-handoff` | The hand-off package. The installer removes its `dpkg` record afterwards. |
 | `~/.cache/valve-oil/usb/` | The bundle while it's unpacked, and what the hand-off did with `~/update`. |
+| `/run/valve-oil-usb/` | The launcher and its starting screen while the USB installer starts. Removed when it stops. |
 | `/etc/sudoers.d/valve-oil-usb-install` and `/etc/tmpfiles.d/valve-oil-usb-install.conf` | Passwordless `sudo` for `qidi` while the USB installer runs. Removed when it stops, or at the next boot if the power is lost first. |
 | `~/printer_data/logs/valve-oil-usb-<time>.log` and `valve-oil-install.log` on the drive | The USB installer session's log, copied to the drive before the finish or failure screen shows. |
 | `~/printer_data/logs/valve-oil-usb-handoff.log` | What the hand-off did. When it fails before the installer starts, it's copied to the drive as `valve-oil/logs/valve-oil-usb-handoff-<time>.log`. |

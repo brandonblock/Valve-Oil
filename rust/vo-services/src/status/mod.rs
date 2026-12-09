@@ -5,7 +5,8 @@
 //! for the printer, from the pending-work status file the update check and update runs write ([`body`]); switches
 //! automatic updates and saves the update window ([`settings`]); starts Update now, Uninstall, and Check now from the
 //! installed bundle and runs the Diagnostics check ([`jobs`]); says which Klipper runs and switches it ([`klipper`]);
-//! says which app owns the touchscreen and switches it ([`screen`]); scans for and joins Wi-Fi networks, and changes
+//! says which app owns the touchscreen and switches it ([`screen`]); finds a Valve Oil USB drive and starts its installer
+//! for the VO screen ([`usb_drive`]); scans for and joins Wi-Fi networks, and changes
 //! the qidi password ([`wifi`]); shows and sets the printer's time zone ([`time_zone`]) and its 12- or 24-hour clock
 //! ([`clock`]); makes the support bundle
 //! ([`support`]); streams the toolhead accelerometer to Valve Oil UI's Motion tab ([`accel`]); and names the processes
@@ -15,7 +16,8 @@
 //! - `GET api/status`, `GET api/wifi`, `GET api/diagnostics`, `GET api/support-bundle`, `GET api/time-zone`,
 //!   `GET api/clock`
 //! - `POST api/auto-update`, `api/update-now`, `api/uninstall`, `api/klipper`, `api/screen`, `api/check-now`,
-//!   `api/diagnostics`, `api/wifi-scan`, `api/wifi-join`, `api/password`, `api/time-zone`, `api/clock`
+//!   `api/diagnostics`, `api/wifi-scan`, `api/wifi-join`, `api/password`, `api/time-zone`, `api/clock`,
+//!   `api/usb-install`
 //! - `GET live`, a WebSocket from the same origin
 //!
 //! POSTs need the `X-Valve-Oil: status` header and a JSON body, and a same-origin Origin when a browser sends one.
@@ -34,6 +36,7 @@ mod support;
 mod time_zone;
 mod timer;
 mod units;
+mod usb_drive;
 mod util;
 mod wifi;
 mod zip;
@@ -57,7 +60,7 @@ const ACTION_CHECK: ActionCheck = ActionCheck {
     refuse_transfer_encoding: true,
     bad_length_status: 400,
 };
-const ROUTES: [&str; 15] = [
+const ROUTES: [&str; 16] = [
     "status",
     "auto-update",
     "update-now",
@@ -73,6 +76,7 @@ const ROUTES: [&str; 15] = [
     "password",
     "time-zone",
     "clock",
+    "usb-install",
 ];
 const GET_ONLY: [&str; 3] = ["status", "support-bundle", "wifi"];
 
@@ -289,6 +293,28 @@ impl Service {
                 }
                 let command = jobs::screen_command(choice, source);
                 let job = self.jobs.start(&status, Kind::Screen, &command)?;
+                Ok(Reply::json(202, &json!({ "job": job })))
+            }
+            Some("usb-install") => {
+                let zip = body.get("zip").and_then(Value::as_str);
+                let Some(zip) = zip.filter(|_| body.len() == 1) else {
+                    return Err(Refusal::request(400, "Expected {\"zip\": \"...\"}."));
+                };
+                let status = self.status();
+                let drive = &status["usb_drive"];
+                if drive.is_null() {
+                    return Err(Refusal::request(
+                        404,
+                        "No USB drive with Valve Oil for this printer is in.",
+                    ));
+                }
+                if drive["zip"] != json!(zip) {
+                    return Err(Refusal::request(409, "The drive changed. Check it again."));
+                }
+                refuse_if_blocked("The USB installer can't start", &drive["blocked_by"])?;
+                let job = self
+                    .jobs
+                    .start(&status, Kind::UsbInstall, &jobs::usb_install_command(zip))?;
                 Ok(Reply::json(202, &json!({ "job": job })))
             }
             Some("diagnostics") => {

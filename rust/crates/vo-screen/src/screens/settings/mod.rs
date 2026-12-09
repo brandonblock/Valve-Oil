@@ -59,6 +59,8 @@ pub enum Ask {
     Uninstall,
     /// Put this app on the touchscreen (`valve_oil` or `qidi`).
     Screen(String),
+    /// Open the USB installer from the drive's package with this name in its QD_Update folder.
+    UsbInstall(String),
 }
 
 /// About's Time zone page: the region shown, the first place shown, and that row when a drag began.
@@ -109,6 +111,7 @@ impl Local {
         let ask = match v["ask"].as_str() {
             Some("update_now") => Some(Ask::UpdateNow),
             Some("uninstall") => Some(Ask::Uninstall),
+            Some("usb_install") => Some(Ask::UsbInstall(String::new())),
             Some(s) => s.strip_prefix("screen:").map(|app| Ask::Screen(app.to_string())),
             None => None,
         };
@@ -149,6 +152,10 @@ pub enum Act {
     Experimental(bool),
     Uninstall,
     UndoOs,
+    /// Ask to open the USB installer from the drive.
+    UsbInstall,
+    /// Close a failed start of the USB installer.
+    CloseUsb,
     /// Close an update's result.
     DismissResult(String),
     /// Close a stopped uninstall.
@@ -283,6 +290,9 @@ pub fn para(
 fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     let u = &s.system.updates;
+    let mut act = Label::new("", 16.0);
+    let mut cancel_label = "Cancel";
+    let mut w = 600.0;
     let (title, body, strong, act_label, kind): (String, String, bool, &str, ButtonKind) = match ask {
         Ask::UpdateNow => {
             let st = u.status.clone().unwrap_or_default();
@@ -314,12 +324,24 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
             };
             (title.into(), body.into(), false, "Switch", ButtonKind::Primary)
         }
+        Ask::UsbInstall(_) => {
+            // The approved mockup's sheet (`usb-confirm`): narrower, Back, and the drive's icon on the action.
+            let release = u.status.as_ref().and_then(|st| st.usb_drive.as_ref()).map(|d| d.release.clone());
+            let body = format!(
+                "Valve Oil {} from the drive. Nothing changes until you tap Install.",
+                release.unwrap_or_default()
+            );
+            act = act.icon(Icon::HardDrive, 20.0);
+            cancel_label = "Back";
+            w = 460.0;
+            ("Open the USB installer?".into(), body, false, "Open installer", ButtonKind::Primary)
+        }
     };
+    let act = Label { text: act_label, ..act };
     widgets::dim(ui, screen);
     ui.hit(screen, Action::Settings(Act::Cancel));
     let t = ui.theme;
     let (ink, ink_3, warn, warn_tint) = (t.ink, t.ink_3, t.warn, t.warn_tint);
-    let w = 600.0;
     let inner_w = w - 40.0;
     let body_style = TextStyle::new(15.0, 400);
     let body_w = if strong { inner_w - 24.0 - 26.0 } else { inner_w };
@@ -377,7 +399,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
         ui,
         Rect::new(buttons.x, buttons.y, half, buttons.h),
         ButtonKind::Plain,
-        Label::new("Cancel", 16.0),
+        Label::new(cancel_label, 16.0),
         Action::Settings(Act::Cancel),
         true,
     );
@@ -385,7 +407,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
         ui,
         Rect::new(buttons.x + half + 12.0, buttons.y, half, buttons.h),
         kind,
-        Label::new(act_label, 16.0),
+        act,
         Action::Settings(Act::Confirm),
         true,
     );

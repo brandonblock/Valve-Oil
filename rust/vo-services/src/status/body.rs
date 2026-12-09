@@ -239,6 +239,18 @@ pub fn status_body(jobs: &Jobs, checks: &CheckNow) -> Value {
     body.insert("uninstall".into(), uninstall(run_busy, &live, checking, locked));
     body.insert("klipper".into(), klipper::body(&live, run_busy, None, locked));
     body.insert("screen".into(), screen::body(&live, run_busy, checking, locked));
+    let printer_id = text(printer.get("id")).or_else(|| text(admission.get("printer")));
+    body.insert(
+        "usb_drive".into(),
+        super::usb_drive::body(
+            printer_id.as_deref(),
+            installed.as_deref(),
+            &live,
+            run_busy,
+            locked,
+            checking,
+        ),
+    );
     body.insert("clock".into(), super::clock::status());
     let mut body = Value::Object(body);
     let url = support::issue_url(&body);
@@ -391,7 +403,7 @@ fn still_waiting(item: &Object, installed: Option<&str>) -> bool {
 }
 
 /// A version's numbers (`\d+(?:\.\d+)*`), without leading zeros, compared as Python compares tuples of ints.
-fn version_key(version: &str) -> Option<Vec<String>> {
+pub(super) fn version_key(version: &str) -> Option<Vec<String>> {
     let parts: Vec<&str> = version.split('.').collect();
     if parts
         .iter()
@@ -410,7 +422,7 @@ fn version_key(version: &str) -> Option<Vec<String>> {
     )
 }
 
-fn compare_versions(left: &[String], right: &[String]) -> std::cmp::Ordering {
+pub(super) fn compare_versions(left: &[String], right: &[String]) -> std::cmp::Ordering {
     for (a, b) in left.iter().zip(right) {
         let order = a.len().cmp(&b.len()).then_with(|| a.cmp(b));
         if order != std::cmp::Ordering::Equal {

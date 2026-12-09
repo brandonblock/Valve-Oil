@@ -40,8 +40,8 @@ but the log itself):
     up_to_date           12-up-to-date. title (default "Valve Oil is up to date"), rows, restore (default True: offer
                          "Restore a backup"). restore, settings, again, quit.
     busy                 14-busy. title, text, rows, note (small, muted). quit, again.
-    unsupported          15-unsupported. title, rows, text. back_to_qidi.
-    board_not_supported  15b-board-not-supported. title, rows, text, qr_url. quit, back_to_qidi. A code too large
+    unsupported          15-unsupported. title, rows, text, back_label (default "Back to QIDI's screen"). back_to_qidi.
+    board_not_supported  15b-board-not-supported. title, rows, text, qr_url, back_label. quit, back_to_qidi. A code too large
                          for the space beside the text moves beside the rows, from the top of the body.
     failed               16-failed. title (default "Install stopped"), text (plain), log_name (the file named in the
                          closing small note). quit, view_log, again.
@@ -385,7 +385,7 @@ def _actions_for(screen_id: str, f: dict) -> list[Action]:
     if screen_id == "busy":
         return [Action("quit", "Quit", "small"), Action("again", "Check again", "primary")]
     if screen_id in ("unsupported", "board_not_supported"):
-        return [Action("back_to_qidi", "Back to QIDI's screen", "primary")]
+        return [Action("back_to_qidi", str(f.get("back_label") or "Back to QIDI's screen"), "primary")]
     if screen_id == "failed":
         return [Action("quit", "Quit", "small"), Action("view_log", "View log"), Action("again", "Try again", "primary")]
     if screen_id == "log":
@@ -633,8 +633,8 @@ SCREENS = {
     "update": (_draw_update, True, {"title", "rows", "text"}),
     "up_to_date": (_draw_up_to_date, True, {"title", "rows", "restore"}),
     "busy": (_draw_busy, True, {"title", "text", "rows", "note"}),
-    "unsupported": (_draw_unsupported, False, {"title", "rows", "text"}),
-    "board_not_supported": (_draw_board_not_supported, True, {"title", "rows", "text", "qr_url"}),
+    "unsupported": (_draw_unsupported, False, {"title", "rows", "text", "back_label"}),
+    "board_not_supported": (_draw_board_not_supported, True, {"title", "rows", "text", "qr_url", "back_label"}),
     "failed": (_draw_failed, False, {"title", "text", "log_name"}),
     "log": (_draw_log, False, {"title", "lines"}),
     "backups": (_draw_backups, False, {"title", "rows", "text"}),

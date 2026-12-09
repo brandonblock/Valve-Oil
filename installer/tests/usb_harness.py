@@ -182,6 +182,16 @@ class FakePrinter:
                                                    str(self.printer_data), str(self.drive), sha256, "before", ""]),
                                         encoding="utf-8")
 
+    def stage_start(self, bundle: Path, *, sha256: str | None = None) -> None:
+        """What usb_start.py leaves for the launcher's `start` mode, the run the VO screen starts: no hand-off package,
+        and no app restart to wait for."""
+        self.stage_launch(bundle)
+        (self.fake / "handoff").unlink()
+        sha256 = sha256 or hashlib.sha256(bundle.read_bytes()).hexdigest()
+        (self.fake / "unit").write_text("\n".join(["/bin/sh", str(self.run_dir / "launch.sh"), "start",
+                                                   str(self.printer_data), str(self.drive), sha256, ""]),
+                                        encoding="utf-8")
+
     def unit_command(self) -> list[str]:
         """The command the postinst's systemd-run started, after systemd-run's own options."""
         arguments = (self.fake / "unit").read_text(encoding="utf-8").split("\n")[:-1]

@@ -38,7 +38,7 @@ from installer.tests.interface.status_printer import (
 
 # The status's keys in order, and those of its blocks (the module's docstring, and ui/src/qidi/vo-status.ts).
 STATUS_KEYS = ["schema", "updated_at", "release", "printer", "auto_update", "check", "check_now", "pending", "boards",
-               "run", "progress", "job", "busy", "printer_busy", "update_now", "uninstall", "klipper", "screen",
+               "run", "progress", "job", "busy", "printer_busy", "update_now", "uninstall", "klipper", "screen", "usb_drive",
                "clock", "support"]
 AUTO_UPDATE_KEYS = ["enabled", "experimental", "installed_build", "available_build", "source_checked", "scheduled",
                     "window", "timezone", "timezone_source", "in_window"]
@@ -93,6 +93,8 @@ class Status(StatusCase):
                        "switch": {"to": "valve_oil", "allowed": False, "blocked_by": [
                            {"code": "vo_screen_unavailable",
                             "message": "the VO screen isn't installed on this printer yet"}]}},
+            # No USB drive with Valve Oil for this printer (test_status_usb.py).
+            "usb_drive": None,
             "clock": {"hours": 24, "follows_zone": True, "country": None, "zone_hours": 24},
             "support": {"issue_url": ISSUE_PREFIX + query},
         }

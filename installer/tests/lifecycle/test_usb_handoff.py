@@ -197,5 +197,64 @@ class UsbHandoffTests(unittest.TestCase):
                 self.assertEqual(len(logs), 1)
                 self.assertIn("FAILED", logs[0].read_text())
 
+
+    def test_a_start_from_the_vo_screen_stops_whichever_app_runs_and_skips_qidis_steps(self):
+        root = temp_path("usb-start-bundles-")
+        bundle = make_bundle(root / "bundle.tar.gz")
+        printer = FakePrinter(temp_path("usb-start-"))
+        printer.stage_start(bundle)
+
+        with moonraker("ready") as url:
+            # No app restart to wait for: the invocation never changes.
+            launched = printer.launch(moonraker_url=url, restarted=False)
+
+        self.assertEqual(launched.returncode, 0, printer.log.read_text())
+        self.assertEqual(printer.exec_arguments(), [
+            "-I", "-S", str(printer.home / "valve-oil/installer/runtime/bootstrap.py"), "usb", "--drive",
+            str(printer.drive)])
+        calls = printer.calls()
+        stop = "systemctl stop vo-screen.service qidi-client.service"
+        self.assertIn(stop, calls)
+        self.assertLess(calls.index(stop), calls.index(f"draw {printer.run_dir}/starting.png"))
+        self.assertFalse(any(call.startswith("dpkg") for call in calls), calls)
+        self.assertFalse(any(call.startswith("systemctl start") for call in calls), calls)
+        self.assertTrue(printer.touchscreen_stopped.is_file())
+
+        # The installer never took the app over: the cleanup starts the chosen app, whichever it is.
+        printer.cleanup()
+        self.assertIn("systemctl start vo-screen.service", printer.calls())
+        self.assertIn("systemctl start qidi-client.service", printer.calls())
+        self.assertFalse(printer.touchscreen_stopped.exists())
+
+    def test_a_start_from_the_vo_screen_that_fails_starts_the_app_and_leaves_its_log_on_the_drive(self):
+        root = temp_path("usb-start-bundles-")
+        bundle = make_bundle(root / "bundle.tar.gz")
+        for case in ("not drawn", "bundle changed after the copy"):
+            with self.subTest(case):
+                printer = FakePrinter(temp_path("usb-start-"))
+                printer.stage_start(bundle, sha256="0" * 64 if case != "not drawn" else None)
+                if case == "not drawn":
+                    (printer.fake / "screen-exit").write_text("1")
+
+                with moonraker("ready") as url:
+                    launched = printer.launch(moonraker_url=url, restarted=False)
+
+                calls = printer.calls()
+                self.assertIn("systemctl start vo-screen.service", calls)
+                self.assertFalse(printer.touchscreen_stopped.exists())
+                if case == "not drawn":
+                    # The installer still starts, and takes the app over itself.
+                    self.assertEqual(launched.returncode, 0, printer.log.read_text())
+                    self.assertIsNotNone(printer.exec_arguments())
+                    continue
+                self.assertNotEqual(launched.returncode, 0)
+                self.assertIsNone(printer.exec_arguments())
+                self.assertFalse((printer.home / "valve-oil").exists())
+                self.assertFalse((printer.sudoers / "valve-oil-usb-install").exists())
+                logs = list((printer.drive / "valve-oil/logs").iterdir())
+                self.assertEqual(len(logs), 1)
+                self.assertIn("does not match the zip's pin", logs[0].read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -155,6 +155,12 @@ pub struct Updates {
     pub uninstall_job: Option<Job>,
     /// A stopped uninstall whose screen was closed.
     pub uninstall_closed: Option<String>,
+    /// The USB installer's start is being asked for.
+    pub usb_pending: bool,
+    /// The USB installer's start this screen asked for, or found running when it started.
+    pub usb_job: Option<Job>,
+    /// A failed start of the USB installer whose sheet was closed.
+    pub usb_closed: Option<String>,
 }
 
 impl Updates {
@@ -174,6 +180,31 @@ impl Updates {
             }
             _ => None,
         }
+    }
+
+    /// The USB installer's start to show over Updates: one running, or one that failed in the last
+    /// [`USB_FAILURE_SHOWN_SECS`] and hasn't been closed, whether this screen started it or one before a restart did.
+    pub fn usb(&self, now: f64) -> Option<Job> {
+        let from_status = self.status.as_ref().and_then(|s| s.job.clone()).filter(|j| j.kind == "usb_install");
+        let job = match (&self.usb_job, from_status) {
+            (Some(mine), Some(seen)) if seen.id == mine.id => seen,
+            (Some(mine), _) => mine.clone(),
+            (None, Some(seen)) => seen,
+            (None, None) => return None,
+        };
+        let shown = match job.state.as_str() {
+            "running" => true,
+            "failed" => job.finished_at.is_none_or(|f| now - f <= USB_FAILURE_SHOWN_SECS),
+            _ => false,
+        };
+        (shown && self.usb_closed.as_deref() != Some(job.id.as_str())).then_some(job)
+    }
+
+    /// The USB installer can't be started now.
+    pub fn usb_disabled(&self) -> bool {
+        self.status.as_ref().and_then(|s| s.usb_drive.as_ref()).is_none_or(|d| !d.start.allowed)
+            || self.usb_pending
+            || self.reconnecting_since.is_some()
     }
 
     /// Automatic and experimental updates can't be changed now.
@@ -220,6 +251,10 @@ impl Updates {
             || self.reconnecting_since.is_some()
     }
 }
+
+/// How long a failed start of the USB installer stays shown, from when it failed: the VO screen restarts when the
+/// launcher gives the touchscreen back, and says why when it does.
+pub const USB_FAILURE_SHOWN_SECS: f64 = 600.0;
 
 /// The printer's Wi-Fi as the Network screen has it.
 #[derive(Clone, Debug, Default)]
