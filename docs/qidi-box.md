@@ -35,6 +35,8 @@ Choose the tune, or turn it off, under **Alerts** in Valve Oil UI's [Settings â†
 
 From the console, `SAVE_VARIABLE VARIABLE=vo_load_alert_tune VALUE='"sonar"'` chooses a tune, `VALUE='"off"'` turns it off, and `VO_LOAD_ALERT_TEST TUNE=sonar` plays one.
 
+The same tune and light play when a print pauses on its own. See [A print that pauses on its own](print-start.md#a-print-that-pauses-on-its-own).
+
 For one print, choose **External spool** for a filament in Valve Oil UI's print dialog or on the VO screen before starting. Every filament in the file then prints from the external spool, and **Use QIDI Box** is on again after the print ends.
 
 When a print starts with **Use QIDI Box** on, filament at the toolhead, and the Box hub empty, the filament can only be the external spool's, so the Box doesn't try to load a slot:
@@ -396,13 +398,21 @@ Pausing turns the nozzle off. With the Box, **Resume** now moves the toolhead to
 
 ## When a slot runs out during a print
 
-When a slot runs out and QIDI's automatic reload doesn't take over, the print pauses. The print card on Valve Oil UI's Home then says which slot ran out and lists every Box slot that holds filament, each with its material. A slot holding the same filament, matched on color, filament, and vendor as automatic reload matches them, comes first. Pick a slot to continue the print from it. The printer heats the nozzle at the waste chute, loads that slot, purges, and carries on. The tool uses that slot for the rest of the print, so later tool changes load it too.
+When a slot runs out and QIDI's automatic reload doesn't take over, the print pauses. The print card on Valve Oil UI's Home and the VO screen then say which slot ran out and list the Box slots it can continue from, each with its material, and the external spool. Pick one to continue the print from it. For a Box slot, the printer heats the nozzle at the waste chute, loads that slot, purges, and carries on. The tool uses that slot for the rest of the print, so later tool changes load it too.
 
-To carry on from the slot that ran out, put a new spool in it. It then shows on the card, and **Resume** also loads it. A slot of a different material is listed too, so check the material before picking it.
+The list holds the loaded slots of the same material as the one that ran out, in any color. Material means the base material, whatever the finish or filler: PLA Matte, PLA Silk, PLA-CF, PLA+, and Support For PLA are all PLA, PET and PETG are one material, and so are all nylons (PA, PA6, PA12, UltraPA, PAHT). A slot holding the same filament and color, as automatic reload matches them, comes first. The nozzle stays at the print's temperatures, which is why another material isn't offered. If the slot that ran out has no filament set, every loaded slot is listed, so check its material before picking it.
+
+To carry on from the slot that ran out, put a new spool in it. It then shows in the list, and **Resume** also loads it.
+
+To carry on from the external spool, its tube and the Box's have to meet before the toolhead, as with a Y splitter. **Use QIDI Box** turns off for the rest of the print, the nozzle heats, and the printer waits, with the [load alert](#load-alert), for you to push the external spool's filament into the toolhead. Once it's in, the print resumes. **Use QIDI Box** is on again after the print ends.
 
 If the slot doesn't load, the print stays paused, the tool keeps the slot it had, and the card shows QIDI's reason, such as `QDE_004_006`. See [Failed Box loads and unloads](#failed-box-loads-and-unloads), then pick a slot again.
 
-From the console, `VO_RUNOUT_CONTINUE SLOT=<n>` does the same, with slots counted from 0 (1A is 0, 1D is 3, 2A is 4). It's refused unless the print is paused because a Box slot ran out and the slot has filament at its inlet.
+From the console, `VO_RUNOUT_CONTINUE SLOT=<n>` does the same, with slots counted from 0 (1A is 0, 1D is 3, 2A is 4) and the external spool as 16. It's refused unless the print is paused because a spool ran out and the slot is in the list.
+
+### When the external spool runs out
+
+When the external spool runs out during a print, the print pauses. Load the external spool, then resume. With a Box attached, Valve Oil UI and the VO screen also list the Box slots holding the external spool's material, or every loaded slot if the external spool has no filament set. Picking one turns **Use QIDI Box** on for the rest of the print and loads the slot through the Box hub, so its tube has to reach the toolhead, as with a Y splitter. **Use QIDI Box** is off again after the print ends.
 
 ## Runouts during Box loads and unloads
 

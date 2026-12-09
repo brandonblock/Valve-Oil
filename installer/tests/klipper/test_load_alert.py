@@ -78,23 +78,70 @@ class GCmd:
     error = CommandError
 
 
+class Mutex:
+    def __init__(self):
+        self.locked = False
+
+    def test(self):
+        return self.locked
+
+
 class GCode:
     def __init__(self, light=True):
         self.commands, self.scripts, self.responses = {}, [], []
         self.ready_gcode_handlers = {}
+        self.mutex = Mutex()
         if light:
             for name in alert.LIGHT_COMMANDS:
                 self.ready_gcode_handlers[name] = object()
 
     def register_command(self, name, handler, desc=None):
+        if handler is None:
+            self.ready_gcode_handlers.pop(name, None)
+            return self.commands.pop(name, None)
         self.commands[name] = handler
         self.ready_gcode_handlers[name] = handler
 
+    def get_mutex(self):
+        return self.mutex
+
     def run_script(self, script):
-        self.scripts.append(script)
+        """A command this fake knows runs, as from a console; anything else, the light's, is recorded."""
+        name = script.strip().upper()
+        if name in self.commands:
+            self.command(name)
+        else:
+            self.scripts.append(script)
 
     def command(self, name, **params):
         self.commands[name](GCmd({k: str(v) for k, v in params.items()}, self.responses))
+
+
+class PauseResume:
+    is_paused = False
+
+
+class WebRequest:
+    def __init__(self, script=None):
+        self.script = script
+
+    def get_str(self, name):
+        if self.script is None:
+            raise CommandError("missing " + name)
+        return self.script
+
+
+class Webhooks:
+    """Klipper's endpoints for the operator's pause: Moonraker's Pause and a console's script."""
+
+    def __init__(self, gcode):
+        self._endpoints = {
+            "pause_resume/pause": lambda web_request: gcode.run_script("PAUSE"),
+            "gcode/script": lambda web_request: gcode.run_script(web_request.get_str("script")),
+        }
+
+    def call(self, path, script=None):
+        self._endpoints[path](WebRequest(script))
 
 
 class Printer:
@@ -104,17 +151,55 @@ class Printer:
         self.beeper = Beeper(self.reactor, v014)
         self.sensor = Status({"filament_detected": True})
         self.task = {"current_step": "", "is_paused": False}
+        self.print_stats = Status({"state": "standby"})
+        self.status_manager = Status({"sub_status": ""})
+        self.pause_resume = PauseResume()
+        self.step_loss = type("StepLossMonitor", (), {"action": None})()
+        self.spool_choice = type("Macro", (), {"variables": {"pending": 0}})()
+        self.webhooks = Webhooks(self.gcode)
+        # What PAUSE does besides pausing, as the macro that paused would: a sub status, a Box step.
+        self.on_pause = []
         self.objects = {
             "gcode": self.gcode,
             alert.BEEPER: self.beeper,
             alert.SENSOR: self.sensor,
             "save_variables": type("SaveVariables", (), {"allVariables": dict(variables or {})})(),
+            "print_stats": self.print_stats,
+            "print_stats_manager": self.status_manager,
+            "pause_resume": self.pause_resume,
+            "webhooks": self.webhooks,
+            alert.STEP_LOSS: self.step_loss,
+            alert.SPOOL_CHOICE: self.spool_choice,
         }
         if controller:
             self.objects["multi_color_controller"] = Status({"task": self.task})
+        self.gcode.register_command("PAUSE", self.vendor_pause)
+        # Klipper's M601 is its own PAUSE; a macro calling PAUSE is the same here.
+        self.gcode.register_command("M601", lambda gcmd: self.gcode.command("PAUSE"))
         self.handlers = {}
         self.module = alert.load_config(type("Config", (), {"get_printer": lambda _: self})())
         self.handlers["klippy:ready"]()
+
+    def vendor_pause(self, gcmd):
+        if self.pause_resume.is_paused:
+            return
+        self.pause_resume.is_paused = True
+        if self.print_stats.status["state"] == "printing":
+            self.print_stats.status["state"] = "paused"
+        for effect in self.on_pause:
+            effect()
+
+    def printing(self):
+        self.print_stats.status["state"] = "printing"
+
+    def resume(self):
+        self.pause_resume.is_paused = False
+        self.print_stats.status["state"] = "printing"
+        self.status_manager.status["sub_status"] = ""
+
+    def cancel(self):
+        self.pause_resume.is_paused = False
+        self.print_stats.status["state"] = "cancelled"
 
     def get_reactor(self):
         return self.reactor
@@ -309,6 +394,182 @@ class LoadAlertTest(unittest.TestCase):
         printer.wait_for_filament()
         printer.run(200.)
         self.assertEqual(printer.beeper.sent, [])
+
+
+class PauseAlertTest(unittest.TestCase):
+    def paused(self, *effects, variables=None, controller=True):
+        """A print paused by a macro, PAUSE then each effect(printer), as a runout's VO_FILAMENT_SENSOR_RUNOUT pauses
+        and then sets the sub status."""
+        printer = Printer(variables=variables, controller=controller)
+        printer.printing()
+        printer.on_pause = [lambda effect=effect: effect(printer) for effect in effects]
+        printer.gcode.command("PAUSE")
+        return printer
+
+    def sub_status(self, printer, value):
+        return lambda: printer.status_manager.status.update(sub_status=value)
+
+    def test_a_runout_calls_once_the_pause_settles_and_reminds(self):
+        printer = Printer()
+        printer.printing()
+        printer.on_pause = [self.sub_status(printer, "ext_filament_exhausted")]
+        printer.gcode.command("PAUSE")
+        self.assertIsNone(printer.module.get_status(100.)["pause"], "no reason before the pause settles")
+        printer.run(100.5)
+        self.assertEqual(printer.beeper.sent, [])
+        printer.run(103.)
+        self.assertEqual(len(printer.ons()), notes_of("knock", "call"))
+        self.assertEqual(printer.gcode.scripts, [alert.WAIT_LIGHT])
+        pause = printer.module.get_status(103.)["pause"]
+        self.assertEqual((pause["reason"], pause["step"]), ("external_runout", ""))
+        self.assertIsInstance(pause["since"], float)
+        printer.run(1000.)
+        calls = 1 + 1 + int((alert.REMIND_FOR - alert.FIRST_REMINDER) // alert.REMINDER)
+        self.assertEqual(len(printer.ons()), calls * notes_of("knock", "call"))
+        self.assertEqual(printer.module.get_status(1000.)["pause"]["reason"], "external_runout", "kept while paused")
+        printer.resume()
+        printer.run(1001.)
+        self.assertIsNone(printer.module.get_status(1001.)["pause"])
+        self.assertEqual(printer.gcode.scripts, [alert.WAIT_LIGHT, alert.RESTORE_LIGHT])
+
+    def test_each_reason(self):
+        def spool_choice(printer):
+            return lambda: printer.spool_choice.variables.update(pending=1)
+
+        def box_step(printer):
+            return lambda: printer.task.update(current_step="EXT_CUT", is_paused=True)
+
+        cases = {
+            "spool_choice": (spool_choice, ""),
+            "external_runout": (lambda p: self.sub_status(p, "ext_filament_exhausted"), ""),
+            "box_runout": (lambda p: self.sub_status(p, "box_filament_exhausted"), ""),
+            "reload_failed": (lambda p: self.sub_status(p, "auto_reloading_failed"), ""),
+            "box_step": (box_step, "EXT_CUT"),
+            "paused_by_print": (lambda p: (lambda: None), ""),
+        }
+        for reason, (effect, step) in cases.items():
+            with self.subTest(reason):
+                printer = Printer()
+                printer.printing()
+                printer.on_pause = [effect(printer)]
+                printer.gcode.command("PAUSE")
+                printer.run(103.)
+                pause = printer.module.get_status(103.)["pause"]
+                self.assertEqual((pause["reason"], pause["step"]), (reason, step))
+                self.assertEqual(len(printer.ons()), notes_of("knock", "call"))
+
+        with self.subTest("step_loss"):
+            printer = Printer()
+            printer.printing()
+            printer.step_loss.action = "pause"
+            printer.gcode.command("PAUSE")
+            printer.step_loss.action = None
+            printer.run(103.)
+            self.assertEqual(printer.module.get_status(103.)["pause"]["reason"], "step_loss")
+
+    def test_the_reason_is_kept_while_the_operator_fixes_things(self):
+        printer = self.paused(lambda p: p.status_manager.status.update(sub_status="box_filament_exhausted"))
+        printer.run(103.)
+        printer.status_manager.status["sub_status"] = ""
+        printer.run(110.)
+        self.assertEqual(printer.module.get_status(110.)["pause"]["reason"], "box_runout")
+
+    def test_the_operators_pause_is_quiet(self):
+        cases = {
+            "Pause in a UI": ("pause_resume/pause", None),
+            "PAUSE in a console": ("gcode/script", " pause\n"),
+            "M601 in a console": ("gcode/script", "M601"),
+        }
+        for case, (path, script) in cases.items():
+            with self.subTest(case):
+                printer = Printer()
+                printer.printing()
+                printer.webhooks.call(path, script)
+                self.assertTrue(printer.pause_resume.is_paused)
+                printer.run(200.)
+                self.assertEqual(printer.beeper.sent, [])
+                self.assertEqual(printer.gcode.scripts, [])
+                self.assertIsNone(printer.module.get_status(200.)["pause"])
+
+    def test_a_macro_the_operator_runs_that_pauses_alerts(self):
+        printer = Printer()
+        printer.printing()
+        printer.gcode.register_command("VO_TEST_LOAD", lambda gcmd: printer.gcode.command("PAUSE"))
+        printer.webhooks.call("gcode/script", "VO_TEST_LOAD")
+        printer.run(103.)
+        self.assertEqual(len(printer.ons()), notes_of("knock", "call"))
+        self.assertEqual(printer.module.get_status(103.)["pause"]["reason"], "paused_by_print")
+
+    def test_a_pause_resumed_by_the_command_that_paused_gets_no_call(self):
+        """QIDI's automatic reload pauses, reloads, and resumes inside the runout macro, holding Klipper's G-code
+        lock throughout."""
+        printer = Printer()
+        printer.printing()
+        printer.gcode.mutex.locked = True
+        printer.gcode.command("PAUSE")
+        printer.run(160.)
+        self.assertEqual(printer.beeper.sent, [])
+        printer.resume()
+        printer.gcode.mutex.locked = False
+        printer.run(200.)
+        self.assertEqual(printer.beeper.sent, [])
+        self.assertEqual(printer.gcode.scripts, [])
+        self.assertIsNone(printer.module.get_status(200.)["pause"])
+
+    def test_resume_or_cancel_during_the_reminders_ends_quietly(self):
+        for end in ("resume", "cancel"):
+            with self.subTest(end):
+                printer = self.paused()
+                printer.run(110.)
+                getattr(printer, end)()
+                printer.run(400.)
+                self.assertEqual(len(printer.ons()), notes_of("knock", "call"))
+                self.assertEqual(printer.gcode.scripts, [alert.WAIT_LIGHT, alert.RESTORE_LIGHT])
+                self.assertIsNone(printer.module.get_status(400.)["pause"])
+
+    def test_a_load_wait_during_the_pause_takes_over(self):
+        printer = self.paused(lambda p: p.status_manager.status.update(sub_status="ext_filament_exhausted"))
+        printer.run(103.)
+        self.assertEqual(len(printer.ons()), notes_of("knock", "call"))
+        printer.wait_for_filament()
+        printer.run(110.)
+        self.assertEqual(len(printer.ons()), 2 * notes_of("knock", "call"), "the load's call")
+        printer.run(126.)
+        self.assertEqual(len(printer.ons()), 3 * notes_of("knock", "call"), "the load's reminder, not the pause's too")
+        printer.push_filament()
+        printer.task["current_step"] = ""
+        printer.run(400.)
+        self.assertEqual(len(printer.ons()), 3 * notes_of("knock", "call") + notes_of("knock", "answer"))
+        self.assertEqual(printer.module.get_status(400.)["pause"]["reason"], "external_runout")
+        printer.resume()
+        printer.run(401.)
+        self.assertEqual(printer.gcode.scripts, [alert.WAIT_LIGHT, alert.WAIT_LIGHT, alert.DONE_LIGHT,
+                                                 alert.RESTORE_LIGHT])
+
+    def test_tune_off_keeps_the_light(self):
+        printer = self.paused(variables={"vo_load_alert_tune": "off"})
+        printer.run(200.)
+        self.assertEqual(printer.beeper.sent, [])
+        self.assertEqual(printer.gcode.scripts, [alert.WAIT_LIGHT])
+        printer.resume()
+        printer.run(201.)
+        self.assertEqual(printer.gcode.scripts, [alert.WAIT_LIGHT, alert.RESTORE_LIGHT])
+
+    def test_no_print_no_alert_and_no_controller_still_alerts(self):
+        printer = Printer()
+        printer.gcode.command("PAUSE")
+        printer.run(200.)
+        self.assertEqual(printer.beeper.sent, [])
+        printer = self.paused(controller=False)
+        printer.run(103.)
+        self.assertEqual(len(printer.ons()), notes_of("knock", "call"))
+
+    def test_a_second_pause_while_paused_changes_nothing(self):
+        printer = self.paused(lambda p: p.status_manager.status.update(sub_status="box_filament_exhausted"))
+        printer.run(103.)
+        printer.webhooks.call("pause_resume/pause")
+        printer.run(110.)
+        self.assertEqual(printer.module.get_status(110.)["pause"]["reason"], "box_runout")
 
 
 if __name__ == "__main__":

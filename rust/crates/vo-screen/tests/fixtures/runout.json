@@ -23,7 +23,8 @@
     "heater_generic heater_box1",
     "filament_switch_sensor filament_switch_sensor",
     "vo_pause_timeout",
-    "vo_box_runout_continue"
+    "vo_box_runout_continue",
+    "vo_load_alert"
   ],
   "settings": {
     "extruder": {
@@ -208,10 +209,26 @@
     },
     "vo_box_runout_continue": {
       "runout": true,
-      "runout_slot": 1,
+      "source": "box",
       "tool": 1,
+      "runout_slot": 1,
+      "family": "PLA",
+      "choices": [
+        0,
+        3,
+        16
+      ],
+      "suggested": 0,
       "continuing": -1,
       "error": ""
+    },
+    "vo_load_alert": {
+      "waiting": false,
+      "pause": {
+        "reason": "box_runout",
+        "step": "",
+        "since": 1796588820.0
+      }
     }
   },
   "metadata": {

@@ -103,6 +103,7 @@ const SUBSCRIBE: &[&str] = &[
     "vo_pause_timeout",
     "vo_start_stages",
     "vo_box_runout_continue",
+    "vo_load_alert",
     "vo_box_rfid",
     "vo_box_heat",
     super::lights::CASELIGHT_PIN,

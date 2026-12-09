@@ -269,6 +269,23 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assertEqual(printer.variables()["enable_box"], 1)
                 self.assertEqual(printer.variables()["vo_box_off_for_external_tool"], 0)
 
+    def test_a_start_after_a_runout_turned_use_qidi_box_on_turns_it_back_off(self):
+        """Continuing an external spool runout from a Box slot turned Use QIDI Box on for that print, and a cancel
+        skipped the end that turns it back off. The next print starts with it off, as the operator had it, and
+        prints from the external spool."""
+        for printer_id in FIRMWARE:
+            with self.subTest(printer=printer_id):
+                box = BoxSetup(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot16", hub=None)
+                printer = FlowPrinter(printer_id, box=box, variables={"vo_box_on_for_runout": 1})
+                printer.set_filament_detected(True)
+                job = slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()], tool=0)
+                printer.print_file(job.text)
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertNotIn("BOX_PRINT_START", [c.name for c in printer.trace])
+                self.assertEqual(printer.variables()["enable_box"], 0)
+                self.assertEqual(printer.variables()["vo_box_on_for_runout"], 0)
+
     def test_a_box_print_start_loads_the_tools_slot_at_the_chute(self):
         """QIDI's BOX_PRINT_START gets the start tool's slot to the toolhead: nothing to do but re-arm it when it's
         already there, a load when nothing is loaded, and a cut and unload first when another slot is. Everything it

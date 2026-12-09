@@ -3,6 +3,8 @@ import { usePrinter } from './printer'
 import type { FileMeta } from './files'
 import { startStages } from './start-stages'
 import { startSpoolChoicePending } from './start-spool-choice'
+import { runoutStatus } from './runout'
+import { pauseReason } from './pause-reason'
 
 /** The print start's stages while one is under way, else null. */
 export function useStartStages() {
@@ -13,6 +15,17 @@ export function useStartStages() {
 /** The print start is paused to ask whether to print every filament from the external spool. */
 export function useStartSpoolChoice() {
   return usePrinter((s) => startSpoolChoicePending(s.status))
+}
+
+/** The print is paused because a Box slot or the external spool ran out, with the sources it can continue from. */
+export function useRunout() {
+  const [runout, state] = usePrinter((s) => [s.status.vo_box_runout_continue, s.status.print_stats?.state] as const)
+  return useMemo(() => runoutStatus(runout, state), [runout, state])
+}
+
+/** Why the print paused without the operator asking, for Home's pause card. */
+export function usePauseReason() {
+  return usePrinter((s) => pauseReason(s.status))
 }
 
 export type JobState = 'printing' | 'paused' | 'complete' | 'cancelled' | 'error' | 'standby'

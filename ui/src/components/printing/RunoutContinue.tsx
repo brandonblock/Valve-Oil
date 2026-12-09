@@ -2,60 +2,92 @@ import { useState } from 'react'
 import { Loader2, Play } from 'lucide-react'
 import { attempt } from '../toast'
 import { runGcode } from '../../state/printer'
-import { useBox, type QidiBoxSlot } from '../../state/box'
-import { runoutChoices, type RunoutStatus } from '../../state/runout'
+import { slotByIndex, useBox } from '../../state/box'
+import type { RunoutStatus } from '../../state/runout'
+import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel } from '../../qidi/qidi-box'
 import { t } from '../../i18n'
 
 /**
- * On a print paused because its Box slot ran out: which slot ran out, a loaded slot with the same filament, and every
- * other loaded slot, each continuing the print from that slot with VO_RUNOUT_CONTINUE. A new spool in the slot that
- * ran out shows up as a choice too. The print's Resume tries the slot that ran out again.
+ * On a print paused because a Box slot or the external spool ran out: what ran out and the sources the printer offers,
+ * each continuing the print from that source with VO_RUNOUT_CONTINUE. The printer picks them by the material family
+ * that ran out, with the one QIDI's reload would pick first, and offers the external spool after a Box slot runout. A
+ * new spool in the slot that ran out shows up as a choice too. The print's Resume tries what ran out again.
  */
 export function RunoutContinue({ runout, resuming }: { runout: RunoutStatus; resuming: boolean }) {
   const box = useBox()
   // From the click until Klipper reports the continue, so a second click doesn't wait on the next status.
   const [sent, setSent] = useState<number | null>(null)
-  const { ranOut, suggested, others } = runoutChoices(box.slots, runout.slot)
   const loading = runout.continuing ?? sent
   const busy = loading != null || resuming
-  const label = ranOut?.label ?? String(runout.slot)
-  const go = async (slot: number) => {
+  const external = runout.source === 'external'
+  const family = runout.family
+  const label = (index: number) => slotByIndex(box, index)?.label ?? qidiBoxSlotLabel(index)
+  const slot = label(runout.slot)
+  const go = async (index: number) => {
     if (busy) return
-    setSent(slot)
+    setSent(index)
     try {
-      await attempt(() => runGcode(`VO_RUNOUT_CONTINUE SLOT=${slot}`))
+      await attempt(() => runGcode(`VO_RUNOUT_CONTINUE SLOT=${index}`))
     } finally {
       setSent(null)
     }
   }
-  const choice = (slot: QidiBoxSlot, suggestion = false) => (
-    <button key={slot.index} className={`btn h-auto min-h-9 justify-start gap-2 py-1.5 text-left ${suggestion ? 'btn-primary' : ''}`} disabled={busy} onClick={() => go(slot.index)}>
-      {loading === slot.index ? <Loader2 size={14} className="spin flex-none" /> : <Play size={14} className="flex-none" />}
-      {slot.color ? <span className="swatch flex-none" style={{ background: slot.color }} /> : null}
-      <span className="min-w-0">
-        <span className="font-semibold">{slot.label}</span>
-        <span className="opacity-80"> · {slot.index === runout.slot ? t('home.runout.refilled') : (slot.name ?? slot.type ?? t('home.runout.unknown_filament'))}</span>
-        {suggestion && <span className="block text-[11.5px] font-medium opacity-80">{t('home.runout.same_filament')}</span>}
-      </span>
-    </button>
-  )
+  const choice = (index: number) => {
+    const s = slotByIndex(box, index)
+    const suggestion = index === runout.suggested
+    return (
+      <button key={index} className={`btn h-auto min-h-9 justify-start gap-2 py-1.5 text-left ${suggestion ? 'btn-primary' : ''}`} disabled={busy} onClick={() => go(index)}>
+        {loading === index ? <Loader2 size={14} className="spin flex-none" /> : <Play size={14} className="flex-none" />}
+        {index === QIDI_BOX_EXTERNAL_SLOT ? (
+          <span className="min-w-0">
+            <span className="font-semibold">{t('home.runout.external')}</span>
+            <span className="block text-[11.5px] font-medium opacity-80">{t('home.runout.external_sub')}</span>
+          </span>
+        ) : (
+          <>
+            {s?.color ? <span className="swatch flex-none" style={{ background: s.color }} /> : null}
+            <span className="min-w-0">
+              <span className="font-semibold">{label(index)}</span>
+              <span className="opacity-80"> · {index === runout.slot ? t('home.runout.refilled') : (s?.name ?? s?.type ?? t('home.runout.unknown_filament'))}</span>
+              {suggestion && <span className="block text-[11.5px] font-medium opacity-80">{t('home.runout.same_filament')}</span>}
+            </span>
+          </>
+        )}
+      </button>
+    )
+  }
+  const hint =
+    loading === QIDI_BOX_EXTERNAL_SLOT
+      ? t('home.runout.continuing_external')
+      : loading != null
+        ? t('home.runout.continuing', { slot: label(loading) })
+        : external
+          ? family
+            ? t('home.runout.hint_external', { family })
+            : t('home.runout.hint_external_any')
+          : family
+            ? t('home.runout.hint', { slot, family })
+            : t('home.runout.hint_any', { slot })
+  const none = external
+    ? family
+      ? t('home.runout.none_external', { family })
+      : t('home.runout.none_external_any')
+    : family
+      ? t('home.runout.none_family', { family })
+      : t('home.runout.none_loaded')
 
   return (
     <div className="tone-warn grid gap-2 rounded-lg px-3 py-2 text-ink">
       <div>
-        <div className="font-semibold">{t('home.runout.title', { slot: label })}</div>
-        <div className="text-[12.5px] text-ink-2">
-          {loading != null ? t('home.runout.continuing', { slot: box.slots.find((s) => s.index === loading)?.label ?? String(loading) }) : t('home.runout.hint', { slot: label })}
-        </div>
+        <div className="font-semibold">{external ? t('home.runout.title_external') : t('home.runout.title', { slot })}</div>
+        <div className="text-[12.5px] text-ink-2">{hint}</div>
+        {external && runout.choices.some((c) => c !== QIDI_BOX_EXTERNAL_SLOT) && <div className="text-[12.5px] text-ink-2">{t('home.runout.hub_note')}</div>}
       </div>
       {runout.error && loading == null && <div className="tone-bad rounded-md px-2.5 py-1.5 text-[12.5px]">{runout.error}</div>}
-      {suggested || others.length ? (
-        <div className="grid gap-1.5 @min-[400px]:grid-cols-2">
-          {suggested && choice(suggested, true)}
-          {others.map((s) => choice(s))}
-        </div>
+      {runout.choices.length ? (
+        <div className="grid gap-1.5 @min-[400px]:grid-cols-2">{runout.choices.map(choice)}</div>
       ) : (
-        <div className="text-[12.5px] text-ink-2">{t('home.runout.none_loaded')}</div>
+        <div className="text-[12.5px] text-ink-2">{none}</div>
       )}
     </div>
   )

@@ -209,6 +209,23 @@ pub fn task_text(p: &Printer, t: &Task) -> String {
     }
 }
 
+/// A failed step's text for Printing's pause card: the Box card's text for a step it knows, else `Step <step>`.
+pub fn failed_step_text(p: &Printer, step: &str) -> String {
+    if step.is_empty() || step_info(step).is_some() {
+        task_text(p, &Task { step: Some(step.to_string()).filter(|s| !s.is_empty()), paused: true })
+    } else {
+        format!("Step {step}")
+    }
+}
+
+/// [`last_error`] as the Box card shows it, with its code after the message.
+pub fn last_error_text(messages: &[String]) -> Option<String> {
+    last_error(messages).map(|(code, message)| match code {
+        Some(c) => format!("{message} ({c})"),
+        None => message,
+    })
+}
+
 /// `Code:QDE_004_006; Message:Extruder loading failure.` as (code, message).
 fn parse_error(line: &str) -> Option<(Option<String>, String)> {
     let line = line.replace("<br />", " ");
@@ -354,15 +371,9 @@ pub fn derive(s: &State) -> BoxModel {
         && stranded;
     let external_at_toolhead = toolhead_filament == Some(true) && hub.is_some_and(|h| h != 0.0) && out_of_print(p);
     let flow_paused = t.as_ref().is_some_and(|t| t.paused);
-    let last = if flow_paused { last_error(&s.console) } else { None };
+    let last = if flow_paused { last_error_text(&s.console) } else { None };
     let warns = warnings(p.get("multi_color_controller", "box_warning_info"));
-    let mut problems: Vec<String> = Vec::new();
-    if let Some((code, message)) = last {
-        problems.push(match code {
-            Some(c) => format!("{message} ({c})"),
-            None => message,
-        });
-    }
+    let mut problems: Vec<String> = last.into_iter().collect();
     for w in &warns {
         if !problems.contains(w) {
             problems.push(w.clone());
@@ -1006,6 +1017,9 @@ mod tests {
         assert_eq!(task_text(&p.printer, &t), "Loading the external spool");
         let t = Task { step: Some("WHATEVER".into()), paused: true };
         assert_eq!(task_text(&p.printer, &t), "Box step failed");
+        assert_eq!(failed_step_text(&p.printer, "EXT_CUT"), "Cutting filament failed");
+        assert_eq!(failed_step_text(&p.printer, "WHATEVER"), "Step WHATEVER");
+        assert_eq!(failed_step_text(&p.printer, ""), "Box step failed");
     }
 
     #[test]
