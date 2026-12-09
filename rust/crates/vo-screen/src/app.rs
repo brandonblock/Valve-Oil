@@ -402,6 +402,11 @@ impl App {
         let ready = self.state.printer.klippy == Klippy::Ready && self.state.printer.status.contains_key("print_stats");
         let mark = if self.first_frame {
             self.first_frame = false;
+            // The display shows the framebuffer, not the bootloader's logo, even when the boot animation didn't play.
+            if let Err(e) = self.panel.show() {
+                eprintln!("vo-screen: the display may still show the boot logo: {e}");
+                self.note(format_args!("show failed: {e}"));
+            }
             // The panel shows the VO screen: a notify unit is started.
             notify::ready();
             " first-frame"

@@ -397,6 +397,8 @@ class Jobs(StatusCase):
         os.utime(logs / "valve-oil-install-20261130-001721.log", (1, 1))
         (logs / "valve-oil-uninstall-20261205-031807.log").write_text("uninstall\n")
         (logs / "valve-oil-usb-handoff.log").write_text("hand-off\n")
+        # The boot animation's log says whether it played, and so whether the display left the boot logo (#604).
+        (logs / "vo_boot_animation.log").write_text("not played: the touchscreen app runs\n")
         self.printer.write(f"{STATE_DIR}/job.log", "update output\n")
         self.printer.write("/home/qidi/.cache/valve-oil/addons/job.log", "addon output\n")
         self.printer.write(f"{PRINTER_DATA}/.vo_klipper.json", '{"use": "qidi"}')
@@ -422,7 +424,8 @@ class Jobs(StatusCase):
         self.assertEqual(sorted(archive.namelist()), [
             "firmware_manifest.json", "logs/kernel-usb.log", "logs/klippy.log", "logs/klippy.log.2026-11-15",
             "logs/moonraker.log", "logs/valve-oil-install-20261205-031422.log",
-            "logs/valve-oil-uninstall-20261205-031807.log", "logs/valve-oil-usb-handoff.log", "printer-details.txt", "valve-oil-status.json", "valve-oil/RELEASE_METADATA.yaml",
+            "logs/valve-oil-uninstall-20261205-031807.log", "logs/valve-oil-usb-handoff.log", "logs/vo_boot_animation.log",
+            "printer-details.txt", "valve-oil-status.json", "valve-oil/RELEASE_METADATA.yaml",
             "valve-oil/addon-change.log", "valve-oil/klipper-choice.json", "valve-oil/time-zone.json",
             "valve-oil/update-now.log"])
         self.assertEqual(archive.namelist()[:2], ["printer-details.txt", "valve-oil-status.json"])

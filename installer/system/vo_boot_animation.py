@@ -9,7 +9,8 @@ its logo alone on a plain background for a few seconds: the player waits for the
 screen over it once and plays on, and stops once the app draws anything else, as its home screen. After 2 minutes, or when a QIDI firmware
 update or an install takes the screen, it puts the changing areas back to the first frame and ends, so the screen
 holds the Valve Oil logo. It draws nothing while a firmware update or an install holds the screen, and nothing when
-a touchscreen app already runs.
+a touchscreen app already runs. An install's marker counts only in the boot it was written in: the USB installer
+restarts the printer while it holds the screen, so its marker outlives that boot, and the player removes it.
 
 The VO screen, Valve Oil's own touchscreen app, may be the app chosen instead of QIDI's (installer/runtime/
 touchscreen.py). It draws a whole screen when it starts, so the player ends as soon as the VO screen's process runs,
@@ -32,8 +33,12 @@ ANIMATION = None
 
 FRAMEBUFFER = "/dev/fb0"
 PRINTER_DATA = "/home/qidi/printer_data"
-# A firmware update resuming at boot, or an install, shows its own screen.
-SCREEN_OWNERS = (".vo_firmware_update_pending.json", ".vo_install_screen")
+# A firmware update resuming at boot, or an install, shows its own screen. The install's marker
+# (installer/runtime/install_screen.py) holds the installer's process id and the boot id it was written in.
+FIRMWARE_UPDATE = ".vo_firmware_update_pending.json"
+INSTALL_SCREEN = ".vo_install_screen"
+SCREEN_OWNERS = (FIRMWARE_UPDATE, INSTALL_SCREEN)
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
 APP = b"qidiclient"
 # The VO screen is `vo-services screen`: a process of Valve Oil's services program (installer/runtime/vo_services.py),
 # whose name every Valve Oil service shares, told apart by the unit it runs in, vo-screen.service.
@@ -231,7 +236,28 @@ def app_running(proc="/proc"):
 
 
 def screen_owned():
-    return any(os.path.exists(os.path.join(PRINTER_DATA, name)) for name in SCREEN_OWNERS)
+    if os.path.exists(os.path.join(PRINTER_DATA, FIRMWARE_UPDATE)):
+        return True
+    marker = os.path.join(PRINTER_DATA, INSTALL_SCREEN)
+    try:
+        with open(marker, encoding="utf-8") as handle:
+            lines = handle.read().split()
+    except OSError:
+        return False
+    try:
+        with open(BOOT_ID, encoding="utf-8") as handle:
+            boot_id = handle.read().strip()
+    except OSError:
+        return True  # which boot wrote it can't be told: the install may be running
+    if lines[1:2] == [boot_id]:
+        return True
+    # Left by an install the printer restarted in the middle of: nothing holds the screen.
+    try:
+        os.unlink(marker)
+        log("removed an install's screen marker from an earlier boot")
+    except OSError as exc:
+        log(f"an install's screen marker from an earlier boot could not be removed: {exc}")
+    return False
 
 
 def crop(rgb, width, x, y, w, h):
