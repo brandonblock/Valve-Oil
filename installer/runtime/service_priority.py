@@ -61,14 +61,26 @@ FILES = {operation: f"/etc/systemd/system/{service}.d/vo-priority.conf" for oper
 MARKER = "# vo:priority\n"
 
 
+# Klipper locks its memory in RAM at start-up (klipper/extras/klipper_health.py), so another process's memory spike
+# can't swap it out and stall it. mlockall needs the locked-memory limit raised: a sized limit fails mlockall at once,
+# since the kernel checks it against the whole address space (about 590 MB with Klipper's thread stacks and malloc
+# arenas reserved), and after the lock would make Klipper's later mmap calls fail. What Klipper keeps can't go to
+# swap, so the out-of-memory killer takes another process first. Its children inherit the setting, such as the
+# analysis Valve Oil's Shake&Tune runs after a measurement.
+MEMORY = {
+    KLIPPER_OPERATION: ("LimitMEMLOCK=infinity", "OOMScoreAdjust=-900"),
+}
+
+
 def content(operation: str) -> str:
     affinity = f"CPUAffinity={CPU_AFFINITY[operation]}\n" if operation in CPU_AFFINITY else ""
     environment = "".join(f'Environment="{setting}"\n' for setting in ENVIRONMENT.get(operation, ()))
+    memory = "".join(f"{setting}\n" for setting in MEMORY.get(operation, ()))
     return MARKER + f"""\
 # Sets this service's CPU priority and CPUs. Installed by Valve Oil.
 [Service]
 Nice={NICE[operation]}
-{affinity}{environment}"""
+{affinity}{environment}{memory}"""
 
 
 def patch_dropin(operation: str) -> Callable[[str], str]:

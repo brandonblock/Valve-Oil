@@ -281,6 +281,10 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 self.assertIn(f"Nice={service_priority.NICE[operation]}\n", text)
                 if operation in service_priority.CPU_AFFINITY:
                     self.assertIn(f"CPUAffinity={service_priority.CPU_AFFINITY[operation]}\n", text)
+                # Only Klipper may lock its memory in RAM, and the out-of-memory killer picks another process first.
+                locked = operation == service_priority.KLIPPER_OPERATION
+                self.assertEqual("LimitMEMLOCK=infinity\n" in text, locked)
+                self.assertEqual("OOMScoreAdjust=-900\n" in text, locked)
             # QIDI's AI detection is turned off without a question, and algo_app isn't started to apply them.
             algo_app = system_root / "systemd/algo_app.service.json"
             self.assertEqual(json.loads(algo_app.read_text(encoding="utf-8"))["enabled"], "disabled")
