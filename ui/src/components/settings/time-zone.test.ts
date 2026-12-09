@@ -41,8 +41,8 @@ describe('labels and clocks', () => {
 
   it('reads the time in the zone on a 24-hour clock', () => {
     const at = new Date(Date.UTC(2026, 11, 7, 20, 32))
-    expect(zoneClock('America/Chicago', at)).toBe('14:32')
-    expect(zoneClock('Etc/UTC', at)).toBe('20:32')
-    expect(zoneClock('Nowhere/Here', at)).toBeNull()
+    expect(zoneClock('America/Chicago', 'en-GB', at)).toBe('14:32')
+    expect(zoneClock('Etc/UTC', 'en-GB', at)).toBe('20:32')
+    expect(zoneClock('Nowhere/Here', 'en-GB', at)).toBeNull()
   })
 })
