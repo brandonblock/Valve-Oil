@@ -4,7 +4,7 @@
 
 - [x] 1.1 Read the mainboard's port from the installed `printer.cfg` and its includes, as Klipper does, and pin a `/dev/ttyS<n>` port to CPU 1 in the `qidi-tuning` drop-in and ban it in the `irqbalance` drop-in. Rollback accepts the drop-in made for any port. Verify that every stock config in `installer/stock/` gives `ttyS1` for the Smart 5 and nothing for the Max 4, Plus 5, and Q2, and that an install over the Smart 5's config (with its stale `MCU_ID.cfg`) writes the pin and uninstall removes it (`test_system_optimization_flow.py`).
 - [x] 1.2 Add `Environment=IRQBALANCE_BANNED_CPULIST=1-2` to the `irqbalance` drop-in. Verify on the Smart 5 and Plus 5 that irqbalance is 1.9.0 and reads that variable.
-- [x] 1.3 Make the wait check every second for 60 tries, then every 30 s, with no limit. Verify by running both drop-ins' commands as systemd runs them, against a fake `/proc` and `/sys` where Klipper opens the ports late, under `sh` on the host and under `dash` on the Smart 5.
+- [x] 1.3 Make the wait check every second for 60 tries, then every 30 s, with no limit. Verify by running both drop-ins' commands as systemd runs them, against a fake `/proc` and `/sys` where Klipper opens the ports late, under `sh` and `dash`.
 
 ## 2. Priorities
 
