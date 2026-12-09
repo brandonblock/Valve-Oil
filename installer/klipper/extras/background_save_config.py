@@ -129,12 +129,20 @@ class BackgroundSaveConfig:
 
     def _stock_save_qd(self, name, handler):
         """Whether handler is Klipper's own SAVE_CONFIG_QD, which reads the
-        config and writes files only, and so can run in a thread."""
-        return name == "SAVE_CONFIG_QD" \
-            and getattr(handler, "__name__", None) == "cmd_SAVE_CONFIG_QD" \
-            and any(getattr(handler, "__self__", None) is owner
-                    for owner in (self.pconfig,
-                                  getattr(self.pconfig, "autosave", None)))
+        config and writes files only, and so can run in a thread. It is the
+        configfile's cmd_SAVE_CONFIG_QD (on PrinterConfig in QIDI's Klipper,
+        on ConfigAutoSave in Valve Oil's), as register_command keeps it.
+        Another module's wrapper stays on the main loop."""
+        if name != "SAVE_CONFIG_QD":
+            return False
+        registered = _registered_handler(handler)
+        for owner in (self.pconfig, getattr(self.pconfig, "autosave", None)):
+            stock = getattr(owner, "cmd_SAVE_CONFIG_QD", None)
+            # A bound method is made anew on each lookup; equal ones share
+            # the function and the object.
+            if stock is not None and registered == stock:
+                return True
+        return False
 
     def _off_main_loop(self, original, gcmd):
         """Run original(gcmd) in the save thread and wait for it with
@@ -331,6 +339,29 @@ class _config_api:
 class _Wrapped:
     def __init__(self, fileconfig):
         self.fileconfig = fileconfig
+
+
+def _registered_handler(handler):
+    """The handler given to Klipper's register_command. Both Klippers keep a
+    command such as SAVE_CONFIG_QD, which isn't a letter and a number, in a
+    lambda that parses its parameters first:
+        origfunc = func
+        func = lambda params: origfunc(self._get_extended_params(params))
+    so the handler is read from that lambda's closure. Anything else is
+    returned as it is."""
+    code = getattr(handler, "__code__", None)
+    closure = getattr(handler, "__closure__", None)
+    if (code is None or not closure
+            or not getattr(handler, "__qualname__", "").startswith(
+                "GCodeDispatch.register_command.")):
+        return handler
+    cells = dict(zip(code.co_freevars, closure))
+    if "origfunc" not in cells:
+        return handler
+    try:
+        return cells["origfunc"].cell_contents
+    except ValueError:
+        return handler
 
 
 def _normal(value):

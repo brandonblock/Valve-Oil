@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from installer.tests.helpers import REPO_ROOT, load_source
 from installer.tests.klipper_fakes import Reactor, load_extra
 from installer.tests.klipper.test_save_variables_fast import (
     AUTOSAVE_HEADER, ConfigError, Klipper, PRINTER_CFG, PrinterConfig,
@@ -18,29 +19,92 @@ from installer.tests.klipper.test_save_variables_fast import (
 )
 
 
+# Valve Oil's Klipper's G-code dispatcher, whose register_command keeps a handler as Klipper does.
+VALVE_OIL_GCODE = load_source("pending_valve_oil_gcode", REPO_ROOT / "klipper/klippy/gcode.py")
+
+
+class GCodeDispatch:
+    """QIDI's Klipper's register_command, from klipper/klippy/gcode.py on the Plus 5, Smart 5, and Max 4: a command that
+    isn't a letter and a number is kept in a lambda that parses its parameters first, without Valve Oil's Klipper's name
+    check."""
+
+    def is_traditional_gcode(self, cmd):
+        return VALVE_OIL_GCODE.GCodeDispatch.is_traditional_gcode(self, cmd)
+
+    def register_command(self, cmd, func, when_not_ready=False, desc=None):
+        if func is None:
+            old_cmd = self.ready_gcode_handlers.get(cmd)
+            if cmd in self.ready_gcode_handlers:
+                del self.ready_gcode_handlers[cmd]
+            if cmd in self.base_gcode_handlers:
+                del self.base_gcode_handlers[cmd]
+            self._build_status_commands()
+            return old_cmd
+        if cmd in self.ready_gcode_handlers:
+            raise self.printer.config_error(
+                "gcode command %s already registered" % (cmd,))
+        if not self.is_traditional_gcode(cmd):
+            origfunc = func
+            func = lambda params: origfunc(self._get_extended_params(params))
+        self.ready_gcode_handlers[cmd] = func
+        if when_not_ready:
+            self.base_gcode_handlers[cmd] = func
+        if desc is not None:
+            self.gcode_help[cmd] = desc
+        self._build_status_commands()
+
+
+class QidiPrinterConfig(PrinterConfig):
+    """QIDI's Klipper's PrinterConfig, which registers its own SAVE_CONFIG_QD: it writes printer.cfg, then runs sync."""
+
+    def __init__(self, printer, pending, folder):
+        super().__init__(pending, folder)
+        self.printer = printer
+        printer.register_command("SAVE_CONFIG", printer.native_save)
+        printer.register_command("SAVE_CONFIG_QD", self.cmd_SAVE_CONFIG_QD)
+
+    def cmd_SAVE_CONFIG_QD(self, gcmd):
+        if not self.autosave.fileconfig.sections():
+            return
+        self.printer.native_save(gcmd)
+        os.system("sync")
+
+
 class StatusPrinter(Klipper):
     command_error = ConfigError
 
-    def __init__(self, module, cfg, native=None):
+    def __init__(self, module, cfg, native=None, dispatch=None, before_load=None):
         self.module, self.cfg = module, cfg
+        if dispatch is not None:
+            # Klipper's own G-code dispatcher, which registers each command as Klipper does.
+            self.ready_gcode_handlers, self.base_gcode_handlers, self.gcode_help = {}, {}, {}
+            self.register_command = types.MethodType(dispatch.register_command, self)
+            self.is_traditional_gcode = types.MethodType(dispatch.is_traditional_gcode, self)
+            self._build_status_commands = lambda: None
+            self._get_extended_params = lambda gcmd: gcmd
         self.reactor = Reactor()
         # A command that waits pauses, which is when Klipper's other work, and the save thread, get to run.
         self.pauses = []
         self.paused = threading.Event()
         self.reactor.on_pause = self.pause
         self.console, self.restarts = [], []
-        self.commands = {}
-        if native is None:
+        self.commands = {} if dispatch is None else self.ready_gcode_handlers
+        if native is None and dispatch is not None:
+            self.configfile = QidiPrinterConfig(self, "[probe]\nz_offset = 0.100\n", cfg.parent)
+        elif native is None:
             self.configfile = PrinterConfig("[probe]\nz_offset = 0.100\n", cfg.parent)
+            self.commands = {"SAVE_CONFIG": self.native_save, "SAVE_CONFIG_QD": self.native_save}
+        if native is None:
             self.configfile.status_save_pending = {}
             self.configfile.save_config_pending = False
             self.fileconfig = self.configfile.loaded_fileconfig
             # Native pre-split status is built only after extra loading.
             self.configfile.status_raw_config = {}
-            self.commands = {"SAVE_CONFIG": self.native_save, "SAVE_CONFIG_QD": self.native_save}
         else:
             self.configfile = native.PrinterConfig(self)
             self.fileconfig = self.configfile.read_main_config().fileconfig
+        if before_load is not None:
+            before_load(self)
         self.extra = module.load_config(self)
 
     def lookup_object(self, name):
@@ -89,6 +153,9 @@ class StatusPrinter(Klipper):
 
 class PendingConfigLegacyTest(unittest.TestCase):
     split = False
+    # The G-code dispatcher whose register_command registers the commands, or None for one that keeps each handler
+    # as it was given.
+    dispatch = None
 
     def setUp(self):
         logging.disable(logging.CRITICAL)
@@ -109,7 +176,8 @@ class PendingConfigLegacyTest(unittest.TestCase):
             config_module = types.ModuleType("configfile")
             config_module.AUTOSAVE_HEADER, config_module.error = AUTOSAVE_HEADER, ConfigError
         self.module = load_extra("background_save_config", stand_ins={"configfile": config_module})
-        self.printer = StatusPrinter(self.module, self.path, native)
+        self.native = native
+        self.printer = StatusPrinter(self.module, self.path, native, self.dispatch)
         self.addCleanup(self.printer.finish_saves)
         self.config = self.printer.configfile
 
@@ -360,13 +428,12 @@ class PendingConfigLegacyTest(unittest.TestCase):
         self.assertEqual(self.pending(), {})
 
 
-class PendingConfigSplitTest(PendingConfigLegacyTest):
-    split = True
+class StockSaveInThread:
+    """QIDI's SAVE_CONFIG_QD, run by QIDI's calibration macros and the touchscreen's mesh, parses the include tree twice
+    and runs sync, over 2 s on the printer, longer than a heater may go without an update. It runs as it is in a
+    thread, and the command still ends only once printer.cfg is written and on storage."""
 
     def test_qidis_save_without_restart_runs_beside_klippers_main_loop(self):
-        # QIDI's SAVE_CONFIG_QD, run by QIDI's calibration macros, parses the include tree twice and runs sync, over
-        # 2 s on the printer, longer than a heater may go without an update. It runs as it is in a thread now, and the
-        # command still ends only once printer.cfg is written and on storage.
         self.config.set("probe", "z_offset", "0.250")
         synced = []
         # The save holds until the command has paused once, so the thread is still running when the command first
@@ -381,6 +448,35 @@ class PendingConfigSplitTest(PendingConfigLegacyTest):
         self.printer.finish_saves()
         self.printer.callbacks()
         self.assertEqual(self.pending(), {})
+
+    def test_another_modules_wrapper_stays_on_the_main_loop(self):
+        # Only Klipper's own handler is known to read the config and write files alone.
+        def wrap(printer):
+            stock = printer.register_command("SAVE_CONFIG_QD", None)
+            printer.register_command("SAVE_CONFIG_QD", lambda gcmd: stock(gcmd))
+        self.printer = StatusPrinter(self.module, self.path, self.native, self.dispatch, before_load=wrap)
+        self.config = self.printer.configfile
+        self.config.set("probe", "z_offset", "0.250")
+        threads = []
+        with mock.patch.object(os, "system", side_effect=lambda command: threads.append(threading.current_thread())):
+            self.printer.run("SAVE_CONFIG_QD")
+        self.assertEqual(threads, [threading.current_thread()])
+        self.assertEqual(self.disk()["probe"]["z_offset"], "0.250")
+
+
+class PendingConfigQidiKlipperTest(StockSaveInThread, PendingConfigLegacyTest):
+    """QIDI's Klipper: QIDI's PrinterConfig registers SAVE_CONFIG_QD through QIDI's register_command."""
+    dispatch = GCodeDispatch
+
+    def setUp(self):
+        super().setUp()
+        system = mock.patch.object(os, "system")
+        system.start()
+        self.addCleanup(system.stop)
+
+
+class PendingConfigSplitTest(StockSaveInThread, PendingConfigLegacyTest):
+    split = True
 
     def test_qidis_save_without_restart_still_stops_on_its_errors(self):
         # A pending value that an included file also sets is refused before anything is written, with QIDI's error.
@@ -398,3 +494,8 @@ class PendingConfigSplitTest(PendingConfigLegacyTest):
         self.assertIn("conflicts with included value", str(command.exception))
         self.assertEqual(self.path.read_text(), before)
         self.assertEqual(self.pending(), {"probe": {"z_offset": "0.250"}})
+
+
+class PendingConfigValveOilKlipperTest(PendingConfigSplitTest):
+    """Valve Oil's Klipper, its configfile registering SAVE_CONFIG_QD through its own register_command."""
+    dispatch = VALVE_OIL_GCODE.GCodeDispatch

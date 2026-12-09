@@ -228,6 +228,34 @@ pub struct Versions {
     pub hostname: Option<String>,
 }
 
+/// Valve Oil's Klipper's tree (installer/runtime/klipper_tree.py TREE_ROOT).
+const VALVE_OIL_KLIPPER: &str = "/home/qidi/vo-klipper";
+
+/// A version Klipper or Moonraker reported. Both report "?" when they can read neither git nor a `.version` file,
+/// as QIDI ships them.
+fn reported(version: &Value) -> Option<&str> {
+    version.as_str().filter(|v| !v.is_empty() && *v != "?")
+}
+
+impl Versions {
+    /// Klipper's version from `printer.info`, as VO UI's About shows it. QIDI's Klipper reports none, so it's named.
+    pub fn klipper(info: &Value) -> Option<String> {
+        if let Some(v) = reported(&info["software_version"]) {
+            return Some(v.to_string());
+        }
+        let path = info["klipper_path"].as_str()?;
+        let ours = path == VALVE_OIL_KLIPPER || path.starts_with(&format!("{VALVE_OIL_KLIPPER}/"));
+        (!ours).then(|| "QIDI's Klipper".to_string())
+    }
+
+    /// Moonraker's version from `server.info`, as VO UI's About shows it: its API's version when it reports none.
+    pub fn moonraker(info: &Value) -> Option<String> {
+        reported(&info["moonraker_version"])
+            .map(String::from)
+            .or_else(|| info["api_version_string"].as_str().filter(|v| !v.is_empty()).map(|v| format!("API {v}")))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct System {
     pub updates: Updates,
@@ -262,6 +290,22 @@ impl System {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn versions_name_what_qidis_klipper_and_moonraker_leave_out() {
+        // The Plus 5 on QIDI's Klipper, and the Smart 5 on Valve Oil's, on 2026-12-09.
+        let qidi = json!({"software_version": "?", "klipper_path": "/home/qidi/klipper", "hostname": "qidi-plus5"});
+        assert_eq!(Versions::klipper(&qidi).as_deref(), Some("QIDI's Klipper"));
+        let ours = json!({"software_version": "v0.14.0-valve-oil-26.12.06.1", "klipper_path": "/home/qidi/vo-klipper"});
+        assert_eq!(Versions::klipper(&ours).as_deref(), Some("v0.14.0-valve-oil-26.12.06.1"));
+        assert_eq!(Versions::klipper(&json!({"software_version": "?", "klipper_path": "/home/qidi/vo-klipper"})), None);
+        assert_eq!(Versions::klipper(&json!({})), None);
+        let server = json!({"moonraker_version": "?", "api_version": [1, 4, 0], "api_version_string": "1.4.0"});
+        assert_eq!(Versions::moonraker(&server).as_deref(), Some("API 1.4.0"));
+        let git = json!({"moonraker_version": "v0.9.3-41-g1a2b3c4", "api_version_string": "1.5.0"});
+        assert_eq!(Versions::moonraker(&git).as_deref(), Some("v0.9.3-41-g1a2b3c4"));
+        assert_eq!(Versions::moonraker(&json!({"moonraker_version": "?"})), None);
+    }
 
     #[test]
     fn prefs_read_as_vo_ui_reads_them() {
