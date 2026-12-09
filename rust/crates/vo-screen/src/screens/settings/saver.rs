@@ -1,7 +1,7 @@
 //! Choosing the screensaver (mockups `settings-screen-saver` and `screensaver-picker`, approved 2026-12-07): a row on
 //! Settings → Screen with the chosen one drawn small, and a page of them all, each drawn small as it looks now, with
 //! the chosen one ringed. The small drawings are the screensavers themselves, drawn offscreen and scaled down
-//! ([`crate::app`] makes them when the page opens).
+//! ([`crate::app`] makes them after the page shows, one a pass of its loop, and only those whose frame changed).
 
 use super::Act;
 use crate::data::state::State;
@@ -24,7 +24,7 @@ const GAP: f32 = 12.0;
 
 /// The screensavers offered: Spools only with a Box.
 pub fn offered(s: &State) -> Vec<Saver> {
-    let boxes = crate::data::box_model::derive(s).base.box_count > 0;
+    let boxes = crate::data::qbox::box_count(&s.printer) > 0;
     Saver::ALL.into_iter().filter(|sv| *sv != Saver::Spools || boxes).collect()
 }
 
@@ -40,16 +40,16 @@ fn card_width() -> f32 {
 
 /// The page's drawing of `saver`.
 fn preview(s: &State, saver: Saver) -> Option<Rc<Image>> {
-    s.saver.previews.iter().find(|(sv, _, _)| *sv == saver).map(|(_, img, _)| img.clone())
+    s.saver.previews.iter().find(|p| p.saver == saver).and_then(|p| p.card.clone())
 }
 
 /// The row's smaller drawing of `saver`.
 fn row_preview(s: &State, saver: Saver) -> Option<Rc<Image>> {
-    s.saver.previews.iter().find(|(sv, _, _)| *sv == saver).map(|(_, _, img)| img.clone())
+    s.saver.previews.iter().find(|p| p.saver == saver).and_then(|p| p.row.clone())
 }
 
 /// The row's drawing size.
-const ROW_PREVIEW: (usize, usize) = (60, 36);
+pub const ROW_PREVIEW: (usize, usize) = (60, 36);
 
 /// A drawing at (x, y), or black where there is none yet, with the mockup's 1 px line and rounded corners.
 fn small(ui: &mut Ui<Action>, r: Rect, image: Option<Rc<Image>>, radius: f32) {
@@ -150,32 +150,80 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
     }
 }
 
-/// Every offered screensaver drawn offscreen at full size as it looks now, then scaled down for the page.
+/// A screensaver drawn small: its card on the page, and its picture on the Screensaver row, each made when it shows.
+#[derive(Clone, Debug)]
+pub struct Preview {
+    pub saver: Saver,
+    /// A hash of the frame the drawings were made from.
+    pub key: u64,
+    pub card: Option<Rc<Image>>,
+    pub row: Option<Rc<Image>>,
+}
+
+/// `saver`'s frame as it looks at `at`, and a hash of it. Settings draws its pictures as the screensavers look when it
+/// opened, so a picture is remade only when what it shows changes, not with every second's frame.
+pub fn record(
+    s: &mut State,
+    look: &crate::screens::Look,
+    fonts: &crate::gfx::text::Fonts,
+    saver: Saver,
+    at: f64,
+) -> (crate::ui::frame::Frame<Action>, u64) {
+    use std::hash::Hasher;
+    let now = s.now;
+    s.now = at;
+    let mut ui = Ui::<Action>::new(fonts, &look.theme, None);
+    crate::screens::saver::draw_as(&mut ui, s, look, saver);
+    s.now = now;
+    let frame = ui.finish();
+    let mut h = crate::gfx::hash::FxHasher::default();
+    std::hash::Hash::hash(&saver, &mut h);
+    for item in &frame.items {
+        h.write_u64(item.hash);
+    }
+    let key = h.finish();
+    (frame, key)
+}
+
+/// Draws a recorded frame at full size and scales it down to the card's and the row's sizes, as asked.
+pub fn make(
+    frame: &crate::ui::frame::Frame<Action>,
+    key: u64,
+    card: bool,
+    row: bool,
+    fonts: &crate::gfx::text::Fonts,
+    icons: &crate::gfx::icons::Icons,
+) -> (Option<Rc<Image>>, Option<Rc<Image>>) {
+    use crate::gfx::canvas::Canvas;
+    use crate::ui::frame::SCREEN;
+    let (w, h) = (SCREEN.w as usize, SCREEN.h as usize);
+    let mut data = vec![0u32; w * h];
+    let mut canvas = Canvas::new(&mut data, SCREEN, fonts, icons);
+    canvas.clear(Color::BLACK);
+    for item in &frame.items {
+        item.step.draw(&mut canvas);
+    }
+    let shrink = |(sw, sh): (usize, usize)| {
+        let id = crate::gfx::image::image_id(&(key, sw, sh, "preview"));
+        Rc::new(Image::shrunk(id, &data, w, h, sw, sh))
+    };
+    (card.then(|| shrink(preview_size())), row.then(|| shrink(ROW_PREVIEW)))
+}
+
+/// Every offered screensaver drawn small, both sizes, as Settings shows them once each is made.
 pub fn previews(
-    s: &State,
+    s: &mut State,
     look: &crate::screens::Look,
     fonts: &crate::gfx::text::Fonts,
     icons: &crate::gfx::icons::Icons,
-) -> Vec<(Saver, Rc<Image>, Rc<Image>)> {
-    use crate::gfx::canvas::Canvas;
-    use crate::ui::frame::SCREEN;
-    let (w, h) = preview_size();
-    let mut data = vec![0u32; (SCREEN.w * SCREEN.h) as usize];
+) -> Vec<Preview> {
     offered(s)
         .into_iter()
-        .map(|sv| {
-            let mut ui = Ui::<Action>::new(fonts, &look.theme, None);
-            crate::screens::saver::draw_as(&mut ui, s, look, sv);
-            let frame = ui.finish();
-            let mut canvas = Canvas::new(&mut data, SCREEN, fonts, icons);
-            canvas.clear(Color::BLACK);
-            for item in &frame.items {
-                item.step.draw(&mut canvas);
-            }
-            let bgra: Vec<u8> = bytemuck::cast_slice::<u32, u8>(&data).to_vec();
-            let id = crate::gfx::image::image_id(&(sv.id(), s.now.to_bits(), "preview"));
-            let full = Image::from_bgra(id, SCREEN.w as usize, SCREEN.h as usize, bgra);
-            (sv, Rc::new(full.resized(w, h)), Rc::new(full.resized(ROW_PREVIEW.0, ROW_PREVIEW.1)))
+        .map(|saver| {
+            let at = s.now;
+            let (frame, key) = record(s, look, fonts, saver, at);
+            let (card, row) = make(&frame, key, true, true, fonts, icons);
+            Preview { saver, key, card, row }
         })
         .collect()
 }

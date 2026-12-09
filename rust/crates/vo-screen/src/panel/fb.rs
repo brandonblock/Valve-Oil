@@ -111,6 +111,8 @@ pub struct Framebuffer {
     map: *mut u8,
     len: usize,
     _file: File,
+    /// The turned copy's lines, kept between writes.
+    lines: Vec<u32>,
 }
 
 impl Framebuffer {
@@ -135,7 +137,7 @@ impl Framebuffer {
         if map == libc::MAP_FAILED {
             return Err(format!("mmap {}: {}", path.display(), std::io::Error::last_os_error()));
         }
-        Ok(Framebuffer { geometry, map: map as *mut u8, len, _file: file })
+        Ok(Framebuffer { geometry, map: map as *mut u8, len, _file: file, lines: Vec::new() })
     }
 
     fn memory(&mut self) -> &mut [u8] {
@@ -154,7 +156,9 @@ impl Drop for Framebuffer {
 impl Panel for Framebuffer {
     fn write(&mut self, region: IRect, bgra: &[u8]) {
         let g = self.geometry;
-        blit(&g, self.memory(), region, bgra);
+        let mut lines = std::mem::take(&mut self.lines);
+        blit_with(&g, self.memory(), region, bgra, &mut lines);
+        self.lines = lines;
     }
 }
 
@@ -184,6 +188,11 @@ fn copy_rgb(dst: &mut [u8], src: &[u8]) {
 /// Copies an upright region (premultiplied opaque B, G, R, A bytes) into framebuffer memory, turning it when the
 /// panel is turned.
 pub fn blit(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8]) {
+    blit_with(g, memory, region, bgra, &mut Vec::new());
+}
+
+/// [`blit`], with the turned copy's lines in `lines`, kept by the caller between writes.
+fn blit_with(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8], lines: &mut Vec<u32>) {
     let (rw, rh) = (region.w as usize, region.h as usize);
     let pb = g.pixel_bytes;
     let bgrx = pb == 4 && g.channels == BGRX;
@@ -205,7 +214,9 @@ pub fn blit(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8]) {
     }
     // Turned: each upright column becomes a framebuffer row, read bottom to top.
     if bgrx && rh > 0 {
-        blit_turned_bgrx(g, memory, region, bgra);
+        lines.clear();
+        lines.resize(4 * rh, 0);
+        blit_turned_bgrx(g, memory, region, bgra, lines);
         return;
     }
     let mut line = vec![0u8; rh * pb];
@@ -223,9 +234,8 @@ pub fn blit(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8]) {
 
 /// The turned copy for 32-bit BGRX, the Plus 5's and Smart 5's: four upright columns at a time, each upright row's four
 /// pixels read in one 16-byte load and spread over four lines, and each line written to its framebuffer row in one run.
-fn blit_turned_bgrx(g: &Geometry, memory: &mut [u8], region: IRect, src: &[u8]) {
+fn blit_turned_bgrx(g: &Geometry, memory: &mut [u8], region: IRect, src: &[u8], lines: &mut [u32]) {
     let (rw, rh) = (region.w as usize, region.h as usize);
-    let mut lines = vec![0u32; 4 * rh];
     let mut x = 0;
     while x < rw {
         let n = 4.min(rw - x);

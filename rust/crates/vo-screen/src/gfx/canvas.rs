@@ -14,6 +14,23 @@ use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Stroke, StrokeDas
 
 /// Cached layers kept at most; a screen has a few spools.
 const LAYER_LIMIT: usize = 48;
+/// Still pictures kept at most: the Spools screensaver shows eight spools at a time.
+const STILL_LIMIT: usize = 16;
+
+/// The kept coverage buffer ([`Icons::coverage`]), `n` long and zeroed. Shapes take it one at a time.
+fn coverage(icons: &Icons, n: usize) -> std::cell::RefMut<'_, Vec<f32>> {
+    let mut cov = icons.coverage.borrow_mut();
+    cov.clear();
+    // A rare large shape's room isn't held for good.
+    if cov.capacity() > COVERAGE_KEPT.max(n) {
+        cov.shrink_to(COVERAGE_KEPT.max(n));
+    }
+    cov.resize(n, 0.0);
+    cov
+}
+
+/// The coverage buffer's room kept: a Box spool's circle, about 130 px square.
+const COVERAGE_KEPT: usize = 16 * 1024;
 
 /// How far a Bézier control point sits along a quarter circle's tangent.
 const KAPPA: f32 = 0.552_284_8;
@@ -502,7 +519,8 @@ impl<'a> Canvas<'a> {
         if area.is_empty() {
             return;
         }
-        let mut cov = vec![0f32; (area.w * area.h) as usize];
+        let icons = self.icons;
+        let mut cov = coverage(icons, (area.w * area.h) as usize);
         if dash.is_none() && points.windows(2).all(|p| p[1].0 > p[0].0) {
             sweep_columns(points, half, area, &mut cov);
             self.blend_coverage(area, &cov, color);
@@ -562,7 +580,8 @@ impl<'a> Canvas<'a> {
             return;
         }
         let n = (area.w * area.h) as usize;
-        let mut cov = vec![0f32; n];
+        let icons = self.icons;
+        let mut cov = coverage(icons, n);
         if let Some(color) = fill {
             let (inside, outside) = ((r - 0.5).max(0.0).powi(2), (r + 0.5).powi(2));
             for py in area.y..area.bottom() {
@@ -615,7 +634,8 @@ impl<'a> Canvas<'a> {
         if area.is_empty() {
             return;
         }
-        let mut cov = vec![0f32; (area.w * area.h) as usize];
+        let icons = self.icons;
+        let mut cov = coverage(icons, (area.w * area.h) as usize);
         let reach = (fade * gr).powi(2);
         for py in area.y..area.bottom() {
             for px in area.x..area.right() {
@@ -664,6 +684,40 @@ impl<'a> Canvas<'a> {
                     layers.clear();
                 }
                 layers.insert(key, image.clone());
+                image
+            }
+        };
+        self.image(&image, bounds.x, bounds.y, bounds.to_rect(), [0.0; 4], 1.0);
+    }
+
+    /// Draws what `draw` draws over an opaque `background` inside `bounds`, from a picture of it kept under `key`, made
+    /// the first time by drawing it with the box's top-left at the origin; `draw` gets the box's top-left corner.
+    /// Shapes placed relative to that corner by whole pixels come out the same wherever the box is, so the picture
+    /// is kept wherever it's drawn, and a still part that moves a whole pixel at a time, such as a spool on a
+    /// drifting screensaver, is drawn once. Only for parts drawn over that background and nothing else: the picture
+    /// is copied over what's there.
+    pub fn still(&mut self, key: u64, bounds: IRect, background: Color, draw: impl Fn(&mut Canvas, f32, f32)) {
+        if bounds.is_empty() || !bounds.intersects(&self.region) {
+            return;
+        }
+        let cached = self.icons.stills.borrow().get(&key).cloned();
+        let image = match cached {
+            Some(image) => image,
+            None => {
+                let at = IRect::new(0, 0, bounds.w, bounds.h);
+                let mut data = vec![0u32; (bounds.w * bounds.h) as usize];
+                {
+                    let mut c = Canvas::new(&mut data, at, self.fonts, self.icons);
+                    c.clear(background);
+                    draw(&mut c, 0.0, 0.0);
+                }
+                let bgra = bytemuck::cast_slice::<u32, u8>(&data).to_vec();
+                let image = Rc::new(Image::from_bgra(key, bounds.w as usize, bounds.h as usize, bgra));
+                let mut stills = self.icons.stills.borrow_mut();
+                if stills.len() >= STILL_LIMIT {
+                    stills.clear();
+                }
+                stills.insert(key, image.clone());
                 image
             }
         };

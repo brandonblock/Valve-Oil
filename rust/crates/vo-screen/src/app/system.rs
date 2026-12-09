@@ -76,6 +76,8 @@ pub struct Local {
     shown_pane: Option<Pane>,
     /// The last touch, or the last moment a print ran or Klipper wasn't ready.
     active_at: Instant,
+    /// The last touch.
+    touch_at: Instant,
     standby_key: Option<u64>,
     /// Standby asked for through the control file, kept whatever the sleep time is until a touch.
     pub(super) held_standby: bool,
@@ -97,6 +99,7 @@ impl Local {
             status_wanted: false,
             shown_pane: None,
             active_at: now,
+            touch_at: now,
             standby_key: None,
             held_standby: false,
             sliding: false,
@@ -199,7 +202,7 @@ impl App {
 
     /// Called every pass of the event loop: polling that's due, the panes coming into view, and standby.
     pub(super) fn system_tick(&mut self, now: Instant) {
-        self.saver_tick(now);
+        self.saver_tick(now, self.touched);
         // Klipper's state and message while it isn't ready, every 2 seconds, as VO UI's initKlippy.
         if self.state.connected && self.state.printer.klippy != Klippy::Ready && now >= self.sys.next_klippy {
             self.sys.next_klippy = now + KLIPPY_POLL;
@@ -211,8 +214,11 @@ impl App {
         let pane = self.visible_pane();
         if pane != self.sys.shown_pane {
             self.sys.shown_pane = pane;
+            if pane != Some(Pane::Screen) {
+                self.saver_previews_drop();
+            }
             match pane {
-                // The Screensaver row shows the chosen one drawn small.
+                // The Screensaver row shows the chosen one drawn small, after the pane's first frame.
                 Some(Pane::Screen) => {
                     self.saver_load();
                     self.saver_previews();
@@ -228,6 +234,8 @@ impl App {
                 _ => {}
             }
         }
+        // The Gallery's pictures: read when the Gallery or its small drawing shows, and dropped when neither does.
+        self.saver_pictures();
         let settings = &self.view.settings;
         if self.view.tab != Tab::Settings
             && (settings.edit.is_some() || settings.ask.is_some() || settings.time_zone.is_some())
@@ -238,10 +246,14 @@ impl App {
             self.state.system.time_zone.error.clear();
         }
 
-        // Valve Oil's status: while Screen, Updates, or About shows it, while Klipper stopped may need to hide its
-        // restarts for an update, and while an update or uninstall runs.
+        // Valve Oil's status: while Screen, Updates, or About shows it and the screen hasn't gone the sleep time
+        // without a touch (a print keeps it lit, but Settings left open doesn't ask all print long; a touch asks at
+        // once), while Klipper stopped may need to hide its restarts for an update, and while an update or uninstall
+        // runs.
         let u = &self.state.system.updates;
-        let wanted = matches!(pane, Some(Pane::Screen | Pane::Updates | Pane::About))
+        let minutes = self.state.system.prefs.sleep_minutes;
+        let dozing = minutes > 0 && now.duration_since(self.sys.touch_at) >= Duration::from_secs(minutes as u64 * 60);
+        let wanted = (matches!(pane, Some(Pane::Screen | Pane::Updates | Pane::About)) && !dozing)
             || klipper::shown(&self.state)
             || u.expect_update
             || u.running()
@@ -268,12 +280,11 @@ impl App {
         if busy {
             self.sys.active_at = now;
         }
-        let minutes = self.state.system.prefs.sleep_minutes;
         if self.view.standby && (busy || minutes == 0) && !self.sys.held_standby {
             self.view.standby = false;
             self.sys.active_at = now;
             self.dirty = true;
-            self.apply_backlight();
+            self.woke();
         } else if !self.view.standby
             && minutes > 0
             && now.duration_since(self.sys.active_at) >= Duration::from_secs(minutes as u64 * 60)
@@ -296,15 +307,33 @@ impl App {
     pub(super) fn wake(&mut self, t: &Touch, at: Instant) -> bool {
         if let Touch::Down(..) = t {
             self.sys.active_at = at;
+            self.sys.touch_at = at;
             self.sys.held_standby = false;
             if self.view.standby {
                 self.view.standby = false;
                 self.dirty = true;
-                self.apply_backlight();
+                self.woke();
                 return true;
             }
         }
         false
+    }
+
+    #[cfg(test)]
+    pub(super) fn sys_status_wanted(&self) -> bool {
+        self.sys.status_wanted
+    }
+
+    #[cfg(test)]
+    pub(super) fn sys_touched_at(&mut self, at: Instant) {
+        self.sys.touch_at = at;
+    }
+
+    /// The screen woke: the backlight comes back, and the screensaver's kept pictures go.
+    fn woke(&mut self) {
+        self.apply_backlight();
+        self.renderer.icons.stills.borrow_mut().clear();
+        self.saver_pictures();
     }
 
     /// Whether the standby frame would look as it did, so it needn't be recorded again.
@@ -433,8 +462,9 @@ impl App {
                 local.picker = open;
                 if open {
                     self.saver_load();
-                    self.saver_previews();
                 }
+                // The page's drawings, or the row's for the screensaver chosen there, after this frame.
+                self.saver_previews();
             }
             Act::Saver(saver) => {
                 self.state.system.prefs.screensaver = saver;

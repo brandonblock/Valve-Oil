@@ -18,6 +18,36 @@ pub fn merge_fields(object: &str, known: &mut Map<String, Value>, fields: &Map<S
     }
 }
 
+/// [`merge_fields`] for fields the caller owns, moved in rather than copied, for a client that merges every status
+/// update it receives.
+pub fn merge_fields_owned(object: &str, known: &mut Map<String, Value>, fields: Map<String, Value>) {
+    let deep = object == "multi_color_controller";
+    for (k, v) in fields {
+        match known.get_mut(&k) {
+            Some(old) if deep => merge_changes_owned(old, v),
+            _ => {
+                known.insert(k, v);
+            }
+        }
+    }
+}
+
+fn merge_changes_owned(old: &mut Value, new: Value) {
+    match (old, new) {
+        (Value::Object(old), Value::Object(new)) => {
+            for (k, v) in new {
+                match old.get_mut(&k) {
+                    Some(o) => merge_changes_owned(o, v),
+                    None => {
+                        old.insert(k, v);
+                    }
+                }
+            }
+        }
+        (old, new) => *old = new,
+    }
+}
+
 /// Puts what changed into what was there: an object's keys merge, at every depth, and anything else replaces it.
 fn merge_changes(old: &mut Value, new: &Value) {
     match (old, new) {
@@ -42,9 +72,15 @@ mod tests {
 
     fn merged(object: &str, updates: &[Value]) -> Value {
         let mut known = Map::new();
+        let mut owned = Map::new();
         for u in updates {
             merge_fields(object, &mut known, u.as_object().unwrap());
+            merge_fields_owned(object, &mut owned, u.as_object().unwrap().clone());
         }
+        assert_eq!(
+            known, owned,
+            "merging owned fields gives what merging borrowed ones gives"
+        );
         Value::Object(known)
     }
 
