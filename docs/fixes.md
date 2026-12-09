@@ -30,6 +30,8 @@ When reporting a slip, a stall, or a homing timeout, include the `vo_klipper_hea
 
 QIDI runs Klipper, Moonraker, and the touchscreen app at the same priority, so a busy touchscreen or Moonraker could delay Klipper. Klipper now gets the CPU first, then Moonraker, then the touchscreen app. Each service also starts on the CPUs QIDI meant for it and stays there, instead of QIDI's script moving them back every 35 seconds.
 
+Klipper has CPUs 1 and 2 to itself. The hourly update check runs on the other two at low priority, and the storage, Wi-Fi, and network interrupts stay there too. On the Smart 5 the mainboard's serial port interrupt goes to CPU 1, beside the toolhead's on CPU 2, instead of sharing CPU 0 with the touchscreen and the camera. A timelapse video and the reading of an uploaded file's details run below Moonraker's priority, so Fluidd, Valve Oil UI, and the VO screen keep answering while they run.
+
 ## The camera using CPU with nobody watching
 
 QIDI's camera service captures every frame the camera sends, 10 to 15 a second, whether or not anyone is watching. Capturing alone took 10 to 17% of a CPU core on the Max 4 and Smart 5, more than Moonraker uses. Valve Oil has the camera capture about one frame a second while nobody streams it, which brings that down to about 2%. A stream in Fluidd, Valve Oil UI, or a phone app gets every frame again within a tenth of a second, and so does a print with a timelapse, so its frames show the printer as it is. Snapshots taken outside a timelapse print, such as Obico's, can be up to a second old.

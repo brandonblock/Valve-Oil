@@ -8,6 +8,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import types
 import unittest
 import urllib.error
@@ -80,6 +81,7 @@ from installer.tests.helpers import (
     moonraker_urlopen,
     snapshot_tree,
     stock_printer_data,
+    temp_path,
     with_fluidd_build,
     with_moonraker_speedups,
     with_valve_oil_ui,
@@ -277,7 +279,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertNotIn(service_priority.SERVICES[service_priority.ALGO_APP_OPERATION], service_events)
             # QIDI's tuning script is replaced by one run that pins the interrupts irqbalance now leaves alone.
             for operation, dropin in cpu_tuning.FILES.items():
-                self.assertEqual((system_root / dropin.lstrip("/")).read_text(encoding="utf-8"), cpu_tuning.CONTENT[operation])
+                self.assertEqual((system_root / dropin.lstrip("/")).read_text(encoding="utf-8"), cpu_tuning.content(operation))
             # Zram swap's modules and boot script are root-owned under /usr/local, and its unit is enabled.
             zram = system_root / zram_swap.DESTINATION.lstrip("/")
             zram_unit = system_root / zram_swap.UNIT_FILE.lstrip("/")
@@ -829,6 +831,101 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             environ=env, include_optional=True, run=host_run, urlopen=urlopen,
         )
         self.assertEqual(ai_detection(), ("enabled", "active"))
+
+    def test_a_mainboard_on_a_serial_port_gets_its_interrupt_pinned_and_irqbalance_keeps_off_klippers_cpus(self):
+        # On the Smart 5 every mainboard interrupt (ttyS1) was left to irqbalance and sat on CPU 0 with the touchscreen
+        # and the camera, and irqbalance put eMMC and Wi-Fi interrupts on Klipper's CPUs on every printer. The Max 4 and
+        # Plus 5 have their mainboard on USB: a UART pinned there would leave the wait running all boot.
+        printer_root = copy_base_runtime(homing_patched=True)
+        root = fake_system_root()
+        config = root / cpu_tuning.PRINTER_CONFIG.lstrip("/")
+        shutil.copytree(REPO_ROOT / "installer/stock/qidi-smart5-defaults/firmwares/01.01.02.01/config", config.parent)
+        # The Smart 5's MCU_ID.cfg names a USB mainboard, but printer.cfg doesn't include it.
+        (config.parent / "MCU_ID.cfg").write_text("[mcu]\nserial: /dev/serial/by-id/usb-Klipper_QIDI_MAIN_V3-if00\n",
+                                                  encoding="utf-8")
+        env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
+        env[SYSTEM_ROOT_ENV] = str(root)
+        boot_id = printer_root / "boot-id"
+        boot_id.write_text("boot-one\n", encoding="utf-8")
+        env["VO_BOOT_ID_PATH"] = str(boot_id)
+        paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
+        manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        urlopen = moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg")
+        host_run = fake_host_run(root)
+        run_install(paths, manifest, PlainReporter(io.StringIO()), urlopen=urlopen, environ=env, run=host_run)
+        for operation, dropin in cpu_tuning.FILES.items():
+            self.assertEqual((root / dropin.lstrip("/")).read_text(encoding="utf-8"),
+                             cpu_tuning.content(operation, "ttyS1"))
+
+        # The pins and bans, run as systemd runs them, on a printer where Klipper opens its ports late: the mainboard's
+        # after 70 waits in all and the toolhead's after 100, as when Klipper starts only once its config is fixed.
+        host = temp_path("vo-irqs-")
+        (host / "tty/ttyS1").mkdir(parents=True)
+        (host / "tty/ttyS1/irq").write_text("21\n", encoding="utf-8")
+        (host / "tty/ttyS4").mkdir()
+        (host / "tty/ttyS4/irq").write_text("22\n", encoding="utf-8")
+        (host / "interrupts").write_text(
+            " 33:  105  0  0  27000587  GICv2 103 Level  ehci_hcd:usb2\n"
+            " 34:  0  0  0  0  GICv2 104 Level  ohci_hcd:usb3\n"
+            " 36:  12071  0  1905537  0  GICv2 109 Level  dw-mci\n", encoding="utf-8")
+        for irq in ("33", "34"):
+            (host / "irq" / irq).mkdir(parents=True)
+        (host / "bin").mkdir()
+        # sleep returns at once and records which port's wait asked for how long.
+        (host / "bin/sleep").write_text(
+            f"#!/bin/sh\necho \"$PPID $1\" >> {host}/sleeps\nn=$(wc -l < {host}/sleeps); n=$((n + 0))\n"
+            f"[ $n -ge 70 ] && mkdir -p {host}/irq/21\n[ $n -ge 100 ] && mkdir -p {host}/irq/22\nexit 0\n",
+            encoding="utf-8")
+        (host / "bin/irqbalance").write_text(f"#!/bin/sh\necho \"$@\" > {host}/irqbalance\n", encoding="utf-8")
+        for program in ("sleep", "irqbalance"):
+            (host / "bin" / program).chmod(0o755)
+
+        def run_exec_start(operation: str) -> None:
+            text = (root / cpu_tuning.FILES[operation].lstrip("/")).read_text(encoding="utf-8")
+            line = [line for line in text.splitlines() if line.startswith("ExecStart=/bin/sh -c '")][0]
+            script = line[len("ExecStart=/bin/sh -c '"):-1].replace("$$", "$")
+            script = (script.replace("/sys/class/tty", f"{host}/tty").replace("/proc/interrupts", f"{host}/interrupts")
+                      .replace("/proc/irq", f"{host}/irq").replace("/usr/sbin/irqbalance", f"{host}/bin/irqbalance"))
+            subprocess.run(["/bin/sh", "-c", script], env={**os.environ, "PATH": f"{host}/bin:{os.environ['PATH']}"},
+                           check=True, timeout=60, capture_output=True)
+
+        run_exec_start(cpu_tuning.TUNING_OPERATION)
+        self.assertEqual({irq: (host / "irq" / irq / "smp_affinity").read_text(encoding="utf-8")
+                          for irq in ("21", "22", "33", "34")}, {"21": "2\n", "22": "4\n", "33": "8\n", "34": "8\n"})
+        self.assertFalse((host / "irq/36/smp_affinity").exists())
+        # Each port's wait checked every second for a minute, then every 30 s.
+        waits: dict[str, list[str]] = {}
+        for line in (host / "sleeps").read_text(encoding="utf-8").splitlines():
+            loop, seconds = line.split()
+            waits.setdefault(loop, []).append(seconds)
+        self.assertEqual(len(waits), 2)
+        for seconds in waits.values():
+            fast = min(len(seconds), cpu_tuning.WAIT_FAST_TRIES)
+            self.assertEqual(seconds, ["1"] * fast + [str(cpu_tuning.WAIT_SLOW_SECONDS)] * (len(seconds) - fast))
+        self.assertIn(str(cpu_tuning.WAIT_SLOW_SECONDS), sum(waits.values(), []))
+        run_exec_start(cpu_tuning.IRQBALANCE_OPERATION)
+        self.assertEqual((host / "irqbalance").read_text(encoding="utf-8").split(),
+                         ["--foreground", "--policyscript=/etc/irqbalance.d", "--banirq=22", "--banirq=21",
+                          "--banirq=33", "--banirq=34"])
+        irqbalance = (root / cpu_tuning.IRQBALANCE_FILE.lstrip("/")).read_text(encoding="utf-8")
+        self.assertIn("\nEnvironment=IRQBALANCE_BANNED_CPULIST=1-2\n", irqbalance)
+
+        # A Max 4 or Plus 5 config, mainboard on USB through MCU_ID.cfg, pins no UART.
+        for name in ("printer.cfg", "MCU_ID.cfg"):
+            (config.parent / name).unlink()
+        stock = REPO_ROOT / "installer/stock/qidi-plus5-defaults/firmwares/01.01.02.02/config"
+        shutil.copy(stock / "printer.cfg", config)
+        (config.parent / "MCU_ID.cfg").write_text("[mcu]\nserial: /dev/serial/by-id/usb-Klipper_QIDI_MAIN_V2-if00\n",
+                                                  encoding="utf-8")
+        self.assertIsNone(cpu_tuning.mainboard_uart(config))
+        # Uninstall removes the drop-ins made for the Smart 5's port, whatever printer.cfg names now.
+        state = load_installed_state(printer_root / manifest.state_file)
+        system_optimizations.restore_system_optimizations(
+            paths=paths, manifest=manifest, state=state, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(),
+            environ=env, include_optional=True, run=host_run, urlopen=urlopen,
+        )
+        for dropin in cpu_tuning.FILES.values():
+            self.assertFalse((root / dropin.lstrip("/")).exists())
 
     def test_touchscreen_app_keeps_its_form_without_a_decision_and_is_released_when_replaced(self):
         printer_root = copy_base_runtime(homing_patched=True)

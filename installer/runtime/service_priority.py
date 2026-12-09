@@ -46,6 +46,12 @@ CPU_AFFINITY = {
     CROWSNEST_OPERATION: "0",
     ALGO_APP_OPERATION: "3",
 }
+# Moonraker's worker threads (file walks, SQLite) would each get a glibc malloc arena, whose freed memory the event loop
+# can't reuse. Valve Oil's add-ons run with the same settings (addons.py). Klipper keeps glibc's defaults: its reactor
+# and serial threads would contend for fewer arenas, and returning memory sooner adds page faults to the reactor.
+ENVIRONMENT = {
+    MOONRAKER_OPERATION: ("MALLOC_ARENA_MAX=2", "MALLOC_TRIM_THRESHOLD_=65536"),
+}
 # Settings apply when the service starts. Restarting algo_app would start it, and Valve Oil keeps it off, so they
 # apply only if something starts it again; they match QIDI's unit anyway. The camera may be missing, so its restart can fail.
 RESTART = {operation: service for operation, service in SERVICES.items() if operation != ALGO_APP_OPERATION}
@@ -57,11 +63,12 @@ MARKER = "# vo:priority\n"
 
 def content(operation: str) -> str:
     affinity = f"CPUAffinity={CPU_AFFINITY[operation]}\n" if operation in CPU_AFFINITY else ""
+    environment = "".join(f'Environment="{setting}"\n' for setting in ENVIRONMENT.get(operation, ()))
     return MARKER + f"""\
 # Sets this service's CPU priority and CPUs. Installed by Valve Oil.
 [Service]
 Nice={NICE[operation]}
-{affinity}"""
+{affinity}{environment}"""
 
 
 def patch_dropin(operation: str) -> Callable[[str], str]:

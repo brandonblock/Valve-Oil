@@ -9,10 +9,20 @@ from .errors import InstallerError
 
 # Scoped admission preserves the vendor module and rejects unreviewed metadata changes.
 STOCK_CLASS_SHA256 = "16374372639ce76bede68cc35caa68ac93cd7e7d15ab9213a01c0c4fd721eaee"
-PATCHED_CLASS_SHA256 = "75e43d5fb0adf4c57b6022ae6dcae5f55e918aca4a1a26d46deb8ce7840e5cfe"
+PATCHED_CLASS_SHA256 = "22db831b97cfb7f03e17a31b6a4bef256b8d632f7305eeb0350db00461871dfd"
+# The patched class releases before 26.12.06.1 wrote, without _NICE_EDIT.
+EARLIER_PATCHED_CLASS_SHA256 = "75e43d5fb0adf4c57b6022ae6dcae5f55e918aca4a1a26d46deb8ce7840e5cfe"
 METASCAN_STOCK_SHA256 = "e11adab7f2771ed11b4c28f5403e103db4513aed4c118cbf45d7fc7612adb8b3"
 METASCAN_PATCHED_SHA256 = "5e639a40f028a4789d7077337b6ee322e8c4efcb82bfceeb27c17e78341c8ded"
 OPERATION = "moonraker_file_manager_3mf_cache"
+# The metadata extractor Moonraker starts for each new or changed file runs five nice steps below Moonraker, at nice 0
+# under service_priority's -5, instead of at Moonraker's priority: its few seconds of Python, and up to 300 s with
+# object processing on, otherwise slow Moonraker itself on CPUs 0 and 3. It stays at ordinary priority since a print
+# started with an upload waits for it. Its output is unchanged.
+_NICE_EDIT = (
+    '        cmd = " ".join([sys.executable, METADATA_SCRIPT, "-p",\n',
+    '        cmd = " ".join(["nice", "-n", "5", sys.executable, METADATA_SCRIPT, "-p",\n',
+)
 
 
 class MoonrakerFileManagerError(InstallerError):
@@ -89,6 +99,9 @@ def _patch_metadata_storage(text: str) -> str:
     digest = hashlib.sha256(original.encode()).hexdigest()
     if digest == PATCHED_CLASS_SHA256:
         return text
+    if digest == EARLIER_PATCHED_CLASS_SHA256:
+        # An earlier release's cache patch, which ran the extractor at Moonraker's priority.
+        return _patched_class(text, start, end, newline, _with_edits(original, (_NICE_EDIT,)))
     if digest != STOCK_CLASS_SHA256:
         raise MoonrakerFileManagerError("Moonraker MetadataStorage does not match the reviewed QIDI source; preserving file_manager.py.")
     replacements = {
@@ -146,11 +159,20 @@ def _patch_metadata_storage(text: str) -> str:
         ("            if self._has_valid_data(fname, path_info):\n                mevt.set()", "            if self._has_valid_data(fname, path_info):\n                self.pending_requests.pop(fname, None)\n                mevt.set()"),
         ('        # Escape single quotes in the file name so that it may be\n', '        extractor_stamp = self._vo_3mf_extractor_stamp() if _3mf_path is not None else None\n        # Escape single quotes in the file name so that it may be\n'),
         ("        metadata.update({'print_start_time': None, 'job_id': None})\n", "        metadata.update({'print_start_time': None, 'job_id': None})\n        if _3mf_path is not None and extractor_stamp is not None:\n            metadata['vo_3mf_extractor'] = extractor_stamp\n"),
+        _NICE_EDIT,
     )
+    return _patched_class(text, start, end, newline, _with_edits(patched, edits))
+
+
+def _with_edits(source: str, edits) -> str:
     for before, after in edits:
-        if patched.count(before) != 1:
+        if source.count(before) != 1:
             raise MoonrakerFileManagerError("Moonraker cache patch did not match its admitted source.")
-        patched = patched.replace(before, after, 1)
+        source = source.replace(before, after, 1)
+    return source
+
+
+def _patched_class(text: str, start: int, end: int, newline: str, patched: str) -> str:
     if hashlib.sha256(patched.encode()).hexdigest() != PATCHED_CLASS_SHA256:
         raise MoonrakerFileManagerError("Moonraker cache patch failed its output integrity check.")
     result = text[:start] + patched.replace("\n", newline) + text[end:]

@@ -36,6 +36,7 @@ from .box_enablement import (
     verify_pending_saved_variable_expectations,
 )
 from . import earlier_names, messages, printer_disruption, safety, update_folder, update_window
+from .bootstrap import INSTALL_NICE_ENV, restore_install_priority
 from .errors import (
     ActivePrintError,
     FirmwareDetectionError,
@@ -99,6 +100,12 @@ TIMER_FILE = str(SYSTEMD_DIR / TIMER_NAME)
 INSTALLED_BUNDLE = Path("/home/qidi") / BUNDLE_ROOT_NAME
 SERVICE_MARKER = "# vo:auto-update-service\n"
 TIMER_MARKER = "# vo:auto-update-timer\n"
+# The hourly check's 15 to 25 s of Python on the printer runs where Valve Oil's other services do, off Klipper's CPUs
+# 1 and 2 (service_priority.py). An install, board flash, or firmware update it starts gets the priority it had before
+# (bootstrap.restore_install_priority), since the board tools have timing windows.
+CHECK_NICE = 10
+CHECK_CPU_AFFINITY = "0 3"
+INSTALL_NICE = 0
 SERVICE_CONTENT = SERVICE_MARKER + f"""\
 # Valve Oil's update check: shows what is waiting, and installs it only when automatic updates are on. Installed by
 # Valve Oil.
@@ -112,6 +119,12 @@ ConditionPathExists={INSTALLED_BUNDLE}/auto-update.sh
 Type=oneshot
 WorkingDirectory={INSTALLED_BUNDLE}
 UnsetEnvironment={' '.join(URL_OVERRIDE_ENVIRONMENT)}
+# The check runs at low priority off Klipper's CPUs. What it starts, an install, board reads and flashes, or QIDI's
+# firmware update, runs at nice {INSTALL_NICE} on every CPU, as before; LimitNICE lets the check get back to it.
+Nice={CHECK_NICE}
+CPUAffinity={CHECK_CPU_AFFINITY}
+LimitNICE=+{INSTALL_NICE}
+Environment={INSTALL_NICE_ENV}={INSTALL_NICE}
 ExecStart={INSTALLED_BUNDLE}/auto-update.sh --run
 """
 TIMER_CONTENT = TIMER_MARKER + """\
@@ -435,6 +448,7 @@ def run_auto_update_check(
         repair = _repairs_failed_update(paths, found, urlopen=urlopen)
         if found.printer_blockers and not repair:
             return _skipped(reporter, found, checksum)
+        restore_install_priority(env)
         update_window.hold_lights_if_off(paths, urlopen=urlopen)
         # A new build or release, or the current one installed again: drifted installation state.
         updating = changed or found.newer_release
@@ -471,6 +485,7 @@ def run_auto_update_check(
 
     if found.printer_blockers:
         return _skipped(reporter, found, checksum)
+    restore_install_priority(env)
     try:
         maybe_repair_saved_variables(paths=paths, reporter=reporter, urlopen=urlopen)
     except SavedVariablePersistenceError:

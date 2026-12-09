@@ -48,7 +48,7 @@ from installer.runtime.auto_update import (
 from installer.runtime.cli import main, parse_args
 from installer.runtime.locking import acquire
 from installer.runtime.backup import load_backup_snapshot, snapshot_runtime_tree
-from installer.runtime.bootstrap import copy_bundle
+from installer.runtime.bootstrap import INSTALL_NICE_ENV, copy_bundle
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import load_supported_upgrade_sources
 from installer.runtime.errors import ActivePrintError, PrinterStateError, UnsupportedFirmwareError
@@ -1231,9 +1231,14 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 return _JsonResponse({"result": "ok"})
             return fallback_urlopen(request, timeout=timeout)
 
+        priorities = []
+
         def child_run(command, **kwargs):
             child_calls.append((command, kwargs))
             self.assertEqual(kwargs["env"][LOCK_HELD_ENV], "1")
+            # The hourly unit ran the check at nice 10 on CPUs 0 and 3; the install it starts runs at nice 0 on every
+            # CPU, as before, since board flashes have timing windows.
+            self.assertEqual({(priority, cpus) for _, priority, cpus in priorities}, {(0, tuple(range(os.cpu_count())))})
             child_paths = resolve_runtime_paths(
                 bundle_root=REPO_ROOT,
                 environ=build_env(
@@ -1250,16 +1255,25 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             )
             return subprocess.CompletedProcess(command, 0)
 
-        result = run_auto_update_check(
-            paths=paths,
-            reporter=PlainReporter(io.StringIO()),
-            environ={
-                "VO_AUTO_UPDATE_CHECKSUM_URL": "https://example.invalid/latest.sha256",
-                "VO_AUTO_UPDATE_ARCHIVE_URL": "https://example.invalid/latest.tar.gz",
-            },
-            urlopen=urlopen,
-            run=child_run,
-        )
+        def setpriority(which, thread, nice):
+            priorities.append((thread, nice, None))
+
+        def sched_setaffinity(thread, cpus):
+            priorities[-1] = (thread, priorities[-1][1], tuple(cpus))
+
+        with mock.patch("os.setpriority", side_effect=setpriority), \
+                mock.patch("os.sched_setaffinity", side_effect=sched_setaffinity, create=True):
+            result = run_auto_update_check(
+                paths=paths,
+                reporter=PlainReporter(io.StringIO()),
+                environ={
+                    "VO_AUTO_UPDATE_CHECKSUM_URL": "https://example.invalid/latest.sha256",
+                    "VO_AUTO_UPDATE_ARCHIVE_URL": "https://example.invalid/latest.tar.gz",
+                    INSTALL_NICE_ENV: str(auto_update.INSTALL_NICE),
+                },
+                urlopen=urlopen,
+                run=child_run,
+            )
 
         self.assertEqual(result.action, "updated")
         self.assertEqual(len(child_calls), 1)
@@ -1821,6 +1835,8 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         printer_root, paths, urlopen, forbidden, state = self._waiting_printer()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats")
         env["VO_AUTO_UPDATE_CHECKSUM_URL"] = "https://example.invalid/latest.sha256"
+        # As the hourly unit runs it: the check stays at the unit's low priority, off Klipper's CPUs.
+        env[INSTALL_NICE_ENV] = str(auto_update.INSTALL_NICE)
         before = snapshot_tree(printer_root)
         lock_free_while_fetching = []
 
@@ -1846,7 +1862,9 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 mock.patch("installer.runtime.cli.recover_pending_system_optimization", side_effect=forbidden), \
                 mock.patch("installer.runtime.cli.maybe_reconcile_system_optimizations", side_effect=forbidden), \
                 mock.patch("installer.runtime.cli.maybe_schedule_host_reboot", side_effect=forbidden), \
-                mock.patch("installer.runtime.cli.maybe_schedule_recommended_reboot", side_effect=forbidden):
+                mock.patch("installer.runtime.cli.maybe_schedule_recommended_reboot", side_effect=forbidden), \
+                mock.patch("os.setpriority", side_effect=forbidden), \
+                mock.patch("os.sched_setaffinity", side_effect=forbidden, create=True):
             self.assertEqual(main(["auto-update", "--run", "--plain"], bundle_root=REPO_ROOT, environ=env,
                                   stream=io.StringIO()), 0)
             self.assertEqual(lock_free_while_fetching, [True])
@@ -1878,9 +1896,12 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         paths.restart_marker_path.unlink()
         enrollment_path(paths).write_text("1\n", encoding="utf-8")
         state["print"] = "printing"
-        result = run_auto_update_check(paths=paths, reporter=PlainReporter(io.StringIO()), environ=env,
-                                       urlopen=urlopen, run=forbidden, start_firmware=forbidden, deliver=forbidden,
-                                       read_session=forbidden)
+        # It stays at the unit's low priority, off Klipper's CPUs, through the print.
+        with mock.patch("os.setpriority", side_effect=forbidden), \
+                mock.patch("os.sched_setaffinity", side_effect=forbidden, create=True):
+            result = run_auto_update_check(paths=paths, reporter=PlainReporter(io.StringIO()), environ=env,
+                                           urlopen=urlopen, run=forbidden, start_firmware=forbidden,
+                                           deliver=forbidden, read_session=forbidden)
         self.assertEqual(result.action, "skipped-active-print")
         self.assertTrue(all(item.blocked_by[0].code == "printing" for item in valve_oil_status.load_status(paths).pending))
 
