@@ -22,6 +22,10 @@
   "update_banner": {
     "updating": "Valve Oil está actualizando la impresora."
   },
+  "tab_title": {
+    "printing": "{{pct}}% · {{title}}",
+    "paused": "En pausa · {{pct}}% · {{title}}"
+  },
   "status": {
     "offline": "Sin conexión",
     "klipper_startup": "Klipper iniciando",
@@ -176,5 +180,14 @@
     "not_connected": "Sin conexión con Moonraker",
     "timed_out": "{{method}} agotó el tiempo de espera",
     "misread": "No enviado: Klipper leería mal el número en {{command}}"
+  },
+  "probe_offset": {
+    "title": "Se restableció el offset Z de la sonda",
+    "changed_closer": "Valve Oil devolvió el offset Z de la sonda al valor de QIDI, {{to}} mm. Era {{from}} mm, así que ahora se imprime {{shift}} mm más cerca de la cama que antes.",
+    "changed_farther": "Valve Oil devolvió el offset Z de la sonda al valor de QIDI, {{to}} mm. Era {{from}} mm, así que ahora se imprime {{shift}} mm más lejos de la cama que antes.",
+    "from_now_on": "A partir de ahora, ajusta el offset Z solo con el offset Z de impresión, que la impresora guarda entre impresiones.",
+    "adjust": "Para imprimir como antes, cámbialo en {{adjust}} mm.",
+    "prints_wait": "Las impresiones no empezarán hasta que lo confirmes.",
+    "understand": "Entendido"
   }
 }

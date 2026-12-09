@@ -31,6 +31,13 @@ SYSTEM_RESTORE_PROMPT_INSTRUCTION = "Type Y/YES to restore DNS, APT, service, an
 SYSTEM_RESTORE_SKIPPED = "System setting restore skipped."
 SYSTEM_RESTORE_COMPLETE = "System settings restored."
 SYSTEM_RESTORE_FAILED = "Could not restore system settings."
+# restore.sh with a backup another build of Valve Oil made (restore_helper._install_over_restored).
+RESTORE_INSTALLING = ("The backup holds Valve Oil {backup}'s configuration, and Valve Oil {installed} is installed. "
+                      "Installing {installed} over it, as an update would, keeping the backup's settings.")
+RESTORE_INSTALLING_SAME_VERSION = ("The backup holds another build of Valve Oil {version}'s configuration. Installing the "
+                                   "installed build over it, as an update would, keeping the backup's settings.")
+RESTORE_INSTALL_FAILED = ("The backup was restored, but installing Valve Oil over it did not finish. Run ./install.sh "
+                          "to finish it.")
 HOST_REBOOT_BOOT_ID_FAILED = "Could not read the host boot ID."
 HOST_REBOOT_MARKER_INVALID = "The pending host reboot marker is invalid."
 HOST_REBOOT_PROMPT = "Schedule a printer host OS reboot to verify the Rockchip repair?"
@@ -138,6 +145,9 @@ ENABLE_QIDI_BOX_ENABLED = "QIDI Box support enabled in saved_variables.cfg."
 SAVED_VARIABLES_CHANGED_SINCE_INSTALL = "Settings the last install saved in Klipper have changed since then, on the touchscreen, in a macro, or by Klipper; they were left as they are."
 SAVED_VARIABLE_WAITING_FOR_KLIPPER = "Klipper is still running its start-up commands, such as QIDI's Box check and RFID read; waiting for it to save Valve Oil's settings (up to 10 minutes)."
 FILAMENT_RETENTION_DEFAULT_ENABLED = "End-of-print QIDI Box filament retention enabled in saved_variables.cfg."
+PROBE_OFFSET_RESET = ("WARNING: The probe's Z offset was {old:.3f} mm and is now QIDI's {stock:.3f} mm, so prints come out "
+                      "{shift:.3f} mm {direction} the bed than before. Set the Z offset only with the print Z offset from now "
+                      "on. Prints won't start until you acknowledge this in Valve Oil UI, on the VO screen, or in Fluidd.")
 BOX_MOTION_DEFAULTS_SAVED = "QIDI Box load and unload motion defaults saved in saved_variables.cfg."
 BOX_MOTION_PREVIOUS_DEFAULTS_UPDATED = "QIDI Box load and unload settings still at earlier defaults updated to the current defaults."
 REQUIRED_TOOL_SLOT_MAPPINGS_WRITTEN = "Added {count} missing QIDI Box tool-slot mapping(s) to saved_variables.cfg."

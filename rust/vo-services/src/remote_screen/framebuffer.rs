@@ -245,6 +245,7 @@ impl Encoder {
         })
     }
 
+    /// The frame as a JPEG in a binary WebSocket message, made once and sent as it is to every viewer.
     pub fn encode(&mut self, framebuffer: &Framebuffer, frame: &[u8]) -> Result<Vec<u8>, Unavailable> {
         let geometry = framebuffer.geometry;
         let image = if geometry.rotation == 90 {
@@ -278,7 +279,9 @@ impl Encoder {
             self.out = vec![0; room];
         }
         let length = self.compressor.compress_to_slice(image, &mut self.out).map_err(error)?;
-        Ok(self.out[..length].to_vec())
+        let mut message = Vec::with_capacity(length + 10);
+        vo_http::websocket::frame_into(&mut message, vo_http::websocket::OP_BINARY, &self.out[..length]);
+        Ok(message)
     }
 }
 

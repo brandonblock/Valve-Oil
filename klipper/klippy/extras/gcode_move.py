@@ -151,23 +151,31 @@ class GCodeMove:
         params = gcmd.get_command_parameters()
         moves = False
         try:
-            for axis, pos in self.axis_map.items():
-                if axis in params:
-                    moves = True
-                    v = float(params[axis])
-                    absolute_coord = self.absolute_coord
-                    if axis == 'E':
-                        v *= self.extrude_factor
-                        if not self.allow_absolute_extrude:
-                            absolute_coord = False
-                    if not absolute_coord:
-                        # value relative to position of last move
-                        self.last_position[pos] += v
-                    else:
-                        # value relative to base coordinate position
-                        self.last_position[pos] = v + self.base_position[pos]
-            if 'F' in params:
-                gcode_speed = float(params['F'])
+            axis_map_get = self.axis_map.get
+            last_position = self.last_position
+            absolute = self.absolute_coord
+            gcode_speed = None
+            for axis, value in params.items():
+                pos = axis_map_get(axis)
+                if pos is None:
+                    if axis == 'F':
+                        gcode_speed = value
+                    continue
+                moves = True
+                v = float(value)
+                absolute_coord = absolute
+                if axis == 'E':
+                    v *= self.extrude_factor
+                    if not self.allow_absolute_extrude:
+                        absolute_coord = False
+                if not absolute_coord:
+                    # value relative to position of last move
+                    last_position[pos] += v
+                else:
+                    # value relative to base coordinate position
+                    last_position[pos] = v + self.base_position[pos]
+            if gcode_speed is not None:
+                gcode_speed = float(gcode_speed)
                 if gcode_speed <= 0.:
                     raise gcmd.error("Invalid speed in '%s'"
                                      % (gcmd.get_commandline(),))
@@ -202,8 +210,8 @@ class GCodeMove:
             # reset while the move waited for queue space has to count too.
             self.sent_position = self.sent_toolhead_position = None
             return
-        self.sent_position = list(self.last_position)
-        self.sent_toolhead_position = list(toolhead.commanded_pos)
+        self.sent_position = position[:]
+        self.sent_toolhead_position = toolhead.commanded_pos[:]
     # G-Code coordinate manipulation
     def cmd_G20(self, gcmd):
         # Set units to inches

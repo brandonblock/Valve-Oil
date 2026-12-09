@@ -6,6 +6,7 @@ import struct
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import file_digest
 from .errors import InstallerError
 
 
@@ -26,6 +27,11 @@ BRANCH_IF_NOT_LONGER = bytes.fromhex("49020054")
 # Branching there only when the manifest version is longer makes memcmp the same test.
 SHOW_IF_LENGTHS_DIFFER = bytes.fromhex("81fcff54")  # b.ne -0x70
 SHOW_IF_LONGER = bytes.fromhex("88fcff54")  # b.hi -0x70
+# Max 4 01.01.07.02 also raises "Closed-loop motor firmware version error" (QDC_100_005_005_005) while Klipper is ready
+# and either closed-loop driver's version reads 00.00.00.00, which the app makes of a null stepper_version. Klipper is
+# ready about 6 s before the drivers report their versions, so the error showed at every Klipper start and cleared
+# itself. Its show check returning false leaves version mismatches to the closed-loop board's firmware notice.
+CLOSED_LOOP_VERSION_ERROR_PROLOGUE = bytes.fromhex("fd7bb5a9fd030091")  # stp x29, x30, [sp, #-0xb0]!; mov x29, sp
 # With QIDI's package updates blocked, one more change applies.
 #
 # The app announces QIDI's online update from one byte, where its check of /backend/v1/fireware/upgrade-info stores
@@ -447,11 +453,14 @@ BUILDS = {
         (0x263818, "63fcff97", "72f8ff97", "usb"),
         (0x263830, "600b0054", "20040054", "usb"),
         ))
-        + (Site(0x22900C, SHOW_IF_LENGTHS_DIFFER, SHOW_IF_LONGER),),
-        patched_sha256="bfea6e716bed15bc6608cbafc7c2356933eb1625f1d753a9f2960864af275166",
-        blocked_sha256="82921abc9d9d3fbbb9f60be84263526ea78ae66210ea001fe4f939463a00a568",
-        other_patched_sha256=("089d888cea1fcb6baa9a54712aac55cdd3b5beff9cfcff4fd902aba1137e8ed6",),
-        other_blocked_sha256=("849a86b7e1708d31af8d19346d247e197e2b68a9c9ab1eda8f7233e298a43a9e",),
+        + (Site(0x22900C, SHOW_IF_LENGTHS_DIFFER, SHOW_IF_LONGER),
+           Site(0x21E550, CLOSED_LOOP_VERSION_ERROR_PROLOGUE, RETURN_FALSE)),
+        patched_sha256="2ee5b914f9be29a1a5d23a7a69c21f5429665fa72c8ac2f8874a109b23d966fa",
+        blocked_sha256="8575b6c6cfad7d1def883a14194763cdcf394e492c74004232a5ae46370d4a17",
+        other_patched_sha256=("bfea6e716bed15bc6608cbafc7c2356933eb1625f1d753a9f2960864af275166",
+                              "089d888cea1fcb6baa9a54712aac55cdd3b5beff9cfcff4fd902aba1137e8ed6"),
+        other_blocked_sha256=("82921abc9d9d3fbbb9f60be84263526ea78ae66210ea001fe4f939463a00a568",
+                              "849a86b7e1708d31af8d19346d247e197e2b68a9c9ab1eda8f7233e298a43a9e"),
     ),
     # QIDI Plus 5 firmware 01.01.02.01
     "6c09a58a636427d468b77b78149e5305f0b1182e785a0abff67aec53b3aeb855": Build(
@@ -613,11 +622,8 @@ class QidiClientFirmwarePopupError(InstallerError):
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while chunk := handle.read(CHUNK):
-            digest.update(chunk)
-    return digest.hexdigest()
+    # Read once while a run checks the app several times before changing anything (file_digest.py).
+    return file_digest.sha256_file(path)
 
 
 def reviewed_sizes() -> frozenset[int]:

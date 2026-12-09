@@ -5,9 +5,10 @@
 # Valve Oil's macros print the same text in the console at startup and after
 # every home. Problems: a missing input shaper calibration, or one saved
 # before the installer last flashed the THR, an X/Y motor slip reported by
-# vo_step_loss_monitor (until X and Y are homed again), and a board the
-# installer can't flash because its bootloader or firmware isn't supported
-# yet. The installer leaves that board's shareable report, with a prefilled
+# vo_step_loss_monitor (until X and Y are homed again), a Max 4 closed-loop
+# X/Y driver that hasn't answered for 30 s, reported by vo_closed_loop_watch
+# (until it answers), and a board the installer can't flash because its
+# bootloader or firmware isn't supported yet. The installer leaves that board's shareable report, with a prefilled
 # support-issue link, in Klipper's log folder as vo_thr_firmware.json,
 # vo_mainboard_firmware.json, or vo_box_firmware_box<N>.json, and the
 # calibration a THR flash found as vo_input_shaper_thr_flash.json; the
@@ -42,6 +43,10 @@
 # busy: Valve Oil's Box monitor (installer/system/vo_box_monitor.py) then
 # leaves box.cfg and Klipper as they are until the printer is idle, and says so
 # in BOX_CHANGE_FILE, read at the same pace.
+#
+# Also says when Valve Oil reset the probe's Z offset to QIDI's value and the
+# operator hasn't acknowledged it yet, from vo_probe_offset_notice
+# (installer/klipper/extras/probe_offset_notice.py).
 #
 #   warnings  a list of {"id", "level", "title", "message"}, with level
 #             "warning" or "error", and "url" for a board's prefilled
@@ -85,6 +90,10 @@ CONTINUE_IT = ("Continue it with Update now or by running the Valve Oil"
                " installer.")
 BOOT_ID = "/proc/sys/kernel/random/boot_id"
 FILAMENT_POLL = 5.
+# The input shaper, board report and Klipper fallback warnings are worked
+# out at most this often. Klipper's status pass asks for the list every
+# second while Valve Oil UI, the VO screen or Fluidd is connected.
+SETTLED_POLL = 5.
 SLOT_LETTERS = "ABCD"
 
 
@@ -135,6 +144,13 @@ class PrinterWarnings:
         self.box_change = False
         self.filament_next = 0.
         self.unknown_filaments = []
+        self.filament_warnings = []
+        self.settled_next = 0.
+        self.settled_warnings = []
+        # The pending work warnings and the release they were made for,
+        # until the pending files are read again.
+        self.pending_warnings = None
+        self.pending_installed = None
 
     def _read(self, name):
         try:
@@ -158,6 +174,7 @@ class PrinterWarnings:
                 boards.append((match.group(1), name, self._read(name)))
         self.box_reports = sorted(reports, key=lambda report: report[0])
         self.board_reports = sorted(boards, key=lambda report: report[1])
+        self.settled_next = 0.
         self.thr_flash_shaper = {}
         if THR_FLASH in names:
             for axis in ("x", "y"):
@@ -227,6 +244,18 @@ class PrinterWarnings:
             "message": message,
         }]
 
+    def _closed_loop(self):
+        watch = self.printer.lookup_object("vo_closed_loop_watch", None)
+        message = getattr(watch, "message", None)
+        if not message:
+            return []
+        return [{
+            "id": "closed_loop_driver",
+            "level": "error",
+            "title": "A closed-loop motor driver isn't answering.",
+            "message": message,
+        }]
+
     def _support(self, warning, name, report):
         # The prefilled link is kilobytes long, so it goes in "url" rather
         # than in the message the console prints after every home.
@@ -291,7 +320,11 @@ class PrinterWarnings:
         if eventtime is None or eventtime >= self.filament_next:
             self.filament_next = (eventtime or 0.) + FILAMENT_POLL
             self.unknown_filaments = self._unknown_slots(eventtime)
-        found = self.unknown_filaments
+            self.filament_warnings = self._unknown_filament_warning(
+                self.unknown_filaments)
+        return self.filament_warnings
+
+    def _unknown_filament_warning(self, found):
         if not found:
             return []
         places = [where for where, _ in found]
@@ -330,11 +363,12 @@ class PrinterWarnings:
         }]
 
     def _refresh_pending(self, eventtime):
+        """Reads the pending work again when due; True when it did."""
         if self.data_dir is None:
-            return
+            return False
         if eventtime is not None:
             if eventtime < self.pending_next:
-                return
+                return False
             self.pending_next = eventtime + PENDING_POLL
         marker = os.path.join(self.data_dir, ENROLLMENT_FILE)
         self.enrolled = os.path.isfile(marker) and not os.path.islink(marker)
@@ -363,6 +397,7 @@ class PrinterWarnings:
                     self.pending = value
         self.run_active = self._run_active(self._pending_run())
         self.box_change = self._box_change_waiting()
+        return True
 
     def _box_change_waiting(self):
         path = os.path.join(self.data_dir, BOX_CHANGE_FILE)
@@ -454,7 +489,16 @@ class PrinterWarnings:
         return "New firmware is waiting for %s." % ", ".join(names)
 
     def _pending_work(self, eventtime):
-        self._refresh_pending(eventtime)
+        refreshed = self._refresh_pending(eventtime)
+        installed = self._installed_release()
+        if not refreshed and self.pending_warnings is not None \
+                and installed == self.pending_installed:
+            return self.pending_warnings
+        self.pending_warnings = self._pending_warnings(installed)
+        self.pending_installed = installed
+        return self.pending_warnings
+
+    def _pending_warnings(self, installed):
         warnings = []
         run = self._pending_run()
         step = self._pending_text(run.get("step_label"))
@@ -504,7 +548,6 @@ class PrinterWarnings:
         items = self.pending.get("pending")
         items = [item for item in items if isinstance(item, dict)] if (
             isinstance(items, list)) else []
-        installed = self._installed_release()
         for kind in ("release", "firmware", "board"):
             group = [item for item in items if item.get("kind") == kind
                      and not (kind == "release"
@@ -557,10 +600,36 @@ class PrinterWarnings:
             })
         return warnings
 
+    def _probe_offset(self):
+        notice = self.printer.lookup_object("vo_probe_offset_notice", None)
+        if notice is None or not notice.pending():
+            return []
+        status = notice.get_status()
+        message = ""
+        if status["from"] is not None and status["to"] is not None:
+            message = ("It was %.3f mm and is now QIDI's %.3f mm, so prints"
+                       " come out %.3f mm %s the bed than before. "
+                       % (status["from"], status["to"], abs(status["adjust"]),
+                          "closer to" if status["adjust"] > 0
+                          else "farther from"))
+        message += ("Set the Z offset only with the print Z offset from now"
+                    " on. Prints won't start until you acknowledge it in the"
+                    " dialog Valve Oil UI, the VO screen, and Fluidd show, or"
+                    " with VO_PROBE_OFFSET_ACKNOWLEDGE.")
+        return [{"id": "probe_offset_reset", "level": "error",
+                 "title": "Valve Oil reset the probe's Z offset.",
+                 "message": message}]
+
     def get_status(self, eventtime=None):
         try:
-            warnings = (self._step_loss() + self._input_shaper()
-                        + self._box_firmware() + self._klipper(eventtime)
+            if eventtime is None or eventtime >= self.settled_next:
+                self.settled_next = (eventtime or 0.) + SETTLED_POLL
+                self.settled_warnings = (
+                    self._input_shaper() + self._box_firmware()
+                    + self._klipper(eventtime))
+            warnings = (self._probe_offset() + self._step_loss()
+                        + self._closed_loop()
+                        + self.settled_warnings
                         + self._unknown_filament(eventtime)
                         + self._box_humidity()
                         + self._pending_work(eventtime))

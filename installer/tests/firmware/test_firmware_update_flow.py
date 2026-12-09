@@ -29,6 +29,7 @@ from unittest.mock import patch
 from installer.runtime import (board_firmware, box_config, firmware_update, install_screen, klipper_tree, qidi_package,
                                safety, touchscreen, update_screen, valve_oil_status)
 from installer.runtime.host_reboot import recommend_reboot
+from installer.runtime.state_file import state_present
 from installer.runtime.system_optimizations import CARRIED_LEDGER_FILE
 from installer.runtime.board_firmware import NEEDS_IMAGE, BoardAdmission, BoardStatus, admission_path
 from installer.runtime.cli import main, resolve_runtime_paths
@@ -562,7 +563,7 @@ class Printer:
 
     def carry(self, paths, state_path, update_id):
         # The update keeps the installed state's system ledger while that state is still there.
-        self.event("carry", state_path.exists())
+        self.event("carry", state_present(state_path))
         (paths.printer_data_root / CARRIED_LEDGER_FILE).write_text(update_id)
         return True
 

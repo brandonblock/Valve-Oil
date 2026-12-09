@@ -15,7 +15,7 @@ The screens are along the left, or along the bottom on a phone with the rest und
 - **Files** has the G-code files and the printer's configuration, with the editor and the G-code preview. Starting a print with a QIDI Box connected first matches each filament in the file to a loaded slot, or prints every filament from the external spool for that print.
 - **Control** has the toolhead, heaters, fans, lights, macros, and the speed and acceleration limits.
 - **Console** sends G-code and shows Klipper's replies. It works while Klipper is stopped, to read why.
-- **Tune** has three tabs, with whether the printer is homed and **Home all** above them. **Bed** shows and calibrates the bed mesh, runs the [bed soak test](tools.md#bed-soak-test), and levels the bed. **Probe** has probe accuracy, the Z offset, the [load-cell check](tools.md#nozzle-load-cell-check), and the endstops. **Motion** runs [Shake&Tune](tools.md#shaketune) and shows the toolhead's accelerometer live, on printers with a `[resonance_tester]` section. Each tab shows the camera beside its calibrations. The mesh's corners are named as you face the printer, and X0 Y0 is the front left on every supported printer.
+- **Tune** has three tabs, with whether the printer is homed and **Home all** above them. **Bed** shows and calibrates the bed mesh, runs the [bed soak test](tools.md#bed-soak-test), and levels the bed. **Probe** runs probe accuracy and charts each sample, and has the [load-cell check](tools.md#nozzle-load-cell-check) and the endstops. **Motion** runs [Shake&Tune](tools.md#shaketune) and shows the toolhead's accelerometer live, on printers with a `[resonance_tester]` section. Each tab shows the camera beside its calibrations. The mesh's corners are named as you face the printer, and X0 Y0 is the front left on every supported printer.
 - **History**, **Queue**, and **Timelapse** are past prints, Moonraker's job queue, and timelapse videos.
 - **System** shows the printer's load, each board's firmware, services (including `qidi-client`, QIDI's touchscreen app), logs, and [Diagnostics](#diagnostics).
 - **Settings** has the printer's name, color, and icon, the language, theme, [Printer settings](#printer-settings), cameras, temperature presets, which can also set the auxiliary fan's speed, [Add-ons](addons.md), [Network](#network), and **Klipper**, which chooses [QIDI's Klipper or Valve Oil's](klipper.md).
@@ -27,7 +27,7 @@ When Klipper stops, every screen stays as it was, and a strip across the top giv
 
 With several printers open in one browser, **Settings → General** sets each one apart. They're kept on the printer, so every browser shows them.
 
-- **Printer name** shows in the top bar and in the browser tab's title. Without one, the top bar shows the printer's model on wide screens.
+- **Printer name** shows in the top bar and in the browser tab's title. While a print runs or is paused, the tab's title starts with its progress. Without a name, the top bar shows the printer's model on wide screens.
 - **Color** replaces Valve Oil's amber on that printer's pages and tab icon. Text in the color is made darker or lighter where it needs to be readable. **Default** puts the amber back. The swatches beside the picker are suggested colors, starting with TubaMakes' orange and red, and the picker takes any other color.
 - **Icon** takes an SVG file of up to 64 KB and shows it in place of Valve Oil's logo, in the top left of the page and on the browser tab.
 
@@ -97,6 +97,10 @@ The touchscreen can still show its own prompt after you've answered in Valve Oil
 Valve Oil UI is in English, Spanish, and Russian. It starts in your browser's language when it has it, and in English otherwise. **Settings → General → Language** picks another, kept in that browser. Fluidd's language is set in Fluidd.
 
 Only Valve Oil UI's own text changes language. What the printer writes stays in English, such as Klipper's messages, the console, printer warnings, QIDI Box errors, and update messages. Macro, command, file, and product names stay as they are.
+
+### Clock
+
+Times follow your browser's clock, which usually comes from its language. A browser set to English often reports US English and shows a 12-hour clock, such as `3:04 PM`, even where 24 hours is the norm. **Settings → General → Clock** picks **12-hour** or **24-hour** instead, kept in that browser. The printer's touchscreen follows the printer's own settings. Fluidd has its own time format setting.
 
 Corrections and new languages are welcome as pull requests. See [`ui/README.md`](../ui/README.md#translations).
 

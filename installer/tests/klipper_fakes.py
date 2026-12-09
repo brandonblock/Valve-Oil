@@ -55,6 +55,30 @@ class Reactor:
         self.on_pause(waketime)
         return self.now
 
+    def completion(self):
+        return Completion(self)
+
+
+class Completion:
+    """Klipper's reactor completion. wait() returns once complete() has run, or at waketime, and the test's clock
+    moves in steps of STEP while it waits, each step a pause."""
+
+    STEP = .001
+
+    def __init__(self, reactor):
+        self.reactor, self.done, self.result = reactor, False, None
+
+    def test(self):
+        return self.done
+
+    def complete(self, result):
+        self.done, self.result = True, result
+
+    def wait(self, waketime=NEVER, waketime_result=None):
+        while not self.done and self.reactor.now < waketime:
+            self.reactor.pause(min(waketime, self.reactor.now + self.STEP))
+        return self.result if self.done else waketime_result
+
 
 # A Box auto-feed's feed, from its first step to its last (18 mm at 40 mm/s), and the wait after its last step, or
 # after an abort, before the Box puts the slot's step clock back, in seconds.

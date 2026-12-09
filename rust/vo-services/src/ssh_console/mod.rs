@@ -429,6 +429,11 @@ impl Server {
         let history = self.account.history();
         {
             let mut inner = session.lock();
+            // A shell that exited between `find` and here: the page is told it ended, as its own page was.
+            if let Some(reason) = inner.ended {
+                let _ = page.peer.send_json(&ended_message(reason));
+                return;
+            }
             if let Some(other) = inner.peer.take() {
                 if other.id != page.peer.id {
                     let _ = other.send_json(&json!({"type": "elsewhere"}));
@@ -501,29 +506,27 @@ impl Server {
         });
     }
 
-    /// The shell exited: tell its page why and forget it.
+    /// The shell exited: forget it, then tell its page why.
     fn shell_ended(&self, session: &Arc<Session>, code: i32) {
         // Whatever the shell left behind in its process group goes too.
         session.hang_up(libc::SIGHUP);
+        // Forgotten before the page hears, so a page told its shell ended can't attach to it again.
+        {
+            let mut state = self.lock();
+            state.sessions.retain(|other| !Arc::ptr_eq(other, session));
+            log(&format!("a shell ended ({} running)", state.sessions.len()));
+            self.note_idle(&mut state);
+        }
         let peer = {
             let mut inner = session.lock();
             let reason = inner.ending.unwrap_or(Reason::Exit(code));
+            inner.ended = Some(reason);
             let peer = inner.peer.take();
             if let Some(peer) = &peer {
-                let message = match reason {
-                    Reason::Exit(status) => json!({"type": "ended", "reason": "exit", "status": status}),
-                    Reason::End => json!({"type": "ended", "reason": "end"}),
-                    Reason::Detached | Reason::Stopping => json!({"type": "ended", "reason": "detached"}),
-                };
-                let _ = peer.send_json(&message);
+                let _ = peer.send_json(&ended_message(reason));
             }
             peer
         };
-        let mut state = self.lock();
-        state.sessions.retain(|other| !Arc::ptr_eq(other, session));
-        log(&format!("a shell ended ({} running)", state.sessions.len()));
-        self.note_idle(&mut state);
-        drop(state);
         drop(peer);
     }
 
@@ -611,6 +614,15 @@ impl Server {
         for session in &self.lock().sessions {
             session.hang_up(libc::SIGKILL);
         }
+    }
+}
+
+/// What a page is told when its shell ended.
+fn ended_message(reason: Reason) -> Value {
+    match reason {
+        Reason::Exit(status) => json!({"type": "ended", "reason": "exit", "status": status}),
+        Reason::End => json!({"type": "ended", "reason": "end"}),
+        Reason::Detached | Reason::Stopping => json!({"type": "ended", "reason": "detached"}),
     }
 }
 

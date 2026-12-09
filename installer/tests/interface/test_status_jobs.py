@@ -349,7 +349,21 @@ class Jobs(StatusCase):
             "day", "--time-limit", "90", "--installed", "26.11.11.3", LOGS])
         status, _, data = self.call("GET", "/api/support-bundle")
         self.assertEqual(status, 200)
-        self.assertEqual(zipfile.ZipFile(io.BytesIO(data)).read("valve-oil/diagnostics.txt").decode(), check["report"])
+        # The bundle's copy says when the check ran and on which release.
+        bundled = zipfile.ZipFile(io.BytesIO(data)).read("valve-oil/diagnostics.txt").decode()
+        dated, report = bundled.split("\n\n", 1)
+        self.assertEqual(report, check["report"])
+        self.assertRegex(dated, r"^\[This report is from the Diagnostics check that finished at "
+                                r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ, a minute or less before this support bundle was made, "
+                                r"on Valve Oil 26\.11\.11\.3, the build installed now\.\]$")
+        # A report from an earlier release says so.
+        self.printer.write(f"{STATE_DIR}/diagnostics.txt", check["report"].replace("26.11.11.3", "26.11.10.1", 1))
+        ran = time.time() - 3 * 86400 - 60
+        os.utime(self.printer.path(f"{STATE_DIR}/diagnostics.txt"), (ran, ran))
+        _, _, data = self.call("GET", "/api/support-bundle")
+        dated = zipfile.ZipFile(io.BytesIO(data)).read("valve-oil/diagnostics.txt").decode().split("\n", 1)[0]
+        self.assertTrue(dated.endswith(", 3 days before this support bundle was made, on Valve Oil 26.11.10.1. "
+                                       "Valve Oil 26.11.11.3 is installed now.]"), dated)
         # A check that was running when the service stopped was interrupted.
         record = {**idle, "state": "running", "since": "all", "started_at": "2026-11-23T08:00:00Z"}
         self.write_json(f"{STATE_DIR}/diagnostics.json", record)
@@ -397,6 +411,8 @@ class Jobs(StatusCase):
         os.utime(logs / "valve-oil-install-20261130-001721.log", (1, 1))
         (logs / "valve-oil-uninstall-20261205-031807.log").write_text("uninstall\n")
         (logs / "valve-oil-usb-handoff.log").write_text("hand-off\n")
+        # The boot animation's log says whether it played, and so whether the display left the boot logo (#604).
+        (logs / "vo_boot_animation.log").write_text("not played: the touchscreen app runs\n")
         self.printer.write(f"{STATE_DIR}/job.log", "update output\n")
         self.printer.write("/home/qidi/.cache/valve-oil/addons/job.log", "addon output\n")
         self.printer.write(f"{PRINTER_DATA}/.vo_klipper.json", '{"use": "qidi"}')
@@ -422,7 +438,9 @@ class Jobs(StatusCase):
         self.assertEqual(sorted(archive.namelist()), [
             "firmware_manifest.json", "logs/kernel-usb.log", "logs/klippy.log", "logs/klippy.log.2026-11-15",
             "logs/moonraker.log", "logs/valve-oil-install-20261205-031422.log",
-            "logs/valve-oil-uninstall-20261205-031807.log", "logs/valve-oil-usb-handoff.log", "printer-details.txt", "valve-oil-status.json", "valve-oil/RELEASE_METADATA.yaml",
+            "logs/valve-oil-uninstall-20261205-031807.log", "logs/valve-oil-usb-handoff.log", "logs/vo_boot_animation.log",
+            "memory-now.txt",
+            "printer-details.txt", "valve-oil-status.json", "valve-oil/RELEASE_METADATA.yaml",
             "valve-oil/addon-change.log", "valve-oil/klipper-choice.json", "valve-oil/time-zone.json",
             "valve-oil/update-now.log"])
         self.assertEqual(archive.namelist()[:2], ["printer-details.txt", "valve-oil-status.json"])

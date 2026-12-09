@@ -44,7 +44,7 @@ export function useJob() {
 export type Job = ReturnType<typeof useJob>
 
 /** Progress 0..1; QIDI's M73 display progress when the slicer sends it, else file position. */
-export function jobProgress(job: Job): number {
+export function jobProgress(job: Pick<Job, 'displayProgress' | 'fileProgress'>): number {
   return job.displayProgress > 0 ? job.displayProgress : job.fileProgress
 }
 

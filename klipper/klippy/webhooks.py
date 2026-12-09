@@ -563,6 +563,9 @@ class QueryStatusHelper:
                     # Valve Oil: the same status object as last time (most
                     # gcode_macro objects) has no changes to send
                     continue
+                if res == lres:
+                    # Valve Oil: nor has an equal one, compared in C
+                    continue
                 cres = {}
                 if obj_name in DEEP_COMPARISON_MODULES:
                     # QIDI: send only the nested parts that changed
@@ -617,6 +620,12 @@ class QueryStatusHelper:
                 for ri in v:
                     if type(ri) != str:
                         raise web_request.error("Invalid argument")
+        if not is_subscribe:
+            # Valve Oil: a plain query is answered now rather than at the
+            # next pass of the subscription timer, up to a second later, and
+            # leaves the subscriptions' last status as it is
+            web_request.send(self._query_now(objects))
+            return
         # Add to pending queries
         cconn = web_request.get_client_connection()
         template = web_request.get_dict('response_template', {})
@@ -634,6 +643,25 @@ class QueryStatusHelper:
         web_request.send(msg['params'])
         if is_subscribe:
             self.clients[cconn] = (cconn, objects, cconn.send, template)
+    def _query_now(self, objects):
+        # The answer _do_query gives a query, with the Box temperatures held
+        # as the subscriptions last saw them
+        eventtime = self.printer.get_reactor().monotonic()
+        lookup_object = self.printer.lookup_object
+        cquery = {}
+        for obj_name, req_items in objects.items():
+            po = lookup_object(obj_name, None)
+            if po is None or not hasattr(po, 'get_status'):
+                res = {}
+            else:
+                res = po.get_status(eventtime)
+                if obj_name == "box_extras":
+                    res = _hold_box_temps(res,
+                                          self.last_query.get(obj_name))
+            if req_items is None:
+                req_items = list(res.keys())
+            cquery[obj_name] = {ri: res.get(ri, None) for ri in req_items}
+        return {'eventtime': eventtime, 'status': cquery}
     def _handle_subscribe(self, web_request):
         self._handle_query(web_request, is_subscribe=True)
 

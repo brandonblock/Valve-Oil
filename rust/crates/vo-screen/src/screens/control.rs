@@ -1,13 +1,18 @@
-//! Control (mockups `control-move`, `control-heat`, `control-heat-keypad`, and `control-fans`, approved 2026-12-06),
+//! Control (mockups `control-move`, `control-heat`, `control-heat-keypad`, and `control-fans`, approved 2026-12-06, and
+//! Move's `control-move-extrude`, `control-move-extrude-cold`, and `control-move-extrude-unhomed`, approved 2026-12-08),
 //! with its three tabs in the top bar.
 //!
 //! - Move: the toolhead's X, Y, and Z; step sizes; the X and Y pad with Home XY; the bed's Top, Up, Down, and Bottom;
-//!   homing and Motors off. Up moves the bed toward the nozzle (Z−) and Down away (Z+) whatever VO UI's "Invert Z
-//!   control" says. Moves, homing, and Motors off are refused while a print runs or is paused, and a jog or a bed move
-//!   needs its axis homed, unless VO UI's "Move without homing" is on (No homing, offered while an axis isn't homed
-//!   and Klipper has SET_KINEMATIC_POSITION). It asks first, as VO UI does unless Fluidd's FORCE_MOVE warning is off,
-//!   jogs the unhomed axes with no limits and the motors off after each move, and turns off when every axis is homed,
-//!   a print starts, or the operator leaves Move.
+//!   the extruder; homing, No homing, and Motors off. Up moves the bed toward the nozzle (Z−) and Down away (Z+)
+//!   whatever VO UI's "Invert Z control" says. Moves, homing, and Motors off are refused while a print runs or is
+//!   paused, and a jog or a bed move needs its axis homed, unless VO UI's "Move without homing" is on (No homing,
+//!   offered while an axis isn't homed and Klipper has SET_KINEMATIC_POSITION). It asks first, as VO UI does unless
+//!   Fluidd's FORCE_MOVE warning is off, jogs the unhomed axes with no limits and the motors off after each move, and
+//!   turns off when every axis is homed, a print starts, or the operator leaves Move.
+//!   The extruder is VO UI's Extrude section without its tool buttons: the nozzle's temperature, Retract, VO UI's
+//!   lengths, Extrude, and the speed, which opens a keypad without Off. Retract and Extrude work as VO UI's do: not
+//!   while a print runs (a paused one can), not while Klipper says the extruder can't move, and not at a speed of 0.
+//!   They run the extruder whatever feeds the nozzle.
 //! - Temperatures: VO UI's presets and Cool down, and − target + for each heater Klipper reports (Box heaters are on
 //!   the Box screen). − and + step as VO UI's do, show the new target at once, and send one command for a quick run of
 //!   taps; touching the target opens a keypad.
@@ -19,7 +24,10 @@
 use super::frame::{BAR, CONTENT};
 use super::Action;
 use crate::data::commands::Call;
-use crate::data::control::{self, Fan, Toolhead, DEFAULT_STEP, FORCE_MOVE_COMMAND, STEPS, Z_SPEED, Z_STEP_MAX};
+use crate::data::control::{
+    self, Fan, Toolhead, DEFAULT_E_LENGTH, DEFAULT_STEP, E_LENGTHS, E_SPEED, FORCE_MOVE_COMMAND, STEPS, Z_SPEED,
+    Z_STEP_MAX,
+};
 use crate::data::heaters::{self, TargetRange, TARGET_STEP};
 use crate::data::lights::{self, Effect, LightChange, LightState, Speed};
 use crate::data::printer::{Heater, Printer};
@@ -32,7 +40,7 @@ use crate::ui::frame::Ui;
 use crate::ui::keypad::{self, Key, KeypadLook};
 use crate::ui::segments::{self, Segment};
 use crate::ui::slider::{self, slider_value, THUMB};
-use crate::ui::step::Step;
+use crate::ui::step::{Ring, Step};
 use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -45,6 +53,10 @@ const SETTLE: Duration = Duration::from_secs(3);
 pub const WAIT: &str = "Wait for the printer to finish the last command.";
 /// How long a sent target or fan speed is shown before Klipper reports it, after which Klipper's is shown again.
 const SHOW_SENT: Duration = Duration::from_secs(3);
+/// The keypad's object while it sets the extrude speed rather than a heater's target.
+pub const SPEED_KEYPAD: &str = "extrude speed";
+/// The extrude speeds the speed keypad takes, in mm/s.
+const SPEED_RANGE: (f64, f64) = (1.0, 999.0);
 
 /// Control's tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -96,6 +108,12 @@ pub enum Act {
     RgbBrightness,
     RgbSpeed(Speed),
     RgbReverse,
+    /// Choose an extrude length (an index into [`E_LENGTHS`]).
+    ELength(usize),
+    /// Extrude (true) or retract (false) the chosen length at the chosen speed.
+    Extrude(bool),
+    /// Open the keypad for the extrude speed.
+    SpeedKeypad,
 }
 
 /// A heater target shown before Klipper reports it: waiting to be sent after a run of taps, or sent.
@@ -109,7 +127,7 @@ pub struct Draft {
     pub sent: Option<Instant>,
 }
 
-/// The keypad open for a heater.
+/// The keypad open for a heater, or for the extrude speed ([`SPEED_KEYPAD`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Keypad {
     pub object: String,
@@ -154,6 +172,9 @@ pub struct ControlView {
     pub rgb_brightness_sent: Option<(f64, Instant)>,
     /// Why a touch did nothing, for the app to show as VO UI's error toast.
     pub say: Option<String>,
+    /// The extrude length (an index into [`E_LENGTHS`]) and speed in mm/s, kept as the step is.
+    pub e_length: usize,
+    pub e_speed: f64,
 }
 
 impl Default for ControlView {
@@ -175,6 +196,8 @@ impl Default for ControlView {
             dragging_rgb: None,
             rgb_brightness_sent: None,
             say: None,
+            e_length: DEFAULT_E_LENGTH,
+            e_speed: E_SPEED,
         }
     }
 }
@@ -301,6 +324,12 @@ impl ControlView {
             .iter()
             .find(|(o, _, _)| *o == fan.object)
             .map_or_else(|| control::fan_percent(p, &fan.object), |f| f.1)
+    }
+
+    /// Whether Retract and Extrude work, as VO UI's: no print running, Klipper says the extruder can move, and a
+    /// speed above 0. A paused print can extrude.
+    pub fn can_extrude(&self, p: &Printer) -> bool {
+        p.text("print_stats", "state") != "printing" && control::can_extrude(p) && self.e_speed > 0.0
     }
 
     fn set_draft(&mut self, object: &str, value: f64, due: Option<Instant>, sent: Option<Instant>) {
@@ -487,12 +516,48 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
             return gcode(lights::effect_gcode(LightChange { direction: Some(dir), ..LightChange::default() }));
         }
         Act::RgbReverse => {}
+        Act::ELength(i) if i < E_LENGTHS.len() => view.e_length = i,
+        Act::ELength(_) => {}
+        Act::Extrude(push) if view.can_extrude(p) => {
+            let len = E_LENGTHS[view.e_length.min(E_LENGTHS.len() - 1)];
+            let amount = if push { len } else { -len };
+            return gcode(control::extrude_gcode(amount, view.e_speed, control::client_macro(p)));
+        }
+        Act::Extrude(_) => {}
+        Act::SpeedKeypad => {
+            let entry = format!("{}", heaters::js_round(view.e_speed));
+            view.keypad = Some(Keypad { object: SPEED_KEYPAD.into(), entry, fresh: true });
+        }
     }
     Vec::new()
 }
 
+/// The speed keypad's entry as a speed, when Set may take it.
+fn speed_value(entry: &str) -> Option<f64> {
+    entry.parse::<f64>().ok().filter(|v| (SPEED_RANGE.0..=SPEED_RANGE.1).contains(v))
+}
+
 fn keypad_key(view: &mut ControlView, p: &Printer, key: Key, now: Instant) -> Vec<Call> {
     let Some(k) = view.keypad.as_mut() else { return Vec::new() };
+    if k.object == SPEED_KEYPAD {
+        match key {
+            Key::Cancel => view.keypad = None,
+            Key::Set => {
+                if let Some(v) = speed_value(&k.entry) {
+                    view.e_speed = v;
+                    view.keypad = None;
+                }
+            }
+            // The speed keypad has no Off.
+            Key::Off | Key::Card => {}
+            Key::Digit(_) | Key::Delete => {
+                let from = if k.fresh { "" } else { k.entry.as_str() };
+                k.entry = keypad::press(from, key);
+                k.fresh = false;
+            }
+        }
+        return Vec::new();
+    }
     match key {
         Key::Digit(d) => {
             if k.fresh || k.entry == "0" {
@@ -703,13 +768,13 @@ fn jog_button(
     });
 }
 
-/// The bed's buttons: the icon and text in a row from 22 px in, so the icons line up.
+/// The bed's buttons: the icon and text in a row from 12 px in, so the icons line up.
 fn bed_button(ui: &mut Ui<Action>, r: Rect, kind: ButtonKind, icon: Icon, text: &str, a: Act, enabled: bool) {
     widgets::button(ui, r, kind, Label::new("", 14.0), ui_act(a), enabled);
     let ink = ink_of(ui, kind, enabled);
-    ui.push(Step::Icon { icon, x: r.x + 22.0, y: r.center_y() - 10.0, size: 20.0, color: ink });
+    ui.push(Step::Icon { icon, x: r.x + 12.0, y: r.center_y() - 10.0, size: 20.0, color: ink });
     let top = r.center_y() - lh(14.0) / 2.0;
-    widgets::text(ui, r.x + 22.0 + 20.0 + 8.0, top, lh(14.0), text, TextStyle::new(14.0, CONTROL), ink);
+    widgets::text(ui, r.x + 12.0 + 20.0 + 8.0, top, lh(14.0), text, TextStyle::new(14.0, CONTROL), ink);
 }
 
 /// A button with an icon and text in a row, `gap` apart.
@@ -757,31 +822,45 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         widgets::text(ui, r.x + 12.0, r.y + 6.0 + lh(11.0), lh(20.0), &v, TextStyle::new(20.0, BOLD), ink);
     }
 
-    // Homing and Motors off along the bottom.
+    // Homing, Move without homing, and Motors off along the bottom.
     let (grid, bottom) = rest.split_bottom(68.0, 12.0);
     widgets::card(ui, bottom);
     let row = bottom.inset_xy(12.0, 8.0);
     widgets::section_label(ui, row.x, row.center_y() - lh(11.0) / 2.0, "Home");
     let mut x = row.x + 52.0 + 8.0;
     for (axis, cmd) in [("X", "G28 X"), ("Y", "G28 Y"), ("Z", "G28 Z")] {
-        let r = Rect::new(x, row.y, 72.0, 52.0);
+        let r = Rect::new(x, row.y, 64.0, 52.0);
         widgets::button(ui, r, ButtonKind::Plain, Label::new(axis, 16.0), ui_act(Act::Home(cmd)), !busy);
-        x += 72.0 + 8.0;
+        x += 64.0 + 8.0;
     }
-    let all = Rect::new(x, row.y, 104.0, 52.0);
+    let all = Rect::new(x, row.y, 96.0, 52.0);
     row_button(ui, all, ButtonKind::Primary, Icon::House, 18.0, "All", 16.0, 6.0, Act::Home("G28"), !busy);
     // Motors off is hidden while moving without homing, which turns the motors off after each move.
     let free = view.moving_unhomed(p);
+    let mut right = row.right();
     if !free {
-        let mw = row_button_width(ui, "Motors off", 15.0, 18.0, 20.0);
-        let motors = Rect::new(row.right() - mw, row.y, mw, 52.0);
+        let mw = row_button_width(ui, "Motors off", 15.0, 18.0, 16.0);
+        let motors = Rect::new(right - mw, row.y, mw, 52.0);
         let can_off = !busy && control::steppers_on(p);
         row_button(ui, motors, ButtonKind::Plain, Icon::Power, 18.0, "Motors off", 15.0, 7.0, Act::MotorsOff, can_off);
+        right = motors.x - 8.0;
+    }
+    // VO UI's "Move without homing" switch, beside Motors off while an axis isn't homed.
+    if can_move_unhomed(s) && (free || !all_homed(&th)) {
+        let (kind, icon, text) = if free {
+            (ButtonKind::DangerOn, Icon::LockOpen, "Unhomed")
+        } else {
+            (ButtonKind::Danger, Icon::Lock, "No homing")
+        };
+        let w = row_button_width(ui, text, 15.0, 18.0, 16.0);
+        let r = Rect::new(right - w, row.y, w, 52.0);
+        row_button(ui, r, kind, icon, 18.0, text, 15.0, 7.0, Act::Unhomed, !busy);
     }
 
-    // Step sizes, the X and Y pad, and the bed.
-    let (steps, rest) = grid.split_left(132.0, 12.0);
-    let (pad, bed) = rest.split_right(132.0, 12.0);
+    // Step sizes, the X and Y pad, the bed, and the extruder.
+    let (steps, rest) = grid.split_left(96.0, 12.0);
+    let (rest, extruder) = rest.split_right(176.0, 12.0);
+    let (pad, bed) = rest.split_right(112.0, 12.0);
     let column = |ui: &mut Ui<Action>, r: Rect, label: &str| -> Vec<Rect> {
         widgets::card(ui, r);
         let inner = r.inset(8.0);
@@ -810,16 +889,6 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     jog_button(ui, at(1.0, 1.0), ButtonKind::Primary, Icon::House, 24.0, "XY", 14.0, Act::Home("G28 X Y"), !busy);
     jog_button(ui, at(2.0, 1.0), xk, Icon::ArrowRight, 26.0, "X+", 14.0, Act::Jog('X', 1), jogs('X'));
     jog_button(ui, at(1.0, 2.0), yk, Icon::ArrowDown, 26.0, "Y−", 14.0, Act::Jog('Y', -1), jogs('Y'));
-    // VO UI's "Move without homing" switch, in the pad's corner while an axis isn't homed.
-    if can_move_unhomed(s) && (free || !all_homed(&th)) {
-        let (kind, icon, text) = if free {
-            (ButtonKind::DangerOn, Icon::LockOpen, "Unhomed")
-        } else {
-            (ButtonKind::Danger, Icon::Lock, "No homing")
-        };
-        let r = Rect::new(pad.x + 8.0, pad.y + 8.0, g.x - pad.x - 16.0, cell);
-        jog_button(ui, r, kind, icon, 20.0, text, 13.0, Act::Unhomed, !busy);
-    }
 
     // Up brings the bed toward the nozzle (Z−), Down takes it away (Z+). Top and Bottom need Z homed.
     let z = !busy && th.homed('Z');
@@ -831,11 +900,114 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     bed_button(ui, rows[2], zk, Icon::ArrowDown, "Down", Act::Jog('Z', 1), jogs('Z'));
     bed_button(ui, rows[3], ButtonKind::Plain, Icon::ArrowDownToLine, "Bottom", Act::ZEnd(false), z && has_bottom);
 
+    draw_extruder(ui, s, view, extruder);
+
+    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     if view.ask_unhomed {
         let body = "Unhomed axes will move with no limits, so the toolhead can hit the frame and the bed can hit the \
                     nozzle. After each move the motors switch off, so every axis needs homing again before printing.";
         let yes = Label::new("Move without homing", 16.0);
-        ask(ui, Rect::new(0.0, 0.0, 800.0, 480.0), "Move without homing?", body, yes, Act::UnhomedNow);
+        ask(ui, screen, "Move without homing?", body, yes, Act::UnhomedNow);
+    }
+    if let Some(k) = view.keypad.as_ref().filter(|k| k.object == SPEED_KEYPAD) {
+        let range = format!("{} to {} mm/s", SPEED_RANGE.0, SPEED_RANGE.1);
+        let look = KeypadLook {
+            title: "Extrude speed",
+            range: &range,
+            entry: &k.entry,
+            selected: k.fresh,
+            error: false,
+            can_set: speed_value(&k.entry).is_some(),
+            off: false,
+        };
+        keypad::keypad(ui, screen, &look, |key| ui_act(Act::Key(key)));
+    }
+}
+
+/// VO UI's Extrude section as Move's fourth column: the nozzle's temperature, Retract, the lengths, Extrude, and the
+/// speed. While Klipper says the extruder can't move, the temperature is blue and the speed gives way to VO UI's
+/// "heat to" line.
+fn draw_extruder(ui: &mut Ui<Action>, s: &State, view: &ControlView, r: Rect) {
+    let p = &s.printer;
+    let t = ui.theme;
+    let (ink, ink_3, info, inset, accent_ink) = (t.ink, t.ink_3, t.info, t.inset, t.accent_ink);
+    let hot = control::can_extrude(p);
+    let ok = view.can_extrude(p);
+    widgets::card(ui, r);
+    let inner = r.inset(8.0);
+
+    // The label and the nozzle's temperature, then Retract, the lengths, Extrude, and the speed; Retract and Extrude
+    // share what's left.
+    let (head_h, seg_h, foot_h, gap) = (40.0, 42.0, 34.0, 6.0);
+    let btn_h = (inner.h - head_h - seg_h - foot_h - 4.0 * gap) / 2.0;
+    let head = Rect::new(inner.x, inner.y, inner.w, head_h);
+    let retract = Rect::new(inner.x, head.bottom() + gap, inner.w, btn_h);
+    let seg = Rect::new(inner.x, retract.bottom() + gap, inner.w, seg_h);
+    let extrude = Rect::new(inner.x, seg.bottom() + gap, inner.w, btn_h);
+    let foot = Rect::new(inner.x, extrude.bottom() + gap, inner.w, foot_h);
+
+    widgets::section_label(ui, head.x + 4.0, head.center_y() - lh(11.0) / 2.0, "Extruder");
+    let temp = Rect::new(head.right() - 76.0, head.y, 76.0, head_h);
+    widgets::rounded(ui, temp, 10.0, inset);
+    let now = p.num("extruder", "temperature").map_or("—".to_string(), |v| format!("{}°", heaters::js_round(v)));
+    let (icon, icon_ink, text_ink) = if hot { (Icon::Flame, accent_ink, ink) } else { (Icon::Snowflake, info, info) };
+    let style = TextStyle::new(16.0, BOLD);
+    let w = 15.0 + 4.0 + ui.measure(&now, &style);
+    let x = temp.center_x() - w / 2.0;
+    ui.push(Step::Icon { icon, x, y: temp.center_y() - 7.5, size: 15.0, color: icon_ink });
+    widgets::text(ui, x + 19.0, temp.center_y() - lh(16.0) / 2.0, lh(16.0), &now, style, text_ink);
+
+    row_button(ui, retract, ButtonKind::Plain, Icon::ArrowUp, 20.0, "Retract", 16.0, 8.0, Act::Extrude(false), ok);
+
+    // VO UI's lengths, sharing the row evenly.
+    let t = ui.theme;
+    ui.push(Step::Box { r: seg, radius: 12.0, fill: t.surface, ring: Some(Ring::inset(t.line, 1.0)) });
+    let n = E_LENGTHS.len() as f32;
+    let sw = (seg.w - 6.0 - 3.0 * (n - 1.0)) / n;
+    for (i, len) in E_LENGTHS.iter().enumerate() {
+        let b = Rect::new(seg.x + 3.0 + i as f32 * (sw + 3.0), seg.y + 3.0, sw, seg_h - 6.0);
+        let on = i == view.e_length;
+        let label = format!("{len:.0}");
+        let action = ui_act(Act::ELength(i));
+        let color = if on {
+            ui.push(Step::Box { r: b, radius: 9.0, fill: t.accent_tint, ring: Some(Ring::inset(t.accent, 1.5)) });
+            t.accent_ink
+        } else {
+            if ui.is_pressed(&action) {
+                ui.push(Step::Box { r: b, radius: 9.0, fill: t.hover, ring: None });
+            }
+            ui.hit(b, action);
+            t.ink_2
+        };
+        widgets::centered_label(ui, b, &Label::new(&label, 15.0), CONTROL, 6.0, color);
+    }
+
+    let kind = if ok { ButtonKind::Primary } else { ButtonKind::Plain };
+    row_button(ui, extrude, kind, Icon::ArrowDown, 20.0, "Extrude", 16.0, 8.0, Act::Extrude(true), ok);
+
+    if hot {
+        // "at [speed] mm/s", right-aligned, the speed opening its keypad.
+        let small = TextStyle::new(14.0, 400);
+        let unit_w = ui.measure("mm/s", &small);
+        let unit_x = foot.right() - unit_w;
+        let text_y = foot.center_y() - lh(14.0) / 2.0;
+        widgets::text(ui, unit_x, text_y, lh(14.0), "mm/s", small, ink_3);
+        let field = Rect::new(unit_x - 6.0 - 52.0, foot.y, 52.0, foot_h);
+        widgets::rounded(ui, field, 10.0, inset);
+        let speed = format!("{}", heaters::js_round(view.e_speed));
+        let bold = TextStyle::new(16.0, BOLD);
+        let sw = ui.measure(&speed, &bold);
+        widgets::text(ui, field.center_x() - sw / 2.0, foot.center_y() - lh(16.0) / 2.0, lh(16.0), &speed, bold, ink);
+        ui.hit(field, ui_act(Act::SpeedKeypad));
+        let at_w = ui.measure("at", &small);
+        widgets::text(ui, field.x - 6.0 - at_w, text_y, lh(14.0), "at", small, ink_3);
+    } else {
+        let text = format!("Heat to {} °C", heaters::js_round(control::min_extrude_temp(p)));
+        let style = TextStyle::new(14.0, SEMIBOLD);
+        let w = 14.0 + 6.0 + ui.measure(&text, &style);
+        let x = foot.center_x() - w / 2.0;
+        ui.push(Step::Icon { icon: Icon::Snowflake, x, y: foot.center_y() - 7.0, size: 14.0, color: info });
+        widgets::text(ui, x + 20.0, foot.center_y() - lh(14.0) / 2.0, lh(14.0), &text, style, info);
     }
 }
 
@@ -964,7 +1136,7 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     }
 
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
-    if let Some(k) = &view.keypad {
+    if let Some(k) = view.keypad.as_ref().filter(|k| k.object != SPEED_KEYPAD) {
         let name = list.iter().find(|h| h.object == k.object).map_or_else(|| k.object.clone(), |h| h.name.clone());
         let range = range_of(p, &k.object, klipper_target(p, &k.object));
         let (lo, hi) = keypad_range(range);
@@ -978,6 +1150,7 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
             selected: k.fresh,
             error: false,
             can_set: !k.entry.is_empty(),
+            off: true,
         };
         keypad::keypad(ui, screen, &look, |key| ui_act(Act::Key(key)));
     }
@@ -1398,7 +1571,8 @@ fn draw_light_picker(ui: &mut Ui<Action>, s: &State) {
 }
 
 /// Control's view from a fixture's `view.control`: `{"tab": "heat", "step": 2, "keypad": {"heater": "...",
-/// "entry": "6"}}`, with `ask_cool_down`, `unhomed` ("Move without homing" on), and `ask_unhomed`.
+/// "entry": "6"}}`, with `ask_cool_down`, `unhomed` ("Move without homing" on), and `ask_unhomed`. The keypad's heater
+/// `"extrude speed"` is the speed keypad.
 pub fn from_fixture(v: &Value) -> ControlView {
     let mut view = ControlView {
         sub: match v["tab"].as_str() {
@@ -1727,5 +1901,74 @@ mod tests {
         assert_eq!(v.rgb_brightness(&s.printer), 60.0);
         assert_eq!(scripts(act(&mut v, &s, Act::RgbSpeed(Speed::Fast), now)), ["VO_LIGHT_EFFECT SPEED=fast"]);
         assert_eq!(scripts(act(&mut v, &s, Act::RgbReverse, now)), ["VO_LIGHT_EFFECT DIRECTION=0"]);
+    }
+
+    #[test]
+    fn extrude_and_retract_send_vo_ui_commands() {
+        let mut s = max4();
+        s.printer.merge(&json!({"extruder": {"can_extrude": true}}));
+        let mut v = ControlView::default();
+        let now = Instant::now();
+        let wrap = |line: &str| {
+            format!("SAVE_GCODE_STATE NAME=_ui_retract\nM83\n{line}\nRESTORE_GCODE_STATE NAME=_ui_retract")
+        };
+        assert_eq!(scripts(act(&mut v, &s, Act::Extrude(true), now)), [wrap("G1 E10 F300")], "10 mm at 5 mm/s");
+        act(&mut v, &s, Act::ELength(2), now);
+        assert_eq!(scripts(act(&mut v, &s, Act::Extrude(false), now)), [wrap("G1 E-25 F300")]);
+        act(&mut v, &s, Act::ELength(9), now);
+        assert_eq!(v.e_length, 2, "no such length");
+
+        // Through the client move macro when the printer has it, whatever feeds the nozzle.
+        let mut objects = s.printer.objects.clone();
+        objects.push("gcode_macro _CLIENT_LINEAR_MOVE".into());
+        s.printer.set_objects(&json!({ "objects": objects }));
+        s.printer.merge(&json!({"extruder": {"can_extrude": true}}));
+        assert_eq!(scripts(act(&mut v, &s, Act::Extrude(true), now)), ["_CLIENT_LINEAR_MOVE E=25 F=300"]);
+
+        // A paused print can extrude; a running one, a cold nozzle, and a speed of 0 can't.
+        s.printer.merge(&json!({"print_stats": {"state": "paused"}}));
+        assert_eq!(act(&mut v, &s, Act::Extrude(true), now).len(), 1, "paused");
+        s.printer.merge(&json!({"print_stats": {"state": "printing"}}));
+        assert!(act(&mut v, &s, Act::Extrude(true), now).is_empty(), "printing");
+        s.printer.merge(&json!({"print_stats": {"state": "standby"}, "extruder": {"can_extrude": false}}));
+        assert!(act(&mut v, &s, Act::Extrude(false), now).is_empty(), "cold");
+        s.printer.merge(&json!({"extruder": {"can_extrude": true}}));
+        v.e_speed = 0.0;
+        assert!(act(&mut v, &s, Act::Extrude(true), now).is_empty(), "speed 0");
+    }
+
+    #[test]
+    fn speed_keypad_takes_1_to_999() {
+        let mut s = max4();
+        s.printer.merge(&json!({"extruder": {"can_extrude": true}}));
+        let mut v = ControlView::default();
+        let now = Instant::now();
+        act(&mut v, &s, Act::SpeedKeypad, now);
+        assert_eq!(
+            v.keypad.as_ref().map(|k| (k.object.as_str(), k.entry.as_str(), k.fresh)),
+            Some((SPEED_KEYPAD, "5", true))
+        );
+        // The first digit replaces the speed it opened with; Off does nothing.
+        for key in [Key::Digit(1), Key::Off, Key::Digit(2)] {
+            act(&mut v, &s, Act::Key(key), now);
+        }
+        assert_eq!(v.keypad.as_ref().unwrap().entry, "12");
+        act(&mut v, &s, Act::Key(Key::Set), now);
+        assert_eq!((v.keypad.is_none(), v.e_speed), (true, 12.0));
+        let wrap = "SAVE_GCODE_STATE NAME=_ui_retract\nM83\nG1 E10 F720\nRESTORE_GCODE_STATE NAME=_ui_retract";
+        assert_eq!(scripts(act(&mut v, &s, Act::Extrude(true), now)), [wrap]);
+
+        // 0 and nothing can't be set; Cancel keeps the speed.
+        act(&mut v, &s, Act::SpeedKeypad, now);
+        act(&mut v, &s, Act::Key(Key::Digit(0)), now);
+        act(&mut v, &s, Act::Key(Key::Set), now);
+        assert!(v.keypad.is_some(), "0 refused");
+        act(&mut v, &s, Act::Key(Key::Delete), now);
+        act(&mut v, &s, Act::Key(Key::Set), now);
+        assert!(v.keypad.is_some(), "empty refused");
+        act(&mut v, &s, Act::Key(Key::Cancel), now);
+        assert_eq!((v.keypad.is_none(), v.e_speed), (true, 12.0));
+        assert_eq!(speed_value("999"), Some(999.0));
+        assert_eq!(speed_value("0"), None);
     }
 }

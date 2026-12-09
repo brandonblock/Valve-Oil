@@ -90,6 +90,39 @@ class GuardTest(unittest.TestCase):
         self.assertTrue(klipper_fixes._replace(Target, "method", label, fixed))
         self.assertEqual(Target().method(), "fixed")
 
+    def test_the_quick_source_check_decides_as_inspect_does(self) -> None:
+        # QIDI's Klipper replaces a function only when its source is QIDI's original. The check cuts each function by
+        # its indentation before it tokenizes, so it must never accept a function inspect.getsource wouldn't: over
+        # every function of Klipper's own modules, a cut whose hash is some function's whole source is that function.
+        import inspect
+        import linecache
+
+        def functions(code):
+            for const in code.co_consts:
+                if isinstance(const, types.CodeType):
+                    if const.co_flags & inspect.CO_OPTIMIZED and not const.co_name.startswith("<"):
+                        yield types.FunctionType(const, {}, None, None, tuple(types.CellType() for _ in const.co_freevars))
+                    yield from functions(const)
+
+        from installer.tests.helpers import REPO_ROOT
+        found = []
+        for path in sorted((REPO_ROOT / "klipper/klippy").rglob("*.py")):
+            source = path.read_text(encoding="utf-8")
+            found.extend(functions(compile(source, str(path), "exec")))
+            linecache.cache.pop(str(path), None)
+        hashes = {klipper_fixes.source_hash(func) for func in found} - {None}
+        self.assertGreater(len(found), 3000)
+        cut_same = 0
+        for func in found:
+            whole, cut = klipper_fixes.source_hash(func), klipper_fixes._block_hash(func)
+            if cut in hashes:
+                self.assertEqual(cut, whole, func.__code__)
+            cut_same += cut == whole
+            self.assertTrue(klipper_fixes.source_matches(func, whole))
+            self.assertFalse(klipper_fixes.source_matches(func, "0" * 64))
+        # Nearly all are cut without the tokenizer.
+        self.assertGreater(cut_same, len(found) * 0.99)
+
     def test_homing_fix_is_found_under_the_health_wrapper_after_a_restart(self) -> None:
         from installer.tests.klipper.test_klipper_health import klipper_health
 
@@ -471,6 +504,19 @@ class PinRequestTest(unittest.TestCase):
 
         self.assertEqual(len(self.sent), 1)
         self.assertAlmostEqual(self.sent[0][1], 100. + klipper_fixes.PIN_MIN_TIME)
+
+    def test_an_empty_queue_leaves_step_flushes_alone(self) -> None:
+        fan = self.fan()
+        klipper_fixes._fan_set_speed_from_command(fan, 1.)
+        self.plan(102.5)
+        self.flush_steps(102.6)
+        timer, = self.reactor.timers
+        self.assertEqual(timer.waketime, self.Reactor.NEVER)
+        # Empty again, each later step flush returns before reading a clock.
+        self.mcu.estimated_print_time = None
+        self.flush_steps(103.)
+        self.assertEqual(timer.waketime, self.Reactor.NEVER)
+        self.assertEqual(self.sent, [(100., 102.5, 1.)])
 
     def test_pending_requests_are_dropped_at_shutdown(self) -> None:
         fan = self.fan()

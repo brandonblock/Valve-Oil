@@ -75,16 +75,17 @@ class CancelProbing:
         process_commands = gcode._process_commands
         epochs = self.script_epochs
 
-        def noted_process_commands(*args, **kwargs):
+        # Every print-file line passes through here, so a script inside one
+        # already noted goes straight on.
+        def noted_process_commands(commands, need_ack=True):
             key = _current()
-            outermost = key not in epochs
-            if outermost:
-                epochs[key] = gcode.abort_epoch
+            if key in epochs:
+                return process_commands(commands, need_ack)
+            epochs[key] = gcode.abort_epoch
             try:
-                return process_commands(*args, **kwargs)
+                return process_commands(commands, need_ack)
             finally:
-                if outermost:
-                    del epochs[key]
+                del epochs[key]
         gcode._process_commands = noted_process_commands
 
         probing_move = homing.probing_move

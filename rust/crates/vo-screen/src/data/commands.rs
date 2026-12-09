@@ -40,6 +40,11 @@ pub fn print(action: &'static str) -> Call {
     Call::new(method, Value::Null)
 }
 
+/// The probe Z offset notice's "I understand": Valve Oil's `VO_PROBE_OFFSET_ACKNOWLEDGE`, as VO UI and Fluidd send it.
+pub fn probe_offset_acknowledge() -> Call {
+    Call::gcode(crate::screens::probe_notice::ACKNOWLEDGE.into())
+}
+
 /// A Box slot's unload (`state/box-model.ts` `boxCommands.unload`): QIDI's controller unloads with
 /// `UNLOAD_FILAMENT_CONTROL`, cold when Valve Oil can cut without heating and the print isn't paused, the external
 /// spool's too; a USB Box with `E_UNLOAD`.

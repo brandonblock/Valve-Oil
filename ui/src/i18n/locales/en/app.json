@@ -22,6 +22,10 @@
   "update_banner": {
     "updating": "Valve Oil is updating the printer."
   },
+  "tab_title": {
+    "printing": "{{pct}}% · {{title}}",
+    "paused": "Paused · {{pct}}% · {{title}}"
+  },
   "status": {
     "offline": "Offline",
     "klipper_startup": "Klipper startup",
@@ -176,5 +180,14 @@
     "not_connected": "Not connected to Moonraker",
     "timed_out": "{{method}} timed out",
     "misread": "Not sent: Klipper would misread the number in {{command}}"
+  },
+  "probe_offset": {
+    "title": "Your probe Z offset was reset",
+    "changed_closer": "Valve Oil set the probe's Z offset back to QIDI's {{to}} mm. It was {{from}} mm, so prints now come out {{shift}} mm closer to the bed than before.",
+    "changed_farther": "Valve Oil set the probe's Z offset back to QIDI's {{to}} mm. It was {{from}} mm, so prints now come out {{shift}} mm farther from the bed than before.",
+    "from_now_on": "From now on, set the Z offset only with the print Z offset, which the printer saves between prints.",
+    "adjust": "To print as before, change it by {{adjust}} mm.",
+    "prints_wait": "Prints won't start until you confirm.",
+    "understand": "I understand"
   }
 }

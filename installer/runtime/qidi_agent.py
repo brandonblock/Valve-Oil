@@ -81,8 +81,9 @@ BLOCK_PYTHON = Payload("qidi_block", "vo_qidi_block", "# vo:qidi-block\n")
 REMOVED = {payload.operation: payload for payload in (*AGENT_HELPERS, AGENT_PYTHON, BLOCK_PYTHON)}
 AGENT_PYTHON_OPERATIONS = tuple(payload.operation for payload in (*AGENT_HELPERS, AGENT_PYTHON))
 
-# The service is a Moonraker client like the app it stands in for, so it runs as qidi, off Klipper's CPUs, below the
-# print-critical services, and within a memory ceiling.
+# The service is a Moonraker client like the app it stands in for, so it runs as qidi, off Klipper's CPUs, and below the
+# print-critical services. Neither unit sets MemoryMax=, because the printers' kernels have no memory cgroup controller
+# to enforce it. The program holds its own memory down, and scripts/measure_vo_services.sh measures the budget.
 UNIT_CONTENT = UNIT_MARKER + f"""\
 # Does what QIDI's touchscreen app did besides drawing the screen. Installed by Valve Oil.
 [Unit]
@@ -98,7 +99,6 @@ Restart=always
 RestartSec=5
 Nice=10
 CPUAffinity=0
-MemoryMax=96M
 
 [Install]
 WantedBy=multi-user.target
@@ -141,7 +141,6 @@ Restart=always
 RestartSec=5
 Nice=10
 CPUAffinity=0
-MemoryMax=32M
 
 [Install]
 WantedBy=multi-user.target

@@ -22,7 +22,12 @@ const REACH_UP: f32 = 1.109;
 const REACH_DOWN: f32 = 0.453;
 /// Glyph positions are kept to a quarter pixel across.
 const SUBPIXEL: f32 = 4.0;
-const CACHE_LIMIT: usize = 6000;
+/// Shaped lines and glyph bitmaps kept in each of a cache's two generations ([`Gens`]). Every test fixture's screen
+/// drawn after the start-up warm-up shapes about 950 lines and rasterizes about 2,500 glyphs, more than a printer
+/// shows, so a generation holds what the warm-up drew until it's used. At most about 0.8 MB of lines and 2.3 MB of
+/// glyphs, which fill far more slowly.
+const LINES_KEPT: usize = 1500;
+const GLYPHS_KEPT: usize = 3000;
 
 /// A text style: size in CSS pixels, CSS font weight, and letter-spacing in em.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,12 +81,53 @@ struct Shaped {
 
 type GlyphKey = (u16, u32, u16, u8);
 
+/// A cache kept in two generations. A hit in the older one moves to the newer, and when the newer reaches its limit
+/// it becomes the older and the older goes. What's been used since the last turn survives it, so a cache that fills
+/// with a print's passing numbers drops them a generation at a time, never the lines on screen all at once, and holds
+/// at most twice its limit.
+struct Gens<K, V> {
+    new: FxHashMap<K, V>,
+    old: FxHashMap<K, V>,
+    limit: usize,
+}
+
+impl<K: std::hash::Hash + Eq, V: Clone> Gens<K, V> {
+    fn new(limit: usize) -> Gens<K, V> {
+        Gens { new: FxHashMap::default(), old: FxHashMap::default(), limit }
+    }
+
+    fn get(&mut self, key: K) -> Result<V, K> {
+        if let Some(v) = self.new.get(&key) {
+            return Ok(v.clone());
+        }
+        match self.old.remove(&key) {
+            Some(v) => {
+                self.insert(key, v.clone());
+                Ok(v)
+            }
+            None => Err(key),
+        }
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        if self.new.len() >= self.limit {
+            self.old = std::mem::take(&mut self.new);
+        }
+        self.new.insert(key, value);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.new.len() + self.old.len()
+    }
+}
+
 /// The typeface and its caches. One per thread that lays out or draws text.
 pub struct Fonts {
     faces: RefCell<Vec<(u16, Rc<Face<'static>>)>>,
-    glyphs: RefCell<FxHashMap<GlyphKey, Rc<GlyphBitmap>>>,
+    glyphs: RefCell<Gens<GlyphKey, Rc<GlyphBitmap>>>,
     /// Shaped lines by the text's hash and the style's key.
-    shaped: RefCell<FxHashMap<(u64, (u32, u16, i32)), Rc<Shaped>>>,
+    shaped: RefCell<Gens<(u64, (u32, u16, i32)), Rc<Shaped>>>,
     /// A shaping plan per weight, made once.
     plans: RefCell<Vec<(u16, Rc<ShapePlan>)>>,
     /// Lining figure glyph ids and their tabular forms, in case shaping leaves a lining figure.
@@ -107,8 +153,8 @@ impl Fonts {
             .collect();
         Fonts {
             faces: RefCell::new(Vec::new()),
-            glyphs: RefCell::new(FxHashMap::default()),
-            shaped: RefCell::new(FxHashMap::default()),
+            glyphs: RefCell::new(Gens::new(GLYPHS_KEPT)),
+            shaped: RefCell::new(Gens::new(LINES_KEPT)),
             plans: RefCell::new(Vec::new()),
             figures,
         }
@@ -139,16 +185,12 @@ impl Fonts {
 
     /// A line shaped, from the cache when it was shaped before.
     fn shaped(&self, text: &str, style: &TextStyle) -> Rc<Shaped> {
-        let key = (hash_of(text), style.key());
-        if let Some(found) = self.shaped.borrow().get(&key) {
-            return found.clone();
-        }
+        let key = match self.shaped.borrow_mut().get((hash_of(text), style.key())) {
+            Ok(found) => return found,
+            Err(key) => key,
+        };
         let shaped = Rc::new(self.shape(text, style));
-        let mut cache = self.shaped.borrow_mut();
-        if cache.len() > CACHE_LIMIT {
-            cache.clear();
-        }
-        cache.insert(key, shaped.clone());
+        self.shaped.borrow_mut().insert(key, shaped.clone());
         shaped
     }
 
@@ -233,10 +275,10 @@ impl Fonts {
     }
 
     fn glyph(&self, id: u16, style: &TextStyle, sub: u8) -> Option<Rc<GlyphBitmap>> {
-        let key = (style.weight, (style.size * 64.0).round() as u32, id, sub);
-        if let Some(g) = self.glyphs.borrow().get(&key) {
-            return Some(g.clone());
-        }
+        let key = match self.glyphs.borrow_mut().get((style.weight, (style.size * 64.0).round() as u32, id, sub)) {
+            Ok(found) => return Some(found),
+            Err(key) => key,
+        };
         let face = self.face(style.weight);
         let scale = style.size / UNITS_PER_EM;
         let mut outline = Outline {
@@ -248,11 +290,7 @@ impl Fonts {
         };
         face.outline_glyph(GlyphId(id), &mut outline)?;
         let bitmap = Rc::new(outline.rasterize());
-        let mut glyphs = self.glyphs.borrow_mut();
-        if glyphs.len() > CACHE_LIMIT {
-            glyphs.clear();
-        }
-        glyphs.insert(key, bitmap.clone());
+        self.glyphs.borrow_mut().insert(key, bitmap.clone());
         Some(bitmap)
     }
 }
@@ -347,6 +385,24 @@ impl OutlineBuilder for Outline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caches_keep_what_was_used_since_the_last_turn() {
+        let mut c: Gens<u32, u32> = Gens::new(3);
+        for k in 0..3 {
+            c.insert(k, k);
+        }
+        // Full: the next one turns the generations, and 0..3 are kept in the older one.
+        c.insert(3, 3);
+        assert_eq!(c.get(1), Ok(1), "a hit in the older generation moves forward");
+        c.insert(4, 4);
+        // Turned again: 1 was used since the last turn and stays; 0 and 2 weren't and go.
+        c.insert(5, 5);
+        assert_eq!(c.get(1), Ok(1));
+        assert_eq!(c.get(0), Err(0));
+        assert_eq!(c.get(2), Err(2));
+        assert!(c.len() <= 6, "never more than two generations");
+    }
 
     #[test]
     fn figures_are_tabular() {

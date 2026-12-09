@@ -8,8 +8,8 @@
 // from a language falls back to English.
 import { createStore } from '../lib/store'
 import { en } from './en'
-import { resolveLanguage, savedChoice, STORAGE_KEY, type Lang, type LangChoice } from './preference'
-export { LANGUAGES, browserLanguage, type Lang, type LangChoice } from './preference'
+import { CLOCK_KEY, resolveLanguage, savedChoice, savedClock, STORAGE_KEY, type ClockChoice, type Lang, type LangChoice } from './preference'
+export { LANGUAGES, browserLanguage, type ClockChoice, type Lang, type LangChoice } from './preference'
 
 export type Messages = typeof en
 
@@ -97,14 +97,37 @@ export async function setLanguage(choice: LangChoice) {
   await apply(choice)
 }
 
+/** The clock picked in Settings → General, kept in this browser. The app remounts when it changes. */
+export const clockStore = createStore<ClockChoice>(savedClock())
+
+/** Switches between the browser's clock and a 12- or 24-hour one, and remembers the choice in this browser. */
+export function setClock(choice: ClockChoice) {
+  try {
+    if (choice === 'auto') localStorage.removeItem(CLOCK_KEY)
+    else localStorage.setItem(CLOCK_KEY, choice)
+  } catch {
+    // Private browsing without storage: the choice lasts until the page reloads.
+  }
+  clockStore.set(choice)
+}
+
 /**
  * The locale for dates, times, and lists: the browser's own when it's in the language shown, so an en-GB browser keeps
- * its date order, else the language shown.
+ * its date order. Otherwise the language shown, with the browser's region and clock, so a de-DE browser reading English
+ * gets 9 Dec, 15:04 and not Dec 9, 3:04 PM. A clock picked in Settings replaces the browser's.
  */
-export function locale(): string {
+export function locale(clock: ClockChoice = clockStore.get()): string {
   const lang = languageStore.get().lang
   const own = typeof navigator === 'undefined' ? '' : navigator.language
-  return own && own.toLowerCase().split('-')[0] === lang ? own : lang
+  const ownLanguage = own && own.toLowerCase().split('-')[0] === lang
+  try {
+    const region = own && !ownLanguage ? new Intl.Locale(own).maximize().region : undefined
+    const hourCycle = clock === '24' ? 'h23' : clock === '12' ? 'h12' : own && !ownLanguage ? new Intl.DateTimeFormat(own, { hour: 'numeric' }).resolvedOptions().hourCycle : undefined
+    const base = ownLanguage ? own : lang
+    return region || hourCycle ? new Intl.Locale(base, { region, hourCycle }).toString() : base
+  } catch {
+    return lang
+  }
 }
 
 function pick(table: Table, lang: Lang, key: string, count: unknown): string | undefined {

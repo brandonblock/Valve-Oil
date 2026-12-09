@@ -439,6 +439,36 @@ class ArmTest(unittest.TestCase):
             printer.guard.arm("x", run)
         self.assertEqual(run.count, 2)
 
+    def test_an_arming_wait_wakes_at_the_reply_and_at_shutdown(self):
+        printer = GuardPrinter()
+        Drivers(printer)
+        run = x_arm_script(printer)
+        started = printer.reactor.now
+        with self.assertLogs(level="INFO") as logs:
+            printer.guard.arm("x", run)
+        # Arm frames and two 0xF2 reads, each answered 4 ms later. Woken by
+        # the replies, the whole arm takes a few of those, not a timeout.
+        self.assertLess(printer.reactor.now - started, .05)
+        self.assertTrue(any("replies in 4 ms" in line for line in logs.output))
+        self.assertEqual(printer.guard.arming, 0)
+        waiter = printer.guard.arm_waiter = printer.reactor.completion()
+        printer.send_event("klippy:shutdown")
+        self.assertTrue(waiter.test())
+        self.assertIsNone(printer.guard.arm_waiter)
+
+    def test_replies_nothing_waits_for_skip_the_reactor(self):
+        # Every step-loss monitor read's reply reaches the guard too.
+        printer = GuardPrinter()
+        printer.send_event("cl:y", reply(ADDRS["y"], 0))
+        self.assertEqual(printer.reactor.callbacks, [])
+        printer.guard.arming = 1
+        printer.send_event("cl:x", frame(ADDRS["x"], 0x56, 1))
+        self.assertEqual(len(printer.reactor.callbacks), 1)
+        printer.guard.arming = 0
+        printer.begin("x")
+        printer.send_event("cl:y", reply(ADDRS["y"], 0))
+        self.assertEqual(len(printer.reactor.callbacks), 2)
+
     def test_driver_still_armed_is_disarmed_first(self):
         printer = GuardPrinter()
         drivers = Drivers(printer)

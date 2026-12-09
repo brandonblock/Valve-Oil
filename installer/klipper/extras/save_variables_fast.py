@@ -22,6 +22,13 @@
 # faster save reproduces that, and falls back to QIDI's method for anything
 # else it can't reproduce exactly.
 #
+# The file's text is written directly, the bytes ConfigParser writes for
+# names it would only lowercase and values with no "%" or line break, in a
+# tenth of the time; anything else goes through ConfigParser as before. A Box
+# save of the value already saved, the most common save, is answered from
+# the last full check of the same saved variables when it names a saved
+# variable in lowercase with an exact value of the same type and text.
+#
 # Valve Oil's own variables were named tltg_ before 26.11.18.2 and are vo_
 # now. When Klipper starts, each tltg_ variable whose vo_ name isn't saved yet
 # is saved under that name too, with the same value. The tltg_ variables stay,
@@ -30,6 +37,7 @@
 import ast
 import configparser
 import copy
+import io
 import logging
 import math
 import os
@@ -61,14 +69,80 @@ def _exact(value):
     return False
 
 
-def _write(path, varfile):
-    """Replace the file at path with varfile, keeping its mode and group."""
+_PLAIN = (str, int, float, bool, type(None))
+
+
+def _plain_copy(value):
+    """copy.deepcopy of saved values. Dicts, lists, and tuples of plain
+    values are copied directly, several times faster, and anything else, or
+    a dict or list held twice, by copy.deepcopy."""
+    def copied(value):
+        kind = type(value)
+        if kind in _PLAIN:
+            return value
+        if kind is dict or kind is list:
+            # copy.deepcopy keeps a dict or list held twice as one object.
+            if id(value) in seen:
+                raise TypeError(kind)
+            seen.add(id(value))
+            if kind is dict:
+                return {key: copied(item) for key, item in value.items()}
+            return [copied(item) for item in value]
+        if kind is tuple:
+            items = tuple(copied(item) for item in value)
+            # As with copy.deepcopy, a tuple whose items copy to themselves is
+            # returned as it is.
+            if all(new is old for new, old in zip(items, value)):
+                return value
+            return items
+        raise TypeError(kind)
+    seen = set()
+    try:
+        return copied(value)
+    except (TypeError, RecursionError):
+        return copy.deepcopy(value)
+
+
+def _file_text(items):
+    """saved_variables.cfg's text for (name, value text) pairs, the bytes
+    ConfigParser writes for them, or None when ConfigParser would do more
+    than lowercase the names, for a name of other characters or a value with
+    "%", which it checks, or a line break, which it indents."""
+    lines = {}
+    for name, text in items:
+        if type(name) is not str or not VENDOR_NAME.match(name) \
+                or type(text) is not str or "%" in text or "\n" in text:
+            return None
+        # A later name equal to an earlier one once lowercased replaces its
+        # value and keeps its place, as in ConfigParser.
+        lines[name.lower()] = text
+    return "[Variables]\n%s\n" % "".join(
+        "%s = %s\n" % line for line in lines.items())
+
+
+def _config_text(items):
+    """The file's text for (name, value text) pairs. Raises what
+    ConfigParser raises for them."""
+    text = _file_text(items)
+    if text is not None:
+        return text
+    varfile = configparser.ConfigParser()
+    varfile.add_section("Variables")
+    for name, value in items:
+        varfile.set("Variables", name, value)
+    out = io.StringIO()
+    varfile.write(out)
+    return out.getvalue()
+
+
+def _write(path, text):
+    """Replace the file at path with text, keeping its mode and group."""
     path = os.path.realpath(path)
     temp = os.path.join(os.path.dirname(path),
                         ".%s.vo-tmp" % (os.path.basename(path),))
     try:
         with open(temp, "w") as f:
-            varfile.write(f)
+            f.write(text)
         try:
             st = os.stat(path)
         except FileNotFoundError:
@@ -130,11 +204,8 @@ class SaveVariablesFast:
             return
         variables = dict(sorted(dict(current, **copies).items()))
         try:
-            varfile = configparser.ConfigParser()
-            varfile.add_section("Variables")
-            for key, val in variables.items():
-                varfile.set("Variables", key, repr(val))
-            _write(save_vars.filename, varfile)
+            _write(save_vars.filename, _config_text(
+                [(key, repr(val)) for key, val in variables.items()]))
         except Exception:
             logging.exception("vo_save_variables_fast: saving the vo_ names"
                               " of tltg_ variables failed")
@@ -159,19 +230,17 @@ class SaveVariablesFast:
         current = save_vars.allVariables
         if name in current and repr(current[name]) == text:
             return
-        variables = copy.deepcopy(current)
+        variables = _plain_copy(current)
         variables[name] = value
         # Sorted, the order QIDI's reload of the written file produces.
         variables = dict(sorted(variables.items()))
         try:
-            varfile = configparser.ConfigParser()
-            varfile.add_section("Variables")
-            for key, val in variables.items():
-                varfile.set("Variables", key, repr(val))
+            file_text = _config_text(
+                [(key, repr(val)) for key, val in variables.items()])
         except Exception:
             return self.original(gcmd)
         try:
-            _write(save_vars.filename, varfile)
+            _write(save_vars.filename, file_text)
         except Exception:
             msg = "Unable to save variable"
             logging.exception(msg)
@@ -205,6 +274,23 @@ class SaveVariablesFast:
         save_variable._vo_save_variables_fast = True
         return save_variable
 
+    # The saved variables a Box save last checked whole and found sorted,
+    # lowercase, and exact, and how many there were then.
+    _checked = (None, 0)
+
+    def _unchanged(self, current, varname, value):
+        """Whether a Box save of varname would find value already saved,
+        from the last full check of these saved variables. That check gives the
+        same answer again for a lowercase name already saved, a value of the
+        same type and text, and the same variables since."""
+        checked, count = self._checked
+        if current is not checked or len(current) != count \
+                or varname not in current:
+            return False
+        saved = current[varname]
+        return type(value) is type(saved) and _exact(value) \
+            and repr(value) == repr(saved)
+
     def _save_vendor_value(self, varname, value):
         """Save as QIDI's Box modules do. Returns False to leave the save to
         QIDI's method."""
@@ -213,6 +299,8 @@ class SaveVariablesFast:
         if type(current) is not dict or type(varname) is not str \
                 or not VENDOR_NAME.match(varname):
             return False
+        if self._unchanged(current, varname, value):
+            return True
         variables = dict(current)
         variables[varname] = value
         try:
@@ -238,22 +326,28 @@ class SaveVariablesFast:
         if list(saved) == list(current) \
                 and texts[key] == repr(current[key]) \
                 and all(saved[k] is current[k] for k in saved if k != key):
+            # Found sorted, unless a capital in varname sorted it first.
+            if varname == key:
+                self._checked = (current, len(current))
             return True
         try:
-            varfile = configparser.ConfigParser()
-            varfile.add_section("Variables")
-            for name, text in texts.items():
-                varfile.set("Variables", name, text)
+            file_text = _config_text(list(texts.items()))
         except Exception:
             return False
         try:
-            _write(save_vars.filename, varfile)
+            _write(save_vars.filename, file_text)
         except Exception:
             logging.exception("Unable to save variable")
             raise self.gcode.error("Unable to save variable %s as %s"
                                    % (varname, value))
-        # New objects with the defaults refreshed, as QIDI's reload leaves.
-        save_vars.allVariables = variables = copy.deepcopy(saved)
+        # New objects with the defaults refreshed, as QIDI's reload leaves:
+        # the value the Box module passed, which it may change later, too.
+        save_vars.allVariables = variables = _plain_copy(saved)
+        # Checked whole, but names that sort among capitals were lowercased
+        # where they stood, and the next save sorts them again.
+        names = list(variables)
+        if names == sorted(names):
+            self._checked = (variables, len(variables))
         for name, default in getattr(save_vars, "default_values", {}).items():
             setattr(save_vars, name, variables.get(name, default))
         return True

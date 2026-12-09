@@ -20,6 +20,7 @@ from typing import Any, Callable
 from . import messages
 from . import adb_usb_only
 from . import cpu_governor
+from . import file_digest
 from . import static_build
 from . import fluidd_filament_config as filament_config
 from .fluidd_box_filaments import (
@@ -30,6 +31,7 @@ from .fluidd_box_filaments import (
 )
 from .klipper_box_config import OPERATION as KLIPPER_BOX_OPERATION, patch_box_config
 from . import klipper_chelper
+from . import klipper_jinja_cache
 from . import klipper_tree
 from .klipper_print_stats_manager import OPERATION as KLIPPER_PRINT_STATS_OPERATION, patch_print_stats_manager
 from .fluidd_filament_config import OPERATION as FILAMENT_CONFIG_OPERATION
@@ -54,6 +56,7 @@ from . import service_priority
 from . import webcam_id
 from . import wifi_wait
 from . import zram_swap
+from . import sshd_limits
 from . import printer_disruption
 from . import boot_screen
 from . import login_banner
@@ -62,6 +65,7 @@ from . import vo_screen_service
 from . import box_config
 from . import qidi_agent
 from . import vo_services
+from . import host_file_versions
 from .auto_update import current_auto_update_checksum
 from .errors import InstallerError
 from .firmware import detect_firmware, detect_supported_firmware_best_effort
@@ -80,7 +84,7 @@ from .path_safety import ensure_runtime_path_has_no_symlink_components
 from .process_restart import server_info_url
 from .install_screen import touchscreen_held
 from .safety import FIRMWARE_UPDATE_RUN_ENV
-from .state_file import StateValidationError, load_installed_state, write_installed_state
+from .state_file import StateValidationError, load_installed_state, state_present, write_installed_state
 from .sudo import authenticate_sudo, run_sudo, run_sudo_ignore_failure, run_sudo_or_raise
 
 SYSTEM_ROOT_ENV = "VO_SYSTEM_ROOT"
@@ -132,7 +136,7 @@ ZRAM_SWAP_UPDATE_PREIMAGE = {"path": zram_swap.DESTINATION, "exists": True, "pre
 # host change, because install makes them regardless of policy.
 OPTIONAL_OPERATIONS = frozenset({
     "dns", "apt_sources", "qidiclient_static_gifs", ROCKCHIP_ROOT_SYNC_OPERATION, ZRAM_SWAP_OPERATION, zram_swap.UNIT_OPERATION,
-    cpu_governor.OPERATION, adb_usb_only.OPERATION,
+    cpu_governor.OPERATION, adb_usb_only.OPERATION, sshd_limits.OPERATION,
 })
 # QIDI's bundle is patched only while nginx serves it; serving the package build retires these patches.
 FLUIDD_BUNDLE_OPERATIONS = (FLUIDD_BOX_OPERATION, FLUIDD_SERVICE_WORKER_OPERATION)
@@ -164,9 +168,12 @@ SERVICE_NAMES = {
     cpu_tuning.TUNING_UNIT: "QIDI's CPU tuning",
     cpu_tuning.IRQBALANCE_UNIT: "irqbalance",
     adb_usb_only.SERVICE: "ADB over USB",
+    sshd_limits.SERVICE: "SSH",
 }
 # Restarted only when already running: a restart that only applies a setting doesn't start a stopped service.
 TRY_RESTART_SERVICES = frozenset({adb_usb_only.SERVICE})
+# Reloaded instead: the service rereads its settings and keeps its open connections.
+RELOAD_SERVICES = frozenset({sshd_limits.SERVICE})
 STEP_LABELS = {
     ROCKCHIP_ROOT_SYNC_OPERATION: "Speeding up file writes on the printer's storage",
     "dns": "Updating DNS settings",
@@ -227,6 +234,9 @@ class _GuardedFilePatch:
     restarts_units: tuple[str, ...] = ()
     # A directory the package created for the file, removed with the file when it is empty.
     directory: str | None = None
+    # A command, run as root once the file is in place, that fails when the host can't use it: the file goes back as
+    # it was and the run goes on without it.
+    check: tuple[str, ...] = ()
 
     def patched(self, text: str | bytes, *, spec: SystemOptimizationsSpec, root: Path) -> str | bytes:
         return self.patched_with(text, **(self.patch_options(spec, root) if self.patch_options is not None else {}))
@@ -383,6 +393,24 @@ GUARDED_FILE_PATCHES = {
         skip_unrecognized=True,
         create_if_missing=True,
     ),
+    klipper_jinja_cache.MODULE_OPERATION: _GuardedFilePatch(
+        label="Klipper template cache module",
+        file=lambda spec: klipper_jinja_cache.MODULE_FILE,
+        patch=klipper_jinja_cache.patch_module,
+        restart_service=klipper_jinja_cache.RESTART_SERVICE,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    klipper_jinja_cache.PATH_OPERATION: _GuardedFilePatch(
+        label="Klipper template cache path file",
+        file=lambda spec: klipper_jinja_cache.PATH_FILE,
+        patch=klipper_jinja_cache.patch_path_file,
+        restart_service=klipper_jinja_cache.RESTART_SERVICE,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
     restart_on_exit.MOONRAKER_OPERATION: _GuardedFilePatch(
         label="Moonraker restart-on-exit drop-in",
         file=lambda spec: restart_on_exit.FILES[restart_on_exit.MOONRAKER_OPERATION],
@@ -461,6 +489,9 @@ GUARDED_FILE_PATCHES = {
             skip_unrecognized=True,
             create_if_missing=True,
             reloads_units=True,
+            patch_options=lambda spec, root: {
+                "mainboard_uart": cpu_tuning.mainboard_uart(_map_path(root, cpu_tuning.PRINTER_CONFIG))},
+            patch_variants=cpu_tuning.PATCH_VARIANTS,
         )
         for operation in cpu_tuning.FILES
     },
@@ -474,6 +505,20 @@ GUARDED_FILE_PATCHES = {
         skip_unrecognized=True,
         create_if_missing=True,
         restart_optional=True,
+    ),
+    # sshd -t checks the whole config with the file in place; the reload, of a running sshd, applies it.
+    sshd_limits.OPERATION: _GuardedFilePatch(
+        label="SSH connection limits",
+        file=lambda spec: sshd_limits.FILE,
+        patch=sshd_limits.patch_dropin,
+        restart_service=sshd_limits.SERVICE,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        restart_optional=True,
+        patch_options=lambda spec, root: {"included": sshd_limits.includes_dropins(_map_path(root, sshd_limits.SSHD_CONFIG))},
+        patch_variants=sshd_limits.PATCH_VARIANTS,
+        check=sshd_limits.CHECK,
     ),
     cpu_governor.OPERATION: _GuardedFilePatch(
         label="CPU governor settings",
@@ -810,6 +855,10 @@ class SystemOptimizationRecoveryError(SystemOptimizationError):
         self.ledger = ledger
 
 
+class _FileRejected(SystemOptimizationError):
+    """A guarded file's check failed with the file in place."""
+
+
 def maybe_apply_system_optimizations(
     *,
     paths: RuntimePaths,
@@ -888,7 +937,7 @@ def recover_pending_system_optimization(
         return False
     ledger: dict[str, Any] = {}
     state_path = paths.printer_data_root / manifest.state_file
-    if state_path.exists():
+    if state_present(state_path):
         try:
             state = load_installed_state(state_path)
         except StateValidationError:
@@ -943,7 +992,7 @@ def maybe_reconcile_system_optimizations(
     if manifest.system_optimizations is None:
         return
     state_path = paths.printer_data_root / manifest.state_file
-    if not state_path.exists():
+    if not state_present(state_path):
         return
     try:
         state = load_installed_state(state_path)
@@ -975,6 +1024,7 @@ def maybe_reconcile_system_optimizations(
     except InstallerError as exc:
         reporter.line(f"{messages.SYSTEM_OPTIMIZATIONS_FAILED} {getattr(exc, 'message', str(exc))}")
     updated = _replace_system_ledger(state, ledger)
+    # Unchanged, as on most hourly reconciles, neither is written again.
     write_installed_state(state_path, updated)
     keep_system_ledger_copy(paths, updated.system_ledger, environ=environ)
     _clear_committed_rockchip_journal(paths, ledger)
@@ -996,6 +1046,7 @@ def maybe_emit_system_dry_run(
         return
     prior_ledger = prior_state.system_ledger if prior_state is not None else None
     policy = _policy()
+    kept = _KeptRecords(paths)
     reporter.line("System optimizations dry-run:")
     for operation_id in _selected_operation_ids(manifest.system_optimizations, policy):
         if operation_id in FLUIDD_BUNDLE_OPERATIONS and _system_root_allowed(paths=paths, environ=environ):
@@ -1083,9 +1134,15 @@ def maybe_emit_system_dry_run(
             try:
                 if operation_id == qidiclient_firmware_popup.OPERATION and block_qidi_updates is None:
                     reporter.line(f"  - {operation_id}: QIDI's package updates stay blocked or allowed as they are now")
-                if _guarded_file_has_drift(operation_id, spec, root, prior.get("restore_preimages", {}), prior.get("outcomes", {})):
+                drift = _guarded_file_has_drift(operation_id, spec, root, prior.get("restore_preimages", {}),
+                                                prior.get("outcomes", {}))
+                if drift and _written_by_valve_oil(operation_id, spec=spec, root=root,
+                                                   preimage=prior["restore_preimages"][operation_id], kept=kept) is None:
                     reporter.line(f"  - would preserve modified {guarded.label}")
-                elif _dry_run_needs_apply(operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates):
+                    continue
+                if drift:
+                    reporter.line(f"  - would repair Valve Oil's record of {guarded.file(spec)}")
+                if _dry_run_needs_apply(operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates):
                     restart = {
                         "moonraker.service": " and restart Moonraker",
                         "klipper.service": " and restart Klipper",
@@ -1103,6 +1160,7 @@ def maybe_emit_system_dry_run(
                         cpu_tuning.TUNING_UNIT: " and pin the toolhead and USB interrupts",
                         cpu_tuning.IRQBALANCE_UNIT: " and restart irqbalance",
                         adb_usb_only.SERVICE: " and restart ADB if it's running",
+                        sshd_limits.SERVICE: " and reload SSH",
                     }.get(guarded.restart_service or "", "")
                     reporter.line(f"  - would apply {operation_id}{restart}")
                 else:
@@ -1414,7 +1472,9 @@ def _vo_services_current(root: Path) -> bool:
     """Whether the package's build of vo-services is in place."""
     program = _map_path(root, vo_services.PROGRAM_FILE)
     try:
-        return not program.is_symlink() and program.is_file() and program.read_bytes() == vo_services.bundled()
+        # Every unit that needs the program asks; within a run that hasn't changed it, the program is read once.
+        return (not program.is_symlink() and program.is_file() and program.stat().st_size == len(vo_services.bundled())
+                and file_digest.sha256_file(program) == vo_services.bundled_sha256())
     except (OSError, InstallerError):
         return False
 
@@ -1443,6 +1503,14 @@ def _moonraker_fixes_module_current(root: Path) -> bool:
         except (OSError, UnicodeDecodeError):
             return False
     return True
+
+
+def _klipper_jinja_cache_module_current(root: Path) -> bool:
+    module = _map_path(root, klipper_jinja_cache.MODULE_FILE)
+    try:
+        return not module.is_symlink() and module.read_text(encoding="utf-8") == klipper_jinja_cache.module_source()
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 def _klippy_env_present(root: Path) -> bool:
@@ -1756,6 +1824,80 @@ def _guarded_file_has_drift(operation_id: str, spec: SystemOptimizationsSpec, ro
     )
 
 
+class _KeptRecords:
+    """The host file hashes the ledger copy kept in printer_data records, read when first asked for. A restore by a
+    release before 26.12.06.1 put an earlier installed state back without it, so until the next install it still
+    records the files that are there, from whichever build wrote them."""
+
+    _STATUSES = frozenset({"applied", "already_current", "repaired"})
+
+    def __init__(self, paths: RuntimePaths) -> None:
+        self._paths = paths
+        self._ledger: dict[str, Any] | None = None
+
+    def hashes(self, operation_id: str, preimage: dict[str, Any]) -> frozenset[str]:
+        """What the kept ledger records Valve Oil wrote for operation_id over the same original as preimage."""
+        if self._ledger is None:
+            self._ledger = {}
+            with suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
+                ledger = json.loads((self._paths.printer_data_root / KEPT_LEDGER_FILE).read_text(encoding="utf-8"))
+                if isinstance(ledger.get("system_ledger"), dict):
+                    self._ledger = ledger["system_ledger"]
+        kept = (self._ledger.get("restore_preimages") or {}).get(operation_id)
+        outcome = (self._ledger.get("outcomes") or {}).get(operation_id)
+        if (not isinstance(kept, dict) or not isinstance(outcome, dict) or not _same_original(kept, preimage)
+                or outcome.get("status") not in self._STATUSES or outcome.get("source") == "recovered"):
+            # A recovered outcome records what was there when the ledger was rebuilt, which no build may have written.
+            return frozenset()
+        sha256 = _outcome_file_sha256(outcome)
+        return frozenset({sha256}) if isinstance(sha256, str) else frozenset()
+
+
+def _same_original(preimage: dict[str, Any], other: dict[str, Any]) -> bool:
+    return (preimage.get("path") == other.get("path") and preimage.get("exists") is other.get("exists")
+            and (not preimage.get("exists") or (preimage.get("type") == other.get("type") == "file"
+                                                and preimage.get("sha256") == other.get("sha256"))))
+
+
+def _written_by_valve_oil(operation_id: str, *, spec: SystemOptimizationsSpec, root: Path, preimage: Any,
+                          kept: _KeptRecords) -> str | None:
+    """The SHA-256 of the file of a host change whose record doesn't describe it when the file is, byte for byte, what
+    some Valve Oil build wrote there over the original the record's preimage holds, so it is still Valve Oil's. The
+    builds known are this build, in any form its options give the file, the releases and dev builds up to #610 for a
+    file the package creates (host_file_versions), and the build the kept ledger copy records (_KeptRecords). None for
+    anything else, which stays the operator's. A reviewed binary's ownership is decided by _binary_original instead."""
+    guarded = GUARDED_FILE_PATCHES.get(operation_id)
+    if guarded is None or guarded.binary is not None or guarded.removes or not isinstance(preimage, dict):
+        return None
+    target = _map_path(root, guarded.file(spec))
+    if _path_has_symlink_component(target, root=root) or not target.is_file():
+        return None
+    try:
+        live = _sha256_file(target)
+        original: bytes | None = b""
+        if preimage.get("exists"):
+            original = None
+            if preimage.get("type") == "file" and not _file_backup_lost(preimage):
+                original = Path(str(preimage["backup_path"])).read_bytes()
+        elif host_file_versions.created(operation_id, live):
+            return live
+    except (OSError, KeyError):
+        return None
+    if original is not None:
+        for options in guarded.patch_variants:
+            try:
+                content = guarded.encoded(guarded.patched_with(guarded.decoded(original), **options))
+            except (InstallerError, UnicodeDecodeError, ValueError, TypeError):
+                continue  # a form this build doesn't make from that original
+            if hashlib.sha256(content).hexdigest() == live:
+                return live
+    return live if live in kept.hashes(operation_id, preimage) else None
+
+
+def _repaired_message(guarded: _GuardedFilePatch, spec: SystemOptimizationsSpec) -> str:
+    return f"Valve Oil's record of {guarded.file(spec)} was out of date and was repaired."
+
+
 def _outcome_mount_options(outcome: dict[str, Any]) -> tuple[str, ...] | None:
     postflight = outcome.get("postflight")
     if not isinstance(postflight, dict):
@@ -1910,8 +2052,9 @@ def keep_system_ledger_copy(paths: RuntimePaths, ledger: dict[str, Any] | None, 
         return
     with suppress(OSError, TypeError, ValueError):
         if isinstance(ledger, dict) and ledger.get("restore_preimages"):
-            atomic_write_text(paths.printer_data_root / KEPT_LEDGER_FILE,
-                              json.dumps({"system_ledger": ledger}) + "\n", mode=0o600)
+            path, text = paths.printer_data_root / KEPT_LEDGER_FILE, json.dumps({"system_ledger": ledger}) + "\n"
+            if path.is_symlink() or not path.is_file() or path.read_bytes() != text.encode("utf-8"):
+                atomic_write_text(path, text, mode=0o600)
         else:
             atomic_delete(paths.printer_data_root / KEPT_LEDGER_FILE)
 
@@ -1921,41 +2064,147 @@ def remove_system_ledger_copy(paths: RuntimePaths) -> None:
         atomic_delete(paths.printer_data_root / KEPT_LEDGER_FILE)
 
 
-def earlier_system_ledgers(paths: RuntimePaths) -> list[dict[str, Any]]:
+def earlier_system_ledgers(paths: RuntimePaths) -> EarlierLedgers:
     """Earlier system ledgers, newest first: the copy kept in printer_data, then each config backup's installed state.
     A backup holds the state from before the install or uninstall that made it. The backups stop at the newest
     uninstall's. Its state, and every older one, describes changes that uninstall undid, so a host now as they describe
-    was made so by something else, such as the operator or a later QIDI firmware. Read by an install before it prunes
-    the backups (recovered_system_ledger). Never fails, since it only adds to what uninstall undoes."""
-    try:
-        return _earlier_system_ledgers(paths)
-    except Exception:
-        return []
+    was made so by something else, such as the operator or a later QIDI firmware. Nothing is read until
+    recovered_system_ledger asks, which it does only for a change the ledger lost. An install that may ask calls read()
+    before it prunes the backups. Never fails, since it only adds to what uninstall undoes."""
+    return EarlierLedgers(paths)
 
 
-def _earlier_system_ledgers(paths: RuntimePaths) -> list[dict[str, Any]]:
+class EarlierLedgers:
+    """The earlier ledgers of earlier_system_ledgers, read by read() and each parsed when first reached."""
+
+    def __init__(self, paths: RuntimePaths) -> None:
+        self._paths = paths
+        self._sources: list[_EarlierLedger] | None = None
+
+    def read(self) -> EarlierLedgers:
+        """Take each earlier ledger's text now, while every backup is still there. Parsing waits until it's needed."""
+        if self._sources is None:
+            try:
+                self._sources = _earlier_system_ledgers(self._paths)
+            except Exception:
+                self._sources = []
+        return self
+
+    def __iter__(self):
+        """Every earlier ledger, each parsed when it's reached."""
+        return self.holding(None)
+
+    def holding(self, operation_ids: frozenset[str] | None):
+        """The earlier ledgers that may hold a restore preimage and an outcome for one of operation_ids, or every one
+        for None. A backup whose text can't hold both is skipped without parsing it (_may_hold)."""
+        for source in self.read()._sources:
+            if operation_ids is None or source.may_hold(operation_ids):
+                ledger = source.ledger()
+                if ledger is not None:
+                    yield ledger
+
+
+EARLIER_STATE_MEMBER = "config/tltg_optimized_state.yaml"
+
+
+def _earlier_system_ledgers(paths: RuntimePaths) -> list[_EarlierLedger]:
     from .backup import list_installer_backups
     from .naming import INSTALL_BACKUP_LABEL_PREFIX
-    from .state_file import parse_installed_state
-    import yaml
+    from .state_file import COPY_FILE, RECORD_FILE, choose_state_text
     import zipfile
 
     found = []
-    with suppress(OSError, ValueError, KeyError, TypeError):
-        found.append(json.loads((paths.printer_data_root / KEPT_LEDGER_FILE).read_text(encoding="utf-8"))["system_ledger"])
-    members = ("config/vo_state.yaml", "config/tltg_optimized_state.yaml")
+    with suppress(OSError):
+        found.append(_EarlierLedger((paths.printer_data_root / KEPT_LEDGER_FILE).read_bytes(), kept=True))
     for archive in reversed(list_installer_backups(paths.printer_data_root, install_label_prefix=INSTALL_BACKUP_LABEL_PREFIX)):
         if archive.kind == "uninstall":
             break
         try:
             with zipfile.ZipFile(archive.path) as backup:
-                member = next((name for name in members if name in backup.namelist()), None)
-                if member is not None:
-                    found.append(parse_installed_state(yaml.safe_load(backup.read(member))).system_ledger)
+                names = set(backup.namelist())
+                member = {name: backup.read(name) for name in (RECORD_FILE, COPY_FILE) if name in names}
+                # Backups from before 26.11.22.3 hold the state under its earlier name.
+                text = (choose_state_text(member.get(RECORD_FILE), member.get(COPY_FILE))
+                        or (backup.read(EARLIER_STATE_MEMBER) if EARLIER_STATE_MEMBER in names else None))
+                if text is not None:
+                    found.append(_EarlierLedger(text, kept=False))
         except Exception:  # a damaged or unreadable backup only means one source fewer
             continue
-    return [ledger for ledger in found if isinstance(ledger, dict) and ledger.get("restore_preimages")
-            and not system_ledger_needs_migration(ledger)]
+    return found
+
+
+class _EarlierLedger:
+    """The kept copy's JSON or a backup's installed state, parsed the first time it's needed."""
+
+    _UNPARSED = object()
+
+    def __init__(self, data: bytes, *, kept: bool) -> None:
+        self._data, self._kept = data, kept
+        self._ledger: Any = self._UNPARSED
+
+    def ledger(self) -> dict[str, Any] | None:
+        if self._ledger is self._UNPARSED:
+            self._ledger = None
+            from .state_file import parse_installed_state, parse_state_text
+            try:
+                ledger = (json.loads(self._data.decode("utf-8"))["system_ledger"] if self._kept
+                          else parse_installed_state(parse_state_text(self._data)).system_ledger)
+            except Exception:  # a damaged copy or state only means one source fewer
+                ledger = None
+            if isinstance(ledger, dict) and ledger.get("restore_preimages") and not system_ledger_needs_migration(ledger):
+                self._ledger = ledger
+        return self._ledger
+
+    def may_hold(self, operation_ids: frozenset[str]) -> bool:
+        # The kept copy and the JSON states are quick to parse. The YAML that releases before 26.12.06.1 wrote takes
+        # seconds on a printer, so that text is searched first.
+        if self._kept or self._ledger is not self._UNPARSED or self._data.lstrip()[:1] == b"{":
+            return True
+        try:
+            text = self._data.decode("utf-8")
+        except UnicodeDecodeError:
+            return False  # which the parse refuses too
+        return _may_hold(text, operation_ids)
+
+
+# What lets a YAML document hold a key that its text doesn't write on one line before its colon: an alias, which
+# repeats a mapping, and an explicit key ("? "), which may span lines. Text that is neither may match too, which only
+# means that state gets parsed.
+_YAML_ALIAS_OR_EXPLICIT_KEY = re.compile(r"(?<!\w)(?:\*[^\s,\[\]{}]|\?)")
+# A double-quoted key with a \x, \u, or \U escape in it, which may write an operation's name without its letters.
+_ESCAPED_KEY = re.compile(r'"((?:[^"\\\n]|\\.)*\\[xuU](?:[^"\\\n]|\\.)*)"\s*:')
+_ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|.)")
+# The characters an operation's name may have here: no escape but \x, \u, and \U writes any of them.
+_OPERATION_ID = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def _may_hold(text: str, operation_ids: frozenset[str]) -> bool:
+    """Whether a state document, in JSON or YAML, may hold both a restore preimage and an outcome for one of
+    operation_ids. A ledger that does writes the operation's name as a key twice, once in each mapping, so a text that
+    writes none of them as a key twice can't. A key is written on one line before its colon: plain, single-quoted, or
+    double-quoted, where any character may be an escape."""
+    if _YAML_ALIAS_OR_EXPLICIT_KEY.search(text):
+        return True
+    escaped: dict[str, int] = {}
+    for key in _ESCAPED_KEY.findall(text):
+        name = _ESCAPE.sub(_unescaped, key)
+        escaped[name] = escaped.get(name, 0) + 1
+    for operation_id in operation_ids:
+        if not _OPERATION_ID.fullmatch(operation_id):
+            return True
+        count = escaped.get(operation_id, 0)
+        if count + text.count(operation_id) < 2:
+            continue
+        plain = re.escape(operation_id)
+        if count + len(re.findall(f"(?:(?<!\\w){plain}|'{plain}'|\"{plain}\")\\s*:", text)) >= 2:
+            return True
+    return False
+
+
+def _unescaped(match: re.Match[str]) -> str:
+    code = int(next(filter(None, match.groups()), "0"), 16)
+    # Any other escape, or a code past Unicode, is a character no operation's name has.
+    return chr(code) if code <= 0x10FFFF else "\0"
 
 
 def _package_named(path: str) -> bool:
@@ -1966,7 +2215,7 @@ def _package_named(path: str) -> bool:
 
 def recovered_system_ledger(ledger: dict[str, Any] | None, *, manifest: Manifest, paths: RuntimePaths,
                             environ: dict[str, str], run=subprocess.run,
-                            earlier: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
+                            earlier: EarlierLedgers | None = None) -> dict[str, Any] | None:
     """The ledger with what it lost to a QIDI update put back, so uninstall can undo every host change.
 
     QIDI's package deletes the installed state but leaves most host changes in place, so the install after it finds
@@ -1986,8 +2235,41 @@ def recovered_system_ledger(ledger: dict[str, Any] | None, *, manifest: Manifest
         return ledger
 
 
+def install_may_recover(prior_ledger: dict[str, Any] | None, *, manifest: Manifest, paths: RuntimePaths,
+                        environ: dict[str, str]) -> bool:
+    """Whether an install over an installed state holding prior_ledger (None without a state) may take something from
+    the earlier ledgers. It recovers into the prior ledger itself when that has restore preimages and needs no
+    migration, and anything else may have lost every change."""
+    spec = manifest.system_optimizations
+    try:
+        if (not isinstance(prior_ledger, dict) or not prior_ledger.get("restore_preimages")
+                or system_ledger_needs_migration(prior_ledger)):
+            return True
+        return (spec is not None and _system_root_allowed(paths=paths, environ=environ)
+                and bool(_lost_operations(prior_ledger, spec)))
+    except Exception:
+        return True
+
+
+def _lost(preimages: dict[str, Any], outcomes: dict[str, Any], operation_id: str) -> bool:
+    guarded = GUARDED_FILE_PATCHES.get(operation_id)
+    if operation_id in preimages or (guarded is not None and guarded.binary is not None):
+        return False  # a reviewed binary's original is rebuilt from the host by every install (_binary_original)
+    outcome = outcomes.get(operation_id)
+    # The Rockchip mount found already changed, with nothing saying Valve Oil changed it, is already_current_unowned.
+    return not isinstance(outcome, dict) or outcome.get("status") in ("already_current", "already_current_unowned")
+
+
+def _lost_operations(ledger: dict[str, Any] | None, spec: SystemOptimizationsSpec) -> frozenset[str]:
+    """The changes the ledger lost that a ledger can record. Only these can be recovered, since anything else fails
+    validate_system_ledger."""
+    base = ledger or {}
+    preimages, outcomes = dict(base.get("restore_preimages") or {}), dict(base.get("outcomes") or {})
+    return frozenset(operation_id for operation_id in _host_operation_ids(spec) if _lost(preimages, outcomes, operation_id))
+
+
 def _recovered_system_ledger(ledger: dict[str, Any] | None, *, manifest: Manifest, paths: RuntimePaths,
-                             environ: dict[str, str], run, earlier: list[dict[str, Any]]) -> dict[str, Any] | None:
+                             environ: dict[str, str], run, earlier: EarlierLedgers) -> dict[str, Any] | None:
     spec = manifest.system_optimizations
     if (spec is None or not _system_root_allowed(paths=paths, environ=environ)
             or (ledger is not None and (not isinstance(ledger, dict) or system_ledger_needs_migration(ledger)))):
@@ -1996,20 +2278,19 @@ def _recovered_system_ledger(ledger: dict[str, Any] | None, *, manifest: Manifes
     base = ledger or {}
     preimages = dict(base.get("restore_preimages") or {})
     outcomes = dict(base.get("outcomes") or {})
+    lost_operations = _lost_operations(ledger, spec)
+    if not lost_operations:
+        return ledger  # the earlier ledgers aren't read
 
     def lost(operation_id: str) -> bool:
-        guarded = GUARDED_FILE_PATCHES.get(operation_id)
-        if operation_id in preimages or (guarded is not None and guarded.binary is not None):
-            return False  # a reviewed binary's original is rebuilt from the host by every install (_binary_original)
-        outcome = outcomes.get(operation_id)
-        # The Rockchip mount found already changed, with nothing saying Valve Oil changed it, is already_current_unowned.
-        return not isinstance(outcome, dict) or outcome.get("status") in ("already_current", "already_current_unowned")
+        return _lost(preimages, outcomes, operation_id)
 
     policy = base.get("policy") or next((item["policy"] for item in earlier if isinstance(item.get("policy"), dict)),
                                         _DEFAULT_POLICY)
-    # (preimage, outcome, committed transaction) for each lost change, the newest first.
+    # (preimage, outcome, committed transaction) for each lost change, the newest first. A ledger that can't hold one
+    # for a change lost here adds nothing, so it isn't parsed.
     candidates: dict[str, list[tuple[dict[str, Any], dict[str, Any], str | None]]] = {}
-    for item in earlier:
+    for item in earlier.holding(lost_operations):
         committed = item.get("committed_transactions") if isinstance(item.get("committed_transactions"), dict) else {}
         for operation_id, preimage in item["restore_preimages"].items():
             outcome = (item.get("outcomes") or {}).get(operation_id)
@@ -2246,10 +2527,18 @@ def apply_system_optimizations(
     binary_superseded: list[dict[str, Any]] = []
     # The Rockchip journal stays until the installed state commits its transaction.
     rockchip_journal: dict[str, Any] | None = None
+    kept = _KeptRecords(paths)
     try:
+        # Until the loop ends, a file checked again before anything was written is not read again. Each change to the
+        # host starts with the host journal, which drops what was kept; before it an operation writes only to new
+        # staging and backup paths, and the retirements below drop it themselves.
+        file_digest.begin()
         for operation_id in selected_ids:
             started_at = _now()
             guarded = GUARDED_FILE_PATCHES.get(operation_id)
+            # The SHA-256 of a file whose record is another Valve Oil build's, taken back as Valve Oil's below. Its
+            # record is repaired by the action this run records for it, whether or not the file then changes.
+            repairing: str | None = None
             if operation_id in FLUIDD_BUNDLE_OPERATIONS and _fluidd_build_served(spec, root):
                 if operation_id in restore_preimages:
                     # Retirement is outside rollback, so the changes before it must restart cleanly first.
@@ -2271,6 +2560,7 @@ def apply_system_optimizations(
                         )
                     )
                     applied_any = True
+                    file_digest.forget()
                 continue
             if operation_id == "dns" and _qidi_dns_hook(root):
                 if operation_id in restore_preimages:
@@ -2289,6 +2579,7 @@ def apply_system_optimizations(
                         )
                     )
                     applied_any = True
+                    file_digest.forget()
                 continue
             binary_original: dict[str, Any] | None = None
             binary_adopted = False
@@ -2317,10 +2608,13 @@ def apply_system_optimizations(
                     applied_any = True
                     continue
             if guarded is not None and _guarded_file_has_drift(operation_id, spec, root, restore_preimages, ledger.get("outcomes", {})):
-                if guarded.required:
-                    raise SystemOptimizationError(f"Required {guarded.label} was modified and was preserved.")
-                reporter.line(f"{guarded.label} was modified after install and was preserved.")
-                continue
+                repairing = _written_by_valve_oil(operation_id, spec=spec, root=root,
+                                                  preimage=restore_preimages[operation_id], kept=kept)
+                if repairing is None:
+                    if guarded.required:
+                        raise SystemOptimizationError(f"Required {guarded.label} was modified and was preserved.")
+                    reporter.line(f"{guarded.label} was modified after install and was preserved.")
+                    continue
             # What a file in a virtualenv needs before it is written: the virtualenv, and what the file imports.
             env_ready = {
                 moonraker_speedups.PATH_OPERATION: lambda: _moonraker_env_present(root) and _moonraker_speedups_current(spec, root),
@@ -2328,6 +2622,8 @@ def apply_system_optimizations(
                 moonraker_fixes.MQTT_OPERATION: lambda: _moonraker_env_present(root),
                 moonraker_fixes.MODULE_OPERATION: lambda: _moonraker_env_present(root),
                 moonraker_fixes.PATH_OPERATION: lambda: _moonraker_env_present(root) and _moonraker_fixes_module_current(root),
+                klipper_jinja_cache.MODULE_OPERATION: lambda: _klippy_env_present(root),
+                klipper_jinja_cache.PATH_OPERATION: lambda: _klippy_env_present(root) and _klipper_jinja_cache_module_current(root),
                 # Klipper never starts through a launcher that isn't in place.
                 klipper_tree.DROPIN_OPERATION: lambda: _klipper_launcher_current(root),
                 # A moved service's unit never runs, and its Python file never goes, without the program in place.
@@ -2381,9 +2677,12 @@ def apply_system_optimizations(
                     )
                 )
                 continue
+            # The probe's answer is the decision's below; nothing is written between them.
+            probed_needs_apply: bool | None = None
             if guarded is not None and guarded.skip_unrecognized:
                 try:
-                    _operation_needs_apply(operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates)
+                    probed_needs_apply = _operation_needs_apply(operation_id, spec=spec, root=root, run=run,
+                                                                block_qidi_updates=block_qidi_updates)
                 except InstallerError as exc:
                     reporter.line(getattr(exc, "message", str(exc)))
                     actions.append(
@@ -2563,8 +2862,11 @@ def apply_system_optimizations(
                     klipper_tree.discard(leftover)
                 detected = detect_firmware(paths.firmware_manifest_path)
                 try:
+                    klippy_python = _map_path(root, klipper_tree.KLIPPY_PYTHON)
                     klipper_tree.stage(tree, staging, qidi_klippy=_map_path(root, klipper_tree.QIDI_KLIPPY),
-                                       soc={"version": detected.version, "file": detected.soc_file})
+                                       soc={"version": detected.version, "file": detected.soc_file},
+                                       replacing=destination if state == klipper_tree.OUTDATED else None,
+                                       python=klippy_python if not _is_fake_root(root) and klippy_python.is_file() else None)
                 except BaseException:
                     with suppress(OSError):
                         klipper_tree.discard(staging)
@@ -2901,15 +3203,25 @@ def apply_system_optimizations(
                         )
                     )
                     continue
-            elif not _operation_needs_apply(operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates):
-                if guarded is not None and operation_id in restore_preimages and not binary_adopted:
+            elif not (probed_needs_apply if probed_needs_apply is not None else _operation_needs_apply(
+                    operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates)):
+                if guarded is not None and operation_id in restore_preimages and not binary_adopted and not repairing:
                     # A no-op must not adopt concurrent edits as a new owned file hash.
                     continue
-                status = "already_current"
+                status = "repaired" if repairing else "already_current"
                 if guarded is not None and not _map_path(root, guarded.file(spec)).exists():
                     status = "missing"
                     if guarded.missing_message:
                         reporter.line(guarded.missing_message)
+                postflight = (_postflight_operation(operation_id, paths=paths, spec=spec, root=root, run=run,
+                                                    block_qidi_updates=block_qidi_updates)
+                              if guarded is not None else "ok")
+                if repairing:
+                    if postflight.get("sha256") != repairing:
+                        # Changed since it was recognized: no longer known to be Valve Oil's.
+                        reporter.line(f"{guarded.label} was modified after install and was preserved.")
+                        continue
+                    reporter.line(_repaired_message(guarded, spec))
                 actions.append(
                     _action_record(
                         operation_id=operation_id,
@@ -2917,8 +3229,7 @@ def apply_system_optimizations(
                         started_at=started_at,
                         preimage=None,
                         desired=_desired(operation_id, spec),
-                        postflight=(_postflight_operation(operation_id, paths=paths, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates)
-                                    if guarded is not None else "ok"),
+                        postflight=postflight,
                         source=source,
                         reconciled=False,
                     )
@@ -2939,6 +3250,11 @@ def apply_system_optimizations(
                 )
                 if binary_original is not None:
                     binary_created.append(preimage)
+                if repairing and preimage.get("sha256") != repairing:
+                    # Changed since it was recognized: no longer known to be Valve Oil's.
+                    _discard_unreferenced_backups([preimage], restore_preimages, paths)
+                    reporter.line(f"{guarded.label} was modified after install and was preserved.")
+                    continue
             current_preimages[operation_id] = preimage
             _write_host_journal(
                 paths,
@@ -2948,17 +3264,42 @@ def apply_system_optimizations(
                 preimage=preimage,
                 preimages=current_preimages,
             )
-            _apply_operation(
-                operation_id,
-                paths=paths,
-                spec=spec,
-                root=root,
-                sudo_password=sudo_password,
-                run=run,
-                preimage=preimage,
-                restarts=restarts,
-                block_qidi_updates=block_qidi_updates,
-            )
+            try:
+                _apply_operation(
+                    operation_id,
+                    paths=paths,
+                    spec=spec,
+                    root=root,
+                    sudo_password=sudo_password,
+                    run=run,
+                    preimage=preimage,
+                    restarts=restarts,
+                    block_qidi_updates=block_qidi_updates,
+                )
+            except _FileRejected as exc:
+                # The host can't use the file, so it goes back as it was and the rest of the run goes ahead.
+                _restore_guarded_file_preimage(operation_id, preimage, paths=paths, root=root,
+                                               sudo_password=sudo_password, run=run, restarts=restarts)
+                del current_preimages[operation_id]
+                _settle_host_journal(paths, rockchip_journal)
+                _discard_unreferenced_backups([preimage], restore_preimages, paths)
+                reporter.line(exc.message)
+                if operation_id in restore_preimages:
+                    # The earlier release's file is back, and its outcome still describes it.
+                    continue
+                actions.append(
+                    _action_record(
+                        operation_id=operation_id,
+                        status="rejected",
+                        started_at=started_at,
+                        preimage=None,
+                        desired=_desired(operation_id, spec),
+                        postflight={"path": guarded.file(spec)},
+                        source=source,
+                        reconciled=False,
+                    )
+                )
+                continue
             postflight = _postflight_operation(
                 operation_id,
                 paths=paths,
@@ -2991,6 +3332,9 @@ def apply_system_optimizations(
             restore_preimages.setdefault(operation_id, preimage)
             _settle_host_journal(paths, rockchip_journal)
             applied_any = True
+            if repairing:
+                reporter.line(_repaired_message(guarded, spec))
+        file_digest.end()
         restarts.flush()
         applied_any = _retire_services(
             restore_preimages, actions, spec=spec, root=root, sudo_password=sudo_password, run=run, reporter=reporter,
@@ -3003,6 +3347,7 @@ def apply_system_optimizations(
                 if thr_firmware.refresh_rescue_unit(paths, run=run, password=sudo_password or ""):
                     reporter.debug(event="system_optimizations.thr_rescue_unit_refreshed")
     except BaseException as exc:
+        file_digest.end()
         if current_preimages:
             last_id = next(reversed(current_preimages))
             _write_host_journal(paths, operation_id=last_id, transaction_id=uuid.uuid4().hex, phase="compensating", preimage=current_preimages[last_id], preimages=current_preimages, failure=_failure_text(exc))
@@ -3333,6 +3678,13 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
             staged.unlink(missing_ok=True)
         else:
             run_sudo_ignore_failure(["rm", "-f", staged_path], run=run, password=sudo_password or "")
+    if guarded.check:
+        result = run_sudo(list(guarded.check), run=run, password=sudo_password or "", stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT)
+        if result.returncode != 0:
+            said = next((line.strip() for line in (result.stdout or "").splitlines() if line.strip()), "")
+            raise _FileRejected(f"`{' '.join(guarded.check)}` rejected the {guarded.label}"
+                                + (f" ({said})" if said else "") + f", so {path} was put back as it was.")
     if guarded.service_unit:
         # enable reads the unit file itself; each reload takes seconds on the printer, so one before the restarts
         # loads every new unit.
@@ -3577,6 +3929,10 @@ def _restore_guarded_file(guarded: _GuardedFilePatch, preimage: dict[str, Any], 
         restarts.unit_removed(guarded.service_unit)
     _restore_file_preimage(preimage, paths=paths, root=root, sudo_password=sudo_password, run=run,
                            durable=guarded.binary is not None or guarded.raw)
+    if preimage.get("path") == klipper_jinja_cache.MODULE_FILE and not preimage.get("exists"):
+        # Klipper writes its template cache once ready; the cache goes with the module that reads it.
+        with suppress(OSError):
+            (paths.printer_data_root / klipper_jinja_cache.CACHE_NAME).unlink()
     unit = PurePosixPath(str(preimage.get("path", "")))
     if not preimage.get("exists") and unit.parent == PurePosixPath("/etc/systemd/system") and unit.suffix in {".service", ".timer", ".socket"}:
         # A removed unit whose last run failed stays listed as failed until the next boot otherwise.
@@ -4036,7 +4392,8 @@ def _service_state_is_disabled(state: dict[str, Any]) -> bool:
 
 def _restart_service(service: str, *, paths: RuntimePaths, sudo_password: str | None, run, required: bool = False) -> None:
     # Klipper, Moonraker, and the touchscreen app are never restarted during a print (printer_disruption.py).
-    command = printer_disruption.systemctl(paths, "try-restart" if service in TRY_RESTART_SERVICES else "restart", service)
+    verb = "reload" if service in RELOAD_SERVICES else "try-restart" if service in TRY_RESTART_SERVICES else "restart"
+    command = printer_disruption.systemctl(paths, verb, service)
     if required:
         run_sudo_or_raise(command, messages.SYSTEM_OPTIMIZATIONS_FAILED, run=run, password=sudo_password or "")
     else:
@@ -4100,7 +4457,8 @@ class _ServiceRestarts:
             if service == KLIPPER_SERVICE and self._paths.restart_marker_path.exists():
                 continue
             if self._reporter is not None:
-                self._reporter.line(f"  Restarting {SERVICE_NAMES.get(service, service)}...")
+                action = "Reloading" if service in RELOAD_SERVICES else "Restarting"
+                self._reporter.line(f"  {action} {SERVICE_NAMES.get(service, service)}...")
             _restart_service(service, paths=self._paths, sudo_password=self._sudo_password, run=self._run,
                              required=pending[service])
             if service == MOONRAKER_SERVICE and not self._moonraker_answers() and pending[service]:
@@ -4180,17 +4538,7 @@ def _reject_operation_unsafe_for_compare(operation_id: str, *, spec: SystemOptim
         _reject_symlink_path(_map_path(root, spec.apt_sources.file), root=root)
         return
     if operation_id == "qidiclient_static_gifs":
-        destination = _map_path(root, spec.qidiclient_static_gifs.destination)
-        _reject_symlink_path(destination, root=root)
-        archive_path = Path(spec.qidiclient_static_gifs.archive)
-        if archive_path.exists():
-            try:
-                with tarfile.open(archive_path, "r:gz") as archive:
-                    for member in archive.getmembers():
-                        if member.isfile():
-                            _reject_symlink_path(destination / member.name, root=root)
-            except tarfile.TarError as exc:
-                raise SystemOptimizationError("qidiclient static GIF archive could not be read.") from exc
+        _gif_archive_hashes_safe_to_compare(spec=spec, root=root)
         return
     if operation_id in GUARDED_FILE_PATCHES:
         _reject_symlink_path(_map_path(root, GUARDED_FILE_PATCHES[operation_id].file(spec)), root=root)
@@ -4214,6 +4562,12 @@ def _dry_run_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, ro
 
 
 def _operation_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, root: Path, run, block_qidi_updates: bool | None = None) -> bool:
+    if operation_id == "qidiclient_static_gifs":
+        # One read of the archive serves both the symlink refusal and the compare.
+        archive_hashes = _gif_archive_hashes_safe_to_compare(spec=spec, root=root)
+        return archive_hashes is None or not _gifs_match_archive(
+            _map_path(root, spec.qidiclient_static_gifs.destination), archive_hashes
+        )
     _reject_operation_unsafe_for_compare(operation_id, spec=spec, root=root)
     if operation_id == "dns":
         resolv = _map_path(root, spec.dns.resolv_conf)
@@ -4230,11 +4584,6 @@ def _operation_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, 
     if operation_id == "apt_sources":
         path = _map_path(root, spec.apt_sources.file)
         return not path.exists() or path.read_text(encoding="utf-8") != spec.apt_sources.content
-    if operation_id == "qidiclient_static_gifs":
-        return not _gifs_match_archive(
-            _map_path(root, spec.qidiclient_static_gifs.destination),
-            Path(spec.qidiclient_static_gifs.archive),
-        )
     if operation_id in GUARDED_FILE_PATCHES:
         guarded = GUARDED_FILE_PATCHES[operation_id]
         path = _map_path(root, guarded.file(spec))
@@ -4652,6 +5001,9 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         moonraker_fixes.MQTT_OPERATION,
         moonraker_fixes.MODULE_OPERATION,
         moonraker_fixes.PATH_OPERATION,
+        # The path file imports the module, so it goes after it and restoration removes it first.
+        klipper_jinja_cache.MODULE_OPERATION,
+        klipper_jinja_cache.PATH_OPERATION,
         FILAMENT_CONFIG_OPERATION,
         FLUIDD_BUILD_OPERATION,
         VALVE_OIL_UI_OPERATION,
@@ -4683,7 +5035,7 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         remote_screen.NGINX_OPERATION,
     ]
     if enabled:
-        ids.extend(["dns", "apt_sources", "qidiclient_static_gifs", adb_usb_only.OPERATION])
+        ids.extend(["dns", "apt_sources", "qidiclient_static_gifs", adb_usb_only.OPERATION, sshd_limits.OPERATION])
         ids.extend(f"service_{service}" for service in spec.services.disable)
         # The unit goes after the modules it loads, so restoration stops it first.
         ids.extend([ZRAM_SWAP_OPERATION, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION])
@@ -4739,10 +5091,11 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         moonraker_used_extruders.OPERATION, qidiclient_firmware_popup.OPERATION, klipper_chelper.OPERATION,
         moonraker_speedups.PATH_OPERATION,
         moonraker_speedups.KLIPPER_PATH_OPERATION, moonraker_fixes.MQTT_OPERATION, moonraker_fixes.MODULE_OPERATION,
-        moonraker_fixes.PATH_OPERATION,
+        moonraker_fixes.PATH_OPERATION, klipper_jinja_cache.MODULE_OPERATION, klipper_jinja_cache.PATH_OPERATION,
         restart_on_exit.MOONRAKER_OPERATION, restart_on_exit.KLIPPER_OPERATION,
         webcam_id.OPERATION, wifi_wait.OPERATION, wifi_wait.RULE_OPERATION, *service_priority.SERVICES, *cpu_tuning.FILES, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION,
-        adb_usb_only.OPERATION, remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION, remote_screen.NGINX_OPERATION,
+        adb_usb_only.OPERATION, sshd_limits.OPERATION, remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION,
+        remote_screen.NGINX_OPERATION,
         addons_service.UNIT_OPERATION, addons_service.SERVER_OPERATION,
         status_service.UNIT_OPERATION, status_service.SERVER_OPERATION,
         ssh_console.SERVICE_OPERATION, ssh_console.SOCKET_OPERATION,
@@ -4773,18 +5126,40 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
     return {}
 
 
-def _gifs_match_archive(destination: Path, archive_relative_path: Path) -> bool:
-    archive_path = archive_relative_path
-    if not archive_path.is_absolute():
-        archive_path = Path(__file__).resolve().parents[1] / archive_relative_path
+def _gif_archive_path(spec: SystemOptimizationsSpec) -> Path:
+    """The bundle's GIF archive. The manifest names it relative to installer/, as the apply reads it."""
+    archive = Path(spec.qidiclient_static_gifs.archive)
+    return archive if archive.is_absolute() else Path(__file__).resolve().parents[1] / archive
+
+
+def _gif_archive_hashes_safe_to_compare(*, spec: SystemOptimizationsSpec, root: Path) -> dict[str, str] | None:
+    """The archive's member hashes, after refusing a symlink at the destination or at any member under it.
+
+    None when the bundle has no archive, which leaves the operation to the apply's own checks.
+    """
+    destination = _map_path(root, spec.qidiclient_static_gifs.destination)
+    _reject_symlink_path(destination, root=root)
+    archive_path = _gif_archive_path(spec)
+    if not archive_path.exists():
+        return None
     try:
-        for relative, expected in _archive_file_hashes(archive_path).items():
+        hashes = _archive_file_hashes(archive_path)
+    except (OSError, tarfile.TarError) as exc:
+        raise SystemOptimizationError("qidiclient static GIF archive could not be read.") from exc
+    for relative in hashes:
+        _reject_symlink_path(destination / relative, root=root)
+    return hashes
+
+
+def _gifs_match_archive(destination: Path, archive_hashes: dict[str, str]) -> bool:
+    try:
+        for relative, expected in archive_hashes.items():
             target = destination / relative
             if not target.exists() or not target.is_file():
                 return False
             if hashlib.sha256(target.read_bytes()).hexdigest() != expected:
                 return False
-    except (OSError, tarfile.TarError):
+    except OSError:
         return False
     return True
 
@@ -4930,7 +5305,7 @@ def recover_pending_legacy_system_ledger_migration(paths: RuntimePaths, state_pa
         atomic_delete(journal)
         return
     referenced = False
-    if state_path.exists():
+    if state_present(state_path):
         state = load_installed_state(state_path)
         preimages = state.system_ledger.get("restore_preimages", {}) if isinstance(state.system_ledger, dict) else {}
         gif_preimage = preimages.get("qidiclient_static_gifs", {}) if isinstance(preimages, dict) else {}
@@ -5215,12 +5590,15 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             moonraker_fixes.MQTT_OPERATION,
             moonraker_fixes.MODULE_OPERATION,
             moonraker_fixes.PATH_OPERATION,
+            klipper_jinja_cache.MODULE_OPERATION,
+            klipper_jinja_cache.PATH_OPERATION,
             *service_priority.SERVICES,
             *cpu_tuning.FILES,
             ZRAM_SWAP_OPERATION,
             zram_swap.UNIT_OPERATION,
             cpu_governor.OPERATION,
             adb_usb_only.OPERATION,
+            sshd_limits.OPERATION,
             FILAMENT_CONFIG_OPERATION,
             *STATIC_BUILDS,
             KLIPPER_TREE_OPERATION,
@@ -5652,6 +6030,7 @@ def _write_host_journal(
     if failure is not None:
         # What made the transaction roll back, for the run that finishes the rollback.
         payload["failure"] = failure
+    file_digest.forget()
     atomic_write_text(paths.printer_data_root / SYSTEM_JOURNAL, json.dumps(payload, sort_keys=True, indent=2) + "\n", mode=0o600, force_mode=True)
 
 
@@ -5801,6 +6180,7 @@ def _restore_preimage_for_operation(
 
 def _settle_host_journal(paths: RuntimePaths, rockchip_journal: dict[str, Any] | None) -> None:
     """End an operation's journal, falling back to the Rockchip journal this transaction left pending."""
+    file_digest.forget()
     if rockchip_journal is None:
         atomic_delete(_journal_path(paths))
     else:

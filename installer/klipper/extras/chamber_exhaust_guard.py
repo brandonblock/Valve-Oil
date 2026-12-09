@@ -87,8 +87,8 @@ class ChamberExhaustGuard:
     def _printing(self, eventtime):
         if self.print_stats is None:
             return False
-        state = self.print_stats.get_status(eventtime).get("state")
-        return state in ("printing", "paused")
+        # print_stats' status also works out the filament used.
+        return self.print_stats.state in ("printing", "paused")
 
     def _from_print_file(self):
         """True while the print file's own line (or a macro it called) runs."""

@@ -19,6 +19,7 @@ from .backup import (
 from .errors import PathSafetyError, RecoverySentinelClearError, RollbackFailedError
 from .fs_atomic import atomic_delete, atomic_write_bytes, atomic_write_text, fsync_directory
 from .path_safety import ensure_external_path_has_no_symlink_components
+from .state_file import parse_state_text, snapshot_state
 
 
 RECOVERY_CLEAR_PREFIX = (
@@ -338,12 +339,12 @@ def clear_recovery_sentinel(
 
 
 def _snapshot_declares_source_patches(snapshot: dict[str, SnapshotEntry]) -> bool:
-    state = snapshot.get("config/vo_state.yaml")
-    if not isinstance(state, bytes):
+    state = snapshot_state(snapshot)
+    if state is None:
         return False
     try:
-        raw = yaml.safe_load(state)
-    except yaml.YAMLError as exc:
+        raw = parse_state_text(state)
+    except (ValueError, yaml.YAMLError) as exc:
         raise RecoverySentinelClearError(
             f"{RECOVERY_CLEAR_PREFIX} Archived installed state is malformed."
         ) from exc

@@ -3,7 +3,7 @@
 //! A screen is a function that records its steps and touch targets into a [`Ui`]. The renderer compares the steps
 //! with the last frame's, redraws only the areas that changed into a scratch buffer, and writes those to the panel.
 
-use super::damage::damage;
+use super::damage::damage_with;
 use super::step::{Item, Step};
 use crate::gfx::canvas::Canvas;
 use crate::gfx::color::{Color, Theme};
@@ -24,6 +24,11 @@ pub trait Panel {
     /// Writes `bgra` (premultiplied, opaque, `region.w * region.h` pixels of blue, green, red, alpha bytes) to
     /// `region` of the upright screen.
     fn write(&mut self, region: IRect, bgra: &[u8]);
+
+    /// Puts what was written on the display, once the first frame is in. Err with why it couldn't.
+    fn show(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// A frame being recorded: drawing steps in paint order and touch targets, topmost last.
@@ -121,6 +126,7 @@ pub struct Renderer {
     /// The emptied list of the frame before the last, for the next frame to record into ([`Renderer::spare`]).
     spare: Vec<Item>,
     scratch: Vec<u32>,
+    tallies: super::damage::Tallies,
     whole: bool,
     pub fonts: Fonts,
     pub icons: Icons,
@@ -138,6 +144,7 @@ impl Renderer {
             last: Vec::new(),
             spare: Vec::new(),
             scratch: Vec::new(),
+            tallies: super::damage::Tallies::default(),
             whole: true,
             fonts: Fonts::new(),
             icons: Icons::default(),
@@ -157,7 +164,7 @@ impl Renderer {
     /// Draws `items` where they differ from the last frame, on a page of `background`.
     pub fn draw(&mut self, items: Vec<Item>, background: Color, panel: &mut dyn Panel) -> DrawStats {
         let started = Instant::now();
-        let areas = if self.whole { vec![SCREEN] } else { damage(&self.last, &items, SCREEN) };
+        let areas = if self.whole { vec![SCREEN] } else { damage_with(&mut self.tallies, &self.last, &items, SCREEN) };
         self.whole = false;
         let damage_micros = started.elapsed().as_micros() as u64;
         let mut stats = DrawStats { areas: areas.len(), damage_micros, ..DrawStats::default() };

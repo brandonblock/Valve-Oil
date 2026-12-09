@@ -120,17 +120,49 @@ pub fn write_json(path: &Path, value: &Value) -> io::Result<()> {
 }
 
 /// The last `lines` lines of a text file, read with invalid UTF-8 replaced and broken as Python's `splitlines` breaks
-/// them, so a progress line ended by `\r` is a line of its own; empty when it can't be read.
+/// them, so a progress line ended by `\r` is a line of its own; empty when it can't be read. Only the file's end is read,
+/// further back until it holds the lines.
 pub fn tail(path: &Path, lines: usize) -> Vec<String> {
-    let Ok(bytes) = fs::read(path) else {
+    tail_from(path, lines, TAIL_WINDOW)
+}
+
+/// How much of a log's end [`tail`] reads first, which holds 200 lines of any log seen.
+const TAIL_WINDOW: u64 = 64 * 1024;
+
+fn tail_from(path: &Path, lines: usize, mut window: u64) -> Vec<String> {
+    use std::io::{Seek, SeekFrom};
+    let Ok(mut file) = File::open(path) else {
         return Vec::new();
     };
-    let text = String::from_utf8_lossy(&bytes);
-    let all = crate::pytext::splitlines(&text);
-    all[all.len().saturating_sub(lines)..]
-        .iter()
-        .map(|line| line.to_string())
-        .collect()
+    let Ok(size) = file.metadata().map(|info| info.len()) else {
+        return Vec::new();
+    };
+    loop {
+        let start = size.saturating_sub(window);
+        let mut bytes = Vec::new();
+        if file.seek(SeekFrom::Start(start)).is_err() || file.read_to_end(&mut bytes).is_err() {
+            return Vec::new();
+        }
+        // From a part way in, the text starts after the first `\n`: the line before it may be cut, and a byte that is
+        // ASCII is never part of a longer character, so what follows decodes and breaks as it does in the whole file.
+        let text = if start == 0 {
+            &bytes[..]
+        } else {
+            match bytes.iter().position(|byte| *byte == b'\n') {
+                Some(end) => &bytes[end + 1..],
+                None => &[][..],
+            }
+        };
+        let text = String::from_utf8_lossy(text);
+        let all = crate::pytext::splitlines(&text);
+        if start == 0 || all.len() >= lines {
+            return all[all.len().saturating_sub(lines)..]
+                .iter()
+                .map(|line| line.to_string())
+                .collect();
+        }
+        window = window.saturating_mul(4);
+    }
 }
 
 /// Whether process `pid` exists, as `os.kill(pid, 0)` tells, counting one owned by another user.
@@ -145,11 +177,15 @@ pub fn alive(pid: i64) -> bool {
     io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// This boot's ID, which tells a record from an earlier boot.
+/// This boot's ID, which tells a record from an earlier boot. Read once, as it can't change while a service runs.
 pub fn boot_id() -> Option<String> {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if let Some(id) = ID.get() {
+        return Some(id.clone());
+    }
     let text = fs::read_to_string(paths::host("/proc/sys/kernel/random/boot_id")).ok()?;
     let id = text.trim();
-    (!id.is_empty()).then(|| id.to_string())
+    (!id.is_empty()).then(|| ID.get_or_init(|| id.to_string()).clone())
 }
 
 /// The time now in UTC as `2026-12-06T10:00:00Z`.
@@ -252,6 +288,56 @@ mod tests {
         fs::write(dir.join("log"), "10%\r50%\r\ndone\n").unwrap();
         assert_eq!(tail(&dir.join("log"), 3), ["10%", "50%", "done"]);
         assert!(tail(&dir.join("missing"), 2).is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tail_from_the_end_is_the_tail_of_the_whole_file() {
+        fn whole(path: &Path, lines: usize) -> Vec<String> {
+            let text = String::from_utf8_lossy(&fs::read(path).unwrap()).into_owned();
+            let all = crate::pytext::splitlines(&text);
+            all[all.len().saturating_sub(lines)..]
+                .iter()
+                .map(|line| line.to_string())
+                .collect()
+        }
+        let dir = scratch("tail-window");
+        let log = dir.join("log");
+        // Line ends of every kind, characters of every length, and bytes that aren't UTF-8, at every cut.
+        let pieces: [&[u8]; 12] = [
+            b"a",
+            b"\n",
+            b"\r",
+            b"\r\n",
+            "\u{85}".as_bytes(),
+            "\u{2028}".as_bytes(),
+            "\u{e9}".as_bytes(),
+            "\u{1f600}".as_bytes(),
+            b"\xff",
+            b"\xe2\x80",
+            b"\x0b",
+            b"progress 50%",
+        ];
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        for round in 0..400 {
+            let mut bytes = Vec::new();
+            for _ in 0..(round % 60) {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                bytes.extend_from_slice(pieces[(seed % pieces.len() as u64) as usize]);
+            }
+            fs::write(&log, &bytes).unwrap();
+            for lines in [0, 1, 3, 200] {
+                for window in [1, 2, 5, 16, 1 << 16] {
+                    assert_eq!(
+                        tail_from(&log, lines, window),
+                        whole(&log, lines),
+                        "{bytes:?} {lines} {window}"
+                    );
+                }
+            }
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

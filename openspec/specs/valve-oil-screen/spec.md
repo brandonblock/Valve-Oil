@@ -86,11 +86,15 @@ The VO screen SHALL read and control the printer only through what VO UI uses, S
 - **THEN** the printer gets the same commands as when the preset is applied from VO UI
 
 ### Requirement: System actions go through Valve Oil's status service
-The VO screen SHALL offer Valve Oil updates, update checks, uninstall, the touchscreen switch, and Wi-Fi only through the status-service actions VO UI uses, with the same refusals and progress. The VO screen SHALL run no system commands itself and SHALL NOT run as root.
+The VO screen SHALL offer Valve Oil updates, update checks, uninstall, the touchscreen switch, and Wi-Fi only through the status-service actions VO UI uses, with the same refusals and progress. The VO screen SHALL run no system commands itself and SHALL NOT run as root. Settings SHALL stop asking the status service for Valve Oil's status once the VO screen has gone its sleep time without a touch, whether it slept or a print kept it lit, and SHALL ask again at the next touch.
 
 #### Scenario: Update from the VO screen
 - **WHEN** an operator starts a Valve Oil update from the VO screen
 - **THEN** the update runs as it would from VO UI, and both show its progress and result
+
+#### Scenario: Settings left open through a print
+- **WHEN** Settings is left open during a print and nobody touches the VO screen for longer than its sleep time
+- **THEN** the VO screen stops asking the status service for Valve Oil's status until the next touch, which asks at once
 
 ### Requirement: Prints run from the touchscreen
 The VO screen SHALL list print files with their time and filaments, start a chosen file, and show a running print's progress, time left, and feeding slot. It SHALL pause, resume, and tune a print, and SHALL cancel one only after a deliberate confirmation. During a print start it SHALL show the start's stages by name with the current one marked, whichever UI started the print.
@@ -136,6 +140,25 @@ The VO screen SHALL home X, Y, and Z each on their own and all together, and SHA
 - **WHEN** an operator turns on No homing on the VO screen while an axis isn't homed, and accepts its warning unless Fluidd's FORCE_MOVE warning is off
 - **THEN** the unhomed axes jog with no limits and the motors turn off after each such move, as from VO UI, until every axis is homed, a print starts, or the operator leaves Move
 
+### Requirement: Extruding and retracting on the touchscreen
+Control's Move tab SHALL offer VO UI's Extrude section: the nozzle's temperature, Retract, VO UI's lengths, Extrude, and the speed. Retract and Extrude SHALL send VO UI's extrude command for the chosen length and speed, and SHALL be disabled while a print runs, while Klipper reports the extruder can't extrude, and while the speed isn't above zero. They SHALL offer no tool and SHALL run the extruder whatever feeds the nozzle.
+
+#### Scenario: Extrude with a hot nozzle
+- **WHEN** the nozzle is hot enough to extrude, no print is running, and an operator chooses 25 mm and touches Extrude
+- **THEN** the printer gets the same command as from VO UI's Extrude with 25 mm at the same speed, and pushes 25 mm through the nozzle
+
+#### Scenario: Cold nozzle
+- **WHEN** Klipper reports the extruder can't extrude
+- **THEN** Retract and Extrude are disabled, and the column says to heat the nozzle to the printer's minimum extrude temperature, as VO UI does
+
+#### Scenario: Paused print
+- **WHEN** a print is paused with the nozzle hot and an operator touches Extrude
+- **THEN** the filament is pushed through as between prints, as from VO UI
+
+#### Scenario: Box slot or external spool loaded
+- **WHEN** a Box slot's filament or the external spool's filament is at the toolhead, or nothing is, and an operator touches Retract or Extrude
+- **THEN** the extruder runs the chosen length, and the VO screen asks for no tool and sends no Box command
+
 ### Requirement: QIDI Box slots on the touchscreen
 The VO screen SHALL show each QIDI Box slot's filament, color, and state as VO UI shows them, and SHALL let an operator set a slot's filament, write it to the spool's tag, and load, unload, or eject a slot. It SHALL show only the slot actions VO UI's Box card shows for where the slot's filament is. The materials and brands it offers SHALL be the lists edited in VO UI.
 
@@ -155,11 +178,15 @@ When Klipper stops with an error, the VO screen SHALL show Klipper's own message
 - **THEN** the touchscreen shows the shutdown reason Klipper reported and offers a firmware restart
 
 ### Requirement: The VO screen yields to printing
-The VO screen SHALL run with lower priority than the print-critical services, off the CPUs reserved for Klipper, and within a CPU and memory limit. On every supported printer it SHALL use at most 1% of a core while the printer is idle and 2% while it prints, hold at most 10 MB resident, show a tap's result on the panel within 20 ms, and draw its first frame within 1 second of starting.
+The VO screen SHALL run with lower priority than the print-critical services, off the CPUs reserved for Klipper, and within a CPU limit. On every supported printer it SHALL use at most 1% of a core while the printer is idle and 2% while it prints, hold at most 10 MB resident, show a tap's result on the panel within 20 ms, and draw its first frame within 1 second of starting.
 
 #### Scenario: Print with the VO screen on the touchscreen
 - **WHEN** a print runs with the VO screen on the touchscreen
-- **THEN** the VO screen's service stays within its limits and off Klipper's CPUs, and uses at most 2% of a core
+- **THEN** the VO screen's service stays within its CPU limit and off Klipper's CPUs, and uses at most 2% of a core
+
+#### Scenario: Memory without a unit limit
+- **WHEN** the VO screen runs on a supported printer, whose kernel has no memory cgroup controller to enforce a unit's memory limit
+- **THEN** the VO screen holds itself to 10 MB resident, which measurement checks
 
 #### Scenario: Tap during a print
 - **WHEN** an operator taps a button on the VO screen during a print
@@ -261,8 +288,8 @@ Every screensaver but Off SHALL move or drift across the panel, so that no part 
 - **THEN** its column has moved across the screen a step each minute, reaching each side of the room it has, rather than staying in the middle
 
 #### Scenario: A moving screensaver
-- **WHEN** Logo or Rain shows
-- **THEN** only the parts that move are drawn again, a few times a second
+- **WHEN** Logo, Rain, or Spools shows
+- **THEN** only the parts that move are drawn again, once a second
 
 ### Requirement: Lights on the touchscreen
 When the printer has `output_pin caselight` or `gcode_macro VO_LIGHT_EFFECT`, Control SHALL offer a Lights tab with live case-light control (`SET_PIN`), the case-light sleep toggle, and RGB effect controls (`VO_LIGHT_EFFECT`) matching VO UI's Light control—including an effect picker sub-page for Solid, Breathe, Flow, Rainbow, Comet, Spread, Flash, and Printer status.

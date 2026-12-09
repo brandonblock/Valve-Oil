@@ -735,6 +735,24 @@ The THR transfer SHALL require supported firmware, idle ready state, zero heater
 - **WHEN** the installer runs with `--dry-run`
 - **THEN** it reports the proposed THR work without service changes, serial access, or firmware backup creation
 
+### Requirement: Probe Z offset back at QIDI's value once
+The first install or update SHALL leave printer.cfg's `[probe_air]` `z_offset` at its firmware's stock value, with no SAVE_CONFIG copy, and record the check in `~/printer_data/.vo_probe_offset_reset.json`. Only a printer whose used offset differed SHALL get a reset to acknowledge. Until then prints SHALL refuse to start, and Valve Oil UI, the VO screen, and Fluidd SHALL show a dialog only acknowledging closes. Later runs SHALL leave the offset alone.
+
+#### Scenario: Changed offset
+- **WHEN** the offset Klipper uses isn't the stock value, which is the section's option, or the block's when SAVE_CONFIG commented out the section's line
+- **THEN** the section holds the stock value, the block's copy is gone, and the record holds the old and stock values unacknowledged
+- **AND** every dialog says what changed and to set the Z offset only with the print Z offset
+- **AND** a print start fails with a message naming `VO_PROBE_OFFSET_ACKNOWLEDGE` until someone acknowledges it in a dialog or with that command
+
+#### Scenario: Stock offset saved by SAVE_CONFIG
+- **WHEN** the section's line is commented out and the block holds the stock value
+- **THEN** the section holds the stock value again, the block's copy is gone, and the record says nothing was reset
+- **AND** no dialog shows and prints start as before
+
+#### Scenario: Offset set after the check
+- **WHEN** a later install or update runs on a printer with the record
+- **THEN** printer.cfg's probe offset is left as the operator set it
+
 ### Requirement: Package-owned Klipper extra modules
 Install and update SHALL place each bundled package-owned Klipper extra module, together with Valve Oil's configuration section that loads it, and uninstall SHALL remove the module only when it still matches the bundled payload.
 
@@ -1005,6 +1023,13 @@ The reviewed patched builds of QIDI's touchscreen executable SHALL never raise t
 - **WHEN** the touchscreen app starts, or Moonraker's MQTT status, the app's QIDI account, or LAN only mode changes, and QIDI's condition for the error holds
 - **THEN** the error is not raised, and the app's later check to clear it finds nothing to clear
 
+### Requirement: Touchscreen never raises the closed-loop version error
+The reviewed patched builds of QIDI's Max 4 touchscreen executable that raise the closed-loop motor firmware version error `QDC_100_005_005_005` SHALL never raise it, while the closed-loop board's firmware notice still compares the drivers' versions with QIDI's manifest. The patch travels with the firmware notice patch, with and without QIDI's package updates blocked.
+
+#### Scenario: Klipper starts before the closed-loop drivers report their versions
+- **WHEN** Klipper is ready and either closed-loop driver has not yet reported its firmware version
+- **THEN** the touchscreen shows no closed-loop version error
+
 ### Requirement: Klipper C helper library carries upstream fixes
 Normal install and update SHALL replace a reviewed build of QIDI's Klipper C helper library, `klippy/chelper/c_helper.so`, with the package's build of the same Klipper sources with upstream's later fixes for expired pressure advance entries, trsync timeout extension, step queue appends far in the future, and serial queue pipe descriptors, independently of optional OS optimization policy, with the same preservation and restoration as the other guarded host patches.
 
@@ -1032,7 +1057,8 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 
 #### Scenario: The tree is installed for supported firmware
 - **WHEN** install or update runs on firmware listed under `system_optimizations.klipper_tree.qidi_modules` and QIDI's live compiled modules match that list
-- **THEN** it stages the tree with the printer's overlay, every package extra module, copies of QIDI's compiled modules, and the prebuilt C helper library as the newest file in its directory, writes the tree's marker last, and moves it into place, keeping the replaced tree until the host transaction ends
+- **THEN** it stages the tree with the printer's overlay, every package extra module, QIDI's compiled modules (each copied from `~/klipper`, or linked from the tree it replaces when QIDI's file and that tree's copy both hold the pinned bytes), and the prebuilt C helper library as the newest file in its directory, writes the tree's marker last, and moves it into place, keeping the replaced tree until the host transaction ends
+- **AND** it compiles the tree's Python modules with Klipper's Python before moving it into place, so Klipper's first start on the tree doesn't, and a module that doesn't compile is left for Klipper to report
 - **AND** it installs the launcher and the `klipper.service` drop-in that starts Klipper through it
 - **AND** QIDI's `~/klipper` is left unchanged
 
@@ -1080,6 +1106,31 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 #### Scenario: The tree's C helper library is reproducible
 - **WHEN** `scripts/build_klipper_chelper.py` builds `klipper/klippy/chelper` with the printers' toolchain
 - **THEN** the library and the digest of its sources match the package's pinned build
+- **AND** the tree's prepared C declarations are the ones cffi makes from the declarations in `klippy/chelper/__init__.py`
+
+#### Scenario: Klipper starts without parsing its C declarations
+- **WHEN** Valve Oil's Klipper opens its C helper library
+- **THEN** it uses the prepared declarations when they record a digest of its current declarations, and parses the declarations as before when they don't or can't be loaded
+
+### Requirement: Klipper's compiled templates kept between starts
+Normal install and update SHALL make Klipper keep each G-code template it compiles, in memory across `RESTART`, `FIRMWARE_RESTART`, and `SAVE_CONFIG` and in `~/printer_data/.vo_klipper_jinja_cache` across Klipper starts, for QIDI's Klipper and Valve Oil's alike, independently of optional OS optimization policy, without replacing anything in QIDI's Klipper virtualenv, and SHALL keep the change reversible. A template SHALL run the code Jinja2 compiles from its text.
+
+#### Scenario: Install adds the cache beside QIDI's virtualenv
+- **WHEN** QIDI's Python 3.9 Klipper virtualenv exists
+- **THEN** the installer adds the cache module to it, and only then a path file that imports it when that Python starts, before Klipper reads its configuration, and Klipper restarts once
+- **AND** an existing module or path file that is not the package's is left unchanged and reported
+
+#### Scenario: A start reuses the templates the last one compiled
+- **WHEN** Klipper becomes ready after a start that compiled any template
+- **THEN** it writes the templates its configuration uses to the cache file, and the next start compiles only templates whose text, Jinja2 version, or Python version differ
+
+#### Scenario: Macro edits and bad cache files
+- **WHEN** an operator edits a macro, or the cache file is damaged, truncated, or written by another Jinja2 or Python
+- **THEN** Klipper compiles the changed or unreadable templates as it would without the cache, and a template that fails to compile reports the same error and is not kept
+
+#### Scenario: Uninstall removes the cache
+- **WHEN** uninstall finds the package's path file and module
+- **THEN** it removes the path file, then the module and the cache file, and restarts Klipper, leaving QIDI's virtualenv as it was
 
 ### Requirement: Klipper and Moonraker come back after exiting outside systemd
 Normal install and update SHALL make systemd start Klipper and Moonraker again when their processes exit without systemd stopping them, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.
@@ -1164,20 +1215,33 @@ Normal install and update SHALL make QIDI's Wi-Fi service (`makerbase-wlan0.serv
 - **AND** uninstall removes only unchanged package files
 
 ### Requirement: Print-critical services get the CPU first
-Normal install and update SHALL run Klipper at a higher CPU priority than Moonraker, and Moonraker at a higher CPU priority than QIDI's touchscreen app, SHALL keep Klipper on CPUs apart from the web server, camera, and AI detection, and SHALL replace QIDI's repeating CPU tuning script with settings systemd applies once, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.
+Normal install and update SHALL run Klipper at a higher CPU priority than Moonraker, and Moonraker at a higher CPU priority than QIDI's touchscreen app and the programs Moonraker starts, SHALL keep other services' work and interrupts off Klipper's CPUs, and SHALL replace QIDI's repeating CPU tuning script with settings systemd applies once, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.
 
 #### Scenario: Priorities and CPUs apply when each service starts
 - **WHEN** install or update adds or changes a service's priority drop-in
 - **THEN** systemd runs Klipper at nice -10 on CPUs 1–2, Moonraker at nice -5 on CPUs 0 and 3, the touchscreen app at nice 5, nginx at nice 1 and crowsnest at nice 2 on CPU 0, and `algo_app` at nice 19 on CPU 3, once each service restarts
+- **AND** Moonraker runs with the glibc malloc settings Valve Oil's add-ons have, and Klipper with glibc's defaults
 - **AND** the installer restarts each changed service once, after every other host change in the transaction
 - **AND** it never restarts `algo_app` to apply its drop-in, and a crowsnest restart that fails does not fail the transaction
 
 #### Scenario: QIDI's tuning script is replaced
 - **WHEN** install or update applies the CPU tuning drop-ins
 - **THEN** `qidi-tuning.service` runs once per boot, pinning the toolhead serial interrupt to CPU 2 and the USB host controllers' interrupts to CPU 3, instead of rerunning QIDI's script every 35 s
-- **AND** it pins each interrupt once the kernel lists it, including the toolhead serial interrupt that appears only after Klipper first opens the port, without holding up boot
-- **AND** `irqbalance` starts with those interrupts banned, so they keep their CPUs across Klipper restarts
+- **AND** when the installed `printer.cfg`, with the files it includes as Klipper reads them, names a serial port (`/dev/ttyS<n>`) for the `[mcu]` section, that port's interrupt is pinned to CPU 1; a mainboard on USB adds no pin
+- **AND** it pins each interrupt once the kernel lists it, including a serial port's interrupt that appears only after Klipper first opens the port, without holding up boot, checking every second for a minute and then every 30 seconds until it appears
+- **AND** `irqbalance` starts with those interrupts banned, so they keep their CPUs across Klipper restarts, and places every other interrupt on CPUs 0 and 3 only
 - **AND** uninstall removes unchanged drop-ins and restarts both services, which brings back QIDI's script
+
+#### Scenario: The update check runs beside Klipper's CPUs
+- **WHEN** the hourly update check runs
+- **THEN** it runs at nice 10 on CPUs 0 and 3 while it checks, publishes, or finds the printer busy
+- **AND** an install, a board read or flash, or a QIDI firmware update it starts runs at nice 0 on every CPU, as without the check's priority
+- **AND** a check started from Valve Oil UI keeps the priority it was started with
+
+#### Scenario: Programs Moonraker starts run below Moonraker
+- **WHEN** Moonraker runs the G-code metadata extractor or ffmpeg, as for a timelapse render
+- **THEN** the extractor runs at nice 0 and ffmpeg at nice 10, on Moonraker's CPUs, with the same arguments and output as before
+- **AND** other programs Moonraker starts, such as timelapse frame captures, keep Moonraker's priority
 
 #### Scenario: Operator unit changes are preserved
 - **WHEN** a file already exists at a priority or CPU tuning drop-in path without the package marker
@@ -1804,7 +1868,7 @@ The status service SHALL report while an update check runs, the timer's included
 - **THEN** the check is refused with every reason
 
 ### Requirement: Valve Oil's services run from one native program
-Normal install and update SHALL run Valve Oil's services `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, `vo-status`, and `vo-ssh-console` from one package-built native program, each under its own unit name, user, groups, sandboxing, priority, CPU pinning, memory ceiling, and restart policy. `vo-ssh-console` SHALL start only when a browser connects to it. Every interface those services offer SHALL stay as the other requirements describe it.
+Normal install and update SHALL run Valve Oil's services `vo-qidi-block`, `vo-remote-screen`, `vo-qidi-agent`, `vo-addons`, `vo-status`, and `vo-ssh-console` from one package-built native program, each under its own unit name, user, groups, sandboxing, priority, CPU pinning, and restart policy. `vo-ssh-console` SHALL start only when a browser connects to it. Every interface those services offer SHALL stay as the other requirements describe it.
 
 #### Scenario: An update from a release that ran them from Python
 - **WHEN** an install or update replaces services an earlier release ran from Python files, and the operator, VO UI, the Fluidd fork, a Klipper module, or QIDI's Moonraker extension uses them
@@ -1815,8 +1879,12 @@ Normal install and update SHALL run Valve Oil's services `vo-qidi-block`, `vo-re
 - **WHEN** a service starts
 - **THEN** no Python interpreter runs for it, and it starts whether or not the system Python or Moonraker's virtualenv is present or was changed by a QIDI update
 
+#### Scenario: Memory without a unit ceiling
+- **WHEN** a service runs on a supported printer, whose kernel has no memory cgroup controller to enforce a unit's memory ceiling
+- **THEN** its unit sets no memory ceiling, and the program holds its own memory within the resource budget, which measurement checks
+
 ### Requirement: Valve Oil's services stay within a resource budget
-The services SHALL together hold at most 15 MB of proportional memory and use less CPU than the Python services they replaced, measured at idle on each supported printer over 60 s from `/proc`, with Klipper ready and no browser connected.
+The services SHALL together hold at most 15 MB of proportional memory and use less CPU than the Python services they replaced, measured at idle on each supported printer over 60 s with Klipper ready and no browser connected. A service's CPU SHALL be measured from its unit's cgroup, so the commands it starts count toward it, and its memory per process from `/proc`.
 
 #### Scenario: The budget is checked before the program changes
 - **WHEN** a release changes the services' program
@@ -1912,3 +1980,72 @@ An install SHALL keep a copy of QIDI's firmware manifest and board images for th
 #### Scenario: Folder that doesn't match
 - **WHEN** an install finds update-folder files that don't match any restore set for the firmware
 - **THEN** the earlier copy is kept as it was if it is for the installed firmware, and removed otherwise
+
+### Requirement: The installed state is JSON that earlier releases still read
+Valve Oil SHALL record its installed state as JSON in the file `installer/package.yaml` `state.record_file` names, `config/vo_state.json`, and SHALL write the same text to `config/vo_state.yaml` before it. That text SHALL read back as the same state through the YAML parser of every release from 26.11.11.2 on. `config/vo_state.yaml` SHALL decide whether there is an installed state and which state counts. Uninstall SHALL remove both files.
+
+#### Scenario: An update from an earlier release
+- **WHEN** an install runs over a state an earlier release wrote, in YAML in `config/vo_state.yaml` only
+- **THEN** it reads that state, and leaves the same JSON text in both files
+- **AND** an earlier release's install, uninstall, restore, and update check read either file as the same state
+
+#### Scenario: A failed update leaves the earlier release's state
+- **WHEN** an install over an earlier release's state fails and puts its configuration back
+- **THEN** `config/vo_state.yaml` is as that release wrote it and there is no `config/vo_state.json`
+
+#### Scenario: The two files differ
+- **WHEN** `config/vo_state.yaml` differs from `config/vo_state.json`, as after an earlier release wrote it following a downgrade, or a run that stopped between the two writes
+- **THEN** the state in `config/vo_state.yaml` counts, in the printer, its backups, and its snapshots, and the next write puts it in both files
+- **AND** when `config/vo_state.yaml` instead holds a later release's pointer naming `config/vo_state.json`, the record counts, and without the record the state is refused as unreadable
+
+#### Scenario: Only the record is left
+- **WHEN** `config/vo_state.json` is there without `config/vo_state.yaml`, as an earlier release's uninstall leaves it
+- **THEN** there is no installed state, and the next install or uninstall removes the record
+
+#### Scenario: A state earlier releases would read differently
+- **WHEN** a state holds a fractional number, or a key longer than earlier releases' parser reads
+- **THEN** writing it fails before either file changes, and characters that parser refuses or changes are written as escapes
+- **AND** `scripts/check_release_manifest_loads.py` fails when a published release's own code reads a state this release writes differently, by the name the new package description gives or, from 26.11.22.3 on, by its own
+
+### Requirement: A run reads the installed state once and writes it only when it changes
+An installer run, including the hourly update check, SHALL parse the installed state at most once while neither of its files changes, and SHALL NOT write either file, or the copy of the system ledger kept beside the config folder, when what it would write is already there.
+
+#### Scenario: The hourly check on an idle printer
+- **WHEN** the update check runs, and on an enrolled idle printer whose release is current goes on to reconcile the system changes, which change nothing
+- **THEN** it parses the installed state once, and neither state file nor the ledger's copy is written
+
+### Requirement: Valve Oil's Klipper answers status queries at once
+Valve Oil's Klipper SHALL answer a status query that isn't a subscription with the objects' status when it is asked, rather than at the next pass of its subscription updates, and SHALL keep sending each subscriber every change once a second as before.
+
+#### Scenario: A client asks for the printer's state
+- **WHEN** a client, through Moonraker or Klipper's API socket, queries the status of Klipper's objects without subscribing, as Valve Oil's status service does
+- **THEN** Klipper answers at once with the fields asked for, each field it doesn't have as null and an object it doesn't have as empty
+- **AND** the next subscription update still carries every change since the last one, including a change the query already showed
+- **AND** a Box temperature reads as the subscription last reported it while it stays within 0.1 °C of that
+
+### Requirement: The add-ons page reads add-ons' state without repeating work
+The add-ons service SHALL keep the add-on list it read across its own restarts and the printer's, while the package, the add-ons' folders and records, the unit files, and the home folder stay as they were when it was read and the service's program is the same. Each installed add-on's service state SHALL be read when the list is asked for. Tailscale's and ZeroTier's connection state SHALL be at most one poll of the page old, 10 seconds, and SHALL be current after an action of theirs.
+
+#### Scenario: The printer starts with nothing changed
+- **WHEN** the add-ons service starts and the list it kept was read by the same program from what is on disk now
+- **THEN** it answers with that list at once, without running `addons.sh list`
+- **AND** a changed package, add-on, unit, or home folder, or another program build, reads the list again as at a first start
+
+#### Scenario: An add-on's service stops
+- **WHEN** an installed add-on's service stops or fails after the list was read
+- **THEN** the next list the page gets shows the service's state now
+
+#### Scenario: Several viewers or a running change
+- **WHEN** the page polls more often than every 10 seconds, because a change runs or more than one page is open
+- **THEN** Tailscale's and ZeroTier's programs are asked once in 10 seconds, and their actions (log in, log out, join, leave) and finished add-on changes are followed by a fresh answer
+
+### Requirement: A bundle carries its manifest and runtime ready to use
+A release bundle SHALL carry JSON twins of `installer/package.yaml` and `installer/supported_upgrade_sources.yaml`, each recording the SHA-256 of the YAML text it was made from, and its runtime (`installer/runtime/` and `scripts/`) compiled by the printers' Python. The installer SHALL read a twin only while that hash matches the YAML beside it, and Python SHALL use a compiled file only while its source keeps the modification time and size it was compiled from.
+
+#### Scenario: A bundle as built
+- **WHEN** an installer process starts from a release bundle on a printer
+- **THEN** it reads the manifest and the upgrade envelope from their twins and imports its runtime from the compiled files, without parsing the YAML or compiling the runtime
+
+#### Scenario: A source changed after the build
+- **WHEN** a bundle's YAML or Python source is changed after the build, by a sideload or on the printer
+- **THEN** the installer reads the changed YAML and runs the changed Python, as from a bundle without twins or compiled files

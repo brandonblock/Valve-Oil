@@ -119,15 +119,20 @@
 #   console each time, and slicers send it at every layer. It still applies
 #   the values every time, but writes them only when they change or when
 #   it's sent without ADVANCE or SMOOTH_TIME.
+# - G-code templates (both Klippers): once Klipper is ready, the templates
+#   it compiled are saved for its next start by vo_klipper_jinja_cache, which
+#   the installer puts in Klipper's virtualenv.
 
 import gc
 import hashlib
 import inspect
 import json
+import linecache
 import logging
 import math
 import re
 import shlex
+import sys
 import time
 
 import gcode
@@ -240,6 +245,52 @@ def source_hash(func):
     return hashlib.sha256(source.replace("\r", "").encode()).hexdigest()
 
 
+def _block_hash(func):
+    """source_hash of the function's lines up to where its indentation
+    ends, without the tokenizer inspect.getsource runs: a line back at or
+    left of the def ends it, and comments count when they're indented as
+    far as its body, as inspect counts them. None when it can't be cut."""
+    code = getattr(func, "__code__", None)
+    if code is None or hasattr(func, "__wrapped__"):
+        return None
+    linecache.checkcache(code.co_filename)
+    lines = linecache.getlines(code.co_filename)
+    start = code.co_firstlineno - 1
+    if not 0 <= start < len(lines):
+        return None
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    body = None
+    last = start + 1
+    for index in range(start + 1, len(lines)):
+        line = lines[index]
+        stripped = line.lstrip()
+        if not stripped:
+            continue
+        column = len(line) - len(stripped)
+        if stripped.startswith("#"):
+            if body is not None and column >= body:
+                last = index + 1
+            continue
+        if column <= indent:
+            break
+        if body is None:
+            body = column
+        last = index + 1
+    source = "".join(lines[start:last])
+    return hashlib.sha256(source.replace("\r", "").encode()).hexdigest()
+
+
+def source_matches(func, expected):
+    """Whether func's source hashes as `expected` (source_hash).
+
+    inspect.getsource tokenizes each function, about 0.3 s of QIDI Klipper's
+    start on the printers for the functions here. The cut by indentation
+    gives the same text for QIDI's functions, and a cut that hashes as
+    expected is the whole function: what follows it in the file ends the
+    block. Any other cut is checked with inspect, as before."""
+    return _block_hash(func) == expected or source_hash(func) == expected
+
+
 def _replace(cls, name, label, new):
     """Put new on cls in place of name when the current one is QIDI's
     original. Returns True when the fix is in place."""
@@ -253,7 +304,7 @@ def _replace(cls, name, label, new):
         inner = getattr(inner, "__wrapped__", None)
     # A wrapper's source hashes as the function it wraps; don't replace it.
     if current is None or hasattr(current, "__wrapped__") \
-            or source_hash(current) != ORIGINALS[label]:
+            or not source_matches(current, ORIGINALS[label]):
         return False
     setattr(new, MARKER, True)
     new.__name__ = name
@@ -365,8 +416,9 @@ def _fix_check_active():
 
 
 def _fix_lost_mcus(printer):
-    if ORIGINALS["SerialReader.raw_send_wait_ack"] != source_hash(
-            serialhdl.SerialReader.__dict__.get("raw_send_wait_ack")) \
+    if not source_matches(
+            serialhdl.SerialReader.__dict__.get("raw_send_wait_ack"),
+            ORIGINALS["SerialReader.raw_send_wait_ack"]) \
             and not getattr(serialhdl.SerialReader.__dict__.get(
                 "raw_send_wait_ack"), MARKER, False):
         return False
@@ -627,6 +679,10 @@ class GCodeRequestQueue:
         return eventtime + max(0., next_time - REQUEST_AHEAD - est_print_time)
 
     def _flush_notification(self, print_time, clock):
+        if not self.rqueue:
+            # Every step flush calls this for every queue. An empty one has
+            # nothing to send and its timer is already at NEVER.
+            return
         eventtime = self.reactor.monotonic()
         est_print_time = self.mcu.estimated_print_time(eventtime)
         self._release(min(print_time, est_print_time + REQUEST_AHEAD),
@@ -705,7 +761,7 @@ def _pin_set_pin(self, print_time, value, is_resend=False):
 
 def _fix_pin_requests():
     current = output_pin.PrinterOutputPin.__dict__.get("_set_pin")
-    if source_hash(current) == ORIGINALS["PrinterOutputPin._set_pin"]:
+    if source_matches(current, ORIGINALS["PrinterOutputPin._set_pin"]):
         _SET_PIN[0] = current
     return all((
         _replace(fan.Fan, "set_speed_from_command",
@@ -1114,6 +1170,10 @@ class KlipperFixes:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.heaters = []
+        # Before the other ready handlers, so templates this configuration no
+        # longer uses are released before Klipper freezes what it holds.
+        self.printer.register_event_handler("klippy:ready",
+                                            self._save_templates)
         if _motion_queuing_module is not None:
             # Klipper 0.14 and later: Valve Oil's Klipper already has these.
             logging.info("vo_klipper_fixes: not needed; this Klipper has "
@@ -1189,6 +1249,25 @@ class KlipperFixes:
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("klippy:disconnect",
                                             self._disconnect)
+
+    def _save_templates(self):
+        """Save Klipper's compiled G-code templates for its next start
+        (vo_klipper_jinja_cache, which a .pth file loads in Klipper's
+        virtualenv before Klipper reads its configuration)."""
+        cache = sys.modules.get("vo_klipper_jinja_cache")
+        if cache is None:
+            return
+        try:
+            stats = cache.stats()
+            saved = cache.save()
+        except Exception:
+            logging.exception("vo_klipper_fixes: saving the G-code template "
+                              "cache failed")
+            return
+        if stats is not None:
+            logging.info("vo_klipper_fixes: G-code templates: %d, %d of them "
+                         "compiled%s", stats["used"], stats["compiled"],
+                         "" if saved is None else "; template cache saved")
 
     def _connect(self):
         pheaters = self.printer.lookup_object("heaters", None)

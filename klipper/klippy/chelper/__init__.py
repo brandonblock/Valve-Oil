@@ -4,7 +4,6 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import os, logging
-import cffi
 
 
 ######################################################################
@@ -333,6 +332,33 @@ pyhelper_logging_callback = None
 def logging_callback(msg):
     logging.error(FFI_main.string(msg))
 
+# Valve Oil: the digest _chelper_cdef.py records of the declarations it was
+# made from
+def defs_sha256():
+    import hashlib
+    return hashlib.sha256("\0".join(defs_all).encode()).hexdigest()
+
+# Valve Oil: an FFI with defs_all declared. _chelper_cdef.py holds them
+# already parsed (cffi's out-of-line ABI mode), so Klipper doesn't load
+# pycparser and parse them at every start, which took about 1.3 s and 4 MB
+# on the printers. scripts/build_klipper_chelper.py makes it from defs_all,
+# and it is used only when made from these exact declarations.
+def _declared_ffi():
+    try:
+        from . import _chelper_cdef
+        if _chelper_cdef.DEFS_SHA256 == defs_sha256():
+            return _chelper_cdef.ffi
+        logging.info("chelper: _chelper_cdef.py is for other declarations;"
+                     " parsing them")
+    except Exception:
+        logging.info("chelper: _chelper_cdef.py can't be used; parsing the"
+                     " declarations", exc_info=True)
+    import cffi
+    ffi = cffi.FFI()
+    for d in defs_all:
+        ffi.cdef(d)
+    return ffi
+
 # Return the Foreign Function Interface api to the caller
 def get_ffi():
     global FFI_main, FFI_lib, pyhelper_logging_callback
@@ -340,9 +366,7 @@ def get_ffi():
         # Check if library needs to be built, and build if so
         destlib = check_build_c_library()
         # Open library
-        FFI_main = cffi.FFI()
-        for d in defs_all:
-            FFI_main.cdef(d)
+        FFI_main = _declared_ffi()
         FFI_lib = FFI_main.dlopen(destlib)
         # Setup error logging
         pyhelper_logging_callback = FFI_main.callback("void func(const char *)",

@@ -81,6 +81,14 @@ pub trait Handler: Send + Sync + 'static {
     fn notification(&self, connection: &Connection, method: &str, params: Option<Value>) {
         let _ = (connection, method, params);
     }
+
+    /// Whether [`Handler::notification`] takes notifications of `method`. Moonraker sends an agent every notification
+    /// (process stats each second, history, files, services), and those it doesn't take are dropped after reading only
+    /// their method, rather than built whole.
+    fn takes(&self, method: &str) -> bool {
+        let _ = method;
+        true
+    }
 }
 
 /// A handler that answers nothing, for a connection that only makes calls.
@@ -298,6 +306,15 @@ impl Connection {
     }
 
     fn dispatch(&self, raw: &[u8], handler: &Arc<dyn Handler>) {
+        if let Ok(Head {
+            method: Some(method),
+            id: false,
+        }) = serde_json::from_slice::<Head>(raw)
+        {
+            if !handler.takes(&method) {
+                return;
+            }
+        }
         let Ok(Value::Object(mut message)) = serde_json::from_slice::<Value>(raw) else {
             return;
         };
@@ -349,6 +366,47 @@ impl Connection {
     }
 }
 
+/// A message's `method` and whether it has an `id`, read without building the rest.
+struct Head {
+    method: Option<String>,
+    id: bool,
+}
+
+impl<'de> serde::Deserialize<'de> for Head {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Head, D::Error> {
+        struct Fields;
+        impl<'de> serde::de::Visitor<'de> for Fields {
+            type Value = Head;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON-RPC message")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Head, M::Error> {
+                let mut head = Head {
+                    method: None,
+                    id: false,
+                };
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        // A method that isn't text is taken whole, as before.
+                        "method" => head.method = map.next_value::<Value>()?.as_str().map(str::to_string),
+                        "id" => {
+                            head.id = true;
+                            map.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                        _ => {
+                            map.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(head)
+            }
+        }
+        deserializer.deserialize_map(Fields)
+    }
+}
+
 /// Send `{"id": 1, "method": method, "params": params}` to the socket at `path` and return the `result` of the
 /// answer with id 1, as vo-status asks Klipper's API socket. Fails when no answer comes within `timeout`.
 pub fn request_once(path: &Path, method: &str, params: Value, timeout: Duration) -> Result<Value, Error> {
@@ -359,7 +417,8 @@ pub fn request_once(path: &Path, method: &str, params: Value, timeout: Duration)
     request.push(ETX);
     stream.write_all(&request)?;
     let mut buffer = Vec::new();
-    let mut chunk = vec![0u8; 65536];
+    // On the stack: musl maps and unmaps a heap buffer this size on each call.
+    let mut chunk = [0u8; 16384];
     loop {
         while let Some(end) = buffer.iter().position(|byte| *byte == ETX) {
             let raw: Vec<u8> = buffer.drain(..=end).collect();
@@ -480,6 +539,30 @@ pub(crate) mod tests {
         fn notification(&self, _connection: &Connection, method: &str, params: Option<Value>) {
             self.notified.lock().unwrap().push((method.to_string(), params));
         }
+
+        fn takes(&self, method: &str) -> bool {
+            method != "notify_proc_stat_update"
+        }
+    }
+
+    #[test]
+    fn a_messages_head_is_read_without_the_rest() {
+        let head = |raw: &str| {
+            serde_json::from_str::<Head>(raw)
+                .map(|head| (head.method, head.id))
+                .ok()
+        };
+        assert_eq!(
+            head(r#"{"jsonrpc":"2.0","method":"notify_proc_stat_update","params":[{"a":[1,{"b":null}]}]}"#),
+            Some((Some("notify_proc_stat_update".into()), false))
+        );
+        assert_eq!(
+            head(r#"{"method":"notify_\u0073tatus","id":null}"#),
+            Some((Some("notify_status".into()), true))
+        );
+        assert_eq!(head(r#"{"id":3,"result":{}}"#), Some((None, true)));
+        assert_eq!(head(r#"{"method":5}"#), Some((None, false)));
+        assert_eq!(head("[1]"), None);
     }
 
     #[test]
@@ -538,6 +621,10 @@ pub(crate) mod tests {
             notified: Mutex::new(Vec::new()),
         });
         let _connection = Connection::connect(&fake.path, agent.clone()).unwrap();
+        // A notification the handler doesn't take is dropped.
+        fake.to_client
+            .send(json!({"jsonrpc": "2.0", "method": "notify_proc_stat_update", "params": [{"cpu": 1}]}))
+            .unwrap();
         fake.to_client
             .send(json!({"jsonrpc": "2.0", "method": "notify_status_update", "params": [{"x": 1}]}))
             .unwrap();
@@ -561,8 +648,8 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(
-            agent.notified.lock().unwrap()[0],
-            ("notify_status_update".to_string(), Some(json!([{"x": 1}])))
+            *agent.notified.lock().unwrap(),
+            [("notify_status_update".to_string(), Some(json!([{"x": 1}])))]
         );
     }
 

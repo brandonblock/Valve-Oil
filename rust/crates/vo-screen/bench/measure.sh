@@ -1,7 +1,7 @@
 #!/bin/sh
 # Measures the VO screen against its budget on a printer that isn't printing: CPU, memory, time to the first frame,
-# and tap-to-panel time for scripted taps, on each screen it is asked for. Stops QIDI's touchscreen app while it runs
-# and starts it again after, and puts the backlight back as it was.
+# and tap-to-panel time for scripted taps, on each screen it is asked for. Stops the touchscreen app that runs, the
+# installed VO screen or QIDI's app, while it runs and starts it again after, and puts the backlight back as it was.
 #
 #   sh measure.sh DIR [SECONDS] [SCREENS]
 #
@@ -10,25 +10,36 @@
 # starts the VO screen, taps the rail to the screen (or asks for standby), measures CPU over SECONDS (60 by default),
 # then taps between Home and the screen TAPS times each way (10 by default), GAP seconds apart (1.5 by default).
 # Nothing is sent to Klipper; nothing moves or heats. Each tap's frame is logged with its stages, page faults, and
-# context switches (`tap-stages`).
+# context switches (`tap-stages`). SAVER (clock, off, logo, gallery, spools, stats, or rain) runs every screen but
+# printing through print_relay.py with Klipper's own status and that screensaver in place of the saved one, so
+# standby can be measured with each screensaver without changing the printer's setting; its logs are
+# run-<screen>-<saver>.log. With SAVER, standby comes from a sleep time of a minute, as it comes on a printer, rather
+# than from the control file, so the screensaver reads what it shows as it would.
 set -u
 DIR=$1
 SECONDS_EACH=${2:-60}
 SCREENS=${3:-"home printing files box settings standby"}
 TAPS=${TAPS:-10}
 GAP=${GAP:-1.5}
+SAVER=${SAVER:-}
 BACKLIGHT=/sys/class/backlight/backlight/brightness
 cd "$DIR" || exit 1
 BRIGHTNESS=$(cat "$BACKLIGHT" 2>/dev/null || echo "")
 VO_PID=""
 RELAY_PID=""
+APPS=""
+for app in vo-screen qidi-client; do
+  systemctl is-active --quiet "$app" && APPS="$APPS $app"
+done
 
 restore() {
   [ -n "$VO_PID" ] && kill "$VO_PID" 2>/dev/null
   [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null
   [ -n "$BRIGHTNESS" ] && echo "$BRIGHTNESS" > "$BACKLIGHT" 2>/dev/null
-  systemctl --no-ask-password start qidi-client
-  echo "qidi-client: $(systemctl is-active qidi-client)"
+  for app in $APPS; do
+    systemctl --no-ask-password start "$app"
+    echo "$app: $(systemctl is-active "$app")"
+  done
 }
 trap restore EXIT INT TERM
 
@@ -46,19 +57,29 @@ rail_y() {
   esac
 }
 
-# One run on one screen.
+# One run on one screen; the log is run-<log>.log.
 run() {
   name=$1
-  rm -f "run-$name.log" ctl
-  mkfifo ctl
-  VO_SCREEN_LOG="$DIR/run-$name.log" VO_SCREEN_CONTROL="$DIR/ctl" ./vo-services screen &
+  log=${2:-$1}
+  : > "run-$log.log"
+  [ -p ctl ] || mkfifo ctl
+  VO_SCREEN_LOG="$DIR/run-$log.log" VO_SCREEN_CONTROL="$DIR/ctl" ./vo-services screen &
   VO_PID=$!
+  sleep 0.5
+  # A program that didn't start leaves nobody to read the control file, and the taps below would wait for good.
+  if ! kill -0 "$VO_PID" 2>/dev/null; then
+    echo "$log: vo-services didn't start (a folder mounted noexec, such as /dev/shm, can't run it)"
+    VO_PID=""
+    return 1
+  fi
   i=0
-  while ! grep -q first-ready-frame "run-$name.log" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  while ! grep -q first-ready-frame "run-$log.log" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
   # After the screen has drawn every screen once, as an operator's first touch would come.
   sleep 3
   y=$(rail_y "$name")
-  if [ "$name" = standby ]; then
+  if [ "$name" = standby ] && [ -n "$SAVER" ]; then
+    sleep 62
+  elif [ "$name" = standby ]; then
     echo standby > ctl
   elif [ "$y" != 98 ]; then
     # Home is already on the screen, and a tap that changes nothing would count the next second's frame.
@@ -98,13 +119,15 @@ run() {
   kill "$VO_PID"
   wait "$VO_PID" 2>/dev/null
   VO_PID=""
-  first=$(grep -m1 ' first-frame' "run-$name.log" | sed 's/.* at \([0-9]*\) ms.*/\1/')
-  ready=$(grep -m1 'first-ready-frame' "run-$name.log" | sed 's/.* at \([0-9]*\) ms.*/\1/')
-  taps=$(grep -o 'touch-to-panel [0-9.]*' "run-$name.log" | awk '{print $2}' | sort -n | awk '{a[NR]=$1} END {printf "median %.1f ms, p90 %.1f ms, max %.1f ms over %d", a[int((NR+1)/2)], a[int((NR*9+9)/10)], a[NR], NR}')
-  echo "$name: CPU ${cpu}% over ${SECONDS_EACH} s, RSS ${rss_idle} kB on the screen, ${rss} kB after taps (peak ${hwm} kB, program pages ${file} kB), first frame ${first} ms, first frame with Klipper ${ready} ms, tap to panel ${taps}"
+  first=$(grep -m1 ' first-frame' "run-$log.log" | sed 's/.* at \([0-9]*\) ms.*/\1/')
+  ready=$(grep -m1 'first-ready-frame' "run-$log.log" | sed 's/.* at \([0-9]*\) ms.*/\1/')
+  taps=$(grep -o 'touch-to-panel [0-9.]*' "run-$log.log" | awk '{print $2}' | sort -n | awk '{a[NR]=$1} END {printf "median %.1f ms, p90 %.1f ms, max %.1f ms over %d", a[int((NR+1)/2)], a[int((NR*9+9)/10)], a[NR], NR}')
+  echo "$log: CPU ${cpu}% over ${SECONDS_EACH} s, RSS ${rss_idle} kB on the screen, ${rss} kB after taps (peak ${hwm} kB, program pages ${file} kB), first frame ${first} ms, first frame with Klipper ${ready} ms, tap to panel ${taps}"
 }
 
-systemctl --no-ask-password stop qidi-client || exit 1
+for app in $APPS; do
+  systemctl --no-ask-password stop "$app" || exit 1
+done
 sleep 1
 for screen in $SCREENS; do
   if [ "$screen" = printing ]; then
@@ -113,6 +136,18 @@ for screen in $SCREENS; do
     sleep 1
     export VO_MOONRAKER_SOCKET="$DIR/print.sock"
     run printing
+    unset VO_MOONRAKER_SOCKET
+    kill "$RELAY_PID" 2>/dev/null
+    RELAY_PID=""
+  elif [ -n "$SAVER" ]; then
+    sleep_arg=""
+    [ "$screen" = standby ] && sleep_arg="--sleep 1"
+    # shellcheck disable=SC2086
+    python3 print_relay.py --listen "$DIR/saver.sock" --status real --screensaver "$SAVER" $sleep_arg &
+    RELAY_PID=$!
+    sleep 1
+    export VO_MOONRAKER_SOCKET="$DIR/saver.sock"
+    run "$screen" "$screen-$SAVER"
     unset VO_MOONRAKER_SOCKET
     kill "$RELAY_PID" 2>/dev/null
     RELAY_PID=""

@@ -266,11 +266,16 @@ pub struct Mask {
     pub coverage: Vec<u8>,
 }
 
-/// Rasterized icons by icon and size, and the layers of steps that are slow to draw ([`crate::gfx::canvas::Canvas::layer`]).
+/// Rasterized icons by icon and size, the layers of steps that are slow to draw ([`crate::gfx::canvas::Canvas::layer`]),
+/// and the screensavers' still parts ([`crate::gfx::canvas::Canvas::still`]), which the app drops when they no
+/// longer show.
 #[derive(Default)]
 pub struct Icons {
     cache: RefCell<HashMap<(Icon, u32), Rc<Mask>>>,
     pub layers: RefCell<crate::gfx::hash::FxHashMap<u64, Rc<crate::gfx::image::Image>>>,
+    pub stills: RefCell<crate::gfx::hash::FxHashMap<u64, Rc<crate::gfx::image::Image>>>,
+    /// The coverage buffer circles and lines are worked out in, kept so each shape doesn't allocate its own.
+    pub coverage: RefCell<Vec<f32>>,
 }
 
 impl Icons {

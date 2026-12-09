@@ -275,6 +275,16 @@ describe('shownButtons', () => {
     expect(shown(b, SLOT_2A)).toEqual({ load: true, unload: false, eject: true, cut: false })
   })
 
+  it('hides Load with Use QIDI Box off and keeps Unload and Eject for a slot loaded before it went off', () => {
+    // A Box slot's Load drives the Box whatever Use QIDI Box says, and with the Box's tube off for the external spool
+    // it fed the slot's filament out of the hub (2026-12-09).
+    const b = box({ commands: VALVE_OIL_COMMANDS, variables: { enable_box: 0, last_load_slot: 'slot5' }, status: { ...inlets(SLOT_2A, SLOT_2B), box_extras: { b_endstop_state: 0 } } })
+    expect(slotActions(b, slotByIndex(b, SLOT_2A)!).load).toBe(false)
+    expect(shown(b, SLOT_2A)).toEqual({ load: false, unload: false, eject: true, cut: false })
+    expect(slotActions(b, slotByIndex(b, SLOT_2B)!)).toMatchObject({ unload: true, eject: true })
+    expect(shown(b, SLOT_2B)).toEqual({ load: false, unload: true, eject: true, cut: true })
+  })
+
   it('shows an empty slot none of them', () => {
     expect(shown(box({ commands: VALVE_OIL_COMMANDS }), SLOT_2B)).toEqual({ load: false, unload: false, eject: false, cut: false })
   })
@@ -352,11 +362,6 @@ describe('the external spool with no Box', () => {
     expect(slotActions(b, slotByIndex(b, QIDI_BOX_EXTERNAL_SLOT)!).hint).toBeNull()
   })
 
-  it('leaves loading the external spool to the Box’s flows when a Box is connected', () => {
-    const b = box({ commands: VALVE_OIL_COMMANDS, lists: DATABASE, status: toolhead(false) })
-    expect(offered(b, QIDI_BOX_EXTERNAL_SLOT)).toEqual(['cut', 'edit'])
-  })
-
   describe('with a Box connected', () => {
     const withBox = (detected: boolean, hub: number | null, options: Parameters<typeof box>[0] = {}) =>
       box({
@@ -376,15 +381,34 @@ describe('the external spool with no Box', () => {
       expect(offered(withBox(true, 0), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
       expect(offered(withBox(true, null), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
       expect(offered(withBox(false, 1), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
-      expect(offered(withBox(false, 1), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('load')
+    })
+
+    it('loads into an empty toolhead while the Box hub is clear, whatever QIDI last loaded, with Use QIDI Box on or off', () => {
+      // QIDI runs its external-spool load for slot 16 into an empty toolhead whatever last_load_slot says.
+      for (const enable_box of [1, 0]) {
+        const b = withBox(false, 1, { variables: { enable_box } })
+        expect(offered(b, QIDI_BOX_EXTERNAL_SLOT)).toContain('load')
+        expect(boxCommands.load(b, QIDI_BOX_EXTERNAL_SLOT)).toBe('LOAD_FILAMENT_CONTROL SLOT=16')
+        expect(shownButtons(b, slotByIndex(b, QIDI_BOX_EXTERNAL_SLOT)!)).toEqual({ load: true, unload: false, eject: false, cut: false })
+      }
+    })
+
+    it('hides the Load with filament at the toolhead, through the hub, or an unknown hub', () => {
+      for (const [detected, hub] of [[true, 1], [false, 0], [false, null]] as const) {
+        const b = withBox(detected, hub)
+        expect(offered(b, QIDI_BOX_EXTERNAL_SLOT)).not.toContain('load')
+        expect(shownButtons(b, slotByIndex(b, QIDI_BOX_EXTERNAL_SLOT)!).load).toBe(false)
+      }
+      expect(shownButtons(withBox(true, 1), slotByIndex(withBox(true, 1), QIDI_BOX_EXTERNAL_SLOT)!).unload).toBe(true)
     })
 
     it.each<[string, Parameters<typeof box>[0]]>([
       ['a print is running', { status: { print_stats: { state: 'printing' } } }],
       ['a print is paused', { status: { print_stats: { state: 'paused' } } }],
       ['a flow is running', { status: { multi_color_controller: { task: { current_queue: ['BOX_LOAD'], current_step: 'BOX_LOAD', is_paused: false } } } }],
-    ])('doesn’t unload it while %s', (_, options) => {
+    ])('doesn’t unload or load it while %s', (_, options) => {
       expect(offered(withBox(true, 1, options), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('unload')
+      expect(offered(withBox(false, 1, options), QIDI_BOX_EXTERNAL_SLOT)).not.toContain('load')
     })
   })
 

@@ -11,7 +11,7 @@ vi.mock('./locales/ru/app.json', async (importOriginal) => {
   return importOriginal()
 })
 
-import { initLanguage, languageStore, setLanguage } from './index'
+import { clockStore, initLanguage, languageStore, locale, setClock, setLanguage } from './index'
 
 it('keeps the latest language when an earlier translation finishes loading afterward', async () => {
   const values = new Map<string, string>()
@@ -61,6 +61,52 @@ it('sets the document language from the saved UI choice before the first render'
     expect(languageStore.get()).toEqual({ lang: 'ru', choice: 'ru' })
     expect(document.documentElement.lang).toBe('ru')
   } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  ['de-DE', 'en', '9 Dec, 15:04'],
+  ['nl', 'en', '9 Dec, 15:04'],
+  ['en-US', 'en', 'Dec 9, 3:04 PM'],
+  ['en-GB', 'en', '9 Dec, 15:04'],
+  ['de-DE', 'es', '9 dic, 15:04'],
+])('formats times for a %s browser showing %s with its own clock', async (browser, lang, expected) => {
+  vi.stubGlobal('localStorage', { getItem: () => lang, setItem: () => {} })
+  vi.stubGlobal('navigator', { languages: [browser], language: browser })
+  vi.stubGlobal('document', { documentElement: { lang: 'en' } })
+  try {
+    await setLanguage(lang as 'en' | 'es')
+    const when = new Date(2026, 11, 9, 15, 4).toLocaleString(locale(), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    expect(when.replace(/\s/g, ' ')).toBe(expected)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  ['en-US', '24', 'Dec 9, 15:04'],
+  ['en-GB', '12', '9 Dec, 3:04 pm'],
+  ['de-DE', '12', '9 Dec, 3:04 pm'],
+  ['en-US', 'auto', 'Dec 9, 3:04 PM'],
+] as const)('formats times for a %s browser with the clock set to %s', async (browser, clock, expected) => {
+  const values = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => (key === 'vo-language' ? 'en' : values.get(key) ?? null),
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  })
+  vi.stubGlobal('navigator', { languages: [browser], language: browser })
+  vi.stubGlobal('document', { documentElement: { lang: 'en' } })
+  try {
+    await setLanguage('en')
+    setClock(clock)
+    expect(clockStore.get()).toBe(clock)
+    expect(values.get('vo-clock')).toBe(clock === 'auto' ? undefined : clock)
+    const when = new Date(2026, 11, 9, 15, 4).toLocaleString(locale(), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    expect(when.replace(/\s/g, ' ')).toBe(expected)
+  } finally {
+    setClock('auto')
     vi.unstubAllGlobals()
   }
 })

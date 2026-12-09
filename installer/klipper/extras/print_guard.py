@@ -16,14 +16,19 @@
 #
 # Commands run inside a print that has already started (a resume, M24 on a
 # paused print) aren't held up: the installer doesn't run while a print does.
+#
+# Nor does a print start while vo_probe_offset_notice holds a probe Z offset
+# reset the operator hasn't acknowledged, since the nozzle sits at a different
+# height than the operator last printed with. Box drying still starts.
 
 import errno
 import fcntl
 import logging
 import os
 
-COMMANDS = ("SDCARD_PRINT_FILE", "SDCARD_POWER_OFF_CONTINUES_PINT_FILE", "M24",
-            "BOX_START_DRYING", "ENABLE_BOX_DRY")
+PRINT_COMMANDS = ("SDCARD_PRINT_FILE", "SDCARD_POWER_OFF_CONTINUES_PINT_FILE",
+                  "M24")
+COMMANDS = PRINT_COMMANDS + ("BOX_START_DRYING", "ENABLE_BOX_DRY")
 INSTALLER_LOCK = ".vo_installer.lock"
 FIRMWARE_UPDATE_RECORD = ".vo_firmware_update_pending.json"
 
@@ -46,10 +51,11 @@ class PrintGuard:
                                             desc=self.gcode.gcode_help.get(name))
 
     def _print_active(self):
-        eventtime = self.printer.get_reactor().monotonic()
         print_stats = self.printer.lookup_object("print_stats", None)
         sd = self.printer.lookup_object("virtual_sdcard", None)
-        return ((print_stats is not None and print_stats.get_status(eventtime).get("state")
+        # print_stats' state, not its status, which also works out the
+        # filament used.
+        return ((print_stats is not None and print_stats.state
                  in ("printing", "paused", "extracting"))
                 or (sd is not None and sd.is_active()))
 
@@ -74,6 +80,12 @@ class PrintGuard:
                     logging.info("vo_print_guard: %s refused: firmware update pending", name)
                     raise gcmd.error("A QIDI firmware update hasn't finished. Finish it with Update now "
                                      "or ./install.sh first.")
+                notice = self.printer.lookup_object("vo_probe_offset_notice", None)
+                if name in PRINT_COMMANDS and notice is not None and notice.pending():
+                    logging.info("vo_print_guard: %s refused: probe offset reset not acknowledged", name)
+                    raise gcmd.error("Valve Oil reset the probe's Z offset to QIDI's value, which changes how high "
+                                     "the nozzle prints. Acknowledge it in Valve Oil UI, on the VO screen, or in "
+                                     "Fluidd, or with VO_PROBE_OFFSET_ACKNOWLEDGE, then start the print again.")
                 return original(gcmd)
             finally:
                 os.close(handle)

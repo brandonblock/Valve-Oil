@@ -5,10 +5,12 @@ cases also hold the installer and the launcher to the same marker."""
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import io
 import json
 import os
 import shutil
+import sys
 import types
 import unittest
 from pathlib import Path
@@ -168,6 +170,29 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(started["args"], ["/home/qidi/klippy-env/bin/python", *QIDI_ARGS[1:]])
         self.assertEqual(self.status()["code"], "arguments_unrecognized")
 
+    def test_a_tree_staged_with_its_bytecode_still_starts(self):
+        # Install compiles the tree with Klipper's Python, so Klipper's first start on it reads bytecode instead of
+        # compiling every module. The bytecode is beside the files the marker records and changes none of them.
+        for python in (Path(sys.executable), self.root / "missing-python"):
+            with self.subTest(python=python.name):
+                manifest, tree_source = fake_klipper_tree(self.root, load_manifest(REPO_ROOT / "installer/package.yaml"),
+                                                          FIRMWARE, unit=False)
+                shutil.rmtree(self.tree)
+                with tree_source:
+                    tree = klipper_tree.plan(
+                        source=klipper_tree.TREE_SOURCE, printer="max4", firmware=FIRMWARE, package_version="test",
+                        extra_modules=(), qidi_modules=manifest.system_optimizations.klipper_tree.modules_for(FIRMWARE),
+                    )
+                    klipper_tree.stage(tree, self.tree, qidi_klippy=self.qidi, soc=SOC, python=python)
+                    self.assertEqual(klipper_tree.state(self.tree, tree), klipper_tree.CURRENT)
+                    modules = [path for path in self.tree.rglob("*.py")]
+                    compiled = [Path(importlib.util.cache_from_source(str(path))).is_file() for path in modules]
+                    self.assertTrue(modules)
+                    # A Python that can't run leaves the tree as it would be without the bytecode.
+                    self.assertEqual(compiled, [python.exists()] * len(modules))
+                    self.assertEqual(self.start()["args"][1], str(self.tree / "klippy/klippy.py"))
+                    self.assertEqual(self.status()["running"], "valve_oil")
+
     def test_three_starts_without_ready_fall_back_until_chosen_again(self):
         for attempt in (1, 2, 3):
             self.start()
@@ -261,9 +286,69 @@ class InstallHoldTests(unittest.TestCase):
 
 
 class PackageTreeTests(unittest.TestCase):
+    def test_the_prepared_c_declarations_are_the_trees_own(self):
+        # chelper loads _chelper_cdef.py in place of parsing its declarations at every start, and only while it was
+        # made from them; scripts/build_klipper_chelper.py makes it again after they change.
+        chelper = klipper_tree.TREE_SOURCE / "klippy/chelper"
+        source = load_source("vo_chelper_under_test", chelper / "__init__.py")
+        prepared = (chelper / "_chelper_cdef.py").read_text(encoding="utf-8")
+        self.assertIn(f"\nDEFS_SHA256 = {source.defs_sha256()!r}\n", prepared)
+        try:
+            import cffi
+        except ImportError:
+            return
+        ffi = cffi.FFI()
+        for declarations in source.defs_all:
+            ffi.cdef(declarations)
+        ffi.set_source("_chelper_cdef", None)
+        generated = temp_path("vo-chelper-cdef-") / "_chelper_cdef.py"
+        ffi.emit_python_code(str(generated))
+        self.assertIn(generated.read_text(encoding="utf-8"), prepared)
+
     def test_the_package_tree_has_moonrakers_config_and_docs_folders(self):
         # Moonraker warns `Supplied path (/home/qidi/vo-klipper/config) for (config_examples) is invalid` without them.
         for name in klipper_tree.MOONRAKER_DIRS:
             with self.subTest(name=name):
                 self.assertTrue((klipper_tree.TREE_SOURCE / name / "README.md").is_file())
                 self.assertIn(f"{name}/README.md", klipper_tree.SUPPORT_FILES)
+
+    def test_an_update_links_qidis_modules_only_where_the_replaced_tree_holds_their_bytes(self):
+        """An update builds the new tree beside the one it replaces. QIDI's modules, about 50 MB, are linked from the
+        replaced tree rather than written again, and only when both QIDI's file and the replaced tree's copy hold the
+        pinned bytes; a copy that doesn't is never carried into the new tree. Either way the marker is the one a full
+        copy writes, and the tree checks as current."""
+        root = temp_path("vo-klipper-update-")
+        manifest, tree_source = fake_klipper_tree(root, load_manifest(REPO_ROOT / "installer/package.yaml"), FIRMWARE,
+                                                  unit=False)
+        qidi = root / "home/qidi/klipper/klippy"
+        pins = manifest.system_optimizations.klipper_tree.modules_for(FIRMWARE)
+        with tree_source:
+            def staged(version, name, replacing=None):
+                tree = klipper_tree.plan(source=klipper_tree.TREE_SOURCE, printer="max4", firmware=FIRMWARE,
+                                         package_version=version, extra_modules=(), qidi_modules=pins)
+                target = root / name
+                klipper_tree.stage(tree, target, qidi_klippy=qidi, soc=SOC, replacing=replacing)
+                self.assertEqual(klipper_tree.state(target, tree), klipper_tree.CURRENT)
+                return target, klipper_tree.read_marker(target)
+
+            def without_times(marker):
+                return {**marker, "files": {key: {**value, "mtime_ns": 0} for key, value in marker["files"].items()},
+                        "package_version": None, "klipper_version": None}
+
+            first, first_marker = staged("1", "first")
+            second, second_marker = staged("2", "second", replacing=first)
+            copied, copied_marker = staged("2", "copied")
+            self.assertEqual(without_times(second_marker), without_times(copied_marker))
+            for relative in pins:
+                self.assertEqual((second / "klippy" / relative).stat().st_ino, (first / "klippy" / relative).stat().st_ino)
+                self.assertNotEqual((copied / "klippy" / relative).stat().st_ino, (qidi / relative).stat().st_ino)
+            # The replaced tree's copy changed on the disk, its size and marker as before: QIDI's file is copied.
+            damaged = next(iter(pins))
+            old = first / "klippy" / damaged
+            data = bytearray(old.read_bytes())
+            data[0] ^= 0xFF
+            old.unlink()
+            old.write_bytes(bytes(data))
+            third, _ = staged("3", "third", replacing=first)
+            self.assertNotEqual((third / "klippy" / damaged).stat().st_ino, old.stat().st_ino)
+            self.assertEqual((third / "klippy" / damaged).read_bytes(), (qidi / damaged).read_bytes())

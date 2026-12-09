@@ -1,6 +1,6 @@
 //! A number keypad over a dimmed screen, as the mockups' `Keypad` draws it: a card 400 wide with a title and the
-//! accepted range, the entry right-aligned with a cursor, digits, Off, and backspace in three columns, then Cancel and
-//! Set.
+//! accepted range, the entry right-aligned with a cursor, digits, Off (unless left out), and backspace in three columns,
+//! then Cancel and Set.
 
 use super::frame::Ui;
 use super::step::Step;
@@ -33,6 +33,8 @@ pub struct KeypadLook<'s> {
     /// The entry was refused: the range shows in red, as VO UI refuses a target with the range in a message.
     pub error: bool,
     pub can_set: bool,
+    /// The Off key is offered; without it its place is left empty.
+    pub off: bool,
 }
 
 /// The longest number the keypad takes.
@@ -125,6 +127,9 @@ pub fn keypad<A: Clone + PartialEq>(ui: &mut Ui<A>, screen: Rect, look: &KeypadL
     let kw = (inner.w - 2.0 * KEY_GAP) / 3.0;
     let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
     for (i, key) in keys.iter().enumerate() {
+        if *key == Key::Off && !look.off {
+            continue;
+        }
         let (col, row) = ((i % 3) as f32, (i / 3) as f32);
         let kr = Rect::new(inner.x + col * (kw + KEY_GAP), grid_y + row * (KEY_H + KEY_GAP), kw, KEY_H);
         let label = match key {

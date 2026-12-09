@@ -13,6 +13,7 @@
 
 import array
 import datetime
+import itertools
 import json
 import logging
 import os
@@ -175,6 +176,17 @@ class Stream:
         if not data:
             return
         windows = self.windows
+        if self.index < len(windows) and len(data[0]) == 4:
+            # The whole batch inside the current window, flattened in C.
+            values = array.array("d", itertools.chain.from_iterable(data))
+            window = windows[self.index]
+            times = values[0::4]
+            if len(values) == 4 * len(data) and min(times) >= window[1] \
+                    and (window[2] is None or max(times) <= window[2]):
+                self.last_time = data[-1][0]
+                self._write(window[0], values)
+                self._check_done()
+                return
         values = array.array("d")
         name = None
         for sample in data:
@@ -196,6 +208,9 @@ class Stream:
             values.extend(sample[:4])
         if values:
             self._write(name, values)
+        self._check_done()
+    def _check_done(self):
+        windows = self.windows
         # Done once a sample is past the last measurement's end, after the
         # last measurement has begun and ended.
         if self.finishing and self.last_time is not None \

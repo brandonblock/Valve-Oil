@@ -229,8 +229,17 @@ def fake_system_root(
     include_moonraker_metadata: bool = False,
     include_qidiclient: bool = False,
     qidi_kernel: bool = True,
+    sshd_includes: bool = True,
 ) -> Path:
     root = temp_path("system-optimization-flow-")
+    sshd_config = root / "etc/ssh/sshd_config"
+    sshd_config.parent.mkdir(parents=True)
+    # The printers' sshd_config, Debian bullseye's, reads its drop-in directory first.
+    stock = (REPO_ROOT / "installer/tests/fixtures/sshd_config").read_text(encoding="utf-8")
+    if not sshd_includes:
+        stock = stock.replace("Include /etc/ssh/sshd_config.d/*.conf\n", "")
+    sshd_config.write_text(stock, encoding="utf-8")
+    (root / "etc/ssh/sshd_config.d").mkdir()
     if include_qidiclient:
         qidiclient = root / qidiclient_firmware_popup.FILE.lstrip("/")
         qidiclient.parent.mkdir(parents=True)
@@ -582,6 +591,12 @@ def fake_host_run(root: Path):
                 state["active"] = "active"
             write_service_state(service, state)
             return result(command)
+        if command == ["/usr/sbin/sshd", "-t"]:
+            # A test makes sshd refuse its config by writing what sshd says to sshd.reject.
+            reject = root / "sshd.reject"
+            return result(command, stdout=reject.read_text(encoding="utf-8"), returncode=255) if reject.exists() else result(command)
+        if command[:2] == ["systemctl", "reload"]:
+            return result(command)
         if command[:2] in (["systemctl", "restart"], ["systemctl", "try-restart"]):
             # systemd can't restart a unit whose file is gone ("Unit ... not found."); the fixture holds only the
             # package's own unit files.
@@ -615,6 +630,20 @@ def fake_host_run(root: Path):
         raise AssertionError(f"Unexpected host command: {command}")
 
     return run
+
+
+def as_earlier_releases_wrote_state(state_path: Path) -> None:
+    """Leave the installed state as releases before 26.12.06.1 wrote it, as block YAML in vo_state.yaml with no JSON
+    record beside it."""
+    import yaml
+
+    from installer.runtime.state_file import load_state_document, state_paths
+
+    record, copy = state_paths(state_path)
+    document = load_state_document(state_path)
+    copy.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    copy.chmod(0o600)
+    record.unlink(missing_ok=True)
 
 
 def snapshot_tree(root: Path) -> dict[str, bytes]:

@@ -1,18 +1,19 @@
 //! The event loop. Moonraker's thread, the touchscreen's thread, and short-lived workers (thumbnails, the status
 //! service) send [`Event`]s; the loop applies each to the state, carries out what touches ask, and draws a frame when
-//! something changed. A change Klipper's status brings alone waits for its frame up to half a second ([`pace`]); a
-//! touch's shows at once. Nothing animates: with nothing changing, the loop sleeps until the next second's temperature
-//! sample.
+//! something changed. Klipper's status comes once a second and takes the charts' sample with it, so each update makes
+//! one frame ([`pace`]); a touch's shows at once. Nothing animates: with nothing changing, the loop sleeps until the
+//! next second's temperature sample.
 
 mod pace;
 mod print_flow;
 mod probe;
+mod probe_notice;
 mod saver;
 mod system;
 
 use crate::data::commands::{self, Call};
 use crate::data::format;
-use crate::data::job::{FileMeta, Job, PastJob};
+use crate::data::job::{FileMeta, PastJob};
 use crate::data::moonraker::{self, Incoming, Moonraker};
 use crate::data::printer::Klippy;
 use crate::data::qbox::{self as data_qbox, FilamentList};
@@ -41,13 +42,15 @@ mod files;
 /// Exit status for a panel the VO screen can't draw on: the service doesn't restart it, and QIDI's app takes the
 /// screen.
 pub const UNSUPPORTED_PANEL: u8 = 78;
-const SAMPLE: Duration = Duration::from_secs(1);
 /// How long the warning to wait for a move shows at most; it goes as soon as the move finishes.
 const WAIT_SHOWN: Duration = Duration::from_millis(3500);
 /// How often the printer's name, accent, and icon are read again, since Moonraker doesn't announce changes to them.
 const IDENTITY_EVERY: Duration = Duration::from_secs(60);
 /// Frame step for the RGB effect previews while Control → Lights is open.
 const LIGHT_PREVIEW_STEP: Duration = Duration::from_millis(75);
+/// How long a file whose metadata Moonraker refused waits before it's asked for again, unless Moonraker says the file
+/// changed first.
+const META_RETRY: Duration = Duration::from_secs(60);
 
 pub enum Event {
     Moonraker(Incoming),
@@ -101,6 +104,8 @@ enum Req {
     System(system::MrReq),
     /// For the screensavers.
     Saver(saver::SaverReq),
+    /// The probe Z offset notice's "I understand".
+    ProbeNotice,
     /// Moonraker timelapse settings.
     Timelapse,
     /// Persisted caselight-slept state read on connect.
@@ -135,7 +140,7 @@ pub fn run() -> ExitCode {
     if let Some(path) = std::env::var_os("VO_SCREEN_CONTROL") {
         control_reader(PathBuf::from(path), tx.clone());
     }
-    let mr = Moonraker::start(moonraker::default_socket(), tx.clone(), Event::Moonraker);
+    let mr = Moonraker::start_for(moonraker::default_socket(), tx.clone(), Event::Moonraker, App::handles);
     let model_tx = tx.clone();
     std::thread::Builder::new()
         .name("status".into())
@@ -189,12 +194,27 @@ pub struct App {
     dirty: bool,
     /// Klipper's status changes, drawn at most twice a second.
     pace: pace::Pace,
+    /// When the charts take their sample.
+    sampler: pace::Sampler,
     loading: HashSet<String>,
     roots: HashMap<String, PathBuf>,
-    /// When Settings' screensaver drawings are next made again, after new data for them.
+    /// When Settings' screensaver drawings are next checked, after new data for them or as they come into view.
     saver_previews_at: Option<Instant>,
     /// Next animation tick for Control → Lights RGB effect previews.
     light_preview_at: Option<Instant>,
+    /// The moment Settings' screensaver drawings show, from when it opened until it's left.
+    previews_now: Option<f64>,
+    /// The drawings left to check (screensaver, card, row), made one a pass.
+    previews_todo: Vec<(crate::data::system::Saver, bool, bool)>,
+    /// The Gallery's pictures last wanted, so they're read or dropped only when that changes.
+    pictures_for: Option<Vec<String>>,
+    /// A touch came in this pass of the loop, so its frame comes before other work.
+    touched: bool,
+    /// The file Klipper's job names, to notice when it changes.
+    job_file: String,
+    /// Files whose metadata Moonraker refused, and when: asked again after [`META_RETRY`], or sooner when Moonraker
+    /// says the file changed, the job's file changes, or Moonraker reconnects.
+    meta_refused: HashMap<String, Instant>,
     started: Instant,
     /// printer.objects.list is asked or answered on this connection.
     listing: bool,
@@ -236,10 +256,17 @@ impl App {
             hits: Vec::new(),
             dirty: true,
             pace: pace::Pace::default(),
+            sampler: pace::Sampler::new(started),
             loading: HashSet::new(),
             roots: HashMap::new(),
             saver_previews_at: None,
             light_preview_at: None,
+            previews_now: None,
+            previews_todo: Vec::new(),
+            pictures_for: None,
+            touched: false,
+            job_file: String::new(),
+            meta_refused: HashMap::new(),
             started,
             listing: false,
             warmed: false,
@@ -257,7 +284,9 @@ impl App {
 
     fn note(&mut self, line: std::fmt::Arguments) {
         if let Some(log) = self.log.as_mut() {
-            let _ = writeln!(log, "{:.3} {line}", self.started.elapsed().as_secs_f64());
+            // Formatted first and written once: the file isn't buffered, and a write per piece is what got measured.
+            let text = format!("{:.3} {line}\n", self.started.elapsed().as_secs_f64());
+            let _ = log.write_all(text.as_bytes());
         }
     }
 
@@ -268,11 +297,11 @@ impl App {
     }
 
     pub fn run(&mut self, rx: Receiver<Event>) {
-        let mut next_sample = Instant::now() + SAMPLE;
         let mut next_identity = Instant::now() + IDENTITY_EVERY;
         loop {
             self.draw_if_due(Instant::now());
-            let wake = self.wake_at(next_sample);
+            self.touched = false;
+            let wake = self.wake_at();
             match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
                 Ok(event) => {
                     self.handle(event);
@@ -292,6 +321,7 @@ impl App {
                 self.gesture(g);
             }
             self.print_tick(now);
+            self.probe_notice_tick(now);
             if self.trim_at.is_some_and(|at| now >= at) {
                 // A screen left behind, or every screen drawn once: what it ran no longer needs to stay mapped.
                 self.trim_at = None;
@@ -307,15 +337,7 @@ impl App {
             for call in calls {
                 self.send(call);
             }
-            if now >= next_sample {
-                next_sample += SAMPLE;
-                if next_sample < now {
-                    next_sample = now + SAMPLE;
-                }
-                self.state.printer.sample();
-                self.state.now = format::now();
-                self.dirty = true;
-            }
+            self.sample_if_due(now);
             if now >= next_identity {
                 next_identity = now + IDENTITY_EVERY;
                 self.request_identity();
@@ -359,8 +381,18 @@ impl App {
         true
     }
 
+    /// Takes the charts' sample when it is due, or with a status update that comes near its time, which then draws in
+    /// the same frame.
+    fn sample_if_due(&mut self, now: Instant) {
+        if self.sampler.take(now, self.pace.waiting()) {
+            self.state.printer.sample();
+            self.state.now = format::now();
+            self.dirty = true;
+        }
+    }
+
     /// When the loop wakes if no event comes first: the next second's sample, or anything timed before it.
-    fn wake_at(&self, next_sample: Instant) -> Instant {
+    fn wake_at(&self) -> Instant {
         [
             self.gestures.hold_due(),
             self.view.print.due(),
@@ -368,13 +400,13 @@ impl App {
             self.view.toast.as_ref().map(|t| t.until),
             self.trim_at,
             self.pace.due(),
-            self.saver_due(),
             self.saver_previews_at,
             self.light_preview_at,
+            self.probe_notice_due(),
         ]
         .into_iter()
         .flatten()
-        .fold(next_sample, Instant::min)
+        .fold(self.sampler.due(), Instant::min)
     }
 
     fn draw(&mut self, now: Instant) {
@@ -382,10 +414,11 @@ impl App {
         self.dirty = false;
         // The frame shows Klipper's status as it is now, whatever it's drawn for.
         self.pace.drew(now);
-        let key = (self.state.identity.accent, self.state.identity.icon.clone());
-        if key != self.look_key {
-            self.look = Look::new(&self.state.identity);
-            self.look_key = key;
+        // Compared in place: the icon can be an SVG of tens of kilobytes, copied only when it changed.
+        let id = &self.state.identity;
+        if self.look_key.0 != id.accent || self.look_key.1 != id.icon {
+            self.look = Look::new(id);
+            self.look_key = (id.accent, id.icon.clone());
         }
         if self.standby_unchanged() {
             return;
@@ -408,6 +441,11 @@ impl App {
         let ready = self.state.printer.klippy == Klippy::Ready && self.state.printer.status.contains_key("print_stats");
         let mark = if self.first_frame {
             self.first_frame = false;
+            // The display shows the framebuffer, not the bootloader's logo, even when the boot animation didn't play.
+            if let Err(e) = self.panel.show() {
+                eprintln!("vo-screen: the display may still show the boot logo: {e}");
+                self.note(format_args!("show failed: {e}"));
+            }
             // The panel shows the VO screen: a notify unit is started.
             notify::ready();
             " first-frame"
@@ -451,19 +489,27 @@ impl App {
         self.warmed = true;
         let started = Instant::now();
         let tabs = [Tab::Home, Tab::Files, Tab::Box, Tab::Control, Tab::Settings];
-        let dialogs = [None, Some(Dialog::Estop), Some(Dialog::Cancel)];
         let subs = [control::Sub::Move, control::Sub::Heat, control::Sub::Fans, control::Sub::Lights];
         for (tab, sub) in tabs.into_iter().flat_map(|t| subs.map(move |s| (t, s))) {
             if tab != Tab::Control && sub != control::Sub::Move {
                 continue;
             }
-            for dialog in dialogs.iter().cloned() {
-                let control = control::ControlView { sub, ..control::ControlView::default() };
-                let view = View { tab, dialog, control, ..View::default() };
-                for pressed in [None, Some(Action::Tab(tab))] {
-                    let frame = screens::build(&self.state, &self.look, &view, &self.renderer.fonts, pressed);
-                    self.renderer.warm(&frame.items, self.look.theme.page);
-                }
+            let control = control::ControlView { sub, ..control::ControlView::default() };
+            // The dialogs and a pressed rail item look the same over any screen, so they're drawn over the first.
+            let extras: &[(Option<Dialog>, Option<Action>)] = if tab == Tab::Home {
+                &[
+                    (None, None),
+                    (Some(Dialog::Estop), None),
+                    (Some(Dialog::Cancel), None),
+                    (None, Some(Action::Tab(tab))),
+                ]
+            } else {
+                &[(None, None)]
+            };
+            for (dialog, pressed) in extras.iter().cloned() {
+                let view = View { tab, dialog, control: control.clone(), ..View::default() };
+                let frame = screens::build(&self.state, &self.look, &view, &self.renderer.fonts, pressed);
+                self.renderer.warm(&frame.items, self.look.theme.page);
             }
             // Each screen's code is mapped as it is drawn; dropped again before the next, so the warm-up never holds
             // every screen's pages at once (panel::memory).
@@ -501,6 +547,7 @@ impl App {
         match event {
             Event::Moonraker(m) => self.moonraker(m),
             Event::Touch(t, at) => {
+                self.touched = true;
                 let tap = self.log.is_some().then(|| probe::Tap::start(at));
                 if self.wake(&t, at) {
                     return;
@@ -515,6 +562,7 @@ impl App {
                 self.loading.remove(&format!("thumb:{name}"));
                 if let Some(d) = decoded {
                     self.state.thumbs.insert(name, Thumb::from(d));
+                    self.keep_job_files();
                     self.dirty = true;
                 }
             }
@@ -544,6 +592,7 @@ impl App {
                     self.view.standby = true;
                     self.trim_at = Some(Instant::now() + TRIM_AFTER);
                     self.dirty = true;
+                    self.saver_load();
                 } else if let ["tap", x, y] = words[..] {
                     if let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>()) {
                         let at = Instant::now();
@@ -557,6 +606,9 @@ impl App {
     }
 
     fn gesture(&mut self, g: Gesture) {
+        if self.probe_notice_shown() {
+            return self.probe_notice_gesture(g);
+        }
         let hit = |hits: &[(Rect, Action)], x: f32, y: f32| {
             hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, a)| a.clone())
         };
@@ -708,6 +760,7 @@ impl App {
             }
             Action::Klipper(a) => self.klipper_act(a),
             Action::Settings(a) => self.settings_act(a),
+            Action::ProbeNotice(a) => self.probe_notice_act(a),
         }
         self.watch_moves();
     }
@@ -780,6 +833,7 @@ impl App {
             Incoming::Connected => {
                 self.state.connected = true;
                 self.pending.clear();
+                self.meta_refused.clear();
                 self.view.control.inflight = 0;
                 self.view.control.forced = None;
                 self.files_reset();
@@ -801,7 +855,7 @@ impl App {
                 self.caselight_disconnected();
                 self.dirty = true;
             }
-            Incoming::Notify { method, params } => self.notify(&method, &params),
+            Incoming::Notify { method, params } => self.notify(&method, params),
             Incoming::Reply { id, result } => {
                 if let Some(why) = self.pending.remove(&id) {
                     match result {
@@ -836,7 +890,24 @@ impl App {
         self.request("printer.objects.list", Value::Null, Req::Objects);
     }
 
-    fn reply(&mut self, why: Req, v: Value) {
+    fn reply(&mut self, why: Req, mut v: Value) {
+        // The printer's name, accent, icon, and the screen's settings are asked for every minute and seldom change:
+        // a frame only when they did.
+        match why {
+            Req::Fluidd => {
+                self.dirty |= self.state.set_fluidd_settings(&v["value"]);
+                return;
+            }
+            Req::Identity => {
+                self.dirty |= self.state.set_identity(&v["value"]);
+                return;
+            }
+            Req::Screen => {
+                self.screen_prefs(Some(&v["value"]));
+                return;
+            }
+            _ => {}
+        }
         self.dirty = true;
         match why {
             Req::Info => {
@@ -861,7 +932,7 @@ impl App {
                 self.request("printer.objects.subscribe", sub, Req::Subscribe);
             }
             Req::Subscribe => {
-                self.state.printer.merge(&v["status"]);
+                self.state.printer.merge_owned(v.get_mut("status").map(Value::take).unwrap_or_default());
                 self.state.printer.klippy = Klippy::Ready;
                 self.request("printer.gcode.help", Value::Null, Req::Commands);
                 self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History);
@@ -877,7 +948,9 @@ impl App {
                     );
                 }
             }
-            Req::Resubscribe => self.state.printer.merge(&v["status"]),
+            Req::Resubscribe => {
+                self.state.printer.merge_owned(v.get_mut("status").map(Value::take).unwrap_or_default())
+            }
             Req::Settings => {
                 self.state.printer.set_settings(&v["status"]["configfile"]["settings"]);
                 self.caselight_settings_ready();
@@ -889,19 +962,20 @@ impl App {
             }
             Req::History => {
                 self.state.last_job = PastJob::from_history(&v);
+                self.keep_job_files();
                 if let Some(job) = self.state.last_job.clone() {
                     self.load_thumbnail(&job.filename, &job.meta);
                 }
             }
             Req::Meta(name) => {
                 self.loading.remove(&format!("meta:{name}"));
+                self.meta_refused.remove(&name);
                 let meta = FileMeta::parse(&name, &v);
                 self.load_thumbnail(&name, &meta);
                 self.state.meta.insert(name, meta);
+                self.keep_job_files();
             }
-            Req::Fluidd => self.state.set_fluidd_settings(&v["value"]),
-            Req::Identity => self.state.set_identity(&v["value"]),
-            Req::Screen => self.screen_prefs(Some(&v["value"])),
+            Req::Fluidd | Req::Identity | Req::Screen => {}
             Req::System(r) => self.system_reply(r, v),
             Req::Saver(r) => self.saver_reply(r, v),
             Req::Timelapse => self.timelapse_reply(Some(&v)),
@@ -944,6 +1018,7 @@ impl App {
             Req::Files(r) => self.files_reply(r, v),
             Req::Print(why) => self.print_reply(why, Ok(v)),
             Req::Move => self.move_done(),
+            Req::ProbeNotice => self.probe_notice_answered(None),
             Req::BoxSettings => {
                 self.loading.remove("box-settings");
                 qbox::take_settings(&mut self.state, &v);
@@ -991,6 +1066,7 @@ impl App {
             Req::Saver(_) => {}
             Req::Meta(name) => {
                 self.loading.remove(&format!("meta:{name}"));
+                self.meta_refused.insert(name, Instant::now());
             }
             Req::Objects | Req::Subscribe | Req::Resubscribe => self.listing = false,
             Req::BoxSettings => {
@@ -1006,6 +1082,10 @@ impl App {
                 self.toast(Toast::error(message, Instant::now()));
             }
             Req::Files(r) => self.files_refused(r, message),
+            Req::ProbeNotice => {
+                self.note(format_args!("refused: {message}"));
+                self.probe_notice_answered(Some(message));
+            }
             Req::Print(why) => {
                 self.note(format_args!("refused: {message}"));
                 self.print_reply(why, Err(message.to_string()));
@@ -1014,20 +1094,39 @@ impl App {
         }
     }
 
-    fn notify(&mut self, method: &str, params: &Value) {
-        match method {
-            "notify_status_update" => {
-                self.state.printer.merge(&params[0]);
-                if let Some(v) = params[0]
-                    .get(crate::data::lights::CASELIGHT_PIN)
-                    .and_then(|o| o.get("value"))
-                    .and_then(Value::as_f64)
-                {
-                    self.caselight_status_changed(v);
-                }
-                self.after_status();
-                self.pace.status();
+    /// The notifications [`App::notify`] acts on. Moonraker's thread passes on only these, so the others, such as
+    /// the system's load each second, don't wake the loop.
+    pub fn handles(method: &str) -> bool {
+        matches!(
+            method,
+            "notify_status_update"
+                | "notify_klippy_ready"
+                | "notify_klippy_shutdown"
+                | "notify_klippy_disconnected"
+                | "notify_history_changed"
+                | "notify_filelist_changed"
+                | "notify_active_spool_set"
+                | "notify_gcode_response"
+        )
+    }
+
+    fn notify(&mut self, method: &str, mut params: Value) {
+        if method == "notify_status_update" {
+            let status = params.get_mut(0).map(Value::take).unwrap_or_default();
+            let caselight = status
+                .get(crate::data::lights::CASELIGHT_PIN)
+                .and_then(|o| o.get("value"))
+                .and_then(Value::as_f64);
+            self.state.printer.merge_owned(status);
+            if let Some(v) = caselight {
+                self.caselight_status_changed(v);
             }
+            self.after_status();
+            self.pace.status();
+            return;
+        }
+        let params = &params;
+        match method {
             "notify_klippy_ready" => {
                 self.state.printer.klippy = Klippy::Ready;
                 self.klippy_ready();
@@ -1047,7 +1146,15 @@ impl App {
                 self.files_history(params);
                 self.request("server.history.list", json!({"limit": 1, "order": "desc"}), Req::History)
             }
-            "notify_filelist_changed" => self.files_changed(params),
+            "notify_filelist_changed" => {
+                // A file whose metadata was refused is asked for again once Moonraker says it changed.
+                for key in ["item", "source_item"] {
+                    if let Some(path) = params[0][key]["path"].as_str() {
+                        self.meta_refused.remove(path);
+                    }
+                }
+                self.files_changed(params)
+            }
             "notify_active_spool_set" => self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId),
             // Console lines, for a failed Box step's error; the next frame shows it.
             "notify_gcode_response" => {
@@ -1060,17 +1167,36 @@ impl App {
         }
     }
 
-    /// Reads what a status change makes necessary: the printing file's metadata.
+    /// Reads what a status change makes necessary: the printing file's metadata, unless Moonraker refused it lately.
     fn after_status(&mut self) {
-        self.dirty |= self.view.control.settle(&self.state.printer, Instant::now());
-        let job = Job::read(&self.state.printer);
-        if !job.filename.is_empty()
-            && !self.state.meta.contains_key(&job.filename)
-            && self.loading.insert(format!("meta:{}", job.filename))
-        {
-            let name = job.filename.clone();
-            self.request("server.files.metadata", json!({ "filename": name }), Req::Meta(name));
+        let now = Instant::now();
+        self.dirty |= self.view.control.settle(&self.state.printer, now);
+        let name = self.state.printer.text("print_stats", "filename");
+        if name != self.job_file {
+            self.job_file = name.to_string();
+            self.meta_refused.clear();
+            self.keep_job_files();
         }
+        let name = &self.job_file;
+        if name.is_empty()
+            || self.state.meta.contains_key(name)
+            || self.meta_refused.get(name).is_some_and(|at| now.duration_since(*at) < META_RETRY)
+            || !self.loading.insert(format!("meta:{name}"))
+        {
+            return;
+        }
+        let name = name.clone();
+        self.request("server.files.metadata", json!({ "filename": name }), Req::Meta(name));
+    }
+
+    /// Thumbnails and metadata are kept for the job's file and the last print's only, the two Home and the print's
+    /// screens show, so they don't pile up with every file printed.
+    fn keep_job_files(&mut self) {
+        let job = self.state.printer.text("print_stats", "filename");
+        let last = self.state.last_job.as_ref().map(|j| j.filename.as_str());
+        let keep = |name: &String| name == job || Some(name.as_str()) == last;
+        self.state.thumbs.retain(|name, _| keep(name));
+        self.state.meta.retain(|name, _| keep(name));
     }
 
     fn load_thumbnail(&mut self, name: &str, meta: &FileMeta) {
@@ -1125,5 +1251,92 @@ impl App {
                 })
                 .ok();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::frame::MemoryPanel;
+    use std::path::Path;
+
+    pub(super) fn app() -> App {
+        let (tx, _rx) = mpsc::channel();
+        let mr = Moonraker::start(PathBuf::from("/nonexistent/vo-screen-app-test.sock"), tx.clone(), Event::Moonraker);
+        let mut app = App::new(Box::new(MemoryPanel::new(800, 480)), mr, tx, Instant::now());
+        let (state, view) = crate::fixture::load(Path::new("tests/fixtures/home.json")).unwrap();
+        app.state = state;
+        app.view = view;
+        app
+    }
+
+    fn thumb() -> Decoded {
+        let img = || crate::gfx::image::Image::from_bgra(1, 1, 1, vec![0, 0, 0, 255]);
+        Decoded { image: img(), faded: img(), part: (0.0, 1.0) }
+    }
+
+    fn metadata_asked(app: &App) -> usize {
+        app.pending.values().filter(|r| matches!(r, Req::Meta(_))).count()
+    }
+
+    #[test]
+    fn only_the_jobs_and_the_last_prints_pictures_are_kept() {
+        let mut app = app();
+        let last = app.state.last_job.as_ref().map(|j| j.filename.clone()).expect("the fixture's last print");
+        for i in 0..20 {
+            let name = format!("part{i}.gcode");
+            app.notify("notify_status_update", json!([{"print_stats": {"filename": name}}]));
+            app.handle(Event::Thumb(name.clone(), Some(thumb())));
+            app.reply(Req::Meta(name.clone()), json!({"estimated_time": 60}));
+        }
+        let mut kept: Vec<&String> = app.state.thumbs.keys().chain(app.state.meta.keys()).collect();
+        kept.sort();
+        kept.dedup();
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert!(kept.contains(&&"part19.gcode".to_string()) && kept.contains(&&last));
+    }
+
+    #[test]
+    fn metadata_moonraker_refused_waits_for_a_change() {
+        let mut app = app();
+        let update = json!([{"print_stats": {"filename": "gone.gcode"}}]);
+        app.notify("notify_status_update", update.clone());
+        assert_eq!(metadata_asked(&app), 1);
+        let id = *app.pending.iter().find(|(_, r)| matches!(r, Req::Meta(_))).unwrap().0;
+        app.moonraker(Incoming::Reply { id, result: Err((404, "File not found".into())) });
+        for _ in 0..10 {
+            app.notify("notify_status_update", update.clone());
+        }
+        assert_eq!(metadata_asked(&app), 0, "not asked again with each update");
+        app.notify(
+            "notify_filelist_changed",
+            json!([{"action": "create_file", "item": {"root": "gcodes", "path": "gone.gcode"}}]),
+        );
+        app.notify("notify_status_update", update.clone());
+        assert_eq!(metadata_asked(&app), 1, "asked again once Moonraker says the file changed");
+        let id = *app.pending.iter().find(|(_, r)| matches!(r, Req::Meta(_))).unwrap().0;
+        app.moonraker(Incoming::Reply { id, result: Err((404, "File not found".into())) });
+        app.meta_refused.values_mut().for_each(|at| *at -= META_RETRY);
+        app.notify("notify_status_update", update);
+        assert_eq!(metadata_asked(&app), 1, "and after a minute");
+    }
+
+    #[test]
+    fn settings_left_open_stops_asking_valve_oils_status_after_the_sleep_time() {
+        let mut app = app();
+        app.state.connected = true;
+        app.state.system.prefs.sleep_minutes = 5;
+        app.act(Action::Tab(Tab::Settings));
+        let start = Instant::now();
+        app.system_tick(start);
+        assert!(app.sys_status_wanted(), "Settings → Screen asks");
+        // A print keeps the screen lit, so it never sleeps; ten minutes without a touch.
+        app.state.printer.merge(&json!({"print_stats": {"state": "printing"}}));
+        app.sys_touched_at(start - Duration::from_secs(600));
+        app.system_tick(start);
+        assert!(!app.sys_status_wanted(), "not asked while nobody has touched it for the sleep time");
+        app.wake(&Touch::Down(10.0, 10.0), start);
+        app.system_tick(start);
+        assert!(app.sys_status_wanted(), "a touch asks again at once");
     }
 }

@@ -45,6 +45,9 @@ FLOW_MAP = {
     12: ["BOX_HEAT", "BOX_UNLOAD", "EXT_HEAT", "EXT_BITE", "EXT_LOAD", "EXT_WIPE"],
     13: ["BOX_CUT", "BOX_UNLOAD", "BOX_LOAD"],
 }
+# The Smart 5's multi_color_controller.so caee552f... has the same flows without EXT_BITE: its EXT_LOAD waits for
+# the filament instead (harness, 2026-12-09, read from the module).
+SMART5_FLOW_MAP = {flow: [step for step in steps if step != "EXT_BITE"] for flow, steps in FLOW_MAP.items()}
 # On 01.01.07.01 QIDI's compiled Box modules register, by gcode.commands on a two-Box Max 4 (runtime, 2026-10-19):
 # T_MANAGER, EXTRUDER_LOAD, EXTRUDER_UNLOAD, SLOT_UNLOAD, UNLOAD_FILAMENT, UNLOAD_FILAMENT_CONTROL,
 # LOAD_FILAMENT_CONTROL, EJECT_FILAMENT_CONTROL, TRY_RESUME_PRINT, INIT_RFID_READ, CLEAR_FLUSH, CLEAR_OOZE,
@@ -79,6 +82,11 @@ CODES = {
 CONTROLLER_0702 = "f87e3141e1d4a6cc393b3fd6bc09f185490dd2cc641ac385eac74d91426d40a0"
 BOX_EXTRAS_0702 = "e055928801a6958f9b42bb0d4c8f24e9e490cf7761bcb07c6899fb95ef045b25"
 BOX485_0702 = "e5c297a63300a181898daad85934ee1f9bd25c7909b871f1674aaa88b326e78c"
+# The Smart 5 01.01.02.01's multi_color_controller.so, whose external-spool load differs (ExternalAdapter).
+CONTROLLER_SMART5 = "caee552ffb7734e7ef3fd3b861ef5bad6f22e2bdacdf34a586de21fdaf316370"
+# Seconds after an external-spool load finds no filament until its callback sends FLOW_RETRY (harness, 2026-12-09:
+# reactor.register_callback at monotonic() + 5 on f87e3141... and caee552f...).
+EXTERNAL_LOAD_RETRY = 5.
 UNKNOWN_FILAMENT_TOP = 240.
 
 
@@ -190,9 +198,10 @@ class TaskQueueManager:
 
     FLOW_MAP = FLOW_MAP
 
-    def __init__(self, gcode, controller_0702=False):
+    def __init__(self, gcode, controller_0702=False, flow_map=FLOW_MAP):
         self.gcode = gcode
         self.controller_0702 = controller_0702
+        self.FLOW_MAP = flow_map
         self.current_task = None
         self.current_flow_temp = None
         self.method_map = {}
@@ -202,7 +211,7 @@ class TaskQueueManager:
         self.current_flow_temp = None
 
     def start_flow(self, flow_id, on_complete=None):
-        self.current_task = Task(flow_id, FLOW_MAP[flow_id])
+        self.current_task = Task(flow_id, self.FLOW_MAP[flow_id])
         self.on_complete = on_complete
         return self._run()
 
@@ -595,9 +604,8 @@ class BoxAdapterV1:
                                    "BOX_EJECT": self.eject})
         manager.method_map["BOX_WIPE"] = self.wipe
         external = ExternalAdapter(self.vendor)
-        manager.method_map.update({"EXT_HEAT": external.heat, "EXT_CUT": external.cut, "EXT_UNLOAD": external.unload})
-        for step in ("EXT_BITE", "EXT_LOAD", "EXT_WIPE"):
-            manager.method_map[step] = _no_stand_in(step)
+        manager.method_map.update({"EXT_HEAT": external.heat, "EXT_CUT": external.cut, "EXT_UNLOAD": external.unload,
+                                   "EXT_BITE": external.bite, "EXT_LOAD": external.load, "EXT_WIPE": external.wipe})
 
     def flow_decision_func(self, action, slot):
         """Which flow a Load, Unload, or Eject of `slot` runs, from the toolhead sensor, the hub sensor, and
@@ -633,6 +641,16 @@ class BoxAdapterV1:
             else:
                 flow = 4 if toolhead else 11
             self.targer_eject_slot = slot
+        elif slot == EMPTY_SLOT:
+            # The external spool's load (harness, 2026-12-09, f87e3141..., b7e3bc21..., and caee552f...): an empty
+            # toolhead always gets the external load, whatever the hub and last_load_slot; filament at the toolhead
+            # with last_load_slot a Box slot gets that slot's unload first with filament at the hub, and nothing
+            # with the hub clear.
+            if not toolhead or loaded == EMPTY_SLOT:
+                flow = 6
+            else:
+                flow = 9 if hub else -1
+            self.target_slot = EMPTY_SLOT
         else:
             if not toolhead:
                 flow = 10 if hub else 1
@@ -715,19 +733,19 @@ class ExternalAdapter:
     the Smart 5's caee552f... also sends G1 Y180 F10000 after WIPE_NOZZLE_DROP in EXT_WIPE and EXT_UNLOAD). It has no
     flow decision or resume of its own.
 
-    The external-spool load's own steps (flow 6) have no stand-in, since no flow here runs them; recorded on that
-    harness run:
-    - EXT_BITE saves last_load_slot slot16 (SAVE_VARIABLE) unless it already is, and returns True with filament at
-      the toolhead. The 01.01.07.01 build writes the value with repr(), `VALUE='slot16'`, which QIDI's G-code parser
-      (shlex) hands save_variables' literal_eval as bare slot16; 01.01.07.02 writes `VALUE='"slot16"'`, which parses
-      to the string (static-recovered). Whether the 01.01.07.01 save failed on a printer is unresolved; without, it responds `No filament detected. Please insert filament and try again.`, returns
-      False, and has a reactor callback send FLOW_RETRY, so the step repeats until filament comes.
-    - EXT_LOAD sends G92 E0, G1 E80 F400, M400 and returns True.
+    The external-spool load's steps, flow 6 (harness, 2026-12-09, f87e3141... and caee552f...):
+    - EXT_BITE saves last_load_slot slot16 unless it already is, then returns True with filament at the toolhead. Without, it registers a
+      reactor callback EXTERNAL_LOAD_RETRY seconds on that sends FLOW_RETRY, responds `No filament detected. Please
+      insert filament and try again.`, and returns False, so the step repeats until filament comes. f87e3141...
+      writes `VALUE='"slot16"'`; b7e3bc21... and caee552f... write repr(), `VALUE='slot16'`, which Klipper's
+      parser hands save_variables as bare slot16, and the save fails.
+    - EXT_LOAD sends G92 E0, G1 E80 F400, M400, waits for moves, and returns True. The Smart 5's flows have no
+      EXT_BITE, and its EXT_LOAD is EXT_BITE without the extrusion.
     - EXT_WIPE sends MOVE_TO_TRASH, M109 S<flow temperature>, G92 E0, G1 E120 F300, M400, M106 S255, G92 E0,
       G1 E-4 F1000, M104 S140, TEMPERATURE_WAIT SENSOR=extruder MAXIMUM=<flow temperature - 30>, WIPE_NOZZLE_DROP,
       M400, M106 S0, M104 S0, M118 cleaning complete. It always returns False, so flow 6 ends paused at it after a
       complete wipe (runtime, Smart 5, 2026-11-16 and 2026-11-17: every load logged `Step EXT_WIPE failed. Pausing
-      flow.`)."""
+      flow.`), which Valve Oil's flow recovery turns into success on these builds."""
 
     def __init__(self, vendor):
         self.vendor = vendor
@@ -742,6 +760,33 @@ class ExternalAdapter:
         self.vendor.script("CUT_FILAMENT_1\nMOVE_TO_TRASH\nG92 E0\nG1 E-60 F300")
         self.vendor.printer.set_filament_detected(False)
         return True
+
+    def bite(self):
+        vendor = self.vendor
+        if vendor.variables().get("last_load_slot") != EMPTY_SLOT:
+            value = '\'"%s"\'' % (EMPTY_SLOT,) if vendor.controller_0702 else "'%s'" % (EMPTY_SLOT,)
+            vendor.script("SAVE_VARIABLE VARIABLE=last_load_slot VALUE=%s" % (value,))
+        if vendor.toolhead_detects():
+            return True
+        reactor = vendor.printer.reactor
+        reactor.register_callback(lambda eventtime: vendor.script("FLOW_RETRY"),
+                                  reactor.monotonic() + EXTERNAL_LOAD_RETRY)
+        vendor.gcode.respond_info("No filament detected. Please insert filament and try again.")
+        return False
+
+    def load(self):
+        if self.vendor.controller_smart5:
+            return self.bite()
+        self.vendor.script("G92 E0\nG1 E80 F400\nM400")
+        return True
+
+    def wipe(self):
+        temperature = self.vendor.controller.task_queue_manager.current_flow_temp
+        after_wipe = "\nG1 Y180 F10000" if self.vendor.controller_smart5 else ""
+        self.vendor.script("MOVE_TO_TRASH\nM109 S%s\nG92 E0\nG1 E120 F300\nM400\nM106 S255\nG92 E0\nG1 E-4 F1000\n"
+                           "M104 S140\nTEMPERATURE_WAIT SENSOR=extruder MAXIMUM=%s\nWIPE_NOZZLE_DROP%s\nM400\n"
+                           "M106 S0\nM104 S0\nM118 cleaning complete" % (temperature, temperature - 30, after_wipe))
+        return False
 
     def unload(self):
         after_wipe = "\nG1 Y180 F10000" if self.vendor.printer.printer_id == "smart5" else ""
@@ -799,7 +844,8 @@ class MultiColorController:
 
     def __init__(self, vendor):
         self.vendor = vendor
-        self.task_queue_manager = TaskQueueManager(vendor.gcode, vendor.controller_0702)
+        self.task_queue_manager = TaskQueueManager(
+            vendor.gcode, vendor.controller_0702, SMART5_FLOW_MAP if vendor.controller_smart5 else FLOW_MAP)
         self.box_adapter = None
         self.save_vars = None
         self._initialized = False
@@ -1040,6 +1086,7 @@ class Vendor:
         # Which of QIDI's modules are the builds with the 01.01.07.02 changes (see the module docstring).
         builds = printer.qidi_builds
         self.controller_0702 = builds.get("extras/multi_color_controller.so") == CONTROLLER_0702
+        self.controller_smart5 = builds.get("extras/multi_color_controller.so") == CONTROLLER_SMART5
         self.box_extras_0702 = builds.get("extras/box_extras.so") == BOX_EXTRAS_0702
         self.box485_0702 = builds.get("extras/box485_multicolor.so") == BOX485_0702
 

@@ -34,6 +34,31 @@ class PrintGuardTests(unittest.TestCase):
             printer.print_file("M118 MSG=print_admission_pass\n")
             self.assertEqual(printer.status("print_stats")["state"], "complete")
 
+    def test_probe_offset_reset_holds_print_starts_until_acknowledged(self):
+        """A probe offset the installer reset moves the nozzle, so no print starts on it before the operator has seen
+        that. Box drying doesn't depend on it and still starts."""
+        module = load_extra("print_guard")
+        notice_file = load_extra("probe_offset_notice").NOTICE_FILE
+        printer = self.printer()
+        notice = printer.lookup_object("vo_probe_offset_notice")
+        record = {"schema_version": 1, "reset": True, "from": -0.12, "to": -0.05, "acknowledged": False}
+        (printer.root / notice_file).write_text(json.dumps(record))
+        notice.record = notice._read()
+        self.assertEqual(notice.get_status(), {"pending": True, "from": -0.12, "to": -0.05, "adjust": 0.07})
+        self.assertTrue(any(w["id"] == "probe_offset_reset" for w in printer.status("vo_printer_warnings")["warnings"]))
+        for command in module.PRINT_COMMANDS:
+            if command not in printer.gcode.ready_gcode_handlers:
+                continue
+            with self.subTest(command=command), self.assertRaisesRegex(printer.command_error, "VO_PROBE_OFFSET_ACKNOWLEDGE"):
+                printer.run(command)
+            self.assertFalse(printer.status("virtual_sdcard")["is_active"])
+        printer.run("VO_PROBE_OFFSET_ACKNOWLEDGE")
+        self.assertFalse(printer.status("vo_probe_offset_notice")["pending"])
+        self.assertTrue(json.loads((printer.root / notice_file).read_text())["acknowledged"])
+        self.assertFalse(any(w["id"] == "probe_offset_reset" for w in printer.status("vo_printer_warnings")["warnings"]))
+        printer.print_file("M118 MSG=acknowledged_pass\n")
+        self.assertEqual(printer.status("print_stats")["state"], "complete")
+
     def test_paused_print_resumes_while_the_installer_lock_is_held(self):
         from installer.tests.gcode_flow import slicer
 

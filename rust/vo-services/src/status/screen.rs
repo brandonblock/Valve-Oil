@@ -9,18 +9,14 @@
 //! screen again while it has fallen back), and if not every reason. A heater that is on, or a Klipper stopped on an
 //! error, doesn't stop it, since the switch only changes which app draws the screen.
 
-use std::path::Path;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
-
 use serde_json::{json, Value};
-use vo_common::{clock, command};
 
 use super::body::{
     blocker, recovery, BOOTSTRAP, CHECK_RUNNING, FIRMWARE_UPDATE_RECORD, INSTALLER_BUSY, INSTALLER_MISSING,
     RUN_IN_PROGRESS,
 };
-use super::live::{self, installer_lock_held, Live};
+use super::live::{self, Live};
+use super::units;
 use super::util::{exists, is_file, read_json, record, text, MAX_BODY};
 
 pub const CHOICES: [&str; 2] = ["valve_oil", "qidi"];
@@ -29,30 +25,15 @@ const CHOICE_FILE: &str = "/home/qidi/printer_data/.vo_screen.json";
 /// Written by the VO screen's fallback unit (installer/system/vo_screen_check.py); /run is cleared at boot.
 const FALLBACK_FILE: &str = "/run/vo-screen-fallback.json";
 const FALLBACK_REASONS: [&str; 2] = ["failed", "unsupported_panel"];
-const UNIT_FILE: &str = "/etc/systemd/system/vo-screen.service";
+pub const UNIT_FILE: &str = "/etc/systemd/system/vo-screen.service";
 /// The program the VO screen runs, `vo-services screen` (installer/runtime/vo_services.py PROGRAM_FILE).
 const PROGRAM: &str = "/usr/local/lib/valve-oil/vo-services";
-const UNITS: [(&str, &str); 2] = [
-    ("valve_oil", "/org/freedesktop/systemd1/unit/vo_2dscreen_2eservice"),
-    ("qidi", "/org/freedesktop/systemd1/unit/qidi_2dclient_2eservice"),
-];
-const RUNNING_CACHE_SECONDS: f64 = 3.0;
-const BUSCTL_TIMEOUT: Duration = Duration::from_secs(2);
+const UNITS: [(&str, &str); 2] = [("valve_oil", units::VO_SCREEN), ("qidi", units::QIDI_CLIENT)];
 
 const PRINTING: &str = "a print is running, paused, or starting";
 const STATE_UNKNOWN: &str = "Klipper didn't report whether a print is running";
 const FIRMWARE_UPDATE: &str = "a QIDI firmware update hasn't finished";
 const UNAVAILABLE: &str = "the VO screen isn't installed on this printer yet";
-
-struct Running {
-    until: Option<Instant>,
-    value: Option<&'static str>,
-}
-
-static RUNNING: Mutex<Running> = Mutex::new(Running {
-    until: None,
-    value: None,
-});
 
 /// The touchscreen app chosen; the VO screen without a readable choice, as its start check reads it.
 pub fn choice() -> &'static str {
@@ -83,40 +64,17 @@ fn fallback() -> Option<Value> {
     Some(json!({"reason": reason, "error": text(data.get("error")), "at": text(data.get("at"))}))
 }
 
-/// The touchscreen app running, "valve_oil" or "qidi", from systemd's unit properties; None when neither runs. Kept
-/// for a few seconds, as each read starts a process.
+/// The touchscreen app running, "valve_oil" or "qidi", from systemd's unit states ([`units`]); None when neither runs.
+/// Without its unit the VO screen can't run, and isn't asked about.
 fn running() -> Option<&'static str> {
-    let mut cache = RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let now = Instant::now();
-    if cache.until.is_some_and(|until| now < until) {
-        return cache.value;
-    }
-    // Without its unit the VO screen can't run, and isn't asked about.
-    let vo_screen = is_file(UNIT_FILE);
-    let value = UNITS
-        .into_iter()
-        .filter(|(app, _)| *app != "valve_oil" || vo_screen)
-        .find_map(|(app, unit)| {
-            let args = [
-                "get-property",
-                "org.freedesktop.systemd1",
-                unit,
-                "org.freedesktop.systemd1.Unit",
-                "ActiveState",
-            ];
-            let output = command::run(Path::new("busctl"), &args, BUSCTL_TIMEOUT).ok()?;
-            let fields: Vec<&str> = output.stdout.split_whitespace().collect();
-            (output.success() && matches!(fields[..], ["s", "\"active\""] | ["s", "\"activating\""])).then_some(app)
-        });
-    *cache = Running {
-        until: Some(now + clock::seconds(RUNNING_CACHE_SECONDS)),
-        value,
-    };
-    value
+    UNITS.into_iter().find_map(|(app, unit)| {
+        matches!(units::active_state(unit).as_deref(), Some("active" | "activating")).then_some(app)
+    })
 }
 
 /// Every reason POST api/screen wouldn't switch to `choice` now.
-pub fn blockers(choice: &str, live: &Live, busy: bool, checking: bool) -> Vec<Value> {
+/// `locked`: whether an installer run holds its lock ([`live::installer_lock_held`]).
+pub fn blockers(choice: &str, live: &Live, busy: bool, checking: bool, locked: bool) -> Vec<Value> {
     let mut blocked = Vec::new();
     match live {
         None => blocked.push(blocker(live::UNKNOWN, STATE_UNKNOWN)),
@@ -125,7 +83,7 @@ pub fn blockers(choice: &str, live: &Live, busy: bool, checking: bool) -> Vec<Va
     }
     if busy {
         blocked.push(blocker("run_in_progress", RUN_IN_PROGRESS));
-    } else if installer_lock_held() {
+    } else if locked {
         blocked.push(blocker("installer_busy", INSTALLER_BUSY));
     } else if checking {
         blocked.push(blocker("check_running", CHECK_RUNNING));
@@ -146,7 +104,7 @@ pub fn blockers(choice: &str, live: &Live, busy: bool, checking: bool) -> Vec<Va
 }
 
 /// The status's `screen` block.
-pub fn body(live: &Live, busy: bool, checking: bool) -> Value {
+pub fn body(live: &Live, busy: bool, checking: bool, locked: bool) -> Value {
     let selected = choice();
     let running = running();
     let fallback = if selected == "valve_oil" { fallback() } else { None };
@@ -158,7 +116,7 @@ pub fn body(live: &Live, busy: bool, checking: bool) -> Value {
         "valve_oil"
     });
     let to = if on_screen == "valve_oil" { "qidi" } else { "valve_oil" };
-    let blocked = blockers(to, live, busy, checking);
+    let blocked = blockers(to, live, busy, checking, locked);
     json!({
         "selected": selected,
         "installed": installed(),

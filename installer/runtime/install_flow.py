@@ -124,14 +124,14 @@ def plan_install(paths, manifest, *, environ, admission=None, kind: str = INSTAL
     from .board_firmware import NEEDS_IMAGE, existing_installation
     from .firmware import detect_supported_firmware
     from .legacy_manual_install import detect_legacy_manual_install
-    from .state_file import load_installed_state
+    from .state_file import load_installed_state, state_present
     from .system_optimizations import ai_detection_running
 
     printer, firmware = detect_supported_firmware(paths.firmware_manifest_path, manifest)
     target = printer.target_firmware
     installed_version = None
     state_path = paths.printer_data_root / manifest.state_file
-    if state_path.exists():
+    if state_present(state_path):
         try:
             installed_version = load_installed_state(state_path).package_version
         except Exception:  # the run's own checks say what is wrong with it

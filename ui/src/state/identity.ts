@@ -1,13 +1,17 @@
 import { useEffect } from 'react'
 import { VALVE_OIL_UI, deleteItem, useDbItem } from './database'
 import { createStore, useStore } from '../lib/store'
+import { languageStore } from '../i18n'
+import { usePrinter } from './printer'
+import { jobProgress } from './job'
 import { useUiSetting } from '../components/settings/fluidd'
-import { accentCss, appTitle, iconHref, isSvgIcon, normalizeHex, pageTitle, tintedFavicon } from '../lib/identity'
+import { accentCss, appTitle, iconHref, isSvgIcon, normalizeHex, pageTitle, tabTitle, tintedFavicon, type TitlePrint } from '../lib/identity'
 
 // The printer's name, accent color, and tab icon, applied to the page. The name is Fluidd's `general.instanceName`;
 // the color and icon are kept in Valve Oil UI's namespace on the printer, so every browser shows the same ones. The
 // last applied look is also kept in this browser (`vo-identity`), and index.html applies it before the first paint, so
-// a printer's tab doesn't flash Valve Oil's defaults while Moonraker connects.
+// a printer's tab doesn't flash Valve Oil's defaults while Moonraker connects. While a print runs or is paused, the
+// tab's title starts with its progress, which isn't kept for the next page.
 
 export const COLOR_KEY = 'identity.color'
 export const ICON_KEY = 'identity.icon'
@@ -96,9 +100,22 @@ function remember(look: { title: string; css: string | null; icon: string; logo:
   }
 }
 
+/** A print running or paused and its whole percent, for the tab title, or null. */
+function usePrintForTitle(): TitlePrint | null {
+  return usePrinter((s) => {
+    const state = s.status.print_stats?.state
+    if (state !== 'printing' && state !== 'paused') return null
+    const displayProgress = (s.status.display_status?.progress ?? 0) as number
+    const fileProgress = (s.status.virtual_sdcard?.progress ?? 0) as number
+    return { state, pct: Math.floor(jobProgress({ displayProgress, fileProgress }) * 100) }
+  })
+}
+
 /** Applies the printer's name, color, and icon to the page, once each has loaded from the printer. */
 export function useApplyIdentity() {
   const [name, , nameLoaded] = useUiSetting('general.instanceName')
+  const print = usePrintForTitle()
+  const lang = useStore(languageStore, (s) => s.lang)
   const [saved, , colorLoaded] = useAccentColor()
   const [icon, , iconLoaded] = useIcon()
   const picking = useStore(preview, (s) => s.color)
@@ -107,9 +124,15 @@ export function useApplyIdentity() {
 
   useEffect(() => {
     if (!nameLoaded) return
-    document.title = pageTitle(name)
     document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', appTitle(name))
   }, [name, nameLoaded])
+
+  const state = print?.state
+  const pct = print?.pct
+  useEffect(() => {
+    // Before the name loads, the title index.html put up from the last visit stays.
+    if (nameLoaded) document.title = tabTitle(name, state && pct != null ? { state, pct } : null)
+  }, [name, nameLoaded, state, pct, lang])
 
   useEffect(() => {
     if (colorLoaded || picking) setAccentStyle(color ? accentCss(color) : null)

@@ -114,7 +114,9 @@ PRINTER_DATA_PREFIX_MOVES: tuple[tuple[str, str, str], ...] = (
 )
 # Files that record paths, which are rewritten to the current names.
 CONTENT_FILES = (
+    # The installed state moved here in YAML; a printer that also has a JSON record has both rewritten alike.
     "config/vo_state.yaml",
+    "config/vo_state.json",
     ".vo_system_journal.json",
     ".vo_system_ledger_migration.json",
     ".vo_carried_system_ledger.json",

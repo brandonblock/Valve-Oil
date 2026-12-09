@@ -315,8 +315,9 @@ class LiveStream(LiveCase):
         first.close()
         time.sleep(0.5)
         self.assertGreater(self.leases(time.monotonic() - 0.3).count(5), 0)
-        second.close()
+        # Taken before the close, so a lease's end the service sends at once isn't missed.
         closed = time.monotonic()
+        second.close()
         self.wait_until(lambda: 0 in self.leases(closed), "the lease's end", timeout=5)
         self.wait_until(lambda: not self.exists(SOCKET), "the socket closed", timeout=5)
         time.sleep(1)
@@ -337,8 +338,8 @@ class LiveStream(LiveCase):
         self.klipper.status["print_stats"]["state"] = "complete"
         viewer.text("state", state="streaming")
         # A print that starts ends the stream at once, and a paused one keeps it ended.
-        self.klipper.status["print_stats"]["state"] = "printing"
         started = time.monotonic()
+        self.klipper.status["print_stats"]["state"] = "printing"
         viewer.text("state", state="printing")
         self.wait_until(lambda: 0 in self.leases(started), "the lease's end")
         self.klipper.status["print_stats"]["state"] = "paused"
@@ -397,8 +398,8 @@ class LiveStream(LiveCase):
         self.wait_until(lambda: {"axis": "y", "freq": 45.5} in self.calls("vo_shaketune/hold"), "the new target")
         self.assertNotIn({"stop": True}, self.calls("vo_shaketune/hold"))
         self.assertFalse(any(params.get("axis") == "z" for params in self.calls("vo_shaketune/hold")))
-        owner.close()
         closed = time.monotonic()
+        owner.close()
         self.wait_until(lambda: {"stop": True} in self.calls("vo_shaketune/hold", closed), "the stop", timeout=2)
         time.sleep(0.5)
         self.assertNotIn({"renew": True}, self.calls("vo_shaketune/hold", closed + 0.2))

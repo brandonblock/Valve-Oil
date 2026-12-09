@@ -109,7 +109,8 @@ class StepLossMonitor:
         self.cl = self.toolhead = self.motion_report = self.mcu = None
         self.print_stats = self.stepper_enable = self.variables = None
         self.homing_override = self.status_manager = self.sdcard = None
-        self.health = self.resonance = None
+        self.health = self.resonance = self.kin = None
+        self.enables = []
         self.corexy = False
         self.addrs = {}
         self.rotation_distance = {}
@@ -183,8 +184,17 @@ class StepLossMonitor:
         self.resonance = getattr(lookup("vo_resonance_sweep", None),
                                  "progress", None)
         # The correction assumes CoreXY: stepper_x drives X+Y, stepper_y X-Y.
-        self.corexy = type(self.toolhead.get_kinematics()).__name__ \
-            == "CoreXYKinematics"
+        self.kin = self.toolhead.get_kinematics()
+        self.corexy = type(self.kin).__name__ == "CoreXYKinematics"
+        # The X and Y motors' enable lines, looked up once for the poll.
+        self.enables = []
+        if self.stepper_enable is not None:
+            for name in STEPPERS:
+                try:
+                    self.enables.append(self.stepper_enable.lookup_enable(
+                        "stepper_" + name))
+                except Exception:
+                    pass
         for name in STEPPERS:
             stepper = self._stepper(name)
             if stepper is not None:
@@ -214,12 +224,16 @@ class StepLossMonitor:
     def _variable(self, name, default=False):
         if self.variables is None:
             return default
-        try:
-            variables = self.variables.get_status(0.).get("variables")
-        except Exception:
-            variables = None
+        # save_variables' status holds this dict, among a hundred others
+        # the poll doesn't read.
+        variables = getattr(self.variables, "allVariables", None)
         if not isinstance(variables, dict):
-            variables = getattr(self.variables, "allVariables", {}) or {}
+            try:
+                variables = self.variables.get_status(0.).get("variables")
+            except Exception:
+                variables = None
+            if not isinstance(variables, dict):
+                variables = {}
         if name not in variables:
             return default
         return _is_true(variables[name])
@@ -231,18 +245,14 @@ class StepLossMonitor:
         return self.corexy and self._variable(RECOVERY_VARIABLE)
 
     def _xy_ready(self, eventtime):
-        homed = self.toolhead.get_status(eventtime).get("homed_axes", "")
+        # The kinematics' status, not the toolhead's, which adds a dozen
+        # values to it.
+        homed = self.kin.get_status(eventtime).get("homed_axes", "")
         if "x" not in homed or "y" not in homed:
             return False
-        if self.stepper_enable is not None:
-            for name in STEPPERS:
-                try:
-                    enable = self.stepper_enable.lookup_enable(
-                        "stepper_" + name)
-                except Exception:
-                    continue
-                if not enable.is_motor_enabled():
-                    return False
+        for enable in self.enables:
+            if not enable.is_motor_enabled():
+                return False
         return True
 
     def _busy(self):
@@ -282,7 +292,8 @@ class StepLossMonitor:
     def _print_state(self, eventtime):
         if self.print_stats is None:
             return None
-        return self.print_stats.get_status(eventtime).get("state")
+        # Its status also works out the filament used, for one word.
+        return self.print_stats.state
 
     def _printing(self, eventtime):
         return self._print_state(eventtime) == "printing"

@@ -2,7 +2,7 @@
 // which printers have it. Kept apart from src/state/printer.ts so the commands they send can be tested.
 import { gcode } from '../components/control/gcode'
 
-export type VoSettingGroup = 'print' | 'motion' | 'box' | 'calibration' | 'diagnostics'
+export type VoSettingGroup = 'print' | 'motion' | 'box' | 'alerts' | 'calibration' | 'diagnostics'
 
 /** What the section knows about the printer, to leave out settings it doesn't have. */
 export type VoSettingContext = {
@@ -30,9 +30,14 @@ type Base = {
 export type VoSwitch = Base & { kind: 'switch'; default: boolean }
 export type VoNumber = Base & { kind: 'number'; default: number; min: number; max: number; step: number; digits: number; unit: string }
 export type VoMeshProfile = Base & { kind: 'mesh'; default: '' }
-export type VoSetting = VoSwitch | VoNumber | VoMeshProfile
+/** One of `options`, each titled settings.printer.<name>_<option>. `test` is the command that plays an option. */
+export type VoChoice = Base & { kind: 'choice'; default: string; options: string[]; test?: string }
+export type VoSetting = VoSwitch | VoNumber | VoMeshProfile | VoChoice
 
 const has = (object: string) => (c: VoSettingContext) => c.objects.includes(object)
+/** vo_load_alert's tunes, as its TUNES has them, then off. */
+export const LOAD_ALERT_TUNES = ['knock', 'heartbeat', 'morse', 'clave', 'sonar', 'bounce', 'off']
+
 const usbBox = (c: VoSettingContext) => c.box && c.objects.includes('vo_box_circulation')
 
 export const VO_SETTINGS: VoSetting[] = [
@@ -54,12 +59,15 @@ export const VO_SETTINGS: VoSetting[] = [
   { name: 'vo_box_fan_hysteresis', group: 'box', kind: 'number', default: 0.5, min: 0, max: 2, step: 0.1, digits: 1, unit: '°C', when: usbBox, doc: 'qidi-box.md#box-fans-on-a-warm-printer' },
   { name: 'vo_box_heater_pwm_cycle_time', group: 'box', kind: 'number', default: 0.1, min: 0.01, max: 0.1, step: 0.01, digits: 2, unit: 's', restart: true, when: usbBox, doc: 'qidi-box.md#box-heater-switching-speed' },
 
+  { name: 'vo_load_alert_tune', group: 'alerts', kind: 'choice', default: 'knock', options: LOAD_ALERT_TUNES, test: 'VO_LOAD_ALERT_TEST', when: has('vo_load_alert'), doc: 'qidi-box.md#load-alert' },
+  { name: 'vo_load_alert_light', group: 'alerts', kind: 'switch', default: true, when: (c) => c.objects.includes('vo_load_alert') && c.objects.includes('neopixel RGB'), doc: 'qidi-box.md#load-alert' },
+
   { name: 'vo_resonance_sweep', group: 'calibration', kind: 'switch', default: true, when: has('vo_resonance_sweep'), doc: 'tools.md#input-shaper-calibration' },
 
   { name: 'vo_box_link_monitor', group: 'diagnostics', kind: 'switch', default: false, when: (c) => c.box && c.objects.includes('vo_box_link_monitor'), doc: 'troubleshooting.md#box-link-monitor' },
 ]
 
-export const VO_SETTING_GROUPS: VoSettingGroup[] = ['print', 'motion', 'box', 'calibration', 'diagnostics']
+export const VO_SETTING_GROUPS: VoSettingGroup[] = ['print', 'motion', 'box', 'alerts', 'calibration', 'diagnostics']
 
 const TRUE_WORDS = ['1', 'true', 'yes', 'on', 'enable', 'enabled']
 
@@ -72,10 +80,14 @@ export function voSettingValue(setting: VoSetting, variables: Record<string, unk
     const n = Number(raw)
     return Number.isFinite(n) ? Math.min(setting.max, Math.max(setting.min, n)) : setting.default
   }
+  if (setting.kind === 'choice') {
+    const option = String(raw).trim().toLowerCase()
+    return setting.options.includes(option) ? option : setting.default
+  }
   return String(raw)
 }
 
-/** The command that saves `value`. A bed mesh profile is saved quoted, as docs/settings.md asks. */
+/** The command that saves `value`. A bed mesh profile and a choice are saved quoted, as docs/settings.md asks. */
 export function voSettingCommand(setting: VoSetting, value: boolean | number | string) {
   if (setting.kind === 'switch') return gcode`SAVE_VARIABLE VARIABLE=${setting.name} VALUE=${value ? 1 : 0}`
   if (setting.kind === 'number') return gcode`SAVE_VARIABLE VARIABLE=${setting.name} VALUE=${Number(value)}`

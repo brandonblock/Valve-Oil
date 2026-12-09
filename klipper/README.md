@@ -16,6 +16,7 @@ The tree was built on a branch of upstream Klipper: upstream v0.14.0, then QIDI'
 - `lis2dw` sends QIDI's THR firmware its older `config_lis2dw` when the board's dictionary has it.
 - Homing sends QIDI's `endstop_sync_reset` to the mainboard only when the board's dictionary has it. QIDI's mainboard firmware `02.01.01.12` added it, and QIDI's Klipper for older boards never sends it.
 - Valve Oil's fixes that used to be patched in at runtime are part of the source: the stepper enable timing, the probe retry limit, the reactor timer scan, the status update savings, the Box heater settings, and the print_stats_manager reset guard. MCU code that upstream calls deprecated is logged instead of shown as a warning, because QIDI's board firmware can't be rebuilt from upstream.
+- A status query that isn't a subscription (`objects/query`) is answered at once from the objects' status, rather than at the next pass of the subscription updates, which QIDI runs once a second. Subscriptions stay on that pass.
 - QIDI's CoreXY kinematics retry Z homing, and the retry was indented outside the loop over the axes, so `G28 X Y` homed only Y. Here the homing runs for each axis given, as upstream.
 
 ## Testing changes

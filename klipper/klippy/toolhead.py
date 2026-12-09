@@ -15,30 +15,59 @@ from extras import motion_queuing
 class Move:
     def __init__(self, toolhead, start_pos, end_pos, speed):
         self.toolhead = toolhead
-        self.start_pos = tuple(start_pos)
-        self.end_pos = tuple(end_pos)
+        self.start_pos = start_pos = tuple(start_pos)
+        self.end_pos = end_pos = tuple(end_pos)
         self.accel = toolhead.max_accel
         self.junction_deviation = toolhead.junction_deviation
         self.timing_callbacks = []
         velocity = min(speed, toolhead.max_velocity)
         self.is_kinematic_move = True
-        self.axes_d = axes_d = [ep - sp for sp, ep in zip(start_pos, end_pos)]
-        self.move_d = move_d = math.sqrt(sum([d*d for d in axes_d[:3]]))
-        if move_d < .000000001:
-            # Extrude only move
-            self.end_pos = ((start_pos[0], start_pos[1], start_pos[2])
-                            + self.end_pos[3:])
-            axes_d[0] = axes_d[1] = axes_d[2] = 0.
-            self.move_d = move_d = max([abs(ad) for ad in axes_d[3:]])
-            inv_move_d = 0.
-            if move_d:
+        if len(start_pos) == 4 and len(end_pos) == 4:
+            # Valve Oil: the usual case, X, Y, Z and one extruder, written out
+            sx, sy, sz, se = start_pos
+            ex, ey, ez, ee = end_pos
+            dx = ex - sx
+            dy = ey - sy
+            dz = ez - sz
+            de = ee - se
+            self.move_d = move_d = math.sqrt(dx*dx + dy*dy + dz*dz)
+            if move_d < .000000001:
+                # Extrude only move
+                self.end_pos = (sx, sy, sz, ee)
+                self.axes_d = [0., 0., 0., de]
+                self.move_d = move_d = abs(de)
+                inv_move_d = 0.
+                if move_d:
+                    inv_move_d = 1. / move_d
+                self.accel = 99999999.9
+                velocity = speed
+                self.is_kinematic_move = False
+                self.axes_r = [0. * inv_move_d, 0. * inv_move_d,
+                               0. * inv_move_d, de * inv_move_d]
+            else:
                 inv_move_d = 1. / move_d
-            self.accel = 99999999.9
-            velocity = speed
-            self.is_kinematic_move = False
+                self.axes_d = [dx, dy, dz, de]
+                self.axes_r = [dx * inv_move_d, dy * inv_move_d,
+                               dz * inv_move_d, de * inv_move_d]
         else:
-            inv_move_d = 1. / move_d
-        self.axes_r = [d * inv_move_d for d in axes_d]
+            self.axes_d = axes_d = [ep - sp
+                                    for sp, ep in zip(start_pos, end_pos)]
+            self.move_d = move_d = math.sqrt(sum([d*d for d in axes_d[:3]]))
+            if move_d < .000000001:
+                # Extrude only move
+                self.end_pos = ((start_pos[0], start_pos[1], start_pos[2])
+                                + self.end_pos[3:])
+                axes_d[0] = axes_d[1] = axes_d[2] = 0.
+                self.move_d = move_d = max([abs(ad) for ad in axes_d[3:]])
+                inv_move_d = 0.
+                if move_d:
+                    inv_move_d = 1. / move_d
+                self.accel = 99999999.9
+                velocity = speed
+                self.is_kinematic_move = False
+            else:
+                inv_move_d = 1. / move_d
+            self.axes_r = [d * inv_move_d for d in axes_d]
         self.min_move_t = move_d / velocity
         # Junction speeds are tracked in velocity squared.  The
         # delta_v2 is the maximum amount of this squared-velocity that
@@ -67,13 +96,16 @@ class Move:
     def calc_junction(self, prev_move):
         if not self.is_kinematic_move or not prev_move.is_kinematic_move:
             return
+        max_start_v2 = min(self.max_cruise_v2,
+                           prev_move.max_cruise_v2, prev_move.next_junction_v2,
+                           prev_move.max_start_v2 + prev_move.delta_v2)
         # Allow extra axes to calculate maximum junction
-        ea_v2 = [ea.calc_junction(prev_move, self, e_index+3)
-                 for e_index, ea in enumerate(self.toolhead.extra_axes)]
-        max_start_v2 = min([self.max_cruise_v2,
-                            prev_move.max_cruise_v2, prev_move.next_junction_v2,
-                            prev_move.max_start_v2 + prev_move.delta_v2]
-                           + ea_v2)
+        e_index = 3
+        for ea in self.toolhead.extra_axes:
+            ea_v2 = ea.calc_junction(prev_move, self, e_index)
+            if ea_v2 < max_start_v2:
+                max_start_v2 = ea_v2
+            e_index += 1
         # Find max velocity using "approximated centripetal velocity"
         axes_r = self.axes_r
         prev_axes_r = prev_move.axes_r
@@ -367,22 +399,33 @@ class ToolHead:
         # Queue moves into trapezoid motion queue (trapq)
         next_move_time = self.print_time
         timing_callbacks = []
+        trapq_append = self.trapq_append
+        trapq = self.trapq
+        extra_axes = self.extra_axes
         with self.reactor.assert_no_pause():
             for move in moves:
+                accel_t = move.accel_t
+                cruise_t = move.cruise_t
+                decel_t = move.decel_t
                 if move.is_kinematic_move:
-                    self.trapq_append(
-                        self.trapq, next_move_time,
-                        move.accel_t, move.cruise_t, move.decel_t,
-                        move.start_pos[0], move.start_pos[1], move.start_pos[2],
-                        move.axes_r[0], move.axes_r[1], move.axes_r[2],
+                    start_pos = move.start_pos
+                    axes_r = move.axes_r
+                    trapq_append(
+                        trapq, next_move_time, accel_t, cruise_t, decel_t,
+                        start_pos[0], start_pos[1], start_pos[2],
+                        axes_r[0], axes_r[1], axes_r[2],
                         move.start_v, move.cruise_v, move.accel)
-                for e_index, ea in enumerate(self.extra_axes):
-                    if move.axes_d[e_index + 3]:
-                        ea.process_move(next_move_time, move, e_index + 3)
-                next_move_time = (next_move_time + move.accel_t
-                                  + move.cruise_t + move.decel_t)
-                for cb in move.timing_callbacks:
-                    timing_callbacks.append((cb, next_move_time))
+                axes_d = move.axes_d
+                e_index = 3
+                for ea in extra_axes:
+                    if axes_d[e_index]:
+                        ea.process_move(next_move_time, move, e_index)
+                    e_index += 1
+                next_move_time = (next_move_time + accel_t
+                                  + cruise_t + decel_t)
+                if move.timing_callbacks:
+                    for cb in move.timing_callbacks:
+                        timing_callbacks.append((cb, next_move_time))
         # QIDI: run the moves' timing callbacks after queuing them, outside
         # the pause guard; QIDI's compiled modules (heater_air_core.so)
         # register them and were written for pre-0.14 Klipper.
@@ -431,7 +474,7 @@ class ToolHead:
     def _check_priming_state(self, eventtime):
         if self.lookahead.is_empty():
             # In "NeedPrime" state and can remain there
-            return
+            return None
         est_print_time = self._estimated_print_time(eventtime)
         if self.check_stall_time:
             # Was in "NeedPrime" state and got there from idle input
@@ -447,15 +490,21 @@ class ToolHead:
         will_pause_time = self.print_time - est_print_time - BUFFER_TIME_HIGH
         wtime = eventtime + max(0., will_pause_time) + PRIMING_CMD_TIME
         self.reactor.update_timer(self.priming_timer, wtime)
+        return est_print_time
     def _check_pause(self):
         eventtime = self.reactor.monotonic()
+        est_print_time = None
         if self.special_queuing_state:
             # In "NeedPrime"/"Priming" state - update priming expiration timer
-            self._check_priming_state(eventtime)
+            est_print_time = self._check_priming_state(eventtime)
         # Check if there are lots of queued moves and pause if so
         did_pause = False
         while 1:
-            est_print_time = self._estimated_print_time(eventtime)
+            # Valve Oil: the priming check's estimate is for the same
+            # eventtime, so the first pass uses it rather than asking every
+            # MCU again.
+            if est_print_time is None:
+                est_print_time = self._estimated_print_time(eventtime)
             pause_time = self.print_time - est_print_time - BUFFER_TIME_HIGH
             if pause_time <= 0.:
                 break
@@ -464,6 +513,7 @@ class ToolHead:
                 return
             pause_time = max(.005, min(1., pause_time))
             eventtime = self.reactor.pause(eventtime + pause_time)
+            est_print_time = None
             did_pause = True
         if not self.special_queuing_state:
             # In main state - defer pause checking
@@ -515,9 +565,12 @@ class ToolHead:
             return
         if move.is_kinematic_move:
             self.kin.check_move(move)
-        for e_index, ea in enumerate(self.extra_axes):
-            if move.axes_d[e_index + 3]:
-                ea.check_move(move, e_index + 3)
+        axes_d = move.axes_d
+        e_index = 3
+        for ea in self.extra_axes:
+            if axes_d[e_index]:
+                ea.check_move(move, e_index)
+            e_index += 1
         self.commanded_pos[:] = move.end_pos
         want_flush = self.lookahead.add_move(move)
         if want_flush:
@@ -881,6 +934,9 @@ class ToolHeadCommandHelper:
     def __init__(self, config):
         self.printer = config.get_printer()
         self.toolhead = self.printer.lookup_object("toolhead")
+        # Valve Oil: the limits SET_VELOCITY_LIMIT last put in the log
+        # rollover text
+        self.last_limits = None
         # Register commands
         gcode = self.printer.lookup_object('gcode')
         gcode.register_command('G4', self.cmd_G4)
@@ -904,16 +960,24 @@ class ToolHeadCommandHelper:
             'SQUARE_CORNER_VELOCITY', None, minval=0.)
         min_cruise_ratio = gcmd.get_float(
             'MINIMUM_CRUISE_RATIO', None, minval=0., below=1.)
-        mv, ma, scv, mcr = self.toolhead.set_max_velocities(
+        limits = self.toolhead.set_max_velocities(
             max_velocity, max_accel, square_corner_velocity, min_cruise_ratio)
+        query = (max_velocity is None and max_accel is None
+                 and square_corner_velocity is None
+                 and min_cruise_ratio is None)
+        if limits == self.last_limits and not query:
+            # Valve Oil: slicers send the same limits again for each
+            # feature, and the log rollover text already says them.
+            return
+        self.last_limits = limits
+        mv, ma, scv, mcr = limits
         msg = ("max_velocity: %.6f\n"
                "max_accel: %.6f\n"
                "minimum_cruise_ratio: %.6f\n"
                "square_corner_velocity: %.6f" % (mv, ma, mcr, scv))
         self.printer.set_rollover_info("toolhead", "toolhead: %s" % (msg,),
                                        False)
-        if (max_velocity is None and max_accel is None
-            and square_corner_velocity is None and min_cruise_ratio is None):
+        if query:
             gcmd.respond_info(msg, log=False)
     def cmd_M204(self, gcmd):
         # Use S for accel

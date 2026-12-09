@@ -7,9 +7,6 @@
 import sys, os, gc, optparse, logging, time, collections, importlib
 import util, reactor, queuelogger, msgproto
 import gcode, configfile, pins, mcu, toolhead, webhooks, qidi_extras
-from extras import box_detect
-
-import pyudev, shutil, configparser
 
 message_ready = "Printer is ready"
 

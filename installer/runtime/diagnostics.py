@@ -249,6 +249,20 @@ SIGNATURES = {
             docs="a-boards-connection-keeps-losing-klippers-commands",
         ),
         Signature(
+            id="closed_loop_driver_not_answering",
+            title="A closed-loop motor driver didn't answer",
+            meaning=(
+                "On the Max 4, the X or Y closed-loop motor driver went 30 seconds or more without reporting its "
+                "firmware version to Klipper, or kept reporting itself not ready. The driver lost power or its "
+                "connection, or stopped on a fault."
+            ),
+            action=(
+                "Check the motor's cable, then turn the printer off and on. If it happens again, report it with the "
+                "support bundle."
+            ),
+            docs="a-closed-loop-motor-driver-isnt-answering",
+        ),
+        Signature(
             id="qidi_error",
             title="QIDI error codes",
             meaning="QIDI's code reported these errors. The lines before each show what led up to it.",
@@ -266,7 +280,7 @@ TIMESTAMP = re.compile(rb"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) - ")
 MARKERS = re.compile(
     rb"Start printer at|MCU '[\w ]+' config:|got \{|\[MCB\] STATE|Code:QDE_|vo_box_watch: |box_flow_recovery: "
     rb"|ENABLE delay: stepper=slot|Status changed: |^variable_package_version = |Data error, discard the data value=999"
-    rb"|no commands from Klipper|had to resend commands to"
+    rb"|no commands from Klipper|had to resend commands to|vo_closed_loop_watch: "
 )
 VERSION = re.compile(r'^variable_package_version = "([\d.]+)"')
 START = "Start printer at"
@@ -299,6 +313,9 @@ LINK_LOSS = re.compile(
     r"vo_klipper_health: Klipper had to resend commands to (\S+) (\d+) times in the last (\d+) minutes"
 )
 # Valve Oil's Box watcher (installer/klipper/extras/box_watch.py) writes these.
+CLOSED_LOOP_SILENT = re.compile(
+    r"vo_closed_loop_watch: (\S+) closed-loop driver not answering for (\d+) s: version (\S+), state (.+)$"
+)
 WATCHING = re.compile(WATCH + r"watching ")
 WATCH_CLOCK = re.compile(
     WATCH + r"step clock: slot (\S+) \(Box (\d+)\) is ([\d.]+) s (behind|ahead of) Klipper's"
@@ -523,6 +540,12 @@ class Checker:
             finding.evidence.append(line[:600])
 
     def _valve_oil(self, line: str, when: str | None) -> None:
+        match = CLOSED_LOOP_SILENT.search(line)
+        if match:
+            axis, _seconds, version, state = match.groups()
+            self._note("closed_loop_driver_not_answering", when, lines=[line],
+                       detail=f"{axis}: version {version}, state {state}")
+            return
         match = WATCH_CLOCK.search(line)
         if match:
             slot, box, seconds, direction = match.groups()

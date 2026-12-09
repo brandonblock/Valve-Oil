@@ -127,27 +127,18 @@
     "endstops": "Finales de carrera",
     "refresh": "Actualizar",
     "refresh_endstops": "Actualizar finales de carrera",
-    "endstop": "Final de carrera {{name}}",
     "triggered": "ACTIVADO",
     "open": "ABIERTO",
-    "endstops_empty": "Usa el botón de actualizar para ver el estado de los finales de carrera.",
-    "endstops_note": "La boquilla es la sonda Z. QUERY_PROBE no puede revisar su celda de carga; usa la prueba de la celda de carga.",
     "probe_accuracy": "Precisión de la sonda",
     "samples": "Muestras",
     "run_center": "Probar en el centro",
     "run_here": "Probar aquí",
-    "accuracy_hint_center": "Hace home, va al centro de la cama a Z10 y sondea el mismo punto una y otra vez. El rango y la desviación muestran lo repetible que es la sonda.",
-    "accuracy_hint_here": "Sondea el mismo punto una y otra vez. El rango y la desviación muestran lo repetible que es la sonda.",
     "samples_count_one": "{{count}} muestra",
     "samples_count_other": "{{count}} muestras",
-    "z_offset": "Offset Z de la sonda",
-    "z_offset_hint": "PROBE_CALIBRATE sondea la cama y luego bajas la boquilla sobre una hoja de papel. La diferencia se convierte en el offset Z de la sonda, que se guarda con Guardar config.",
-    "probe_calibrate": "Calibrar sonda",
-    "z_endstop_calibrate": "Calibrar final de carrera Z"
-  },
-  "probe": {
-    "saved": "Guardado",
-    "new": "Nuevo"
+    "no_run": "Aún no se ha ejecutado",
+    "samples_chart": "Cada muestra frente a la mediana",
+    "sample_tip": "Muestra {{n}}: {{off}} µm",
+    "axis_um": "{{v}} µm"
   },
   "load_cell": {
     "title": "Prueba de la celda de carga",
@@ -159,9 +150,9 @@
     "rule_reach": "Asegúrate de poder alcanzar la boquilla y de que no toque la cama. No hagas home para prepararla.",
     "rule_prompts": "Sigue las indicaciones de aquí: presiona suavemente la boquilla hacia arriba solo cuando se te indique. Nunca la fuerces.",
     "start": "Iniciar la prueba",
+    "duration": "Unos 40 s · sin movimiento",
     "measuring": "Midiendo...",
     "press_hint": "Presiona suavemente hacia arriba solo en PRESS y suelta cuando se te indique.",
-    "about": "Comprueba que la celda de carga de la boquilla, que es a la vez la sonda y el final de carrera Z, responde a una presión ligera. Sin movimiento.",
     "metrics": "Cambio de señal {{change}} cuentas (necesario {{needed}}); ruido de base {{noise}}; error al soltar {{release}}.",
     "caution": "Una respuesta detectada no verifica el disparo del homing. Con cualquier otro resultado, no presiones más fuerte, y no hagas home ni sondees hasta entender la causa."
   },
@@ -446,22 +437,17 @@
     },
     "probe_accuracy": {
       "title": "Precisión de la sonda",
-      "what": "Sondea el mismo punto muchas veces e indica cuánto varían las lecturas.",
+      "what": "Hace home, va al centro de la cama a Z10 y sondea el mismo punto una y otra vez. El gráfico muestra cada muestra por encima o por debajo de la mediana, y la franja sombreada es el rango.",
       "use": "Una desviación estándar menor de unos 0,005 mm es buena. Si es mayor, suele haber suciedad en la boquilla o la cama, o algo flojo en el cabezal. Limpia la punta de la boquilla y repítela."
-    },
-    "z_offset": {
-      "title": "Desfase Z",
-      "what": "Ajusta la distancia entre la boquilla y la cama cuando la sonda se activa, bajando la boquilla sobre una hoja de papel.",
-      "use": "Baja la boquilla hasta que el papel roce un poco, acepta y guarda la configuración. Cámbialo solo si las primeras capas salen siempre demasiado aplastadas o altas, no por una mala impresión."
     },
     "load_cell": {
       "title": "Comprobación de la celda de carga",
-      "what": "Comprueba que la celda de carga de la boquilla nota una presión ligera. No se mueve nada.",
+      "what": "Comprueba que la celda de carga de la boquilla, que es a la vez la sonda y el final de carrera Z, nota una presión ligera. No se mueve nada.",
       "use": "Empuja la boquilla hacia arriba con suavidad cuando se pida. Si no lo detecta, limpia la boquilla y revisa el cable del cabezal antes de sondear, porque el sondeo depende de ella."
     },
     "endstops": {
       "title": "Finales de carrera",
-      "what": "Muestra si cada final de carrera está activado ahora.",
+      "what": "Muestra si cada final de carrera está activado ahora. La boquilla es la sonda Z y esto no puede revisar su celda de carga. Para eso, usa la comprobación de la celda de carga.",
       "use": "Pulsa un interruptor con la mano y actualiza. Debe marcar activado mientras lo pulsas y abierto al soltarlo. Si nunca cambia, revisa su cableado o el interruptor."
     },
     "live": {

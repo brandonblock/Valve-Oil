@@ -192,6 +192,7 @@ impl Finisher {
             }
         }
         self.catalog.reload(true);
+        super::remote::forget();
         if let Err(error) = self.files.write(&Value::Object(job.clone())) {
             log(&format!("Couldn't record the add-on change: {error}"));
         }

@@ -333,6 +333,8 @@ fn reply(agent: &Agent, socket: &UdpSocket, to: std::net::SocketAddr, ip: Option
 
 fn mkswifi(agent: Arc<Agent>) {
     let mut socket: Option<Arc<UdpSocket>> = None;
+    // Only a request's start is looked at; the rest of a longer datagram is dropped as it is read.
+    let mut buffer = [0u8; MKSWIFI_REQUEST_BYTES];
     loop {
         let ip = ipv4_address("wlan0");
         match (ip, &socket) {
@@ -354,7 +356,6 @@ fn mkswifi(agent: Arc<Agent>) {
             thread::sleep(until.saturating_duration_since(Instant::now()));
             continue;
         };
-        let mut buffer = vec![0u8; 65536];
         loop {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {

@@ -5,8 +5,11 @@ import hashlib
 import importlib.util
 import json
 import logging
+import os
 import random
+import shlex
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -375,6 +378,43 @@ class MoonrakerDbusStartupTests(unittest.TestCase):
         send_request = manager_class.send_request
         self.assertTrue(self.fixes.apply_dbus(types.SimpleNamespace(DbusManager=manager_class)))
         self.assertIs(manager_class.send_request, send_request)
+
+
+class FfmpegPriorityTests(unittest.TestCase):
+    # A timelapse render ran at Moonraker's nice -5 on two threads for minutes after a print, taking most of CPUs 0 and
+    # 3 from Moonraker and nearly all of them from the VO screen and Valve Oil's services.
+    def test_a_render_runs_below_moonrakers_priority_with_its_own_arguments(self):
+        class ShellCommandFactory:
+            """Moonraker's build_shell_command; ShellCommand splits the command this way before it runs it."""
+
+            def build_shell_command(self, cmd, callback=None, std_err_callback=None, env=None, log_stderr=False,
+                                    cwd=None):
+                return shlex.split(cmd)
+
+        ffmpeg = temp_path("vo-ffmpeg-") / "ffmpeg"
+        # getpriority reads the priority; os.nice(0) sets it again, which macOS refuses at its lowest priority.
+        ffmpeg.write_text(f"#!{sys.executable}\nimport json, os, sys\n"
+                          "print(json.dumps([os.getpriority(os.PRIO_PROCESS, 0), sys.argv[1:]]))\n")
+        ffmpeg.chmod(0o755)
+        fixes = load_payload()
+        self.assertTrue(fixes.apply_shell_command(types.SimpleNamespace(ShellCommandFactory=ShellCommandFactory)))
+        factory = ShellCommandFactory()
+        render = (f"{ffmpeg} -r 30 -i '/tmp/timelapse/printer/frame%6d.jpg' -threads 2 -g 5 -crf 23 -vcodec libx264"
+                  " -pix_fmt yuv420p -an  '/tmp/timelapse/printer/timelapse_cube.mp4' -y")
+        result = subprocess.run(factory.build_shell_command(render, None), capture_output=True, text=True, check=True)
+        nice, arguments = json.loads(result.stdout)
+        lowest = 19 if sys.platform.startswith("linux") else 20
+        self.assertEqual(nice, min(os.getpriority(os.PRIO_PROCESS, 0) + fixes.FFMPEG_NICE_STEPS, lowest))
+        self.assertEqual(arguments, shlex.split(render)[1:])
+        # Frame captures and the metadata extractor are left as they are.
+        for other in ("wget -q --timeout=2 http://localhost/webcam/?action=snapshot -O /tmp/timelapse/frame000001.jpg",
+                      f"{sys.executable} /home/qidi/moonraker/scripts/extract_metadata.py -p /g -f \"cube.gcode\""):
+            self.assertEqual(factory.build_shell_command(other), shlex.split(other))
+        # Patching twice wraps Moonraker's method once.
+        build = ShellCommandFactory.build_shell_command
+        self.assertTrue(fixes.apply_shell_command(types.SimpleNamespace(ShellCommandFactory=ShellCommandFactory)))
+        self.assertIs(ShellCommandFactory.build_shell_command, build)
+        self.assertFalse(fixes.apply_shell_command(types.SimpleNamespace()))
 
 
 def file_manager_class():

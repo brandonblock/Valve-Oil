@@ -1,6 +1,11 @@
 //! The framebuffer, mapped into memory. The Max 4's is 800x480 landscape; the Plus 5's and Smart 5's are 480x800
 //! with the panel mounted turned, so the upright screen is turned as it's copied in: upright (x, y) shows at
 //! framebuffer (y, height - 1 - x), as QIDI's app draws it (`installer/runtime/update_screen.py`).
+//!
+//! Rockchip's kernel keeps the bootloader's logo on the display until a program sets the framebuffer's mode, so the VO
+//! screen sets it as it is once its first frame is in ([`Framebuffer::show`]), as QIDI's app and the boot animation
+//! (`installer/system/vo_boot_animation.py`) do. Without that, a boot the animation doesn't play leaves the logo showing
+//! over everything the VO screen draws.
 
 use crate::gfx::geom::IRect;
 use crate::ui::frame::Panel;
@@ -10,7 +15,11 @@ use std::path::Path;
 use vo_common::device;
 
 const FBIOGET_VSCREENINFO: u64 = 0x4600;
+const FBIOPUT_VSCREENINFO: u64 = 0x4601;
 const FBIOGET_FSCREENINFO: u64 = 0x4602;
+/// `fb_var_screeninfo.activate`, as u32s in, and the flag that sets the mode now even when it is unchanged.
+const ACTIVATE: usize = 21;
+const FB_ACTIVATE_FORCE: u32 = 128;
 
 /// Where a framebuffer's pixels are and how they're laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +99,12 @@ pub fn geometry(file: &File, path: &Path) -> Result<Geometry, String> {
     parse(&var, &fix)
 }
 
+/// `var`, the framebuffer's mode as it is, set again by FBIOPUT_VSCREENINFO: now, even though nothing changed.
+pub fn forced(mut var: [u32; 40]) -> [u32; 40] {
+    var[ACTIVATE] = FB_ACTIVATE_FORCE;
+    var
+}
+
 /// `struct fb_var_screeninfo` (as u32s) and `struct fb_fix_screeninfo` (as bytes, 64-bit layout).
 pub fn parse(var: &[u32; 40], fix: &[u8; 80]) -> Result<Geometry, String> {
     let (width, height, xoffset, yoffset, bits) =
@@ -110,7 +125,10 @@ pub struct Framebuffer {
     pub geometry: Geometry,
     map: *mut u8,
     len: usize,
-    _file: File,
+    file: File,
+    path: std::path::PathBuf,
+    /// The turned copy's lines, kept between writes.
+    lines: Vec<u32>,
 }
 
 impl Framebuffer {
@@ -135,7 +153,7 @@ impl Framebuffer {
         if map == libc::MAP_FAILED {
             return Err(format!("mmap {}: {}", path.display(), std::io::Error::last_os_error()));
         }
-        Ok(Framebuffer { geometry, map: map as *mut u8, len, _file: file })
+        Ok(Framebuffer { geometry, map: map as *mut u8, len, file, path: path.to_path_buf(), lines: Vec::new() })
     }
 
     fn memory(&mut self) -> &mut [u8] {
@@ -154,7 +172,18 @@ impl Drop for Framebuffer {
 impl Panel for Framebuffer {
     fn write(&mut self, region: IRect, bgra: &[u8]) {
         let g = self.geometry;
-        blit(&g, self.memory(), region, bgra);
+        let mut lines = std::mem::take(&mut self.lines);
+        blit_with(&g, self.memory(), region, bgra, &mut lines);
+        self.lines = lines;
+    }
+
+    fn show(&mut self) -> Result<(), String> {
+        let mut var = [0u32; 40];
+        device::ioctl(&self.file, &self.path, FBIOGET_VSCREENINFO, bytemuck::cast_slice_mut(&mut var))
+            .map_err(|e| format!("FBIOGET_VSCREENINFO: {}", device::strerror(&e)))?;
+        let mut var = forced(var);
+        device::ioctl(&self.file, &self.path, FBIOPUT_VSCREENINFO, bytemuck::cast_slice_mut(&mut var))
+            .map_err(|e| format!("FBIOPUT_VSCREENINFO: {}", device::strerror(&e)))
     }
 }
 
@@ -184,6 +213,11 @@ fn copy_rgb(dst: &mut [u8], src: &[u8]) {
 /// Copies an upright region (premultiplied opaque B, G, R, A bytes) into framebuffer memory, turning it when the
 /// panel is turned.
 pub fn blit(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8]) {
+    blit_with(g, memory, region, bgra, &mut Vec::new());
+}
+
+/// [`blit`], with the turned copy's lines in `lines`, kept by the caller between writes.
+fn blit_with(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8], lines: &mut Vec<u32>) {
     let (rw, rh) = (region.w as usize, region.h as usize);
     let pb = g.pixel_bytes;
     let bgrx = pb == 4 && g.channels == BGRX;
@@ -205,7 +239,9 @@ pub fn blit(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8]) {
     }
     // Turned: each upright column becomes a framebuffer row, read bottom to top.
     if bgrx && rh > 0 {
-        blit_turned_bgrx(g, memory, region, bgra);
+        lines.clear();
+        lines.resize(4 * rh, 0);
+        blit_turned_bgrx(g, memory, region, bgra, lines);
         return;
     }
     let mut line = vec![0u8; rh * pb];
@@ -223,9 +259,8 @@ pub fn blit(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8]) {
 
 /// The turned copy for 32-bit BGRX, the Plus 5's and Smart 5's: four upright columns at a time, each upright row's four
 /// pixels read in one 16-byte load and spread over four lines, and each line written to its framebuffer row in one run.
-fn blit_turned_bgrx(g: &Geometry, memory: &mut [u8], region: IRect, src: &[u8]) {
+fn blit_turned_bgrx(g: &Geometry, memory: &mut [u8], region: IRect, src: &[u8], lines: &mut [u32]) {
     let (rw, rh) = (region.w as usize, region.h as usize);
-    let mut lines = vec![0u32; 4 * rh];
     let mut x = 0;
     while x < rw {
         let n = 4.min(rw - x);
@@ -280,6 +315,16 @@ mod tests {
         let mut f = [0u8; 80];
         f[48..52].copy_from_slice(&stride.to_le_bytes());
         f
+    }
+
+    #[test]
+    fn showing_sets_the_mode_as_it_is_now() {
+        let v = var(480, 800);
+        let shown = forced(v);
+        // xres through the four color fields are 20 u32s, then nonstd, then activate.
+        assert_eq!(shown[21], 128, "FB_ACTIVATE_NOW with FB_ACTIVATE_FORCE");
+        assert_eq!(shown[..21], v[..21], "the mode itself is unchanged");
+        assert_eq!(shown[22..], v[22..]);
     }
 
     #[test]

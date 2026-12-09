@@ -18,6 +18,9 @@ class ExcludeObject:
         self.printer.register_event_handler("virtual_sdcard:reset_file",
                                             self._reset_file)
         self.next_transform = None
+        # Valve Oil: the active extruder's offsets, looked up once per
+        # extruder change rather than on every move
+        self.offset_extruder = self.offset = None
         self.last_position_extruded = [0., 0., 0., 0.]
         self.last_position_excluded = [0., 0., 0., 0.]
 
@@ -46,6 +49,7 @@ class ExcludeObject:
             self.next_transform = self.gcode_move.set_move_transform(self,
                                                                      force=True)
             self.extrusion_offsets = {}
+            self.offset_extruder = self.offset = None
             self.max_position_extruded = 0
             self.max_position_excluded = 0
             self.extruder_adj = 0
@@ -83,11 +87,17 @@ class ExcludeObject:
         self._unregister_transform()
 
     def _get_extrusion_offsets(self, num_coord):
-        ename = self.toolhead.get_extruder().get_name()
-        offset = self.extrusion_offsets.get(ename)
-        if offset is None:
-            offset = [0.] * num_coord
-            self.extrusion_offsets[ename] = offset
+        extruder = self.toolhead.get_extruder()
+        if extruder is self.offset_extruder:
+            offset = self.offset
+        else:
+            ename = extruder.get_name()
+            offset = self.extrusion_offsets.get(ename)
+            if offset is None:
+                offset = [0.] * num_coord
+                self.extrusion_offsets[ename] = offset
+            self.offset_extruder = extruder
+            self.offset = offset
         if len(offset) < num_coord:
             offset.extend([0.] * (num_coord - len(offset)))
         return offset

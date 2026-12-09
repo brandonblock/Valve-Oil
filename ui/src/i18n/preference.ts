@@ -31,3 +31,16 @@ export function browserLanguage(): Lang {
 }
 
 export const resolveLanguage = (choice: LangChoice): Lang => choice === 'auto' ? browserLanguage() : choice
+
+/** A clock picked in Settings, or `auto` to follow the browser's. */
+export type ClockChoice = 'auto' | '12' | '24'
+export const CLOCK_KEY = 'vo-clock'
+
+export function savedClock(): ClockChoice {
+  try {
+    const v = localStorage.getItem(CLOCK_KEY)
+    return v === '12' || v === '24' ? v : 'auto'
+  } catch {
+    return 'auto'
+  }
+}

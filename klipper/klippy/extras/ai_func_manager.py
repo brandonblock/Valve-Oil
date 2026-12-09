@@ -1,4 +1,4 @@
-import logging, requests
+import logging
 from enum import Enum
 
 class AIErrorType(Enum):
@@ -145,6 +145,9 @@ class AiFuncManager:
         toolhead.wait_moves()
 
         # --- 步骤 2: 原地阻塞轮询 (不阻塞 Reactor) ---
+        # Valve Oil: imported here, after the return above, not at every
+        # Klipper start.
+        import requests
         url = "http://localhost:9010/detection_res#/"
         max_wait_time = 20.0
         start_time = reactor.monotonic()

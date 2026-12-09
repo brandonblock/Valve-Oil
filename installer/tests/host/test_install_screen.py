@@ -66,8 +66,10 @@ class Host:
 class InstallScreenTests(unittest.TestCase):
     def setUp(self):
         root = temp_path("install-screen")
+        (root / "boot_id").write_text("this-boot\n")
         self.paths = SimpleNamespace(printer_data_root=root, moonraker_url="http://moonraker.invalid",
-                                     recovery_sentinel_path=root / ".vo_recovery_required", restart_marker_path=root / "none")
+                                     recovery_sentinel_path=root / ".vo_recovery_required", restart_marker_path=root / "none",
+                                     boot_id_path=root / "boot_id")
         self.host = Host()
         self.output = io.StringIO()
 
@@ -90,7 +92,9 @@ class InstallScreenTests(unittest.TestCase):
             descriptions = [arg for arg in watcher if arg.startswith("--description=")]
             self.assertEqual(len(descriptions), 1)
             self.assertNotIn("\n", descriptions[0])
-            self.assertTrue((self.paths.printer_data_root / install_screen.MARKER).exists())
+            # The boot animation honors the marker only in the boot it was written in (#604).
+            self.assertEqual((self.paths.printer_data_root / install_screen.MARKER).read_text(),
+                             f"{os.getpid()}\nthis-boot\n")
             # A restart an install step asks for waits for the install's end.
             restarts = system_optimizations._ServiceRestarts(paths=self.paths, root=Path("/"), sudo_password="x",
                                                              run=self.host.run, urlopen=moonraker_urlopen())
