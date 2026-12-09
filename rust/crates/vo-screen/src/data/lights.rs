@@ -6,6 +6,8 @@ use super::printer::Printer;
 use crate::gfx::color::Color;
 use serde_json::Value;
 
+/// The case light's pin name, and its Klipper object.
+pub const CASELIGHT: &str = "caselight";
 pub const CASELIGHT_PIN: &str = "output_pin caselight";
 pub const LIGHT_MACRO: &str = "gcode_macro VO_LIGHT_EFFECT";
 
@@ -234,9 +236,13 @@ pub fn caselight_scale(p: &Printer) -> f64 {
         .unwrap_or(1.0)
 }
 
+/// `SET_PIN` for the case light.
+pub fn set_caselight(value: f64) -> Call {
+    commands::set_pin(CASELIGHT, value)
+}
+
 pub fn toggle_caselight(p: &Printer) -> Call {
-    let value = if caselight_on(p) { 0.0 } else { caselight_scale(p) };
-    commands::set_pin("caselight", value)
+    set_caselight(if caselight_on(p) { 0.0 } else { caselight_scale(p) })
 }
 
 fn hsl(h: f64) -> (f64, f64, f64) {

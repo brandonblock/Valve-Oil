@@ -73,7 +73,7 @@ pub struct ScreenPrefs {
     pub brightness: f64,
     /// 0 for never.
     pub sleep_minutes: u32,
-    /// Whether the VO screen may sleep while a print is active.
+    /// Whether the VO screen may sleep while a print runs. A paused print wakes it either way.
     pub sleep_during_print: bool,
     pub screensaver: Saver,
     /// Whether sleeping turns `output_pin caselight` off (and restores it on wake).
@@ -93,7 +93,8 @@ impl Default for ScreenPrefs {
 }
 
 impl ScreenPrefs {
-    /// Reads `{brightness, sleep_minutes, sleep_during_print, screensaver, caselight_sleep}`; missing or out of range reads as VO UI reads it.
+    /// Reads `{brightness, sleep_minutes, sleep_during_print, screensaver, caselight_sleep}`; a value missing or out of
+    /// range reads as VO UI reads it.
     pub fn from_value(v: &Value) -> ScreenPrefs {
         ScreenPrefs {
             brightness: brightness(&v["brightness"]),

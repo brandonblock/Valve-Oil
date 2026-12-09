@@ -214,30 +214,24 @@ The VO screen SHALL show the printer's name, accent color, and icon as VO UI set
 - **WHEN** an operator sets the printer's icon in VO UI
 - **THEN** the VO screen shows that icon at the top of its rail and offers no control to change it
 
-### Requirement: Standby and case light on sleep
-After the idle time the operator sets, the VO screen SHALL show the operator's screensaver while no print is running or paused (or while a print is running when sleeping during prints is enabled), provided Klipper is ready and Moonraker is connected. A paused print SHALL wake the VO screen even when sleeping during prints is enabled. Off SHALL turn the backlight off, and a screensaver with nothing to show SHALL show the clock. A touch SHALL wake the VO screen at the operator's brightness without acting on what was under the finger.
-
-When the VO screen sleeps with case-light sleep enabled and the case light is on—except during a print when timelapse is enabled—Valve Oil SHALL turn `output_pin caselight` off with `SET_PIN` without using QIDI's `SMART_STATUS` or `ui:sleep` events, persist that state so reconnects and service restarts still restore the light, clear it if the light is changed from elsewhere while asleep, and restore `output_pin caselight` when waking (or if a timelapse print starts while asleep) based on that state.
+### Requirement: Standby
+After the idle time the operator sets, while Klipper is ready and Moonraker is connected, the VO screen SHALL show the operator's screensaver between prints, and while a print runs when sleeping during prints is enabled. A paused print SHALL wake it. Off SHALL turn the backlight off, and a screensaver with nothing to show SHALL show the clock. A touch SHALL wake the VO screen at the operator's brightness without acting on what was under the finger.
 
 #### Scenario: Idle printer
 - **WHEN** no print is running, paused, or starting and nobody touches the screen for the set idle time
-- **THEN** the VO screen shows the operator's screensaver and turns `output_pin caselight` off if enabled
+- **THEN** the VO screen shows the operator's screensaver
 
 #### Scenario: Long print with sleep disabled
 - **WHEN** sleeping during prints is off and a print runs longer than the set idle time without a touch
 - **THEN** the VO screen keeps showing the print
 
-#### Scenario: Long print with sleep enabled and timelapse off
-- **WHEN** sleeping during prints is on, timelapse is not enabled, and a print runs longer than the set idle time without a touch
-- **THEN** the VO screen shows its screensaver and turns `output_pin caselight` off if enabled
+#### Scenario: Long print with sleep enabled
+- **WHEN** sleeping during prints is on and a print runs longer than the set idle time without a touch
+- **THEN** the VO screen shows its screensaver
 
-#### Scenario: Long print with timelapse enabled
-- **WHEN** sleeping during prints is on, timelapse is enabled, and a print runs longer than the set idle time without a touch
-- **THEN** the VO screen shows its screensaver without turning `output_pin caselight` off
-
-#### Scenario: Wake restores only sleep-disabled case light
-- **WHEN** the VO screen turned `output_pin caselight` off on sleep and a touch wakes it
-- **THEN** the VO screen restores `output_pin caselight` to its configured scale, whereas if the light was already off before sleep it stays off
+#### Scenario: Paused print
+- **WHEN** sleeping during prints is on and a print pauses while the VO screen sleeps
+- **THEN** the VO screen wakes
 
 #### Scenario: Clock
 - **WHEN** the screensaver is Clock and the VO screen sleeps
@@ -254,6 +248,29 @@ When the VO screen sleeps with case-light sleep enabled and the case light is on
 #### Scenario: Nothing to show yet
 - **WHEN** the screensaver is Gallery on a printer with no finished print, or Spools on one without a Box
 - **THEN** the VO screen shows the clock
+
+### Requirement: Case light on sleep
+When case-light sleep is enabled and the case light is on, sleep SHALL turn `output_pin caselight` off with `SET_PIN`, not QIDI's `SMART_STATUS` or `ui:sleep` events, except during a print with timelapse enabled. A light sleep turned off SHALL come back on once Klipper is ready, even after a reconnect or a vo-services restart, when the VO screen wakes, a timelapse print starts, or case-light sleep is turned off. A light changed from elsewhere while the VO screen sleeps SHALL be left as set.
+
+#### Scenario: Sleeping turns the case light off
+- **WHEN** case-light sleep is on, the case light is on, and the VO screen sleeps between prints or during a print without timelapse
+- **THEN** Valve Oil turns `output_pin caselight` off
+
+#### Scenario: Long print with timelapse enabled
+- **WHEN** sleeping during prints is on, timelapse is enabled, and a print runs longer than the set idle time without a touch
+- **THEN** the VO screen shows its screensaver without turning `output_pin caselight` off
+
+#### Scenario: Waking restores only a light sleep turned off
+- **WHEN** the VO screen turned `output_pin caselight` off on sleep and a touch or a paused print wakes it
+- **THEN** the VO screen restores `output_pin caselight` to its configured scale, whereas a light that was already off before sleep stays off
+
+#### Scenario: Wake while Moonraker or Klipper is unavailable
+- **WHEN** the VO screen wakes because Moonraker disconnected or Klipper stopped, or vo-services restarts, after sleep turned the case light off
+- **THEN** the VO screen turns `output_pin caselight` back on once Moonraker is connected and Klipper is ready
+
+#### Scenario: Case light changed elsewhere while asleep
+- **WHEN** sleep turned the case light off and an operator turns it on, or on and off again, from VO UI while the VO screen sleeps
+- **THEN** waking leaves the case light as the operator set it
 
 ### Requirement: Setting a target on the touchscreen
 The VO screen's − and + SHALL step a heater's target through off, its lowest allowed target, every multiple of the step between, and its highest allowed target, and SHALL be disabled at off and at the highest target. The new target SHALL show on the panel at the tap, and a quick run of taps SHALL send one command. Touching the target SHALL open a keypad that accepts only the heater's allowed range or off.

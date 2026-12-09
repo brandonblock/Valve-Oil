@@ -82,7 +82,7 @@ pub struct State {
     pub thumbs: HashMap<String, Thumb>,
     /// Moonraker has its Spoolman component.
     pub spoolman: bool,
-    /// Moonraker has its timelapse component enabled.
+    /// Moonraker's timelapse is enabled in its settings, so a print keeps the case light on for its frames.
     pub timelapse_enabled: bool,
     pub spool: Option<Spool>,
     /// The Files screen's folder, results, and thumbnails, and the print setup's file.

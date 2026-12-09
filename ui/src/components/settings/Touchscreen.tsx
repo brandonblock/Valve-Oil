@@ -88,7 +88,6 @@ function DisplaySettings() {
       </Row>
       <ToggleRow
         title={t('settings.touchscreen.sleep_during_print')}
-        sub={t('settings.touchscreen.sleep_during_print_sub')}
         checked={sleepDuringPrint}
         disabled={!sleepDuringPrintLoaded}
         onChange={(v) => void saveDisplay(setSleepDuringPrint, v)}

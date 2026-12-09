@@ -1286,7 +1286,8 @@ fn rgb_brightness_track(has_caselight: bool) -> Rect {
     Rect::new(track_x, row_y + (56.0 - 44.0) / 2.0, track_w, 44.0)
 }
 
-fn print_progress(s: &State) -> Option<f64> {
+/// The print's progress while one runs or is paused, which Printer status shows instead of breathing.
+pub fn print_progress(s: &State) -> Option<f64> {
     let job = crate::data::job::Job::read(&s.printer);
     (job.state.active() && s.printer.klippy == crate::data::printer::Klippy::Ready).then(|| job.progress())
 }

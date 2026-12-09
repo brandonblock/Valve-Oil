@@ -355,7 +355,8 @@ impl App {
         }
     }
 
-    /// Whether Control → Lights is showing an animated RGB preview strip.
+    /// Whether Control → Lights shows an RGB preview that moves: the effect picker, or an effect other than Solid. Printer
+    /// status moves only between prints; during one it shows the print's progress.
     fn light_animating(&self) -> bool {
         if self.view.standby
             || self.view.tab != Tab::Control
@@ -367,8 +368,11 @@ impl App {
         if self.view.control.light_picker {
             return true;
         }
-        let st = crate::data::lights::LightState::read(&self.state.printer);
-        st.effect.is_some_and(|e| e.has_period() || e == crate::data::lights::Effect::Status)
+        match crate::data::lights::LightState::read(&self.state.printer).effect {
+            Some(crate::data::lights::Effect::Status) => control::print_progress(&self.state).is_none(),
+            Some(e) => e.has_period(),
+            None => false,
+        }
     }
 
     /// Draws a frame when something changed that shows at once, or when Klipper's status changed and its frame is
@@ -1057,7 +1061,10 @@ impl App {
             Req::Fluidd | Req::Identity => {}
             Req::Screen => self.screen_prefs(None),
             Req::CaselightSlept | Req::CaselightBg => {}
-            Req::Settings => self.caselight_settings_ready(),
+            Req::Settings => {
+                self.note(format_args!("request failed ({code}): {message}"));
+                self.caselight_settings_ready();
+            }
             Req::Timelapse => self.timelapse_reply(None),
             Req::CaselightRestore => self.caselight_restore_done(false, Some(message)),
             // Klipper isn't ready, or is restarting: asked again in 2 seconds.
@@ -1113,10 +1120,8 @@ impl App {
     fn notify(&mut self, method: &str, mut params: Value) {
         if method == "notify_status_update" {
             let status = params.get_mut(0).map(Value::take).unwrap_or_default();
-            let caselight = status
-                .get(crate::data::lights::CASELIGHT_PIN)
-                .and_then(|o| o.get("value"))
-                .and_then(Value::as_f64);
+            let caselight =
+                status.get(crate::data::lights::CASELIGHT_PIN).and_then(|o| o.get("value")).and_then(Value::as_f64);
             self.state.printer.merge_owned(status);
             if let Some(v) = caselight {
                 self.caselight_status_changed(v);

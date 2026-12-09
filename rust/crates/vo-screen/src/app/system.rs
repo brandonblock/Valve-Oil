@@ -509,7 +509,7 @@ impl App {
             value,
         ) {
             self.sys.caselight_sleep = CaselightSleep::TurningOff;
-            let call = commands::set_pin("caselight", 0.0);
+            let call = lights::set_caselight(0.0);
             self.request(call.method, call.params, Req::CaselightBg);
             self.persist_caselight_slept(true);
         }
@@ -538,7 +538,7 @@ impl App {
             return;
         }
         self.sys.caselight_restore_inflight = true;
-        let call = commands::set_pin("caselight", lights::caselight_scale(&self.state.printer));
+        let call = lights::set_caselight(lights::caselight_scale(&self.state.printer));
         self.request(call.method, call.params, Req::CaselightRestore);
     }
 
@@ -1297,5 +1297,115 @@ mod caselight_tests {
         // Turning it back off from elsewhere leaves it Idle so waking doesn't turn it back on.
         assert!(!st.on_status_while_asleep(0.0));
         assert_eq!(st, CaselightSleep::Idle);
+    }
+}
+
+#[cfg(test)]
+mod caselight_app_tests {
+    use super::super::tests::app;
+    use super::*;
+    use crate::data::moonraker::Incoming;
+    use crate::panel::touch::Touch;
+    use serde_json::json;
+
+    fn count(app: &App, f: fn(&Req) -> bool) -> usize {
+        app.pending.values().filter(|r| f(r)).count()
+    }
+
+    fn restores(app: &App) -> usize {
+        count(app, |r| matches!(r, Req::CaselightRestore))
+    }
+
+    /// An idle printer with its case light on, settings read, asleep long enough to sleep at `now`.
+    fn lit(now: Instant) -> App {
+        let mut app = app();
+        app.state.connected = true;
+        app.state.printer.klippy = Klippy::Ready;
+        app.state.printer.objects.push(lights::CASELIGHT_PIN.into());
+        app.notify(
+            "notify_status_update",
+            json!([{"print_stats": {"state": "standby"}, lights::CASELIGHT_PIN: {"value": 1.0}}]),
+        );
+        app.reply(Req::Settings, json!({"status": {"configfile": {"settings": {}}}}));
+        app.view.standby = false;
+        app.sys.active_at = now - Duration::from_secs(11 * 60);
+        app
+    }
+
+    fn reply_restore(app: &mut App) {
+        let id = *app.pending.iter().find(|(_, r)| matches!(r, Req::CaselightRestore)).unwrap().0;
+        app.moonraker(Incoming::Reply { id, result: Ok(json!("ok")) });
+    }
+
+    #[test]
+    fn a_wake_while_moonraker_is_gone_restores_the_light_once_it_is_back() {
+        let now = Instant::now();
+        let mut app = lit(now);
+        app.system_tick(now);
+        assert!(app.view.standby);
+        assert_eq!(app.sys.caselight_sleep, CaselightSleep::TurningOff);
+        app.notify("notify_status_update", json!([{lights::CASELIGHT_PIN: {"value": 0.0}}]));
+        assert_eq!(app.sys.caselight_sleep, CaselightSleep::Off);
+
+        app.moonraker(Incoming::Disconnected);
+        app.system_tick(now);
+        assert!(!app.view.standby, "the drop wakes the screen");
+        assert_eq!(app.sys.caselight_sleep, CaselightSleep::PendingRestore, "kept until the restore is sent");
+        assert_eq!(restores(&app), 0);
+
+        app.moonraker(Incoming::Connected);
+        assert_eq!(restores(&app), 0, "not before Klipper's settings are read again");
+        app.reply(Req::Settings, json!({"status": {"configfile": {"settings": {}}}}));
+        assert_eq!(restores(&app), 1);
+        reply_restore(&mut app);
+        assert_eq!(app.sys.caselight_sleep, CaselightSleep::Idle);
+    }
+
+    #[test]
+    fn a_touch_before_klipper_reports_the_light_off_still_restores_it() {
+        let now = Instant::now();
+        let mut app = lit(now);
+        app.system_tick(now);
+        assert!(app.wake(&Touch::Down(10.0, 10.0), now));
+        assert_eq!(restores(&app), 1);
+    }
+
+    #[test]
+    fn a_light_changed_elsewhere_while_asleep_is_left_alone() {
+        let now = Instant::now();
+        let mut app = lit(now);
+        app.system_tick(now);
+        app.notify("notify_status_update", json!([{lights::CASELIGHT_PIN: {"value": 0.0}}]));
+        app.notify("notify_status_update", json!([{lights::CASELIGHT_PIN: {"value": 1.0}}]));
+        app.notify("notify_status_update", json!([{lights::CASELIGHT_PIN: {"value": 0.0}}]));
+        app.wake(&Touch::Down(10.0, 10.0), now);
+        assert_eq!(restores(&app), 0);
+    }
+
+    #[test]
+    fn a_restart_while_asleep_restores_the_light_from_the_saved_state() {
+        let mut app = app();
+        app.state.connected = true;
+        app.state.printer.klippy = Klippy::Ready;
+        app.state.printer.objects.push(lights::CASELIGHT_PIN.into());
+        app.view.standby = false;
+        app.reply(Req::CaselightSlept, json!({"value": true}));
+        assert_eq!(restores(&app), 0, "not before Klipper's settings are read");
+        app.reply(Req::Settings, json!({"status": {"configfile": {"settings": {}}}}));
+        assert_eq!(restores(&app), 1);
+    }
+
+    #[test]
+    fn a_paused_print_wakes_the_screen_with_sleep_during_prints_on() {
+        let now = Instant::now();
+        let mut app = lit(now);
+        app.state.system.prefs.sleep_during_print = true;
+        app.notify("notify_status_update", json!([{"print_stats": {"state": "printing"}}]));
+        app.system_tick(now);
+        assert!(app.view.standby);
+        app.notify("notify_status_update", json!([{"print_stats": {"state": "paused"}}]));
+        app.system_tick(now);
+        assert!(!app.view.standby);
+        assert_eq!(restores(&app), 1);
     }
 }
