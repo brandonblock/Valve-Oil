@@ -21,6 +21,12 @@
 # empty, as after input shaper calibration from the screen (M901). SAVE_CONFIG
 # and SAVE_CONFIG_QD here flush printer.cfg and its folder after QIDI's handler
 # has written them, before Klipper restarts.
+#
+# QIDI's own SAVE_CONFIG_QD, which QIDI's calibration macros and the
+# touchscreen's mesh run, still parses the include tree twice and runs `sync`.
+# Here it runs in a thread with its checks, file, errors, and `sync` as they
+# are, while the command waits with reactor pauses; G-code commands wait for
+# it as for any command, and timers and heater checks keep running.
 
 import logging
 import os
@@ -61,7 +67,8 @@ class BackgroundSaveConfig:
             original = self.gcode.register_command(name, None)
             if original is not None:
                 self.gcode.register_command(
-                    name, self._waiting(name, original),
+                    name, self._waiting(name, original,
+                                        self._stock_save_qd(name, original)),
                     desc="Overwrite config file (waits for a background save)")
         self.gcode.register_command(
             "VO_SAVE_CONFIG_QD", self.cmd_VO_SAVE_CONFIG_QD,
@@ -120,14 +127,45 @@ class BackgroundSaveConfig:
             self.saved_values, self.saved_autosave = saved
         self._refresh_pending()
 
-    def _waiting(self, name, original):
+    def _stock_save_qd(self, name, handler):
+        """Whether handler is Klipper's own SAVE_CONFIG_QD, which reads the
+        config and writes files only, and so can run in a thread."""
+        return name == "SAVE_CONFIG_QD" \
+            and getattr(handler, "__name__", None) == "cmd_SAVE_CONFIG_QD" \
+            and any(getattr(handler, "__self__", None) is owner
+                    for owner in (self.pconfig,
+                                  getattr(self.pconfig, "autosave", None)))
+
+    def _off_main_loop(self, original, gcmd):
+        """Run original(gcmd) in the save thread and wait for it with
+        reactor pauses; its result, or its error raised here."""
+        global _save_thread
+        outcome = {}
+
+        def save():
+            try:
+                outcome["result"] = original(gcmd)
+            except Exception as e:
+                outcome["error"] = e
+        _save_thread = threading.Thread(target=save,
+                                        name="vo-save-config-qd")
+        _save_thread.start()
+        self._wait_for_save()
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome.get("result")
+
+    def _waiting(self, name, original, in_thread=False):
         def handler(gcmd):
             self._wait_for_save()
             serial = self._next_save()
             cfgname = self.printer.get_start_args()["config_file"]
             before = _file_id(cfgname)
             try:
-                result = original(gcmd)
+                if in_thread:
+                    result = self._off_main_loop(original, gcmd)
+                else:
+                    result = original(gcmd)
             except Exception:
                 # A save refused before it wrote anything, such as for an
                 # option that conflicts with an included file, leaves
