@@ -428,7 +428,7 @@ class PhaseCorrection:
         # the printer is next idle, the setup check keeps its answer from
         # before the home, rather than switching the correction off and on.
         self.setup_held = False
-        # The motors whose setup one _settle has checked: nothing else runs
+        # The motors whose setup one _settle has checked. Nothing else runs
         # from _apply's last pause to the end of its status, so one check
         # each does.
         self.settle_checked = None

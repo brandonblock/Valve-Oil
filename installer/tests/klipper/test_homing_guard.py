@@ -446,8 +446,8 @@ class ArmTest(unittest.TestCase):
         started = printer.reactor.now
         with self.assertLogs(level="INFO") as logs:
             printer.guard.arm("x", run)
-        # Arm frames, two 0xF2 reads, replies 4 ms after each: woken by the
-        # replies, the whole arm takes a few of those, not a timeout.
+        # Arm frames and two 0xF2 reads, each answered 4 ms later. Woken by
+        # the replies, the whole arm takes a few of those, not a timeout.
         self.assertLess(printer.reactor.now - started, .05)
         self.assertTrue(any("replies in 4 ms" in line for line in logs.output))
         self.assertEqual(printer.guard.arming, 0)

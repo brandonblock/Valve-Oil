@@ -41,7 +41,7 @@ class Status:
 
 
 class PrintStats(Status):
-    """print_stats: the monitor reads its state, not its status."""
+    """print_stats, whose state the monitor reads rather than its status."""
 
     @property
     def state(self):
@@ -49,7 +49,7 @@ class PrintStats(Status):
 
 
 class SaveVariables(Status):
-    """save_variables: its status holds allVariables itself."""
+    """save_variables, whose status holds allVariables itself."""
 
     @property
     def allVariables(self):

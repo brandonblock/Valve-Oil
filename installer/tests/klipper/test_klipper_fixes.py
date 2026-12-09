@@ -479,7 +479,7 @@ class PinRequestTest(unittest.TestCase):
         self.flush_steps(102.6)
         timer, = self.reactor.timers
         self.assertEqual(timer.waketime, self.Reactor.NEVER)
-        # Empty again: each later step flush returns before reading a clock.
+        # Empty again, each later step flush returns before reading a clock.
         self.mcu.estimated_print_time = None
         self.flush_steps(103.)
         self.assertEqual(timer.waketime, self.Reactor.NEVER)

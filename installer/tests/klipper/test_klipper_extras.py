@@ -29,7 +29,7 @@ class _Status:
 
 
 class _PrintStats:
-    """print_stats: Valve Oil's modules read its state attribute, which its status reports."""
+    """print_stats, whose state attribute Valve Oil's modules read, as its status reports it."""
 
     def __init__(self, state):
         self.status = {"state": state}

@@ -60,8 +60,8 @@ class Reactor:
 
 
 class Completion:
-    """Klipper's reactor completion: wait() returns once complete() has run, or at waketime. The test's clock moves
-    in steps of STEP while it waits, each step a pause."""
+    """Klipper's reactor completion. wait() returns once complete() has run, or at waketime, and the test's clock
+    moves in steps of STEP while it waits, each step a pause."""
 
     STEP = .001
 

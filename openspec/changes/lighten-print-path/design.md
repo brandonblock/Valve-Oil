@@ -2,7 +2,7 @@
 
 The performance review of 2026-12-08 (findings klippy-motion-1 to -4 and -6, klippy-background-9 and -10, extras-core-3, -5, -9 and parts of -10) measured the Python Klipper runs per G-code line, per move, per second of status, and per driver reply. Pure Python on the printers runs about 44 to 60 times slower than in an arm64 Debian bullseye container with Python 3.9, the factor this lane's batch runs matched against the Max 4's archived 686 s for the field print.
 
-Every change here keeps behaviour. Batch mode is the proof for the print path: the field print (`gear-knob`, 656,544 lines) runs through `klippy.py -i` and through `virtual_sdcard`, with fade at 10 mm and with fade off, and each run hashes the arguments of every `trapq_append` and decodes the steps sent to each board.
+Every change here keeps behaviour. Batch mode is the proof for the print path. The field print (`gear-knob`, 656,544 lines) runs through `klippy.py -i` and through `virtual_sdcard`, with fade at 10 mm and with fade off, and each run hashes the arguments of every `trapq_append` and decodes the steps sent to each board.
 
 ## Goals / Non-Goals
 

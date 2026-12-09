@@ -246,8 +246,9 @@ class GCodeDispatch:
                     logging.debug(line)
                 continue
             if plain_move(line) is not None:
-                # Valve Oil: a move in its usual form ("G1 X1.2 Y3.4 E.05"):
-                # the words are the parts the general parser below would find.
+                # Valve Oil: a move in its usual form, such as
+                # "G1 X1.2 Y3.4 E.05", whose words are the parts the general
+                # parser below would find.
                 words = line.split(' ')
                 cmd = words[0]
                 params = {w[0]: w[1:] for w in words}
