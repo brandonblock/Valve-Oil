@@ -238,15 +238,25 @@ pub fn read_rain(path: &Path, file: &str) -> Option<Rain> {
     (lines.len() >= 20).then(|| Rain { file: file.to_string(), lines })
 }
 
-/// The timelapse picture moonraker-timelapse wrote for a print, in `dir`: `timelapse_<file>_<date>.jpg`, written
-/// within [`TIMELAPSE_AFTER`] of the print's end. The newest such picture wins.
+/// The timelapse picture Moonraker's timelapse wrote for a print, in `dir`, written within [`TIMELAPSE_AFTER`] of the
+/// print's end. The newest such picture wins. Moonraker's timelapse, QIDI's and moonraker-timelapse alike, names it
+/// `timelapse_<file>_<date>.jpg` with the file's whole name (`timelapse_stand.gcode.3mf_20261205_1430.jpg`), beside
+/// the `.mp4`. A picture named for the file without its `.gcode` or `.gcode.3mf` (`timelapse_stand_20261205_1430.jpg`)
+/// is taken too. The date, `%Y%m%d_%H%M` unless set otherwise, holds no dot, which tells `stand.gcode`'s pictures from
+/// `stand_2.gcode`'s.
 pub fn timelapse_picture(dir: &Path, filename: &str, end_time: f64) -> Option<std::path::PathBuf> {
-    let stem = format::display_name(filename);
-    let prefix = format!("timelapse_{stem}_");
+    let base = filename.rsplit('/').next().unwrap_or(filename);
+    let named = format!("timelapse_{base}_");
+    let stem = format!("timelapse_{}_", format::display_name(filename));
     let mut best: Option<(f64, std::path::PathBuf)> = None;
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if !name.starts_with(&prefix) || !name.to_ascii_lowercase().ends_with(".jpg") {
+        if !name.to_ascii_lowercase().ends_with(".jpg") {
+            continue;
+        }
+        let picture = &name[..name.len() - ".jpg".len()];
+        let date = picture.strip_prefix(&named).or_else(|| picture.strip_prefix(&stem));
+        if date.is_none_or(|date| date.is_empty() || date.contains('.')) {
             continue;
         }
         let Some(written) = entry
@@ -487,13 +497,26 @@ mod tests {
             std::fs::write(&path, &jpeg[..]).unwrap();
             std::fs::File::options().write(true).open(&path).unwrap().set_modified(at(written)).unwrap();
         };
-        // An earlier print of the same file, another file's, and this print's.
-        write("timelapse_stand_20261101_0900.jpg", end - 30.0 * 86400.0);
-        write("timelapse_planter_20261205_1431.jpg", end + 60.0);
-        write("timelapse_stand_20261205_1430.jpg", end + 90.0);
-        let found = timelapse_picture(&dir, "stand.gcode", end).unwrap();
-        assert_eq!(found.file_name().unwrap(), "timelapse_stand_20261205_1430.jpg");
-        assert!(timelapse_picture(&dir, "stand.gcode", end - 10.0 * 86400.0).is_none());
+        // An earlier print of the same file, another file's, and this print's, as Moonraker's timelapse names them:
+        // the print's file name whole, then the date.
+        write("timelapse_stand.gcode.3mf_20261101_0900.jpg", end - 30.0 * 86400.0);
+        write("timelapse_planter.gcode.3mf_20261205_1431.jpg", end + 60.0);
+        write("timelapse_stand.gcode.3mf_20261205_1430.mp4", end + 90.0);
+        write("timelapse_stand.gcode.3mf_20261205_1430.jpg", end + 90.0);
+        // Another file whose name starts with this one's.
+        write("timelapse_stand_2.gcode.3mf_20261205_1432.jpg", end + 120.0);
+        let found = timelapse_picture(&dir, "Stands/stand.gcode.3mf", end).unwrap();
+        assert_eq!(found.file_name().unwrap(), "timelapse_stand.gcode.3mf_20261205_1430.jpg");
+        assert!(timelapse_picture(&dir, "stand.gcode.3mf", end - 10.0 * 86400.0).is_none());
+        // A plain G-code file's, and one named for the file without its extension.
+        write("timelapse_cube.gcode_20261205_1430.jpg", end + 90.0);
+        let cube = timelapse_picture(&dir, "cube.gcode", end).unwrap();
+        assert_eq!(cube.file_name().unwrap(), "timelapse_cube.gcode_20261205_1430.jpg");
+        write("timelapse_hook_20261205_1430.jpg", end + 90.0);
+        let hook = timelapse_picture(&dir, "hook.gcode", end).unwrap();
+        assert_eq!(hook.file_name().unwrap(), "timelapse_hook_20261205_1430.jpg");
+        // "stand_2.gcode.3mf"'s picture isn't "stand"'s, though its name starts "timelapse_stand_".
+        assert!(timelapse_picture(&dir, "stand", end + 30.0).is_none());
         let img = decode_photo(&found).unwrap();
         assert_eq!((img.width, img.height), (440, 248));
         let _ = std::fs::remove_dir_all(&dir);

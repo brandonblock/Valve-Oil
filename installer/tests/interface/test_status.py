@@ -19,6 +19,7 @@ from installer.tests.interface.status_printer import (
     AUTO_UPDATE_STATE,
     BOOTSTRAP,
     BROWSER,
+    CLOCK_RECORD,
     ENROLLMENT,
     EXPERIMENTAL,
     FIRMWARE_RECORD,
@@ -38,7 +39,7 @@ from installer.tests.interface.status_printer import (
 # The status's keys in order, and those of its blocks (the module's docstring, and ui/src/qidi/vo-status.ts).
 STATUS_KEYS = ["schema", "updated_at", "release", "printer", "auto_update", "check", "check_now", "pending", "boards",
                "run", "progress", "job", "busy", "printer_busy", "update_now", "uninstall", "klipper", "screen",
-               "support"]
+               "clock", "support"]
 AUTO_UPDATE_KEYS = ["enabled", "experimental", "installed_build", "available_build", "source_checked", "scheduled",
                     "window", "timezone", "timezone_source", "in_window"]
 KLIPPER_KEYS = ["available", "unavailable_reason", "selected", "running", "fallback_reason", "version", "restart_error",
@@ -69,7 +70,8 @@ class Status(StatusCase):
     def empty_status(self) -> dict:
         details = self.details("Valve Oil: not installed", "Firmware manifest: unreadable",
                                "USB Boxes in box.cfg: no box.cfg", f"Kernel: {kernel()}", "Auto-updates: off",
-                               "Time zone: Etc/UTC", "Klipper: QIDI's running, QIDI's selected; Valve Oil's Klipper not available", "zram: on")
+                               "Time zone: Etc/UTC", "Clock: 24-hour, from the time zone (no country)",
+                               "Klipper: QIDI's running, QIDI's selected; Valve Oil's Klipper not available", "zram: on")
         query = urllib.parse.urlencode({"template": "bug-report.yml", "printer_details": details},
                                        quote_via=urllib.parse.quote)
         return {
@@ -91,6 +93,7 @@ class Status(StatusCase):
                        "switch": {"to": "valve_oil", "allowed": False, "blocked_by": [
                            {"code": "vo_screen_unavailable",
                             "message": "the VO screen isn't installed on this printer yet"}]}},
+            "clock": {"hours": 24, "follows_zone": True, "country": None, "zone_hours": 24},
             "support": {"issue_url": ISSUE_PREFIX + query},
         }
 
@@ -290,6 +293,48 @@ class Status(StatusCase):
         self.assertEqual(self.post("/api/time-zone", {"zone": "Asia/Tokyo"}),
                          (500, {"error": "The time zone couldn't be set."}))
         self.assertEqual(self.get("/api/time-zone")[1]["zone"], "Europe/Berlin")
+
+    def test_the_clock_follows_the_time_zone_until_one_is_picked(self) -> None:
+        fluidd = self.fluidd_time_format()
+        self.start()
+        clock = lambda: self.status()["clock"]
+        # On UTC, no country and nothing written.
+        self.assertEqual(clock(), {"hours": 24, "follows_zone": True, "country": None, "zone_hours": 24})
+        self.assertEqual(self.get("/api/clock"), (200, {"clock": clock()}))
+        self.assertFalse(self.exists(CLOCK_RECORD))
+        # A US zone gives Fluidd's 12-hour format.
+        self.post("/api/time-zone", {"zone": "America/Chicago"})
+        self.assertEqual(clock(), {"hours": 12, "follows_zone": True, "country": "US", "zone_hours": 12})
+        self.assertEqual(fluidd["value"], "hours12")
+        self.assertEqual(json.loads(self.printer.read(CLOCK_RECORD)), {"follows": True, "wrote": "hours12"})
+
+        for raw in (b'{"clock": "13"}', b'{"clock": 12}', b'{}', b'{"clock": "12", "x": 1}'):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.post("/api/clock", raw=raw),
+                                 (400, {"error": 'Expected {"clock": "zone"}, "12", or "24".'}))
+        # A pick holds when the zone moves.
+        self.assertEqual(self.post("/api/clock", {"clock": "24"}),
+                         (200, {"clock": {"hours": 24, "follows_zone": False, "country": "US", "zone_hours": 12}}))
+        self.assertEqual(fluidd["value"], "hours24")
+        self.post("/api/time-zone", {"zone": "Europe/Berlin"})
+        self.assertEqual(clock(), {"hours": 24, "follows_zone": False, "country": "DE", "zone_hours": 24})
+        self.assertEqual(fluidd["value"], "hours24")
+        # From time zone takes it back, and a 24-hour country leaves Fluidd with no value.
+        self.assertEqual(self.post("/api/clock", {"clock": "zone"}),
+                         (200, {"clock": {"hours": 24, "follows_zone": True, "country": "DE", "zone_hours": 24}}))
+        self.assertIsNone(fluidd["value"])
+        self.assertEqual(json.loads(self.printer.read(CLOCK_RECORD)), {"follows": True, "wrote": None})
+        # A pick in Fluidd's own settings ends following.
+        fluidd["value"] = "hours12"
+        self.post("/api/time-zone", {"zone": "Asia/Tokyo"})
+        self.assertEqual(clock(), {"hours": 12, "follows_zone": False, "country": "JP", "zone_hours": 24})
+        self.assertEqual(fluidd["value"], "hours12")
+        # Without Moonraker, nothing changes.
+        self.moonraker.drop = True
+        self.assertEqual(self.post("/api/clock", {"clock": "zone"}),
+                         (503, {"error": "Moonraker didn't answer, so the clock wasn't changed."}))
+        self.moonraker.drop = False
+        self.assertEqual(json.loads(self.printer.read(CLOCK_RECORD)), {"follows": False, "wrote": None})
 
     def test_experimental_updates_and_the_builds(self) -> None:
         status_file.record_check(self.paths(), enrolled=False, printer=status_file.PrinterInfo(name="QIDI Max 4"),
@@ -499,7 +544,7 @@ class Status(StatusCase):
         self.assertEqual(query["printer_details"][0], self.details(
             "Valve Oil: 26.11.11.3 (dev build a8dda52)", "Firmware manifest: unreadable", "USB Boxes in box.cfg: 2",
             f"Kernel: {kernel()}", "Auto-updates: off", "Time zone: Etc/UTC",
-            "Klipper: QIDI's running, QIDI's selected; Valve Oil's Klipper not available", "zram: on"))
+            "Clock: 24-hour, from the time zone (no country)", "Klipper: QIDI's running, QIDI's selected; Valve Oil's Klipper not available", "zram: on"))
         self.assertNotIn("logs", query)
         # Neither a same-version candidate nor another version can claim to be installed.
         metadata.write_text('package_version: "26.11.11.3"\nchannel: "dev"\ngit_short_sha: "deadbee"\n')

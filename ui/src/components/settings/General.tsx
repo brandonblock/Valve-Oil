@@ -6,12 +6,14 @@ import { setTheme, useThemePreference } from '../../lib/theme'
 import { deleteItem, getItem, VALVE_OIL_UI } from '../../state/database'
 import { Row, SettingsCard, TextField, UiToggleRow } from './common'
 import { useUiSetting } from './fluidd'
-import { browserLanguage, LANGUAGES, languageStore, setLanguage, t, type LangChoice } from '../../i18n'
+import { browserLanguage, LANGUAGES, languageStore, locale, setLanguage, t, type LangChoice } from '../../i18n'
 import { useStore } from '../../lib/store'
 import { poll, statusRequest, valveOil } from '../../state/valve-oil'
 import { voBrowserTimezone, VoStatusRequestError } from '../../qidi/vo-status'
 import { errorText } from '../../lib/browser'
 import { parseTimeZone, zoneClock, zoneGroups, zoneLabel, type TimeZoneStatus } from './time-zone'
+import { clockPick, type ClockPick } from './clock'
+import { pickClock, printerClock } from '../../state/printer-clock'
 import { ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon, PALETTE } from '../../lib/identity'
 import type { MessageKey } from '../../i18n'
 import { previewColor, useAccentColor, useCurrentIcon, useIcon } from '../../state/identity'
@@ -32,6 +34,7 @@ export function GeneralSettings() {
         <ColorRow />
         <IconRow />
         <LanguageRow />
+        <ClockRow />
         <Row title={t('settings.general.theme')} sub={t('settings.general.theme_sub')}>
           <Segmented
             label={t('settings.general.theme')}
@@ -103,7 +106,7 @@ function TimeZoneRow() {
       setSaving(false)
     }
   }
-  const clock = status && zoneClock(status.zone, now)
+  const clock = status && zoneClock(status.zone, locale(), now)
   const offered = status && browser && browser !== status.zone && status.zones.includes(browser) ? browser : null
   return (
     <Row id="time-zone" title={t('settings.general.time_zone')} sub={clock ? t('settings.general.time_zone_sub_clock', { time: clock }) : t('settings.general.time_zone_sub')}>
@@ -142,6 +145,34 @@ function LanguageRow() {
             {l.name}
           </option>
         ))}
+      </select>
+    </Row>
+  )
+}
+
+/** The printer's 12- or 24-hour clock, which Valve Oil UI, the VO screen, and Fluidd show. Hidden on an older Valve Oil
+ * whose status service has no clock. */
+function ClockRow() {
+  const clock = useStore(printerClock, (s) => s)
+  const [saving, setSaving] = useState(false)
+  if (!clock) return null
+  const sample = (hours: 12 | 24) => new Date(2000, 0, 1, 15, 4).toLocaleTimeString(locale(hours), { hour: 'numeric', minute: '2-digit' })
+  const pick = async (choice: ClockPick) => {
+    setSaving(true)
+    try {
+      await pickClock(choice)
+    } catch (e) {
+      toast(t('settings.general.clock_error', { error: errorText(e) }), 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <Row title={t('settings.general.clock')} sub={t('settings.general.clock_sub')}>
+      <select className="field w-auto" aria-label={t('settings.general.clock')} value={clockPick(clock)} disabled={saving} onChange={(e) => void pick(e.target.value as ClockPick)}>
+        <option value="zone">{t('settings.general.clock_zone', { example: sample(clock.zone_hours) })}</option>
+        <option value="12">{t('settings.general.clock_12', { example: sample(12) })}</option>
+        <option value="24">{t('settings.general.clock_24', { example: sample(24) })}</option>
       </select>
     </Row>
   )

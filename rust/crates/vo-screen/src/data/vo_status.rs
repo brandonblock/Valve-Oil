@@ -101,6 +101,26 @@ pub struct Screen {
     pub switch: Allowed,
 }
 
+/// The printer's clock as the status service says it (`clock` in `GET api/status`, vo-services status/clock.rs).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clock {
+    pub twelve_hour: bool,
+    /// It follows the printer's time zone, rather than a clock someone picked.
+    pub follows_zone: bool,
+    /// The clock the time zone gives is 12-hour.
+    pub zone_twelve_hour: bool,
+}
+
+/// The service's `clock` block, or None when it isn't one.
+pub fn parse_clock(v: &Value) -> Option<Clock> {
+    let hours = |v: &Value| v.as_u64().filter(|h| *h == 12 || *h == 24).map(|h| h == 12);
+    Some(Clock {
+        twelve_hour: hours(&v["hours"])?,
+        follows_zone: v["follows_zone"].as_bool()?,
+        zone_twelve_hour: hours(&v["zone_hours"])?,
+    })
+}
+
 /// The update window's hours.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Window {
@@ -138,6 +158,7 @@ pub struct Status {
     pub update_now: Option<Allowed>,
     pub uninstall: Option<Allowed>,
     pub screen: Option<Screen>,
+    pub clock: Option<Clock>,
 }
 
 fn text(v: &Value) -> String {
@@ -312,6 +333,7 @@ pub fn parse(v: &Value) -> Option<Status> {
         update_now: allowed(&v["update_now"]),
         uninstall: allowed(&v["uninstall"]),
         screen: parse_screen(&v["screen"]),
+        clock: parse_clock(&v["clock"]),
     })
 }
 

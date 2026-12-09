@@ -17,7 +17,7 @@ from .auto_update import (
     remove_state as remove_auto_update_state,
     set_experimental_updates,
 )
-from . import printer_time_zone, update_check, update_folder, update_window
+from . import printer_clock, printer_time_zone, update_check, update_folder, update_window
 from .box_enablement import saved_variable_verify_marker_path
 from . import firmware_update, thr_firmware
 from .board_firmware import ADMISSION_FILE
@@ -545,6 +545,8 @@ def _execute_uninstall(
             reporter.line(f"  QIDI's filaments above the nozzle limit could not all be put back: {problem}.")
         # The camera's crowsnest.conf flag went with the config patches; QIDI's camera entry goes back with it.
         camera.after_uninstall(paths, reporter=reporter, urlopen=urlopen)
+        # The 12-hour clock the status service set from the time zone, while nobody has changed it.
+        printer_clock.restore_at_uninstall(paths, reporter=reporter, urlopen=urlopen)
 
         if any(path.exists() for path in state_paths(state_path)):
             journal.note_write()

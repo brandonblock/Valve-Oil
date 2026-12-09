@@ -130,6 +130,8 @@ pub enum Act {
     /// The brightness slider; the app reads where along it from the touch.
     Brightness,
     Sleep(u32),
+    SleepDuringPrint(bool),
+    CaselightSleep(bool),
     /// Motors off when idle, in minutes; 0 for never.
     MotorsOff(u32),
     /// Open or close the screensaver page.
@@ -169,6 +171,8 @@ pub enum Act {
     Region(String),
     /// Set the printer's zone.
     Zone(String),
+    /// Pick the printer's clock: `zone`, `12`, or `24`.
+    Clock(String),
     /// Leave the keyboard or the Time zone page.
     Back,
     /// The question's answer.

@@ -164,6 +164,7 @@ pub fn printer_details(status: &Value) -> String {
     ));
     // Logs' local times are in this zone, and change zone where it was set.
     lines.push(format!("Time zone: {}", super::time_zone::current()));
+    lines.push(super::clock::details());
     let klipper = &status["klipper"];
     let name = |value: &Value| match value.as_str() {
         Some("valve_oil") => "Valve Oil's",
@@ -321,6 +322,7 @@ fn files() -> Vec<(String, PathBuf)> {
         ("valve-oil/klipper-choice.json".into(), host(CHOICE_FILE)),
         ("valve-oil/klipper-launch.json".into(), host(STATUS_FILE_KLIPPER)),
         ("valve-oil/time-zone.json".into(), host(super::time_zone::RECORD_FILE)),
+        ("valve-oil/clock.json".into(), host(super::clock::RECORD_FILE)),
         ("firmware_manifest.json".into(), host(FIRMWARE_MANIFEST)),
     ]);
     files.into_iter().filter(|(_, path)| plain_file(path)).collect()

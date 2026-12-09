@@ -98,6 +98,10 @@ Valve Oil UI is in English, Spanish, and Russian. It starts in your browser's la
 
 Only Valve Oil UI's own text changes language. What the printer writes stays in English, such as Klipper's messages, the console, printer warnings, QIDI Box errors, and update messages. Macro, command, file, and product names stay as they are.
 
+### Clock
+
+Times follow the printer's [clock](settings.md#clock), 12-hour or 24-hour, whatever language your browser is in. **Settings → General → Clock** picks it for the whole printer, so the VO screen and Fluidd change too. Dates keep your browser's order, so a German browser shows `9 Dec`.
+
 Corrections and new languages are welcome as pull requests. See [`ui/README.md`](../ui/README.md#translations).
 
 ## Updates

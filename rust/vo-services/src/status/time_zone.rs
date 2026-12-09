@@ -131,5 +131,6 @@ pub fn set(name: &str, source: &str) -> Result<(), Refusal> {
         log(&format!("The time zone record couldn't be written: {error}"));
     }
     log(&format!("Time zone {before} -> {name} ({source})"));
+    super::clock::zone_changed();
     Ok(())
 }

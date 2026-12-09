@@ -300,7 +300,7 @@ pub fn bar(s: &State, view: &PrintView, job: &Job) -> Option<Bar> {
                 .as_ref()
                 .filter(|j| j.filename == job.filename)
                 .and_then(|j| j.end_time)
-                .map(|t| format!(" at {}", format::clock(t)))
+                .map(|t| format!(" at {}", format::clock(t, s.twelve_hour)))
                 .unwrap_or_default();
             let (status, progress) = match job.state {
                 JobState::Complete => (format!("Finished{at}"), Some(1.0)),

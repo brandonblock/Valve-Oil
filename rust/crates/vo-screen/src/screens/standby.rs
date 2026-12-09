@@ -13,7 +13,7 @@ use crate::data::state::State;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::gfx::hash::FxHasher;
-use crate::gfx::text::TextStyle;
+use crate::gfx::text::{baseline, TextStyle};
 use crate::ui::frame::Ui;
 use crate::ui::step::Step;
 use crate::ui::widgets::{self, lh, BOLD, SEMIBOLD};
@@ -32,7 +32,7 @@ pub fn temperatures(s: &State) -> String {
 /// A hash of everything standby draws: when it changes, so does the screen.
 pub fn key(s: &State, look: &Look) -> u64 {
     let mut h = FxHasher::default();
-    format::clock(s.now).hash(&mut h);
+    format::clock(s.now, s.twelve_hour).hash(&mut h);
     temperatures(s).hash(&mut h);
     s.identity.title().hash(&mut h);
     look.mark.as_ref().map(|m| m.id).hash(&mut h);
@@ -42,6 +42,9 @@ pub fn key(s: &State, look: &Look) -> u64 {
 /// The column's parts: the name row, the clock, the temperatures, and "Tap to wake", with the gaps between.
 const NAME_ROW: f32 = 34.0;
 const CLOCK: f32 = 120.0;
+/// AM or PM beside the clock on a 12-hour printer, and the gap before it.
+const HALF: f32 = 40.0;
+const HALF_GAP: f32 = 12.0;
 const WAKE_GAP: f32 = 28.0;
 
 fn column_height() -> f32 {
@@ -52,7 +55,8 @@ fn column_height() -> f32 {
 pub fn room<A: Clone + PartialEq>(ui: &Ui<A>, s: &State, look: &Look) -> (f32, f32) {
     let name_w = ui.measure(s.identity.title(), &TextStyle::new(20.0, SEMIBOLD)).min(600.0)
         + look.mark.as_ref().map_or(0.0, |m| m.width as f32 + 12.0);
-    let clock_w = ui.measure("88:88", &TextStyle::new(CLOCK, BOLD));
+    let half_w = if s.twelve_hour { HALF_GAP + ui.measure("PM", &TextStyle::new(HALF, BOLD)) } else { 0.0 };
+    let clock_w = ui.measure("88:88", &TextStyle::new(CLOCK, BOLD)) + half_w;
     let temps_w = ui.measure(&temperatures(s), &TextStyle::new(17.0, 400));
     let w = name_w.max(clock_w).max(temps_w);
     (((800.0 - w) / 2.0 - 24.0).max(0.0), ((480.0 - column_height()) / 2.0 - 24.0).max(0.0))
@@ -89,10 +93,15 @@ pub fn draw_at<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look, dx:
     }
     widgets::text_fit(ui, x, top + (NAME_ROW - lh(20.0)) / 2.0, lh(20.0), name, name_style, ink_2, 600.0);
 
-    let clock = format::clock(s.now);
-    let clock_style = TextStyle::new(CLOCK, BOLD);
-    let w = ui.measure(&clock, &clock_style);
-    widgets::text(ui, cx - w / 2.0, top + NAME_ROW + 12.0, CLOCK, &clock, clock_style, ink);
+    // On a 12-hour printer, AM or PM goes beside the digits, smaller, on their baseline.
+    let clock = format::clock(s.now, s.twelve_hour);
+    let (digits, half) = clock.split_once(' ').unwrap_or((&clock, ""));
+    let runs = [
+        (digits, TextStyle::new(CLOCK, BOLD), ink, 0.0),
+        (half, TextStyle::new(HALF, BOLD), ink_2, if half.is_empty() { 0.0 } else { HALF_GAP }),
+    ];
+    let w = widgets::runs_width(ui, &runs);
+    widgets::text_runs(ui, cx - w / 2.0, baseline(top + NAME_ROW + 12.0, CLOCK, CLOCK), &runs);
 
     let temps = temperatures(s);
     let style = TextStyle::new(17.0, 400);

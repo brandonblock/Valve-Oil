@@ -42,7 +42,7 @@ pub struct Bar {
 
 /// The top bar's title area, left of the clock, which a screen with its own title draws in.
 pub fn title_area(ui: &Ui<Action>, s: &State) -> Rect {
-    let clock_w = ui.measure(&format::clock(s.now), &TextStyle::new(15.0, SEMIBOLD));
+    let clock_w = ui.measure(&format::clock(s.now, s.twelve_hour), &TextStyle::new(15.0, SEMIBOLD));
     let title_x = RAIL + 16.0;
     Rect::new(title_x, 0.0, clock_right(ui, s) - clock_w - 12.0 - title_x, BAR - 1.0)
 }
@@ -92,7 +92,7 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
         let stop = Rect::new(800.0 - 16.0 - stop_w, mid - 20.0, stop_w, 40.0);
         widgets::estop(ui, stop, "Stop", 15.0, Action::Stop);
     }
-    let clock = format::clock(s.now);
+    let clock = format::clock(s.now, s.twelve_hour);
     let clock_style = TextStyle::new(15.0, SEMIBOLD);
     let clock_x =
         widgets::text_right(ui, clock_right(ui, s), mid - lh(15.0) / 2.0, lh(15.0), &clock, clock_style, ink_2);
@@ -130,7 +130,7 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
         let style = TextStyle::new(18.0, BOLD);
         widgets::text_fit(ui, x, mid - lh(18.0) / 2.0, lh(18.0), title, style, ink, clock_x - 12.0 - x);
     } else if view.tab == Tab::Control {
-        super::control::title(ui, &view.control, title_x);
+        super::control::title(ui, s, &view.control, title_x);
     } else if bar.own_title {
     } else if bar.status.is_empty() {
         widgets::text_fit(ui, title_x, mid - name_h / 2.0, name_h, name, TextStyle::new(17.0, BOLD), ink, title_w);

@@ -13,6 +13,8 @@ pub const BRIGHTNESS_DEFAULT: f64 = 100.0;
 /// Never, then the minutes offered (VO UI's `SLEEP_CHOICES`).
 pub const SLEEP_CHOICES: [u32; 4] = [0, 5, 10, 30];
 pub const SLEEP_DEFAULT: u32 = 10;
+pub const SLEEP_DURING_PRINT_DEFAULT: bool = false;
+pub const CASELIGHT_SLEEP_DEFAULT: bool = true;
 
 /// What the VO screen shows once it has slept (VO UI's `SCREENSAVERS`): the backlight off, the clock, or one of the
 /// fun ones. Every one but Off keeps moving, so nothing stays in one place on the panel.
@@ -71,22 +73,35 @@ pub struct ScreenPrefs {
     pub brightness: f64,
     /// 0 for never.
     pub sleep_minutes: u32,
+    /// Whether the VO screen may sleep while a print runs. A paused print wakes it either way.
+    pub sleep_during_print: bool,
     pub screensaver: Saver,
+    /// Whether sleeping turns `output_pin caselight` off (and restores it on wake).
+    pub caselight_sleep: bool,
 }
 
 impl Default for ScreenPrefs {
     fn default() -> Self {
-        ScreenPrefs { brightness: BRIGHTNESS_DEFAULT, sleep_minutes: SLEEP_DEFAULT, screensaver: Saver::Clock }
+        ScreenPrefs {
+            brightness: BRIGHTNESS_DEFAULT,
+            sleep_minutes: SLEEP_DEFAULT,
+            sleep_during_print: SLEEP_DURING_PRINT_DEFAULT,
+            screensaver: Saver::Clock,
+            caselight_sleep: CASELIGHT_SLEEP_DEFAULT,
+        }
     }
 }
 
 impl ScreenPrefs {
-    /// Reads `{brightness, sleep_minutes, screensaver}`; a value missing or out of range reads as VO UI reads it.
+    /// Reads `{brightness, sleep_minutes, sleep_during_print, screensaver, caselight_sleep}`; a value missing or out of
+    /// range reads as VO UI reads it.
     pub fn from_value(v: &Value) -> ScreenPrefs {
         ScreenPrefs {
             brightness: brightness(&v["brightness"]),
             sleep_minutes: sleep_minutes(&v["sleep_minutes"]),
+            sleep_during_print: sleep_during_print(&v["sleep_during_print"]),
             screensaver: Saver::from_value(&v["screensaver"]),
+            caselight_sleep: caselight_sleep(&v["caselight_sleep"]),
         }
     }
 }
@@ -99,6 +114,14 @@ pub fn brightness(v: &Value) -> f64 {
 /// A stored sleep time as one of the choices (VO UI's `sleepMinutes`).
 pub fn sleep_minutes(v: &Value) -> u32 {
     v.as_u64().map(|m| m as u32).filter(|m| SLEEP_CHOICES.contains(m)).unwrap_or(SLEEP_DEFAULT)
+}
+
+pub fn sleep_during_print(v: &Value) -> bool {
+    v.as_bool().unwrap_or(SLEEP_DURING_PRINT_DEFAULT)
+}
+
+pub fn caselight_sleep(v: &Value) -> bool {
+    v.as_bool().unwrap_or(CASELIGHT_SLEEP_DEFAULT)
 }
 
 /// Valve Oil's status and what's been asked of it.
@@ -228,6 +251,34 @@ pub struct Versions {
     pub hostname: Option<String>,
 }
 
+/// Valve Oil's Klipper's tree (installer/runtime/klipper_tree.py TREE_ROOT).
+const VALVE_OIL_KLIPPER: &str = "/home/qidi/vo-klipper";
+
+/// A version Klipper or Moonraker reported. Both report "?" when they can read neither git nor a `.version` file,
+/// as QIDI ships them.
+fn reported(version: &Value) -> Option<&str> {
+    version.as_str().filter(|v| !v.is_empty() && *v != "?")
+}
+
+impl Versions {
+    /// Klipper's version from `printer.info`, as VO UI's About shows it. QIDI's Klipper reports none, so it's named.
+    pub fn klipper(info: &Value) -> Option<String> {
+        if let Some(v) = reported(&info["software_version"]) {
+            return Some(v.to_string());
+        }
+        let path = info["klipper_path"].as_str()?;
+        let ours = path == VALVE_OIL_KLIPPER || path.starts_with(&format!("{VALVE_OIL_KLIPPER}/"));
+        (!ours).then(|| "QIDI's Klipper".to_string())
+    }
+
+    /// Moonraker's version from `server.info`, as VO UI's About shows it: its API's version when it reports none.
+    pub fn moonraker(info: &Value) -> Option<String> {
+        reported(&info["moonraker_version"])
+            .map(String::from)
+            .or_else(|| info["api_version_string"].as_str().filter(|v| !v.is_empty()).map(|v| format!("API {v}")))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct System {
     pub updates: Updates,
@@ -264,11 +315,56 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn versions_name_what_qidis_klipper_and_moonraker_leave_out() {
+        // The Plus 5 on QIDI's Klipper, and the Smart 5 on Valve Oil's, on 2026-12-09.
+        let qidi = json!({"software_version": "?", "klipper_path": "/home/qidi/klipper", "hostname": "qidi-plus5"});
+        assert_eq!(Versions::klipper(&qidi).as_deref(), Some("QIDI's Klipper"));
+        let ours = json!({"software_version": "v0.14.0-valve-oil-26.12.06.1", "klipper_path": "/home/qidi/vo-klipper"});
+        assert_eq!(Versions::klipper(&ours).as_deref(), Some("v0.14.0-valve-oil-26.12.06.1"));
+        assert_eq!(Versions::klipper(&json!({"software_version": "?", "klipper_path": "/home/qidi/vo-klipper"})), None);
+        assert_eq!(Versions::klipper(&json!({})), None);
+        let server = json!({"moonraker_version": "?", "api_version": [1, 4, 0], "api_version_string": "1.4.0"});
+        assert_eq!(Versions::moonraker(&server).as_deref(), Some("API 1.4.0"));
+        let git = json!({"moonraker_version": "v0.9.3-41-g1a2b3c4", "api_version_string": "1.5.0"});
+        assert_eq!(Versions::moonraker(&git).as_deref(), Some("v0.9.3-41-g1a2b3c4"));
+        assert_eq!(Versions::moonraker(&json!({"moonraker_version": "?"})), None);
+    }
+
+    #[test]
     fn prefs_read_as_vo_ui_reads_them() {
         let p = ScreenPrefs::from_value(&json!({"brightness": 20, "sleep_minutes": 7, "screensaver": "lava"}));
-        assert_eq!(p, ScreenPrefs { brightness: 50.0, sleep_minutes: 10, screensaver: Saver::Clock });
+        assert_eq!(
+            p,
+            ScreenPrefs {
+                brightness: 50.0,
+                sleep_minutes: 10,
+                sleep_during_print: false,
+                screensaver: Saver::Clock,
+                caselight_sleep: true
+            }
+        );
         let p = ScreenPrefs::from_value(&json!({"brightness": 72.4, "sleep_minutes": 0, "screensaver": "rain"}));
-        assert_eq!(p, ScreenPrefs { brightness: 72.0, sleep_minutes: 0, screensaver: Saver::Rain });
+        assert_eq!(
+            p,
+            ScreenPrefs {
+                brightness: 72.0,
+                sleep_minutes: 0,
+                sleep_during_print: false,
+                screensaver: Saver::Rain,
+                caselight_sleep: true
+            }
+        );
+        let p = ScreenPrefs::from_value(&json!({"sleep_during_print": true, "caselight_sleep": false}));
+        assert_eq!(
+            p,
+            ScreenPrefs {
+                brightness: 100.0,
+                sleep_minutes: 10,
+                sleep_during_print: true,
+                screensaver: Saver::Clock,
+                caselight_sleep: false
+            }
+        );
         assert_eq!(ScreenPrefs::from_value(&Value::Null), ScreenPrefs::default());
     }
 }

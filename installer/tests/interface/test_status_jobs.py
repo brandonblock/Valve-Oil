@@ -421,6 +421,7 @@ class Jobs(StatusCase):
         self.printer.path("/etc").mkdir(parents=True, exist_ok=True)
         self.printer.path("/etc/localtime").symlink_to("/usr/share/zoneinfo/America/Chicago")
         self.printer.write(f"{BUNDLE}/RELEASE_METADATA.yaml", 'package_version: "26.11.11.3"\n')
+        self.fluidd_time_format()
         self.printer.write("/dev/kmsg", "6,0,0,-;Booting Linux\n6,9,28162856029,-;usb 2-1.3: USB disconnect, device "
                            "number 15\n SUBSYSTEM=usb\n6,10,28163000000,-;mmc1: new HS200 MMC card\n")
         status_file.record_check(self.paths(), enrolled=False, printer=status_file.PrinterInfo(id="max4"),
@@ -441,7 +442,8 @@ class Jobs(StatusCase):
             "logs/valve-oil-uninstall-20261205-031807.log", "logs/valve-oil-usb-handoff.log", "logs/vo_boot_animation.log",
             "memory-now.txt",
             "printer-details.txt", "valve-oil-status.json", "valve-oil/RELEASE_METADATA.yaml",
-            "valve-oil/addon-change.log", "valve-oil/klipper-choice.json", "valve-oil/time-zone.json",
+            "valve-oil/addon-change.log", "valve-oil/clock.json", "valve-oil/klipper-choice.json",
+            "valve-oil/time-zone.json",
             "valve-oil/update-now.log"])
         self.assertEqual(archive.namelist()[:2], ["printer-details.txt", "valve-oil-status.json"])
         for info in archive.infolist():
@@ -451,7 +453,7 @@ class Jobs(StatusCase):
         self.assertEqual(status_body["printer"]["id"], "max4")
         self.assertEqual(archive.read("printer-details.txt").decode(), "\n".join((
             "Valve Oil: 26.11.11.3", "USB Boxes in box.cfg: no box.cfg", f"Kernel: {os.uname().release}",
-            "Auto-updates: off", "Time zone: America/Chicago",
+            "Auto-updates: off", "Time zone: America/Chicago", "Clock: 12-hour, from the time zone (US)",
             "Klipper: QIDI's running, QIDI's selected; Valve Oil's Klipper not available", "zram: on")) + "\n")
         klippy = archive.read("logs/klippy.log").decode()
         self.assertTrue(klippy.startswith(f"[The start of this {len(big) // 1048576} MB file is left out.]\nline "))

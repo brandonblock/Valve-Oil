@@ -11,7 +11,7 @@ vi.mock('./locales/ru/app.json', async (importOriginal) => {
   return importOriginal()
 })
 
-import { initLanguage, languageStore, locale, setLanguage } from './index'
+import { clockStore, initLanguage, languageStore, locale, setClock, setLanguage } from './index'
 
 it('keeps the latest language when an earlier translation finishes loading afterward', async () => {
   const values = new Map<string, string>()
@@ -79,6 +79,53 @@ it.each([
     await setLanguage(lang as 'en' | 'es')
     const when = new Date(2026, 11, 9, 15, 4).toLocaleString(locale(), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
     expect(when.replace(/\s/g, ' ')).toBe(expected)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  ['en-US', 24, 'Dec 9, 15:04'],
+  ['en-US', 12, 'Dec 9, 3:04 PM'],
+  ['en-GB', 12, '9 Dec, 3:04 pm'],
+  ['en-GB', 24, '9 Dec, 15:04'],
+  ['de-DE', 12, '9 Dec, 3:04 pm'],
+  ['de-DE', 24, '9 Dec, 15:04'],
+] as const)("formats times for a %s browser on a printer with a %s-hour clock", async (browser, hours, expected) => {
+  const values = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => (key === 'vo-language' ? 'en' : values.get(key) ?? null),
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  })
+  vi.stubGlobal('navigator', { languages: [browser], language: browser })
+  vi.stubGlobal('document', { documentElement: { lang: 'en' } })
+  try {
+    await setLanguage('en')
+    setClock(hours)
+    expect(clockStore.get()).toBe(hours)
+    expect(values.get('vo-printer-clock')).toBe(String(hours))
+    const when = new Date(2026, 11, 9, 15, 4).toLocaleString(locale(), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    expect(when.replace(/\s/g, ' ')).toBe(expected)
+  } finally {
+    clockStore.set(null)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('starts on the printer clock this browser last saw, and drops the old per-browser clock', async () => {
+  const values = new Map<string, string>([['vo-printer-clock', '24'], ['vo-clock', '12']])
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  })
+  try {
+    const { savedClock } = await import('./preference')
+    expect(savedClock()).toBe(24)
+    expect(values.has('vo-clock')).toBe(false)
+    values.set('vo-printer-clock', 'x')
+    expect(savedClock()).toBeNull()
   } finally {
     vi.unstubAllGlobals()
   }
