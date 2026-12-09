@@ -604,7 +604,12 @@ FILE_MANAGER_SHA256 = frozenset({
     # 01.01.07.02, Plus 5 01.01.02.01 and 01.01.02.02, Smart 5 01.01.02.01,
     # and Q2 01.01.03.04.
     "b0c26fdb2930911ff3c018f3cd68380bbf74682a64049a39a004b66e19d27302",
-    # Each as Valve Oil's 3MF metadata patch leaves it.
+    # Each as Valve Oil's 3MF metadata patch leaves it, with the metadata
+    # extractor below Moonraker's priority.
+    "29bef2dd414ec0092635f247bcdeb7608ebd079d2c844a69db21a8ef7da64a02",
+    "becc283c71d1a5e269f17140550d2ad1c9d86b8ed83eb32eb3799d99b58813de",
+    # Each as an earlier release's patch left it, until this release's
+    # replaces it.
     "1e6fc075f918040a61c8efab1cbe292230d146041279b3efbc3d0acd36841a7e",
     "981394a8f615c4037f487f5de34c6cc75c677d7f7d4a96a0dbea35243d992fe7",
 })
