@@ -52,6 +52,10 @@ The program moves every absolute path under `VO_SERVICES_TEST_ROOT` (`vo_common:
 
 About 8 M of those are the analysis, and each further viewer adds about 0.5 M. The printers' Cortex-A35 ran the VO screen's drawing at 0.7 to 1 G instructions a second, so one viewer was estimated at 1.1% of one core at 1104 MHz. On the printers it measured more. With one viewer (2026-12-08, the Max 4, Plus 5 and Smart 5 at 1104 MHz with the `performance` governor), vo-status used 3.2 to 3.6% of one core, about half of it in the kernel. musl's allocator mapped and unmapped a buffer of a few kilobytes on each allocation and free, about 24 times a second, so the stream now reuses its buffers: the datagram, the 0.1 s pieces, the spectrum's levels, the traces and each WebSocket frame. With that the Max 4 measured 2.7% of one core over 120 s and 3.2 MB resident, against 0.0% and 2.9 MB without a viewer. The `analysis_cost` test (ignored, `cargo test --release -- --ignored analysis_cost`) runs the analysis alone over 600 s of samples.
 
+### vo-status's memory watcher
+
+`vo-services/src/status/memory.rs` reads `/proc/meminfo` once a second and walks `/proc` for a baseline of each process's memory at most every 10 s while available memory moves by 8 MB or more, and once a minute while it holds steady. On the Plus 5 (2026-12-09, 1104 MHz, `performance` governor, 120 pids of which 49 have memory of their own) a read of `/proc/meminfo` cost 83 µs and of a process's `status` 101 µs, so a walk of every pid takes about 12 ms. Five baselines in six skip the pids the last full walk found without memory. Measured over 600 s idle, vo-status used 0.34 s of CPU (0.057% of one core) and 3.2 MB resident, 124 KB of it anonymous, against 0.00 s and 1.9 MB before the watcher. A snapshot of 49 processes took 17 to 27 ms with available memory under 120 MB.
+
 ## Shared APIs
 
 ### `vo_common`
