@@ -27,6 +27,8 @@ Set with `SAVE_VARIABLE VARIABLE=<name> VALUE=<value>`. They survive restarts an
 | [`vo_box_fan_threshold`](qidi-box.md#box-fans-on-a-warm-printer) | `35` | Box air temperature in °C, from `35` to `45`, above which USB QIDI Box circulation fans run. |
 | [`vo_box_fan_hysteresis`](qidi-box.md#box-fans-on-a-warm-printer) | `0.5` | How far in °C, from `0` to `2`, the Box air falls below `vo_box_fan_threshold` before the fans start their minute's run-on. |
 | [`vo_box_heater_pwm_cycle_time`](qidi-box.md#box-heater-switching-speed) | `0.1` | Seconds per on-off cycle of each USB QIDI Box heater, from `0.01` to `0.1`. Shorter can stop lights flickering. Takes effect when Klipper next restarts. |
+| [`vo_load_alert_tune`](qidi-box.md#load-alert) | `"knock"` | The tune the beeper plays while an external spool load waits for filament: `knock`, `heartbeat`, `morse`, `clave`, `sonar`, `bounce`, or `off`. Quote it: `VALUE='"sonar"'`. |
+| [`vo_load_alert_light`](qidi-box.md#load-alert) | `1` | `0` stops the RGB light breathing amber while an external spool load waits for filament. Max 4, Plus 5, and Smart 5. |
 
 ## Commands
 
@@ -39,6 +41,7 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_BOX_MOTION`](qidi-box.md#load-and-unload-speed) | Shows or sets QIDI Box load and unload speeds, for all slots or one. |
 | [`VO_BOX_SLOT_JOG SLOT= DISTANCE=`](qidi-box.md#moving-a-slot-by-hand) | Moves a QIDI Box slot's filament in or out by a set distance. |
 | [`VO_BOX_HUMIDITY`](qidi-box.md#box-humidity) | Shows each QIDI Box's humidity and temperature, how long it has been at or above the warning level, and the humidity warning settings. |
+| [`VO_LOAD_ALERT_TEST [TUNE=] [PART=call\|answer\|both]`](qidi-box.md#load-alert) | Plays a load alert tune on the beeper: the part played while waiting, the part played when the filament goes in, or both. |
 | [`VO_BOX_RFID_REPORT SLOT= [SECONDS=]`](qidi-box.md#spools-that-dont-read) | Reads the spool tag in a QIDI Box slot into a report you can share. Needs the Valve Oil Box firmware. |
 | [`VO_BOX_RFID_WRITE SLOT= [FILAMENT=] [COLORS=] [NAME=0] [SECONDS=]`](qidi-box.md#writing-spool-tags) | Writes a filament to the spool tag in a QIDI Box slot, turning an empty slot's spool until the tag comes past. Needs the Valve Oil Box firmware. |
 | [`VO_BOX_RFID_TEST SLOT= ACTION=SCAN\|WRITE`](qidi-box.md#writing-spool-tags) | Diagnostic: lists the tags a QIDI Box reader sees, or writes one with every option. |

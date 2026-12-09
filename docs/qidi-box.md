@@ -18,6 +18,23 @@ While **Use QIDI Box** is off, the Box loads nothing. A Box slot's Load is hidde
 
 To load the external spool with a Box attached, select the external spool on the Box card in Valve Oil UI, on the VO screen's Box tab, or on Fluidd's Box card and press **Load**. It's there while the toolhead is empty, the Box hub is clear, and no print is running, with **Use QIDI Box** on or off. The nozzle heats, then the printer waits for you to push the filament into the toolhead until the extruder grips it, and purges it at the chute. **Stop** ends the wait.
 
+### Load alert
+
+When an external spool load is ready for filament, the printer plays a tune on its beeper, with or without a Box. The RGB light breathes amber on the Max 4, Plus 5, and Smart 5. When the filament reaches the toolhead, the printer answers with the tune's second half, the light shows green for a moment, and then the light goes back to how you had it. If you haven't pushed the filament in, the tune plays again after 20 seconds, then every 45 seconds for 5 minutes. The light keeps breathing until the load ends.
+
+Choose the tune, or turn it off, under **Alerts** in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings). **Play** lets you hear it first. The tunes are rhythms, since the beeper has one pitch:
+
+| Tune | While waiting | When the filament goes in |
+|---|---|---|
+| Knock (default) | Shave and a haircut | Two bits |
+| Heartbeat | Three lub-dubs | A quick lub-dub-dub |
+| Morse | FEED in Morse code | OK |
+| Clave | The 3-2 son clave | Two hits |
+| Sonar | Two pings with echoes | Three quick pings |
+| Bounce | A ball bouncing to rest | The catch |
+
+From the console, `SAVE_VARIABLE VARIABLE=vo_load_alert_tune VALUE='"sonar"'` chooses a tune, `VALUE='"off"'` turns it off, and `VO_LOAD_ALERT_TEST TUNE=sonar` plays one.
+
 For one print, choose **External spool** for a filament in Valve Oil UI's print dialog or on the VO screen before starting. Every filament in the file then prints from the external spool, and **Use QIDI Box** is on again after the print ends.
 
 When a print starts with **Use QIDI Box** on, filament at the toolhead, and the Box hub empty, the filament can only be the external spool's, so the Box doesn't try to load a slot:

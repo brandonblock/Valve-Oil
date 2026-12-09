@@ -104,6 +104,7 @@ VO_NOT_LOADED = {
     "vo_spoolman": "talks to Moonraker's Spoolman link",
     "vo_background_save_config": "writes printer.cfg on a thread; VO_SAVE_CONFIG_QD is a stand-in here",
     "vo_update_lights": "follows the updater's status file",
+    "vo_load_alert": "beeps and breathes the light while QIDI's external spool load waits; moves nothing",
     "vo_klipper": "switches between QIDI's and Valve Oil's Klipper",
     "vo_box485_monitor": "watches RS-485 Boxes; logs only",
     "vo_box_mcu_temperature": "reports Box board temperatures",

@@ -266,6 +266,7 @@ install:
       - "phase_correction.cfg"
       - "update_lights.cfg"
       - "lights.cfg"
+      - "load_alert.cfg"
       - "renamed_commands.cfg"
       - "klipper.cfg"
 
@@ -393,6 +394,9 @@ install:
     - id: update_lights
       source: "klipper/extras/update_lights.py"
       destination: "klippy/extras/vo_update_lights.py"
+    - id: load_alert
+      source: "klipper/extras/load_alert.py"
+      destination: "klippy/extras/vo_load_alert.py"
     - id: probe_report
       source: "klipper/extras/probe_report.py"
       destination: "klippy/extras/vo_probe_report.py"
