@@ -21,6 +21,26 @@ Valve Oil's Klipper modules SHALL write one `vo_` line to `klippy.log` when a wa
 - **WHEN** QIDI's code handles a Box reply the watcher reads
 - **THEN** QIDI's handler receives it as before, and the watcher neither receives it nor logs a fault from it
 
+### Requirement: Closed-loop driver that doesn't answer
+On a printer with QIDI's closed-loop X/Y motor drivers, Valve Oil's Klipper configuration SHALL say in `klippy.log` and the console, and as a printer warning until the driver answers, when a driver has reported no firmware version or reported itself not ready for 30 seconds. The Diagnostics check SHALL find the `klippy.log` line.
+
+#### Scenario: Drivers answer after Klipper starts
+- **WHEN** Klipper becomes ready and both drivers report their firmware version within a few seconds
+- **THEN** nothing is said and no printer warning is raised
+
+#### Scenario: A driver never answers
+- **WHEN** the Y driver still reports no firmware version 30 seconds after Klipper is ready
+- **THEN** `klippy.log` and the console get one line naming Y, and the printer warnings name Y until it answers
+- **AND** once it answers, `klippy.log` and the console say so and the warning is gone
+
+#### Scenario: A driver stops answering later
+- **WHEN** a driver that answered reports itself not ready for 30 seconds
+- **THEN** it is said the same way, counted from when it stopped answering
+
+#### Scenario: A driver's firmware is being updated
+- **WHEN** a driver reports no firmware version while its firmware update runs
+- **THEN** nothing is said
+
 ### Requirement: Diagnostics check
 Valve Oil UI SHALL offer a Diagnostics check that reads the printer's logs for every known fault signature within a bounded size and time, and lists each one found with what it means, what to do, and a docs link. It SHALL offer the result as a report to download. The same check SHALL run on a log file outside the printer.
 

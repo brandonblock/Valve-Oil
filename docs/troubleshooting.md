@@ -229,6 +229,12 @@ Klipper had to send a board, usually the toolhead board (THR), its commands agai
 
 Turn the printer off and reseat the board's cable at both ends, and check the cable for damage where it bends. If the message comes back, ask QIDI about a replacement cable or board, and [report it](#reporting-a-problem) with the support bundle.
 
+### A closed-loop motor driver isn't answering
+
+On the Max 4, the X or Y closed-loop motor driver went more than 30 seconds without answering Klipper as ready. The console and the printer warnings say which, for example `The Y closed-loop motor driver has been silent or not ready for over 30 seconds`, and the warning stays until the driver answers. Each Klipper start takes a few seconds before the drivers answer, and that isn't counted.
+
+Check that motor's cable, then turn the printer off and on. If it comes back, or it started after a QIDI firmware update, see [The closed-loop motor driver update failed](#the-closed-loop-motor-driver-update-failed), and [report it](#reporting-a-problem) with the support bundle.
+
 ### Box unload stopped with filament at the toolhead
 
 An unload pulled the filament back and the toolhead filament sensor still detected it. If Diagnostics also shows a [slot step clock](#box-slot-step-clock) or a [cancelled part](#box-unload-stopped-inside-a-cancelled-part), that's the cause. Otherwise see [Filament caught at the toolhead](qidi-box.md#filament-caught-at-the-toolhead).
