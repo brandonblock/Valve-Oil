@@ -57,8 +57,9 @@ class Agent(AgentCase):
 
     def test_it_connects_again_after_moonraker_restarts(self) -> None:
         self.start()
-        self.moonraker.disconnect()
+        # Taken before the drop, which the agent can see as soon as the first socket is shut down.
         dropped = time.monotonic()
+        self.moonraker.disconnect()
         self.moonraker.wait_for("server.connection.identify", 2)
         again = [at for at, method, _ in self.moonraker.calls if method == "server.connection.identify"][1]
         # It waits 2 s between tries.

@@ -48,7 +48,7 @@ from installer.runtime.auto_update import (
 from installer.runtime.cli import main, parse_args
 from installer.runtime.locking import acquire
 from installer.runtime.backup import load_backup_snapshot, snapshot_runtime_tree
-from installer.runtime.bootstrap import copy_bundle
+from installer.runtime.bootstrap import INSTALL_NICE_ENV, copy_bundle
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import load_supported_upgrade_sources
 from installer.runtime.errors import ActivePrintError, PrinterStateError, UnsupportedFirmwareError
@@ -1231,9 +1231,14 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 return _JsonResponse({"result": "ok"})
             return fallback_urlopen(request, timeout=timeout)
 
+        priorities = []
+
         def child_run(command, **kwargs):
             child_calls.append((command, kwargs))
             self.assertEqual(kwargs["env"][LOCK_HELD_ENV], "1")
+            # The hourly unit ran the check at nice 10 on CPUs 0 and 3; the install it starts runs at nice 0 on every
+            # CPU, as before, since board flashes have timing windows.
+            self.assertEqual({(priority, cpus) for _, priority, cpus in priorities}, {(0, tuple(range(os.cpu_count())))})
             child_paths = resolve_runtime_paths(
                 bundle_root=REPO_ROOT,
                 environ=build_env(
@@ -1250,16 +1255,25 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             )
             return subprocess.CompletedProcess(command, 0)
 
-        result = run_auto_update_check(
-            paths=paths,
-            reporter=PlainReporter(io.StringIO()),
-            environ={
-                "VO_AUTO_UPDATE_CHECKSUM_URL": "https://example.invalid/latest.sha256",
-                "VO_AUTO_UPDATE_ARCHIVE_URL": "https://example.invalid/latest.tar.gz",
-            },
-            urlopen=urlopen,
-            run=child_run,
-        )
+        def setpriority(which, thread, nice):
+            priorities.append((thread, nice, None))
+
+        def sched_setaffinity(thread, cpus):
+            priorities[-1] = (thread, priorities[-1][1], tuple(cpus))
+
+        with mock.patch("os.setpriority", side_effect=setpriority), \
+                mock.patch("os.sched_setaffinity", side_effect=sched_setaffinity, create=True):
+            result = run_auto_update_check(
+                paths=paths,
+                reporter=PlainReporter(io.StringIO()),
+                environ={
+                    "VO_AUTO_UPDATE_CHECKSUM_URL": "https://example.invalid/latest.sha256",
+                    "VO_AUTO_UPDATE_ARCHIVE_URL": "https://example.invalid/latest.tar.gz",
+                    INSTALL_NICE_ENV: str(auto_update.INSTALL_NICE),
+                },
+                urlopen=urlopen,
+                run=child_run,
+            )
 
         self.assertEqual(result.action, "updated")
         self.assertEqual(len(child_calls), 1)
@@ -1821,6 +1835,8 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         printer_root, paths, urlopen, forbidden, state = self._waiting_printer()
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats")
         env["VO_AUTO_UPDATE_CHECKSUM_URL"] = "https://example.invalid/latest.sha256"
+        # As the hourly unit runs it: the check stays at the unit's low priority, off Klipper's CPUs.
+        env[INSTALL_NICE_ENV] = str(auto_update.INSTALL_NICE)
         before = snapshot_tree(printer_root)
         lock_free_while_fetching = []
 
@@ -1846,7 +1862,9 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 mock.patch("installer.runtime.cli.recover_pending_system_optimization", side_effect=forbidden), \
                 mock.patch("installer.runtime.cli.maybe_reconcile_system_optimizations", side_effect=forbidden), \
                 mock.patch("installer.runtime.cli.maybe_schedule_host_reboot", side_effect=forbidden), \
-                mock.patch("installer.runtime.cli.maybe_schedule_recommended_reboot", side_effect=forbidden):
+                mock.patch("installer.runtime.cli.maybe_schedule_recommended_reboot", side_effect=forbidden), \
+                mock.patch("os.setpriority", side_effect=forbidden), \
+                mock.patch("os.sched_setaffinity", side_effect=forbidden, create=True):
             self.assertEqual(main(["auto-update", "--run", "--plain"], bundle_root=REPO_ROOT, environ=env,
                                   stream=io.StringIO()), 0)
             self.assertEqual(lock_free_while_fetching, [True])
@@ -1878,9 +1896,12 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         paths.restart_marker_path.unlink()
         enrollment_path(paths).write_text("1\n", encoding="utf-8")
         state["print"] = "printing"
-        result = run_auto_update_check(paths=paths, reporter=PlainReporter(io.StringIO()), environ=env,
-                                       urlopen=urlopen, run=forbidden, start_firmware=forbidden, deliver=forbidden,
-                                       read_session=forbidden)
+        # It stays at the unit's low priority, off Klipper's CPUs, through the print.
+        with mock.patch("os.setpriority", side_effect=forbidden), \
+                mock.patch("os.sched_setaffinity", side_effect=forbidden, create=True):
+            result = run_auto_update_check(paths=paths, reporter=PlainReporter(io.StringIO()), environ=env,
+                                           urlopen=urlopen, run=forbidden, start_firmware=forbidden,
+                                           deliver=forbidden, read_session=forbidden)
         self.assertEqual(result.action, "skipped-active-print")
         self.assertTrue(all(item.blocked_by[0].code == "printing" for item in valve_oil_status.load_status(paths).pending))
 
@@ -2221,6 +2242,63 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             (bundle_root / "old.txt").read_text(encoding="utf-8"), "old bundle"
         )
         self.assertEqual(list(staging_root(paths).iterdir()), [])
+
+    def test_auto_update_refuses_an_archive_with_an_unsafe_member_and_keeps_nothing_of_it(self):
+        """The archive is unpacked in one pass, each member checked before it is written. A member outside the
+        bundle's folder, a link, or no install.sh stops the update with the installed bundle as it was, nothing
+        written outside the run's folder, and the run's folder removed."""
+        printer_root, _, _ = self._fixture("01.01.06.03")
+        bundle_root = self._installed_bundle(printer_root, "auto-update-unsafe-")
+        (bundle_root / "old.txt").write_text("old bundle", encoding="utf-8")
+        paths = resolve_runtime_paths(bundle_root=bundle_root, environ=build_env(
+            printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats"))
+        enrollment_path(paths).write_text("1\n", encoding="utf-8")
+
+        def archive(*members):
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+                for name, kind in members:
+                    member = tarfile.TarInfo(name)
+                    member.type = kind
+                    payload = b"#!/bin/sh\nexit 0\n" if kind == tarfile.REGTYPE else b""
+                    if kind == tarfile.SYMTYPE:
+                        member.linkname = "/home/qidi"
+                    member.size = len(payload)
+                    tar.addfile(member, io.BytesIO(payload))
+            return buffer.getvalue()
+
+        install_sh = (f"{BUNDLE_ROOT_NAME}/install.sh", tarfile.REGTYPE)
+        for label, data in (
+                ("outside the bundle", archive(install_sh, (f"{BUNDLE_ROOT_NAME}/../escaped.txt", tarfile.REGTYPE))),
+                ("another root", archive(install_sh, ("elsewhere/escaped.txt", tarfile.REGTYPE))),
+                ("a link", archive((f"{BUNDLE_ROOT_NAME}/escaped", tarfile.SYMTYPE), install_sh)),
+                ("no install.sh", archive((f"{BUNDLE_ROOT_NAME}/escaped.txt", tarfile.REGTYPE)))):
+            with self.subTest(label):
+                checksum = hashlib.sha256(data).hexdigest()
+                child_calls = []
+
+                def urlopen(request, timeout=0):
+                    url = getattr(request, "full_url", str(request))
+                    if url.endswith(".sha256"):
+                        return _BytesResponse(f"{checksum} bundle\n".encode())
+                    if url.endswith(".tar.gz"):
+                        return _BytesResponse(data)
+                    if "printer/objects/query" in url or url.endswith("/printer/info"):
+                        return moonraker_urlopen()(request, timeout=timeout)
+                    self.fail(f"Unexpected URL: {url}")
+
+                with self.assertRaises(AutoUpdateError):
+                    run_auto_update_check(
+                        paths=paths, reporter=PlainReporter(io.StringIO()),
+                        environ={"VO_AUTO_UPDATE_CHECKSUM_URL": "https://example.invalid/latest.sha256",
+                                 "VO_AUTO_UPDATE_ARCHIVE_URL": "https://example.invalid/latest.tar.gz"},
+                        urlopen=urlopen,
+                        run=lambda command, **kwargs: child_calls.append(command) or subprocess.CompletedProcess(command, 0))
+                self.assertEqual(child_calls, [])
+                self.assertFalse((bundle_root / "escaped.txt").exists() or (bundle_root / "escaped").exists())
+                self.assertEqual((bundle_root / "old.txt").read_text(encoding="utf-8"), "old bundle")
+                self.assertEqual(list(staging_root(paths).iterdir()), [])
+                self.assertFalse(any(staging_root(paths).parent.rglob("escaped*")))
 
     def test_source_write_failure_rolls_back_source_and_marker(self):
         for firmware, source_variant, _ in RESTORE_CASES:

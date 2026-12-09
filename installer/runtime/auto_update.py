@@ -36,6 +36,7 @@ from .box_enablement import (
     verify_pending_saved_variable_expectations,
 )
 from . import earlier_names, messages, printer_disruption, safety, update_folder, update_window
+from .bootstrap import INSTALL_NICE_ENV, restore_install_priority
 from .errors import (
     ActivePrintError,
     FirmwareDetectionError,
@@ -103,6 +104,12 @@ TIMER_FILE = str(SYSTEMD_DIR / TIMER_NAME)
 INSTALLED_BUNDLE = Path("/home/qidi") / BUNDLE_ROOT_NAME
 SERVICE_MARKER = "# vo:auto-update-service\n"
 TIMER_MARKER = "# vo:auto-update-timer\n"
+# The hourly check's 15 to 25 s of Python on the printer runs where Valve Oil's other services do, off Klipper's CPUs
+# 1 and 2 (service_priority.py). An install, board flash, or firmware update it starts gets the priority it had before
+# (bootstrap.restore_install_priority), since the board tools have timing windows.
+CHECK_NICE = 10
+CHECK_CPU_AFFINITY = "0 3"
+INSTALL_NICE = 0
 SERVICE_CONTENT = SERVICE_MARKER + f"""\
 # Valve Oil's update check: shows what is waiting, and installs it only when automatic updates are on. Installed by
 # Valve Oil.
@@ -116,6 +123,12 @@ ConditionPathExists={INSTALLED_BUNDLE}/auto-update.sh
 Type=oneshot
 WorkingDirectory={INSTALLED_BUNDLE}
 UnsetEnvironment={' '.join(URL_OVERRIDE_ENVIRONMENT)}
+# The check runs at low priority off Klipper's CPUs. What it starts, an install, board reads and flashes, or QIDI's
+# firmware update, runs at nice {INSTALL_NICE} on every CPU, as before; LimitNICE lets the check get back to it.
+Nice={CHECK_NICE}
+CPUAffinity={CHECK_CPU_AFFINITY}
+LimitNICE=+{INSTALL_NICE}
+Environment={INSTALL_NICE_ENV}={INSTALL_NICE}
 ExecStart={INSTALLED_BUNDLE}/auto-update.sh --run
 """
 TIMER_CONTENT = TIMER_MARKER + """\
@@ -439,6 +452,7 @@ def run_auto_update_check(
         repair = _repairs_failed_update(paths, found, urlopen=urlopen)
         if found.printer_blockers and not repair:
             return _skipped(reporter, found, checksum)
+        restore_install_priority(env)
         update_window.hold_lights_if_off(paths, urlopen=urlopen)
         # A new build or release, or the current one installed again: drifted installation state.
         updating = changed or found.newer_release
@@ -475,6 +489,7 @@ def run_auto_update_check(
 
     if found.printer_blockers:
         return _skipped(reporter, found, checksum)
+    restore_install_priority(env)
     try:
         maybe_repair_saved_variables(paths=paths, reporter=reporter, urlopen=urlopen)
     except SavedVariablePersistenceError:
@@ -694,8 +709,8 @@ def run_latest_installer(
     try:
         archive_path = stage / "bundle.tar.gz"
         extract_root = stage / "extract"
-        _download_archive(archive_url, archive_path, urlopen=urlopen)
-        _verify_archive_checksum(archive_path, expected_checksum)
+        digest = _download_archive(archive_url, archive_path, urlopen=urlopen)
+        _verify_archive_checksum(archive_path, expected_checksum, digest=digest)
         _extract_validated_archive(archive_path, extract_root)
         staged_bundle = extract_root / BUNDLE_ROOT_NAME
         if not (staged_bundle / "install.sh").is_file():
@@ -799,47 +814,65 @@ def _restore_bundle(previous: Path, bundle_root: Path, *, failed: Path) -> None:
     shutil.move(str(previous), bundle_root)
 
 
-def _download_archive(archive_url: str, archive_path: Path, *, urlopen: UrlOpenFn) -> None:
+def _download_archive(archive_url: str, archive_path: Path, *, urlopen: UrlOpenFn) -> str:
+    """Write the archive and return its SHA-256, hashed as it is written."""
+    digest = hashlib.sha256()
     try:
         with urlopen(archive_url, timeout=60) as response, archive_path.open("wb") as handle:
-            shutil.copyfileobj(response, handle, 1 << 20)
+            while chunk := response.read(1 << 20):
+                digest.update(chunk)
+                handle.write(chunk)
     except (OSError, urllib.error.URLError) as exc:
         raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FETCH_FAILED) from exc
+    return digest.hexdigest()
 
 
-def _verify_archive_checksum(archive_path: Path, expected_checksum: str) -> None:
-    digest = hashlib.sha256()
-    with archive_path.open("rb") as handle:
-        while chunk := handle.read(1 << 20):
-            digest.update(chunk)
-    if digest.hexdigest().lower() != expected_checksum.lower():
+def _verify_archive_checksum(archive_path: Path, expected_checksum: str, *, digest: str | None = None) -> None:
+    """`digest` is the archive's SHA-256 from its download; without it the file is read."""
+    if digest is None:
+        hasher = hashlib.sha256()
+        with archive_path.open("rb") as handle:
+            while chunk := handle.read(1 << 20):
+                hasher.update(chunk)
+        digest = hasher.hexdigest()
+    if digest.lower() != expected_checksum.lower():
         raise AutoUpdateError(messages.AUTO_UPDATE_CHECKSUM_INVALID)
 
 
 def _extract_validated_archive(archive_path: Path, extract_root: Path) -> None:
+    """Unpack the archive in one pass, checking each member before it is written. A refused member stops the run,
+    which removes what was unpacked with the rest of its staging folder."""
     extract_root.mkdir(parents=True, exist_ok=True)
     try:
-        with tarfile.open(archive_path, "r:gz") as archive:
-            members = archive.getmembers()
-            _validate_archive_members(members)
-            archive.extractall(extract_root, members=members)
+        with tarfile.open(archive_path, "r|gz") as archive:
+            seen: list[tarfile.TarInfo] = []
+
+            def checked():
+                for member in archive:
+                    _validate_archive_member(member)
+                    seen.append(member)
+                    yield member
+
+            archive.extractall(extract_root, members=checked())
     except (tarfile.TarError, OSError) as exc:
         raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED) from exc
+    _validate_archive_members(seen)
+
+
+def _validate_archive_member(member: tarfile.TarInfo) -> None:
+    path = PurePosixPath(member.name)
+    if path.is_absolute() or ".." in path.parts:
+        raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
+    if not path.parts or path.parts[0] != BUNDLE_ROOT_NAME:
+        raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
+    if not (member.isfile() or member.isdir()):
+        raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
 
 
 def _validate_archive_members(members: list[tarfile.TarInfo]) -> None:
-    has_install_sh = False
     for member in members:
-        path = PurePosixPath(member.name)
-        if path.is_absolute() or ".." in path.parts:
-            raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
-        if not path.parts or path.parts[0] != BUNDLE_ROOT_NAME:
-            raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
-        if not (member.isfile() or member.isdir()):
-            raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
-        if member.name == f"{BUNDLE_ROOT_NAME}/install.sh" and member.isfile():
-            has_install_sh = True
-    if not has_install_sh:
+        _validate_archive_member(member)
+    if not any(member.name == f"{BUNDLE_ROOT_NAME}/install.sh" and member.isfile() for member in members):
         raise AutoUpdateError(messages.AUTO_UPDATE_INSTALLER_FAILED)
 
 
@@ -880,11 +913,17 @@ def write_state(paths: RuntimePaths, checksum: str, *, channel: str = "release")
     path = state_path(paths)
     state = _read_state(paths)
     state.update({"latest_checksum": checksum, "latest_channel": UpdateChannel(channel).value})
-    atomic_write_text(
-        path,
-        json.dumps(state, sort_keys=True, indent=2) + "\n",
-        mode=0o644,
-    )
+    _write_state_text(path, json.dumps(state, sort_keys=True, indent=2) + "\n")
+
+
+def _write_state_text(path: Path, text: str) -> None:
+    """Write the state unless the file already holds exactly this text, as on most hourly checks."""
+    try:
+        if not path.is_symlink() and path.is_file() and path.read_bytes() == text.encode("utf-8"):
+            return
+    except OSError:
+        pass
+    atomic_write_text(path, text, mode=0o644)
 
 
 def remove_state(paths: RuntimePaths) -> None:
@@ -1007,7 +1046,7 @@ def _bundle_metadata(paths: RuntimePaths, version: str | None) -> dict:
 def _write_state_fields(paths: RuntimePaths, fields: dict[str, object]) -> None:
     state = _read_state(paths)
     state.update(fields)
-    atomic_write_text(state_path(paths), json.dumps(state, sort_keys=True, indent=2) + "\n", mode=0o644)
+    _write_state_text(state_path(paths), json.dumps(state, sort_keys=True, indent=2) + "\n")
 
 
 def record_available_build(paths: RuntimePaths, checksum: str, channel: str) -> None:

@@ -6,6 +6,7 @@ import struct
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import file_digest
 from .errors import InstallerError
 
 
@@ -621,11 +622,8 @@ class QidiClientFirmwarePopupError(InstallerError):
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while chunk := handle.read(CHUNK):
-            digest.update(chunk)
-    return digest.hexdigest()
+    # Read once while a run checks the app several times before changing anything (file_digest.py).
+    return file_digest.sha256_file(path)
 
 
 def reviewed_sizes() -> frozenset[int]:

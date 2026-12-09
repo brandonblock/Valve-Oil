@@ -15,7 +15,7 @@ from unittest import mock
 from dataclasses import replace
 from pathlib import Path
 
-from installer.runtime import klipper_cfg
+from installer.runtime import klipper_cfg, yaml_twin
 from installer.runtime.backup import requires_external_backup_manifest
 from installer.runtime.board_images import BOARD_MANIFESTS, managed_boards, pinned_board_image, validate_board_targets
 from installer.runtime.cli import resolve_runtime_paths
@@ -83,6 +83,31 @@ class InstallerCompatibilityTests(unittest.TestCase):
             digest,
             "bb87377ead2d663d69438319a0e9962070ccf7ba90eb7d2cbb83cac5aea7e80a",
         )
+
+    def test_json_twins_are_read_only_for_the_yaml_they_were_made_from(self) -> None:
+        """A bundle reads package.yaml and the upgrade envelope from their JSON twins. A YAML edited after the bundle
+        was built, as a sideload or an operator might, is read from the YAML; a twin never stands in for other text."""
+        folder = Path(tempfile.mkdtemp(prefix="vo-yaml-twin-"))
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        for name, load in (("package.yaml", load_manifest), ("supported_upgrade_sources.yaml", load_supported_upgrade_sources)):
+            with self.subTest(name):
+                path = folder / name
+                # Text no earlier load parsed, so the parse below can't come from memory.
+                path.write_text((REPO_ROOT / "installer" / name).read_text(encoding="utf-8") + "# a bundle's copy\n",
+                                encoding="utf-8")
+                yaml_twin.write(path)
+                expected = load(REPO_ROOT / "installer" / name)
+                with mock.patch.object(yaml, "safe_load", side_effect=AssertionError("parsed the YAML")):
+                    self.assertEqual(load(path), expected)
+                # The twin of the earlier text no longer counts once the YAML changes.
+                edited = path.read_text(encoding="utf-8").replace("schema_version:", "schema_version: 99 #", 1)
+                path.write_text(edited, encoding="utf-8")
+                with self.assertRaises((ManifestValidationError, CompatibilityValidationError)):
+                    load(path)
+        with self.assertRaises(ValueError):
+            yaml_twin.render("built: 2026-12-08\n", yaml.safe_load("built: 2026-12-08\n"))
+        with self.assertRaises(ValueError):
+            yaml_twin.render("1: one\n", yaml.safe_load("1: one\n"))
 
     def test_manifest_rejects_printers_that_share_an_identity(self) -> None:
         # Patch variants are keyed by firmware version, so a version or SOC file prefix

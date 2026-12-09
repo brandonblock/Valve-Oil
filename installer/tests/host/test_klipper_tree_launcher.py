@@ -267,3 +267,44 @@ class PackageTreeTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue((klipper_tree.TREE_SOURCE / name / "README.md").is_file())
                 self.assertIn(f"{name}/README.md", klipper_tree.SUPPORT_FILES)
+
+    def test_an_update_links_qidis_modules_only_where_the_replaced_tree_holds_their_bytes(self):
+        """An update builds the new tree beside the one it replaces. QIDI's modules, about 50 MB, are linked from the
+        replaced tree rather than written again, and only when both QIDI's file and the replaced tree's copy hold the
+        pinned bytes; a copy that doesn't is never carried into the new tree. Either way the marker is the one a full
+        copy writes, and the tree checks as current."""
+        root = temp_path("vo-klipper-update-")
+        manifest, tree_source = fake_klipper_tree(root, load_manifest(REPO_ROOT / "installer/package.yaml"), FIRMWARE,
+                                                  unit=False)
+        qidi = root / "home/qidi/klipper/klippy"
+        pins = manifest.system_optimizations.klipper_tree.modules_for(FIRMWARE)
+        with tree_source:
+            def staged(version, name, replacing=None):
+                tree = klipper_tree.plan(source=klipper_tree.TREE_SOURCE, printer="max4", firmware=FIRMWARE,
+                                         package_version=version, extra_modules=(), qidi_modules=pins)
+                target = root / name
+                klipper_tree.stage(tree, target, qidi_klippy=qidi, soc=SOC, replacing=replacing)
+                self.assertEqual(klipper_tree.state(target, tree), klipper_tree.CURRENT)
+                return target, klipper_tree.read_marker(target)
+
+            def without_times(marker):
+                return {**marker, "files": {key: {**value, "mtime_ns": 0} for key, value in marker["files"].items()},
+                        "package_version": None, "klipper_version": None}
+
+            first, first_marker = staged("1", "first")
+            second, second_marker = staged("2", "second", replacing=first)
+            copied, copied_marker = staged("2", "copied")
+            self.assertEqual(without_times(second_marker), without_times(copied_marker))
+            for relative in pins:
+                self.assertEqual((second / "klippy" / relative).stat().st_ino, (first / "klippy" / relative).stat().st_ino)
+                self.assertNotEqual((copied / "klippy" / relative).stat().st_ino, (qidi / relative).stat().st_ino)
+            # The replaced tree's copy changed on the disk, its size and marker as before: QIDI's file is copied.
+            damaged = next(iter(pins))
+            old = first / "klippy" / damaged
+            data = bytearray(old.read_bytes())
+            data[0] ^= 0xFF
+            old.unlink()
+            old.write_bytes(bytes(data))
+            third, _ = staged("3", "third", replacing=first)
+            self.assertNotEqual((third / "klippy" / damaged).stat().st_ino, old.stat().st_ino)
+            self.assertEqual((third / "klippy" / damaged).read_bytes(), (qidi / damaged).read_bytes())

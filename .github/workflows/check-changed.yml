@@ -78,6 +78,16 @@ jobs:
         with:
           path: ~/.cache/valve-oil/qidi
           key: stock-max4-${{ hashFiles('firmware/max4-thr-valve-oil-v1.json') }}
+      # The printers' Python 3.9 compiles the bundle's runtime (scripts/build_installer_bundle.py, VO_PYC_PYTHON).
+      # setup-python has no 3.9 for the runner image, so uv installs a standalone build of it.
+      - if: steps.plan.outputs.bundle == 'true'
+        name: Install uv
+        uses: astral-sh/setup-uv@v6
+      - if: steps.plan.outputs.bundle == 'true'
+        name: Install Python 3.9 for the bundle
+        run: |
+          uv python install 3.9
+          echo "VO_PYC_PYTHON=$(uv python find 3.9)" >> "$GITHUB_ENV"
       - if: steps.plan.outputs.bundle == 'true'
         name: Restore download cache
         uses: actions/cache@v4
@@ -169,9 +179,13 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
+      - *setup-python
+      # The printers' Python 3.9 compiles the bundle's runtime; uv installs a standalone build of it.
+      - uses: astral-sh/setup-uv@v6
+      - name: Install Python 3.9 for the bundle
+        run: |
+          uv python install 3.9
+          echo "VO_PYC_PYTHON=$(uv python find 3.9)" >> "$GITHUB_ENV"
       - name: Capture short sha
         id: sha
         run: echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
@@ -189,7 +203,7 @@ jobs:
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Build dev installer bundle and USB drive image
-        run: python3 scripts/build_installer_bundle.py --output-dir dist --channel dev --build-id '${{ steps.sha.outputs.short_sha }}' --usb-image
+        run: python3 scripts/build_installer_bundle.py --output-dir dist --channel dev --build-id '${{ steps.sha.outputs.short_sha }}' --usb-image --pyc-python "$VO_PYC_PYTHON"
       - name: Update prerelease tag
         run: |
           git tag --force prerelease "${GITHUB_SHA}"

@@ -129,11 +129,23 @@ class ProfileError(Exception):
     pass
 
 
+# Hashes by path, with the file's inode, size, and modification time:
+# box_stepper.so is about 4 MB, about 40 ms to hash on the printer, and a
+# RESTART, FIRMWARE_RESTART, or SAVE_CONFIG keeps this module loaded.
+_HASHES = {}
+
+
 def _hash_file(path):
+    info = os.stat(path)
+    key = (info.st_ino, info.st_size, info.st_mtime_ns)
+    cached = _HASHES.get(path)
+    if cached is not None and cached[0] == key:
+        return cached[1]
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
         for block in iter(lambda: handle.read(1 << 20), b""):
             digest.update(block)
+    _HASHES[path] = (key, digest.hexdigest())
     return digest.hexdigest()
 
 

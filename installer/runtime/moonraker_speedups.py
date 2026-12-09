@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
+from . import file_digest
 from .errors import InstallerError
 from .naming import has_marker
 
@@ -145,7 +146,7 @@ def state(destination: Path, *, files: dict[str, str], wheels_digest: str) -> st
         return OUTDATED
     for relative, expected in files.items():
         target = destination / relative
-        if target.is_symlink() or not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != expected:
+        if target.is_symlink() or not target.is_file() or file_digest.sha256_file(target) != expected:
             return OUTDATED
     return CURRENT
 

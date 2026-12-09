@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
+import operator
+import random
 import shutil
 import sys
 import tempfile
@@ -716,6 +719,70 @@ class BoxRfidTests(unittest.TestCase):
         self.module(Tag("ntag", opentag3d("Bambu Lab", "PLA", "Silk", ["112233", "445566"])))
         self.assertEqual(self.qidi_read()["data"][:9], b"L" + bytes([33, 0x12]) + bytes.fromhex("112233445566"))
         self.assertEqual(self.reports(), [])
+
+
+def fips197_aes128_ecb(key, data, decrypt=False):
+    """AES-128-ECB straight from FIPS-197, multiplying in GF(2^8) bit by bit."""
+    def gmul(a, b):
+        out = 0
+        while b:
+            if b & 1:
+                out ^= a
+            a = ((a << 1) ^ (0x1B if a & 0x80 else 0)) & 0xFF
+            b >>= 1
+        return out
+    sbox, rsbox = box_rfid.AES_SBOX, box_rfid.AES_RSBOX
+    words = [list(key[i:i + 4]) for i in range(0, 16, 4)]
+    rcon = 1
+    for i in range(4, 44):
+        word = list(words[i - 1])
+        if i % 4 == 0:
+            word = [sbox[b] for b in word[1:] + word[:1]]
+            word[0] ^= rcon
+            rcon = gmul(rcon, 2)
+        words.append([a ^ b for a, b in zip(words[i - 4], word)])
+    round_keys = [sum(words[4 * r:4 * r + 4], []) for r in range(11)]
+    mix = ((2, 3, 1, 1), (1, 2, 3, 1), (1, 1, 2, 3), (3, 1, 1, 2))
+    unmix = ((14, 11, 13, 9), (9, 14, 11, 13), (13, 9, 14, 11), (11, 13, 9, 14))
+    out = b""
+    for start in range(0, len(data), 16):
+        state = [a ^ b for a, b in zip(data[start:start + 16], round_keys[10 if decrypt else 0])]
+        for r in (range(9, -1, -1) if decrypt else range(1, 11)):
+            if decrypt:
+                state = [rsbox[state[i % 4 + 4 * ((i // 4 - i % 4) % 4)]] for i in range(16)]
+                state = [a ^ b for a, b in zip(state, round_keys[r])]
+            else:
+                state = [sbox[state[i % 4 + 4 * ((i // 4 + i % 4) % 4)]] for i in range(16)]
+            if (decrypt and r) or (not decrypt and r < 10):
+                matrix = unmix if decrypt else mix
+                state = [functools.reduce(operator.xor, (gmul(state[c + k], matrix[row][k]) for k in range(4)))
+                         for c in range(0, 16, 4) for row in range(4)]
+            if not decrypt:
+                state = [a ^ b for a, b in zip(state, round_keys[r])]
+        out += bytes(state)
+    return out
+
+
+class CrealityCipherTest(unittest.TestCase):
+    def test_creality_keys_and_records_match_fips197_aes(self):
+        # Every poll of a Creality, blank, or copied MIFARE tag decrypts in Klipper's main loop, so the cipher uses
+        # multiplication tables and remembers recent answers; both must give what AES itself gives.
+        rng = random.Random(0xC0FFEE)
+        for _ in range(200):
+            key, data = rng.randbytes(16), rng.randbytes(48)
+            for decrypt in (False, True):
+                self.assertEqual(box_rfid.aes128_ecb(key, data, decrypt), fips197_aes128_ecb(key, data, decrypt))
+        for _ in range(20):
+            uid = rng.randbytes(rng.choice((4, 7)))
+            for _ in range(2):
+                self.assertEqual(box_rfid.creality_key(uid),
+                                 fips197_aes128_ecb(box_rfid.CREALITY_KEYGEN, (uid * 4)[:16])[:6])
+        self.assertEqual(box_rfid.creality_key(bytes.fromhex("c0ffee42")), CREALITY_KEY)
+        record = box_rfid.decode_creality(CREALITY_BLOCKS, box_rfid.CATALOG)
+        for _ in range(2):
+            self.assertEqual(box_rfid.decode_creality(bytearray(CREALITY_BLOCKS), box_rfid.CATALOG), record)
+        self.assertIsNone(box_rfid.decode_creality(bytes(48), box_rfid.CATALOG))
+        self.assertIsNone(box_rfid.decode_creality(bytes(48), box_rfid.CATALOG))
 
 
 if __name__ == "__main__":
