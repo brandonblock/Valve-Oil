@@ -10,6 +10,7 @@ pub mod format;
 pub mod gcode;
 pub mod heaters;
 pub mod job;
+pub mod lights;
 pub mod moonraker;
 pub mod printer;
 pub mod qbox;

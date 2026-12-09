@@ -4,12 +4,12 @@ import { Card, Choices, confirm, Spinner, Notice } from '../ui'
 import { Slider } from '../control/common'
 import { toast } from '../toast'
 import { errorText } from '../../lib/browser'
-import { BRIGHTNESS_MIN, SCREENSAVERS, SLEEP_CHOICES, useVoScreenBrightness, useVoScreenSaver, useVoScreenSleep } from '../../state/vo-screen-settings'
+import { BRIGHTNESS_MIN, SCREENSAVERS, SLEEP_CHOICES, useVoScreenBrightness, useVoScreenCaselightSleep, useVoScreenSaver, useVoScreenSleep, useVoScreenSleepDuringPrint } from '../../state/vo-screen-settings'
 import { useBox } from '../../state/box'
 import { clearScreenError, screenSwitchDisabled, screenSwitching, switchScreen, useValveOil, watchValveOil } from '../../state/valve-oil'
 import { VO_SCREEN_SWITCH_BLOCKERS, voSentence, type VoScreen, type VoScreenApp, type VoStatusBlocker } from '../../qidi/vo-status'
 import { t, type MessageKey } from '../../i18n'
-import { Row, WaitingCard } from './common'
+import { Row, ToggleRow, WaitingCard } from './common'
 
 // Which app owns the printer's touchscreen: the VO screen, Valve Oil's own, or QIDI's. The choice is the status
 // service's (POST api/screen), which runs the installer's switch: it stops the app that runs, records the choice, and
@@ -56,7 +56,9 @@ async function saveDisplay<T>(save: (v: T) => Promise<void>, value: T) {
 function DisplaySettings() {
   const [level, setLevel, levelLoaded] = useVoScreenBrightness()
   const [sleep, setSleep, sleepLoaded] = useVoScreenSleep()
+  const [sleepDuringPrint, setSleepDuringPrint, sleepDuringPrintLoaded] = useVoScreenSleepDuringPrint()
   const [saver, setSaver, saverLoaded] = useVoScreenSaver()
+  const [caselightSleep, setCaselightSleep, caselightSleepLoaded] = useVoScreenCaselightSleep()
   // Spools shows the Box's spools, so it's offered only with a Box, as the VO screen offers it.
   const boxes = useBox().boxCount > 0
   return (
@@ -84,6 +86,12 @@ function DisplaySettings() {
           onChange={(v) => void saveDisplay(setSleep, v)}
         />
       </Row>
+      <ToggleRow
+        title={t('settings.touchscreen.sleep_during_print')}
+        checked={sleepDuringPrint}
+        disabled={!sleepDuringPrintLoaded}
+        onChange={(v) => void saveDisplay(setSleepDuringPrint, v)}
+      />
       <Row title={t('settings.touchscreen.screensaver')} sub={t('settings.touchscreen.screensaver_sub')}>
         <Choices
           value={saverLoaded ? saver : null}
@@ -95,6 +103,13 @@ function DisplaySettings() {
           onChange={(v) => void saveDisplay(setSaver, v)}
         />
       </Row>
+      <ToggleRow
+        title={t('settings.touchscreen.caselight_sleep')}
+        sub={t('settings.touchscreen.caselight_sleep_sub')}
+        checked={caselightSleep}
+        disabled={!caselightSleepLoaded}
+        onChange={(v) => void saveDisplay(setCaselightSleep, v)}
+      />
     </div>
   )
 }
