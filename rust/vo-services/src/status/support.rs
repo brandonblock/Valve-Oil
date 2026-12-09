@@ -276,8 +276,8 @@ fn newest_log(dir: &Path, prefix: &str, suffix: &str) -> Option<(String, PathBuf
 
 /// What a support issue needs, by its name in the bundle: Klipper's and Moonraker's logs, today's and the last rotated
 /// one, Valve Oil's Box link log, memory log, and Klipper modules report, the newest install and uninstall logs and the
-/// USB hand-off's log, and what Valve Oil's own runs wrote. The last Diagnostics report goes in dated
-/// ([`dated_diagnostics`]).
+/// USB hand-off's log, the boot animation's log of the last boot, and what Valve Oil's own runs wrote. The last
+/// Diagnostics report goes in dated ([`dated_diagnostics`]).
 fn files() -> Vec<(String, PathBuf)> {
     let logs = host(LOGS);
     let mut files = Vec::new();
@@ -295,6 +295,8 @@ fn files() -> Vec<(String, PathBuf)> {
     files.push(("logs/vo_box_link.log".into(), logs.join("vo_box_link.log")));
     files.push(("logs/vo_memory.log".into(), host(super::memory::LOG)));
     files.extend(newest_log(&logs, "vo_memory.log.", ""));
+    // Whether the boot animation played and why it ended, which says why a touchscreen stayed on the logo (#604).
+    files.push(("logs/vo_boot_animation.log".into(), logs.join("vo_boot_animation.log")));
     files.push((
         "logs/vo_klipper_modules.json".into(),
         logs.join("vo_klipper_modules.json"),

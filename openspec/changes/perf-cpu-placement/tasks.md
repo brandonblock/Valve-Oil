@@ -49,4 +49,3 @@ Use the Smart 5 for 4.1 to 4.4 and the Plus 5 or Max 4 for 4.1, 4.2, and 4.5. `K
   ```
 
   Pass: ffmpeg shows `NI 10` and `PSR` 0 or 3, the video in `~/printer_data/timelapse` plays, and the VO screen keeps answering taps. Upload a large G-code file from Valve Oil UI and run the same `ps` with `metadata.py`. Pass: the extractor shows `NI 0`, and the file's thumbnail and estimate appear as before.
-- [ ] 4.5 An enrolled update during the operator's next ordinary print and after it. During the print, at the top of the hour, sample `ps -L -o psr=,ni= -p $(pgrep -f 'bootstrap.py auto-update')` each second. Pass: only `PSR` 0 or 3 and `NI` 10. When a release installs on the idle printer afterwards, `ps -o ni,psr,args` on the child `install.sh` and any board tool shows `NI 0`, and the install finishes as before.
