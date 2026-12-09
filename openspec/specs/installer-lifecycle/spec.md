@@ -1005,6 +1005,13 @@ The reviewed patched builds of QIDI's touchscreen executable SHALL never raise t
 - **WHEN** the touchscreen app starts, or Moonraker's MQTT status, the app's QIDI account, or LAN only mode changes, and QIDI's condition for the error holds
 - **THEN** the error is not raised, and the app's later check to clear it finds nothing to clear
 
+### Requirement: Touchscreen never raises the closed-loop version error
+The reviewed patched builds of QIDI's Max 4 touchscreen executable that raise the closed-loop motor firmware version error `QDC_100_005_005_005` SHALL never raise it, while the closed-loop board's firmware notice still compares the drivers' versions with QIDI's manifest. The patch travels with the firmware notice patch, with and without QIDI's package updates blocked.
+
+#### Scenario: Klipper starts before the closed-loop drivers report their versions
+- **WHEN** Klipper is ready and either closed-loop driver has not yet reported its firmware version
+- **THEN** the touchscreen shows no closed-loop version error
+
 ### Requirement: Klipper C helper library carries upstream fixes
 Normal install and update SHALL replace a reviewed build of QIDI's Klipper C helper library, `klippy/chelper/c_helper.so`, with the package's build of the same Klipper sources with upstream's later fixes for expired pressure advance entries, trsync timeout extension, step queue appends far in the future, and serial queue pipe descriptors, independently of optional OS optimization policy, with the same preservation and restoration as the other guarded host patches.
 
