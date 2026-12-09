@@ -185,7 +185,7 @@ backup:
   label_prefix: "vo-before-install"
 
 state:
-  record_file: "config/vo_state.yaml"
+  record_file: "config/vo_state.json"
 
 preflight:
   required_files:

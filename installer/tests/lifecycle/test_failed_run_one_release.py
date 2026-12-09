@@ -34,6 +34,7 @@ from installer.runtime.runner import run_install
 from installer.runtime.system_optimizations import SYSTEM_ROOT_ENV, SystemOptimizationError
 from installer.tests.helpers import (
     REPO_ROOT,
+    as_earlier_releases_wrote_state,
     build_env,
     copy_base_runtime,
     fake_host_run,
@@ -177,6 +178,9 @@ class FailedRunOneReleaseTests(unittest.TestCase):
         earlier release; the second half ends with the services' restart."""
         paths, env, root, earlier, later, klipper = self._printer()
         self._install(paths, env, root, earlier, klipper)
+        # The earlier release wrote its installed state in YAML only, which the failed update must leave as it was,
+        # with no JSON record beside it that release doesn't know.
+        as_earlier_releases_wrote_state(paths.printer_data_root / MANIFEST.state_file)
         klipper.start()
         self.assertEqual(klipper.state, "ready")
         before = self._release(paths, root)

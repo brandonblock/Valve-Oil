@@ -27,7 +27,8 @@ import { CancelAsk, Objects, Finished, PrintSetup, PrintStart, Runout, TempsChar
 import { HOME_BOX_FILES } from './home-box-files'
 import { SCREENSAVER } from './screensaver'
 import { TIME_ZONE } from './time-zone'
-import { ChoiceSheet, ColSpark, Keypad, MoveSides, PARTS, PrintCard } from './parts'
+import { EXTRUDE } from './extrude'
+import { ChoiceSheet, ColSpark, Keypad, PARTS, PrintCard } from './parts'
 
 const params = new URLSearchParams(location.search)
 const accent = params.get('accent')
@@ -169,14 +170,6 @@ export function Jog({ children, className = '', primary }: { children: ReactNode
   return <button className={`btn ${primary ? 'btn-primary' : ''} h-[72px] w-[72px] flex-col gap-0.5! p-0! text-[13px]! ${className}`}>{children}</button>
 }
 
-function ControlMove() {
-  return (
-    <ControlFrame tab="move">
-      <div className="-m-3"><MoveSides /></div>
-    </ControlFrame>
-  )
-}
-
 function ControlHeat({ keypad }: { keypad?: boolean } = {}) {
   const rows = [
     { icon: <Flame size={20} />, name: 'Nozzle', now: 212, target: 250 },
@@ -268,13 +261,14 @@ const SCREENS: Record<string, () => ReactNode> = {
   finished: Finished,
   'cancel-ask': () => <Printing overlay={<CancelAsk />} />,
   'temps-chart': () => <Printing overlay={<TempsChart />} />,
-  'control-move': ControlMove,
+  'control-move': EXTRUDE['control-move-extrude'],
   'control-heat': ControlHeat,
   'control-heat-keypad': () => <ControlHeat keypad />,
   'control-fans': ControlFans,
   ...HOME_BOX_FILES,
   ...SCREENSAVER,
   ...TIME_ZONE,
+  ...EXTRUDE,
 }
 
 function Index() {

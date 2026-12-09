@@ -316,13 +316,27 @@ serial:
 
 const LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200"><rect width="320" height="200" rx="18" fill="#161c25"/><circle cx="100" cy="100" r="54" fill="#f2b05a"/><text x="175" y="112" font-family="sans-serif" font-size="34" font-weight="700" fill="#f0f0f0">Klipper</text></svg>`
 
-const STATE_YAML = `schema: 3
-package_version: 26.11.16.1
-printer: max4
-firmware: 01.01.07.01
-installed_files:
-  - path: vo-macros/globals.cfg
-    sha256: 0000000000000000000000000000000000000000000000000000000000000000
+// The installer writes the same JSON to vo_state.json and to vo_state.yaml, which earlier releases read.
+const STATE_JSON = `{
+  "schema_version": 1,
+  "package": {
+    "id": "valve-oil",
+    "version": "26.12.06.1"
+  },
+  "runtime": {
+    "firmware": "01.01.07.01"
+  },
+  "installed_at": "2026-12-06T16:55:00Z",
+  "managed_tree": {
+    "root": "config/vo-macros",
+    "files": [
+      {
+        "path": "config/vo-macros/globals.cfg",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    ]
+  }
+}
 `
 
 export function install(fake) {
@@ -368,7 +382,8 @@ export function install(fake) {
   file('config', 'officiall_filas_list.cfg', '[filament 1]\nfilament = PLA Rapido\ntype = PLA\nmin_temp = 190\nmax_temp = 230\n', 40)
   file('config', '.moonraker.conf.bkp', MOONRAKER_CONF, 40)
   file('config', 'printer-20261117_062049.cfg', PRINTER_CFG, 0.5)
-  file('config', 'vo_state.yaml', STATE_YAML, 1)
+  file('config', 'vo_state.json', STATE_JSON, 1)
+  file('config', 'vo_state.yaml', STATE_JSON, 1)
   file('config', 'vo_auto_update_state.json', '{\n  "enabled": true,\n  "last_check": "2026-11-16T22:00:00Z"\n}\n', 0.3)
   file('config', 'klipper-macros-qd/start_end.cfg', START_END, 10)
   file('config', 'klipper-macros-qd/filament.cfg', FILAMENT_CFG, 10)

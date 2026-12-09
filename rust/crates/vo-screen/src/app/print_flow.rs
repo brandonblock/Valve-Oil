@@ -16,8 +16,9 @@ use crate::ui::keypad::{self, Key};
 use serde_json::{Map, Value};
 use std::time::Instant;
 
-/// How often the toolhead marker on Objects moves.
-const TOOLHEAD_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+/// The least time between moves of the toolhead marker on Objects. Klipper reports the toolhead once a second, so the
+/// marker follows each report, and one that comes sooner, as a new subscription can bring, waits for the next.
+const TOOLHEAD_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// What a print screen's request was for.
 pub enum Reply {
@@ -93,8 +94,7 @@ impl App {
     /// Adds the toolhead and the current object to the subscription while Objects shows, and drops them after.
     fn objects_subscription(&mut self, job: &Job) {
         let showing = pf::screen(&self.state, &self.view.print, job) == Some(Screen::Objects);
-        // The marker follows the toolhead once a second: Klipper reports it four times a second while printing, and
-        // its crosshairs span the plate.
+        // The marker follows Klipper's once-a-second reports and no more often, since its crosshairs span the plate.
         let now = Instant::now();
         if !showing {
             self.view.print.toolhead = None;

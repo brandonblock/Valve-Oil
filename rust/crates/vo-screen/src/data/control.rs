@@ -16,6 +16,13 @@ pub const STEPS: [f64; 4] = [0.1, 1.0, 10.0, 25.0];
 pub const DEFAULT_STEP: usize = 2;
 /// A long Z jog with the bed under the nozzle is the easiest crash to make, so Z steps stop at 25 mm.
 pub const Z_STEP_MAX: f64 = 25.0;
+/// VO UI's extrude lengths in mm (`E_LENGTHS` in its toolhead card), and its length until one is chosen (10 mm).
+pub const E_LENGTHS: [f64; 4] = [5.0, 10.0, 25.0, 50.0];
+pub const DEFAULT_E_LENGTH: usize = 1;
+/// VO UI's extrude speed until one is typed, in mm/s.
+pub const E_SPEED: f64 = 5.0;
+/// The minimum extrude temperature VO UI shows when Klipper's configuration doesn't give one (Klipper's default).
+pub const MIN_EXTRUDE_TEMP: f64 = 170.0;
 /// How far short of each end of Z travel Top and Bottom stop.
 pub const Z_END_MARGIN: f64 = 10.0;
 /// How fast "Move without homing" moves an unhomed X or Y (VO UI's `UNHOMED_XY_SPEED`); Z moves at [`Z_SPEED`].
@@ -44,6 +51,32 @@ pub fn move_gcode(movement: &[(char, f64)], rate: f64, absolute: bool, client_ma
             if absolute { 0 } else { 1 }
         ),
     }
+}
+
+/// `extrudeGcode`: an extrude (or, with a negative amount, a retract) through the client move macro when the printer
+/// has one, else in relative extrusion mode inside a saved G-code state. The rate is mm/s.
+pub fn extrude_gcode(amount: f64, rate: f64, client_macro: Option<&str>) -> String {
+    let (e, feed) = (gcode_number(amount), gcode_number(rate * 60.0));
+    match client_macro {
+        Some(m) => format!("{} E={e} F={feed}", m.to_uppercase()),
+        None => {
+            format!("SAVE_GCODE_STATE NAME=_ui_retract\nM83\nG1 E{e} F{feed}\nRESTORE_GCODE_STATE NAME=_ui_retract")
+        }
+    }
+}
+
+/// Whether Klipper says the extruder is hot enough to move (`extruder.can_extrude`), as VO UI reads it.
+pub fn can_extrude(p: &Printer) -> bool {
+    p.get("extruder", "can_extrude").as_bool().unwrap_or(false)
+}
+
+/// The printer's minimum extrude temperature (`[extruder] min_extrude_temp`), as VO UI's "Heat the nozzle to" shows it.
+pub fn min_extrude_temp(p: &Printer) -> f64 {
+    p.settings
+        .get("extruder")
+        .and_then(|e| e.get("min_extrude_temp"))
+        .and_then(Value::as_f64)
+        .unwrap_or(MIN_EXTRUDE_TEMP)
 }
 
 /// `clampJog`: a jog shortened to stay inside the axis limits Klipper reports.
@@ -342,6 +375,21 @@ mod tests {
         assert_eq!(move_gcode(&[('Z', 25.5)], 10.0, true, m), "_CLIENT_LINEAR_MOVE Z=25.5 F=600 ABSOLUTE=1");
         assert_eq!(move_gcode(&[('X', 0.0000001)], 130.0, true, None), wrap("G90", "G1 X0 F7800"));
         assert_eq!(move_gcode(&[('X', -0.0000005)], 130.0, true, m), "_CLIENT_LINEAR_MOVE X=0 F=7800 ABSOLUTE=1");
+    }
+
+    // VO UI's gcode.test.ts for extrudeGcode.
+    #[test]
+    fn extrude_gcode_cases() {
+        let wrap = |line: &str| {
+            format!("SAVE_GCODE_STATE NAME=_ui_retract\nM83\n{line}\nRESTORE_GCODE_STATE NAME=_ui_retract")
+        };
+        assert_eq!(extrude_gcode(25.0, 5.0, None), wrap("G1 E25 F300"));
+        assert_eq!(extrude_gcode(-25.0, 5.0, None), wrap("G1 E-25 F300"));
+        assert_eq!(extrude_gcode(-0.5, 0.5, None), wrap("G1 E-0.5 F30"));
+        let m = Some("_CLIENT_LINEAR_MOVE");
+        assert_eq!(extrude_gcode(25.0, 5.0, m), "_CLIENT_LINEAR_MOVE E=25 F=300");
+        assert_eq!(extrude_gcode(-25.0, 5.0, m), "_CLIENT_LINEAR_MOVE E=-25 F=300");
+        assert!(extrude_gcode(0.0000001, 5.0, None).contains("G1 E0 F300"));
     }
 
     #[test]
