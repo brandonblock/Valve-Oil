@@ -7,7 +7,8 @@
 //! installed bundle and runs the Diagnostics check ([`jobs`]); says which Klipper runs and switches it ([`klipper`]);
 //! says which app owns the touchscreen and switches it ([`screen`]); scans for and joins Wi-Fi networks, and changes
 //! the qidi password ([`wifi`]); shows and sets the printer's time zone ([`time_zone`]); makes the support bundle
-//! ([`support`]); and streams the toolhead accelerometer to Valve Oil UI's Motion tab ([`accel`]).
+//! ([`support`]); streams the toolhead accelerometer to Valve Oil UI's Motion tab ([`accel`]); and names the processes
+//! holding the memory when the printer runs short of it ([`memory`]).
 //!
 //! API, under nginx's /vo-status/ prefix:
 //! - `GET api/status`, `GET api/wifi`, `GET api/diagnostics`, `GET api/support-bundle`, `GET api/time-zone`
@@ -23,6 +24,7 @@ mod body;
 mod jobs;
 mod klipper;
 mod live;
+mod memory;
 mod screen;
 mod settings;
 mod support;
@@ -142,6 +144,7 @@ pub fn main(args: &[String]) -> u8 {
         }
     };
     log(&format!("Listening on {LISTEN}"));
+    memory::start();
     let service = Arc::new(Service {
         jobs,
         diagnostics,

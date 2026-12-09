@@ -275,8 +275,9 @@ fn newest_log(dir: &Path, prefix: &str, suffix: &str) -> Option<(String, PathBuf
 }
 
 /// What a support issue needs, by its name in the bundle: Klipper's and Moonraker's logs, today's and the last rotated
-/// one, Valve Oil's Box link log and Klipper modules report, the newest install and uninstall logs and the USB
-/// hand-off's log, what Valve Oil's own runs wrote, and the last Diagnostics report.
+/// one, Valve Oil's Box link log, memory log, and Klipper modules report, the newest install and uninstall logs and the
+/// USB hand-off's log, and what Valve Oil's own runs wrote. The last Diagnostics report goes in dated
+/// ([`dated_diagnostics`]).
 fn files() -> Vec<(String, PathBuf)> {
     let logs = host(LOGS);
     let mut files = Vec::new();
@@ -292,6 +293,8 @@ fn files() -> Vec<(String, PathBuf)> {
         logs.join("valve-oil-usb-handoff.log"),
     ));
     files.push(("logs/vo_box_link.log".into(), logs.join("vo_box_link.log")));
+    files.push(("logs/vo_memory.log".into(), host(super::memory::LOG)));
+    files.extend(newest_log(&logs, "vo_memory.log.", ""));
     files.push((
         "logs/vo_klipper_modules.json".into(),
         logs.join("vo_klipper_modules.json"),
@@ -312,7 +315,6 @@ fn files() -> Vec<(String, PathBuf)> {
             "valve-oil/firmware-update-result.json".into(),
             host(FIRMWARE_UPDATE_RESULT),
         ),
-        ("valve-oil/diagnostics.txt".into(), diagnostics_report()),
         ("valve-oil/RELEASE_METADATA.yaml".into(), host(RELEASE_METADATA)),
         ("valve-oil/klipper-choice.json".into(), host(CHOICE_FILE)),
         ("valve-oil/klipper-launch.json".into(), host(STATUS_FILE_KLIPPER)),
@@ -323,7 +325,8 @@ fn files() -> Vec<(String, PathBuf)> {
 }
 
 /// The support bundle as an unnamed temporary file in the service's folder, read from the start: the status and printer
-/// details this service reports, and the newest part of each file in [`files`].
+/// details this service reports, a snapshot of who holds the memory, the newest part of each file in [`files`], and
+/// the last Diagnostics report with when it ran.
 pub fn bundle(status: &Value) -> io::Result<File> {
     let dir = host(STATE_DIR);
     fs::create_dir_all(&dir)?;
@@ -336,10 +339,14 @@ pub fn bundle(status: &Value) -> io::Result<File> {
         "valve-oil-status.json",
         (pyjson::dumps_indented(status, 2, false) + "\n").as_bytes(),
     )?;
+    archive.add_bytes("memory-now.txt", super::memory::bundle_snapshot().as_bytes())?;
     for (name, path) in files() {
         if let Err(error) = add_tail(&mut archive, &name, &path) {
             log(&format!("Support bundle left out {name}: {error}"));
         }
+    }
+    if let Some(report) = dated_diagnostics(&diagnostics_report(), status, unix_now()) {
+        archive.add_bytes("valve-oil/diagnostics.txt", report.as_bytes())?;
     }
     match kernel_usb_log() {
         Ok(Some(text)) => archive.add_bytes(KERNEL_USB_LOG, text.as_bytes())?,
@@ -349,6 +356,61 @@ pub fn bundle(status: &Value) -> io::Result<File> {
     let mut file = archive.finish()?;
     file.seek(SeekFrom::Start(0))?;
     Ok(file)
+}
+
+/// The last Diagnostics report under a line that says when it ran and on which release, since it stays until the next
+/// check and may be from an earlier release than the one installed. The time is the report's, which is written when
+/// the check finishes; the release is the one its printer details name. None without a report.
+fn dated_diagnostics(path: &Path, status: &Value, now: i64) -> Option<String> {
+    if !plain_file(path) {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let ran = file.metadata().ok()?.mtime();
+    let mut report = String::new();
+    file.take(MAX_DIAGNOSTICS_REPORT).read_to_string(&mut report).ok()?;
+    let release = report
+        .lines()
+        .take(4)
+        .find_map(|line| line.strip_prefix("Valve Oil: "))
+        .map(|text| text.split(' ').next().unwrap_or(text));
+    let installed = status["release"]["installed"].as_str();
+    let made = match release {
+        Some("not") | None => "on a release it doesn't name".to_string(),
+        Some(release) if Some(release) == installed => format!("on Valve Oil {release}, the release installed now"),
+        Some(release) => match installed {
+            Some(installed) => format!("on Valve Oil {release}. Valve Oil {installed} is installed now"),
+            None => format!("on Valve Oil {release}. Valve Oil is not installed now"),
+        },
+    };
+    let when = match now - ran {
+        age if age < 0 => String::new(),
+        age => format!(", {} before this support bundle was made", age_text(age)),
+    };
+    Some(format!(
+        "[This report is from the Diagnostics check that finished at {}{when}, {made}.]\n\n{report}",
+        vo_common::jobs::utc(ran)
+    ))
+}
+
+/// A report is at most 2 MB, as the check's own limit.
+const MAX_DIAGNOSTICS_REPORT: u64 = 2 * 1024 * 1024 + 65536;
+
+/// `age` in seconds as minutes, hours, or days.
+fn age_text(age: i64) -> String {
+    let (count, unit) = match age {
+        age if age < 120 => return "a minute or less".to_string(),
+        age if age < 2 * 3600 => (age / 60, "minutes"),
+        age if age < 2 * 86_400 => (age / 3600, "hours"),
+        age => (age / 86_400, "days"),
+    };
+    format!("{count} {unit}")
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 /// The kernel's messages about USB devices, hubs, and drives since the printer started, oldest first, each with its
@@ -537,6 +599,41 @@ mod tests {
              2026-12-07T14:31:52Z [28163.000000] FAT-fs (sda1): Volume was not properly unmounted.\n\
              2026-12-07T14:31:52Z [28163.000500] hub 2-1:1.0: port 3 disabled by hub (EMI?), re-enabling...\n"
         );
+    }
+
+    #[test]
+    fn the_bundled_diagnostics_report_says_when_it_ran_and_on_which_release() {
+        let dir = std::env::temp_dir().join(format!("vo-diagnostics-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("diagnostics.txt");
+        let status = |installed: &str| json!({"release": {"installed": installed}});
+        assert_eq!(dated_diagnostics(&path, &status("26.12.06.1"), 0), None);
+        let report =
+            "Printer details:\nValve Oil: 26.11.28.1 (dev build a8dda52)\nKernel: 5.10.160\n\nValve Oil diagnostics\n";
+        fs::write(&path, report).unwrap();
+        let ran = File::open(&path).unwrap().metadata().unwrap().mtime();
+        let dated = dated_diagnostics(&path, &status("26.12.06.1"), ran + 10 * 86_400 + 5).unwrap();
+        assert_eq!(
+            dated,
+            format!(
+                "[This report is from the Diagnostics check that finished at {}, 10 days before this support bundle \
+                 was made, on Valve Oil 26.11.28.1. Valve Oil 26.12.06.1 is installed now.]\n\n{report}",
+                vo_common::jobs::utc(ran)
+            )
+        );
+        let same = dated_diagnostics(&path, &status("26.11.28.1"), ran + 3 * 3600).unwrap();
+        assert!(same.contains(
+            ", 3 hours before this support bundle was made, on Valve Oil 26.11.28.1, the release \
+                               installed now.]\n\nPrinter details:\n"
+        ));
+        // A clock set back since says only when it ran.
+        let earlier = dated_diagnostics(&path, &status("26.11.28.1"), ran - 60).unwrap();
+        assert!(earlier.contains(&format!("finished at {}, on Valve Oil", vo_common::jobs::utc(ran))));
+        assert_eq!(age_text(90), "a minute or less");
+        assert_eq!(age_text(7000), "116 minutes");
+        assert_eq!(age_text(2 * 86_400 - 1), "47 hours");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

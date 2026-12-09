@@ -1,0 +1,972 @@
+//! The low-memory watcher: names the processes holding the printer's memory when it runs short.
+//!
+//! The printers have 486 MB and no memory cgroups, so one process that grows fast can push the rest into zram and stall
+//! Klipper, which happened in issue #594 when available memory fell from 158 MB to 19 MB in about 5 s. Klipper's `Stats`
+//! lines show the fall but not who caused it. Once a second this thread reads `/proc/meminfo`. When available memory is
+//! low, or falls fast toward low, it writes a snapshot to [`LOG`]: the time, available and free memory, swap use, and the
+//! processes holding the most memory and growing the most, with how much each grew since a baseline taken 10 to 20 s
+//! before. It writes one snapshot when an event starts, one more if memory falls a good deal further, and a line when
+//! memory has recovered, with the lowest point and how long it lasted.
+//!
+//! While memory is fine it walks `/proc` only every 10 s for that baseline, and not at all during an event. Its buffers
+//! are allocated once, so it asks for no memory while memory is short. The support bundle carries the log and a snapshot
+//! taken as the bundle is made ([`bundle_snapshot`]).
+
+use std::ffi::{CStr, CString};
+use std::fmt::Write as _;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use super::util::{host, log};
+
+/// The snapshots, in Fluidd's and Moonraker's logs folder, and rotated to `vo_memory.log.1` at [`LOG_LIMIT`].
+pub const LOG: &str = "/home/qidi/printer_data/logs/vo_memory.log";
+/// About 150 snapshots; with the rotated copy the log never takes more than 512 KB.
+const LOG_LIMIT: u64 = 256 * 1024;
+const PROC: &str = "/proc";
+
+/// kB in a MB, as `/proc` counts.
+const MB: u64 = 1024;
+/// Below this an event starts. The busiest printers sit at 118 MB or more (#594's Max 4 with two add-ons spent 99.9% of
+/// a day above that), and Klipper froze between 42 and 19 MB, so this is well under normal and still ahead of a stall.
+const LOW: u64 = 64 * MB;
+/// A fall of this much within [`FALL_SECONDS`] to below [`FALL_GATE`] also starts one, a sample or two before [`LOW`]
+/// would: #594's spike fell 89 MB in 2 s to 69 MB. Nothing else in that day's log fell more than 35 MB in 5 s.
+const FALL: u64 = 60 * MB;
+/// 5 s and half a sample's slack.
+const FALL_SECONDS: f64 = 5.5;
+const FALL_GATE: u64 = 128 * MB;
+/// A second snapshot when available memory falls this much below where the event started.
+const DEEPER: u64 = 32 * MB;
+/// An event ends once available memory has stayed at or above this for [`RECOVERED_SECONDS`].
+const RECOVERED: u64 = 96 * MB;
+const RECOVERED_SECONDS: f64 = 10.0;
+const SAMPLE_SECONDS: f64 = 1.0;
+const BASELINE_SECONDS: f64 = 10.0;
+
+/// More processes than a printer runs; past this a walk stops counting.
+const MAX_PROCESSES: usize = 1024;
+/// The processes holding the most memory that a snapshot lists, and how many more that grew the most.
+const TOP: usize = 10;
+const GROWERS: usize = 5;
+/// Only growth of at least this much counts as growing.
+const GREW: i64 = MB as i64;
+const COMMAND_CHARS: usize = 100;
+/// A process's `status` is about 1.3 KB.
+const READ_BYTES: usize = 8192;
+const SAMPLES: usize = 16;
+
+/// What `/proc/meminfo` says, in kB.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Meminfo {
+    pub available: u64,
+    pub free: u64,
+    pub swap_total: u64,
+    pub swap_free: u64,
+}
+
+impl Meminfo {
+    pub fn swap_used(&self) -> u64 {
+        self.swap_total.saturating_sub(self.swap_free)
+    }
+}
+
+/// `/proc/meminfo`'s MemAvailable, MemFree, SwapTotal, and SwapFree; None without MemAvailable.
+pub fn parse_meminfo(text: &[u8]) -> Option<Meminfo> {
+    let mut info = Meminfo::default();
+    let mut available = false;
+    for line in text.split(|byte| *byte == b'\n') {
+        let Some(colon) = line.iter().position(|byte| *byte == b':') else {
+            continue;
+        };
+        let field = match &line[..colon] {
+            b"MemAvailable" => &mut info.available,
+            b"MemFree" => &mut info.free,
+            b"SwapTotal" => &mut info.swap_total,
+            b"SwapFree" => &mut info.swap_free,
+            _ => continue,
+        };
+        let Some(value) = number(&line[colon + 1..]) else {
+            continue;
+        };
+        *field = value;
+        available |= &line[..colon] == b"MemAvailable";
+    }
+    available.then_some(info)
+}
+
+/// The number after any spaces and tabs.
+fn number(text: &[u8]) -> Option<u64> {
+    let start = text.iter().position(|byte| !matches!(byte, b' ' | b'\t'))?;
+    let digits = text[start..].iter().take_while(|byte| byte.is_ascii_digit()).count();
+    if digits == 0 {
+        return None;
+    }
+    std::str::from_utf8(&text[start..start + digits]).ok()?.parse().ok()
+}
+
+/// One process's memory from its `/proc/<pid>/status`, in kB.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Process {
+    pub pid: u32,
+    name: [u8; 16],
+    name_length: u8,
+    pub rss: u64,
+    pub swap: u64,
+}
+
+impl Process {
+    /// What it holds, resident or swapped.
+    pub fn held(&self) -> u64 {
+        self.rss + self.swap
+    }
+
+    pub fn name(&self) -> &str {
+        std::str::from_utf8(&self.name[..usize::from(self.name_length)]).unwrap_or("?")
+    }
+}
+
+/// A process's Name, VmRSS, and VmSwap; None for a kernel thread or a zombie, which have no VmRSS.
+pub fn parse_status(pid: u32, text: &[u8]) -> Option<Process> {
+    let mut process = Process {
+        pid,
+        name: [0; 16],
+        name_length: 0,
+        rss: 0,
+        swap: 0,
+    };
+    let mut resident = false;
+    for line in text.split(|byte| *byte == b'\n') {
+        if let Some(name) = line.strip_prefix(b"Name:") {
+            let name = name.trim_ascii();
+            // The kernel keeps 15 bytes; cut at a character's start all the same.
+            let mut length = name.len().min(15);
+            while length > 0 && std::str::from_utf8(&name[..length]).is_err() {
+                length -= 1;
+            }
+            process.name[..length].copy_from_slice(&name[..length]);
+            process.name_length = length as u8;
+        } else if let Some(value) = line.strip_prefix(b"VmRSS:") {
+            process.rss = number(value)?;
+            resident = true;
+        } else if let Some(value) = line.strip_prefix(b"VmSwap:") {
+            process.swap = number(value).unwrap_or(0);
+        }
+    }
+    resident.then_some(process)
+}
+
+/// How much a process grew since the baseline, in kB.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Change {
+    /// There is no baseline yet.
+    Unknown,
+    /// It started since.
+    New,
+    By(i64),
+}
+
+impl Change {
+    fn growth(self, held: u64) -> i64 {
+        match self {
+            Change::Unknown => 0,
+            Change::New => held as i64,
+            Change::By(change) => change,
+        }
+    }
+}
+
+/// What an event of low memory is doing at one sample.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    Nothing,
+    /// An event started: available memory is low, or fell `fell` kB in `seconds`.
+    Started {
+        fell: u64,
+        seconds: f64,
+    },
+    /// It fell [`DEEPER`] further.
+    Deeper,
+    /// Available memory has stayed up for [`RECOVERED_SECONDS`].
+    Recovered(Event),
+}
+
+/// An event of low memory, in kB and seconds since 1970.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Event {
+    pub started: i64,
+    pub start_available: u64,
+    pub lowest: u64,
+    pub lowest_at: i64,
+    pub swap_peak: u64,
+    pub deeper: bool,
+    /// When available memory came back up for good, while it waits to see that it stays up.
+    pub up_since: Option<(f64, i64)>,
+}
+
+/// When an event starts, deepens, and ends, from the samples alone. Times are seconds on a monotonic clock, and the
+/// windows in them, so the interface tests can shorten them.
+pub struct Detector {
+    samples: [(f64, u64); SAMPLES],
+    count: usize,
+    next: usize,
+    fall_window: f64,
+    recovered_after: f64,
+    event: Option<Event>,
+}
+
+impl Detector {
+    pub fn new(fall_window: f64, recovered_after: f64) -> Detector {
+        Detector {
+            samples: [(0.0, 0); SAMPLES],
+            count: 0,
+            next: 0,
+            fall_window,
+            recovered_after,
+            event: None,
+        }
+    }
+
+    pub fn event(&self) -> Option<&Event> {
+        self.event.as_ref()
+    }
+
+    /// The biggest fall to `available` from a sample in the window, and over how long.
+    fn fall(&self, at: f64, available: u64) -> (u64, f64) {
+        self.samples[..self.count]
+            .iter()
+            .filter(|(time, _)| at - time <= self.fall_window)
+            .filter(|(_, before)| *before > available)
+            .map(|(time, before)| (before - available, at - time))
+            .fold((0, 0.0), |most, fall| {
+                // The biggest fall, over the shortest time it took.
+                if fall.0 > most.0 || (fall.0 == most.0 && fall.1 < most.1) {
+                    fall
+                } else {
+                    most
+                }
+            })
+    }
+
+    pub fn step(&mut self, at: f64, unix: i64, info: Meminfo) -> Step {
+        let available = info.available;
+        let (fell, seconds) = self.fall(at, available);
+        self.samples[self.next] = (at, available);
+        self.next = (self.next + 1) % SAMPLES;
+        self.count = (self.count + 1).min(SAMPLES);
+        let Some(event) = self.event.as_mut() else {
+            if available < LOW || (fell >= FALL && available < FALL_GATE) {
+                self.event = Some(Event {
+                    started: unix,
+                    start_available: available,
+                    lowest: available,
+                    lowest_at: unix,
+                    swap_peak: info.swap_used(),
+                    deeper: false,
+                    up_since: None,
+                });
+                return Step::Started { fell, seconds };
+            }
+            return Step::Nothing;
+        };
+        event.swap_peak = event.swap_peak.max(info.swap_used());
+        if available < event.lowest {
+            event.lowest = available;
+            event.lowest_at = unix;
+        }
+        if available < RECOVERED {
+            event.up_since = None;
+        } else {
+            let (since, _) = *event.up_since.get_or_insert((at, unix));
+            if at - since >= self.recovered_after {
+                let ended = *event;
+                self.event = None;
+                return Step::Recovered(ended);
+            }
+        }
+        if !event.deeper && available + DEEPER <= event.start_available {
+            event.deeper = true;
+            return Step::Deeper;
+        }
+        Step::Nothing
+    }
+}
+
+/// Reads `/proc` without allocating: a path and a read buffer kept from one read to the next.
+struct ProcFs {
+    root: CString,
+    path: Vec<u8>,
+    buffer: Vec<u8>,
+}
+
+impl ProcFs {
+    fn new(root: &Path) -> ProcFs {
+        let root = CString::new(root.as_os_str().as_bytes()).unwrap_or_default();
+        let length = root.as_bytes().len();
+        ProcFs {
+            root,
+            path: Vec::with_capacity(length + 32),
+            buffer: vec![0; READ_BYTES],
+        }
+    }
+
+    /// `<root>/<pid>/<file>` into the buffer, as much as fits; Err when it can't be read.
+    fn read(&mut self, pid: Option<u32>, file: &str) -> io::Result<&[u8]> {
+        self.path.clear();
+        self.path.extend_from_slice(self.root.as_bytes());
+        if let Some(pid) = pid {
+            let _ = write!(self.path, "/{pid}");
+        }
+        self.path.push(b'/');
+        self.path.extend_from_slice(file.as_bytes());
+        self.path.push(0);
+        // SAFETY: the path is NUL-terminated above, and read(2) fills at most the buffer's length.
+        unsafe {
+            let fd = libc::open(self.path.as_ptr().cast(), libc::O_RDONLY | libc::O_CLOEXEC);
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut filled = 0;
+            while filled < self.buffer.len() {
+                let count = libc::read(
+                    fd,
+                    self.buffer[filled..].as_mut_ptr().cast(),
+                    self.buffer.len() - filled,
+                );
+                if count < 0 {
+                    let error = io::Error::last_os_error();
+                    if error.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    libc::close(fd);
+                    return Err(error);
+                }
+                if count == 0 {
+                    break;
+                }
+                filled += count as usize;
+            }
+            libc::close(fd);
+            Ok(&self.buffer[..filled])
+        }
+    }
+
+    fn meminfo(&mut self) -> Option<Meminfo> {
+        parse_meminfo(self.read(None, "meminfo").ok()?)
+    }
+
+    /// Every process with memory of its own, by pid.
+    fn walk(&mut self, into: &mut Vec<Process>) -> io::Result<()> {
+        into.clear();
+        // SAFETY: the directory stream is used only between opendir and closedir, and each entry's name only before
+        // the next readdir.
+        let dir = unsafe { libc::opendir(self.root.as_ptr()) };
+        if dir.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        loop {
+            // SAFETY: as above.
+            let entry = unsafe { libc::readdir(dir) };
+            if entry.is_null() {
+                break;
+            }
+            // SAFETY: d_name is a NUL-terminated name within the entry.
+            let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+            if name.is_empty() || !name.iter().all(u8::is_ascii_digit) {
+                continue;
+            }
+            let Some(pid) = std::str::from_utf8(name).ok().and_then(|name| name.parse().ok()) else {
+                continue;
+            };
+            if into.len() == MAX_PROCESSES {
+                break;
+            }
+            if let Some(process) = self
+                .read(Some(pid), "status")
+                .ok()
+                .and_then(|text| parse_status(pid, text))
+            {
+                into.push(process);
+            }
+        }
+        // SAFETY: opened above and closed once.
+        unsafe { libc::closedir(dir) };
+        into.sort_unstable_by_key(|process| process.pid);
+        Ok(())
+    }
+
+    /// The start of a process's command line, its arguments joined by spaces, unprintable characters as `?`.
+    fn command(&mut self, pid: u32, into: &mut String) {
+        let Ok(text) = self.read(Some(pid), "cmdline") else {
+            return;
+        };
+        let text = text.strip_suffix(b"\0").unwrap_or(text);
+        for (count, character) in String::from_utf8_lossy(text).chars().enumerate() {
+            if count == COMMAND_CHARS {
+                into.push_str("...");
+                return;
+            }
+            into.push(match character {
+                '\0' => ' ',
+                character if character.is_control() => '?',
+                character => character,
+            });
+        }
+    }
+}
+
+/// The watcher's state, shared with the support bundle's snapshot.
+pub struct Watcher {
+    proc_fs: ProcFs,
+    log: PathBuf,
+    local: vo_common::tz::Local,
+    detector: Detector,
+    clock: Instant,
+    current: Vec<Process>,
+    changes: Vec<Change>,
+    order: Vec<u16>,
+    /// The baselines: `older` is 10 to 20 s old once both are taken, and a snapshot compares with it.
+    older: Vec<Process>,
+    older_at: Option<f64>,
+    newer: Vec<Process>,
+    newer_at: Option<f64>,
+    text: String,
+}
+
+impl Watcher {
+    pub fn new(proc_root: &Path, log: PathBuf) -> Watcher {
+        Watcher {
+            proc_fs: ProcFs::new(proc_root),
+            log,
+            local: vo_common::tz::Local::new(),
+            detector: Detector::new(scaled(FALL_SECONDS), scaled(RECOVERED_SECONDS)),
+            clock: Instant::now(),
+            current: Vec::with_capacity(MAX_PROCESSES),
+            changes: Vec::with_capacity(MAX_PROCESSES),
+            order: Vec::with_capacity(MAX_PROCESSES),
+            older: Vec::with_capacity(MAX_PROCESSES),
+            older_at: None,
+            newer: Vec::with_capacity(MAX_PROCESSES),
+            newer_at: None,
+            text: String::with_capacity(16 * 1024),
+        }
+    }
+
+    fn now(&self) -> f64 {
+        self.clock.elapsed().as_secs_f64()
+    }
+
+    /// One sample: a snapshot or a line in the log when an event starts, deepens, or ends, and the baseline when due.
+    pub fn tick(&mut self) {
+        let Some(info) = self.proc_fs.meminfo() else {
+            return;
+        };
+        let at = self.now();
+        let unix = unix_now();
+        self.text.clear();
+        match self.detector.step(at, unix, info) {
+            Step::Nothing => {}
+            Step::Started { fell, seconds } => {
+                let mut title = String::new();
+                if fell >= FALL {
+                    let _ = write!(
+                        title,
+                        "Available memory fell {} MB in {:.0} s, to {} MB.",
+                        megabytes(fell),
+                        seconds / scaled(1.0),
+                        megabytes(info.available)
+                    );
+                } else {
+                    let _ = write!(title, "Available memory is down to {} MB.", megabytes(info.available));
+                }
+                self.snapshot(&title, info, unix);
+            }
+            Step::Deeper => {
+                let title = format!("Available memory fell further, to {} MB.", megabytes(info.available));
+                self.snapshot(&title, info, unix);
+            }
+            Step::Recovered(event) => {
+                self.heading(unix);
+                let (_, back) = event.up_since.unwrap_or((at, unix));
+                let _ = writeln!(
+                    self.text,
+                    "Memory recovered to {} MB available. It was low for {} s, at its lowest {} MB at {}, and swap \
+                     use peaked at {} MB.\n",
+                    megabytes(info.available),
+                    (back - event.started).max(0),
+                    megabytes(event.lowest),
+                    vo_common::jobs::utc(event.lowest_at),
+                    megabytes(event.swap_peak)
+                );
+            }
+        }
+        if !self.text.is_empty() {
+            if let Err(error) = append(&self.log, &self.text, LOG_LIMIT) {
+                log(&format!("Couldn't write the memory log: {error}"));
+            }
+        }
+        let due = self.newer_at.is_none_or(|taken| at - taken >= scaled(BASELINE_SECONDS));
+        if self.detector.event().is_none() && due {
+            std::mem::swap(&mut self.older, &mut self.newer);
+            self.older_at = self.newer_at;
+            if self.proc_fs.walk(&mut self.newer).is_ok() {
+                self.newer_at = Some(at);
+            } else {
+                self.newer.clear();
+                self.newer_at = None;
+            }
+        }
+    }
+
+    /// `== <UTC> (local <local time>)`.
+    fn heading(&mut self, unix: i64) {
+        let offset = self.local.offset(unix);
+        let local = unix + offset;
+        let (year, month, day, hour, minute, _) = vo_common::tz::civil(local);
+        let second = local.rem_euclid(60);
+        let sign = if offset < 0 { '-' } else { '+' };
+        let _ = writeln!(
+            self.text,
+            "== {} (local {year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}{sign}{:02}:{:02})",
+            vo_common::jobs::utc(unix),
+            offset.abs() / 3600,
+            offset.abs() % 3600 / 60
+        );
+    }
+
+    /// A snapshot under `title` into the text: the time, memory and swap, and the processes holding and gaining the
+    /// most, compared with the older baseline.
+    fn snapshot(&mut self, title: &str, info: Meminfo, unix: i64) {
+        let started = Instant::now();
+        self.heading(unix);
+        let _ = writeln!(self.text, "{title}");
+        let _ = writeln!(
+            self.text,
+            "Available {} MB, free {} MB, swap used {} of {} MB.",
+            megabytes(info.available),
+            megabytes(info.free),
+            megabytes(info.swap_used()),
+            megabytes(info.swap_total)
+        );
+        if let Err(error) = self.proc_fs.walk(&mut self.current) {
+            let _ = writeln!(self.text, "The processes couldn't be read: {error}\n");
+            return;
+        }
+        let (baseline, baseline_at) = match (self.older_at, self.newer_at) {
+            (Some(at), _) => (&self.older, Some(at)),
+            (None, Some(at)) => (&self.newer, Some(at)),
+            (None, None) => (&self.newer, None),
+        };
+        self.changes.clear();
+        for process in &self.current {
+            self.changes.push(match baseline_at {
+                None => Change::Unknown,
+                Some(_) => match baseline.binary_search_by_key(&process.pid, |old| old.pid) {
+                    Ok(index) => Change::By(process.held() as i64 - baseline[index].held() as i64),
+                    Err(_) => Change::New,
+                },
+            });
+        }
+        match baseline_at {
+            Some(at) => {
+                let _ = writeln!(
+                    self.text,
+                    "Processes holding the most memory (resident and swapped), and the change over the last {:.0} s:",
+                    (self.now() - at) / scaled(1.0)
+                );
+            }
+            None => {
+                let _ = writeln!(self.text, "Processes holding the most memory (resident and swapped):");
+            }
+        }
+        let _ = writeln!(
+            self.text,
+            "{:>7} {:>8} {:>8} {:>9}  {:<15}  COMMAND",
+            "PID", "RSS MB", "SWAP MB", "CHANGE MB", "NAME"
+        );
+        self.order.clear();
+        self.order.extend(0..self.current.len() as u16);
+        let current = &self.current;
+        self.order
+            .sort_unstable_by_key(|index| std::cmp::Reverse(current[usize::from(*index)].held()));
+        let mut listed = [u32::MAX; TOP];
+        for (at, slot) in listed.iter_mut().enumerate().take(self.order.len()) {
+            let index = usize::from(self.order[at]);
+            *slot = self.current[index].pid;
+            self.row(index);
+        }
+        let (current, changes) = (&self.current, &self.changes);
+        self.order.sort_unstable_by_key(|index| {
+            let index = usize::from(*index);
+            std::cmp::Reverse(changes[index].growth(current[index].held()))
+        });
+        let mut grew = 0;
+        for at in 0..self.order.len() {
+            let index = usize::from(self.order[at]);
+            if grew == GROWERS || self.changes[index].growth(self.current[index].held()) < GREW {
+                break;
+            }
+            if listed.contains(&self.current[index].pid) {
+                continue;
+            }
+            if grew == 0 {
+                let _ = writeln!(self.text, "Grew the most besides those:");
+            }
+            self.row(index);
+            grew += 1;
+        }
+        let _ = writeln!(
+            self.text,
+            "({} processes read in {} ms.)\n",
+            self.current.len(),
+            started.elapsed().as_millis()
+        );
+    }
+
+    fn row(&mut self, index: usize) {
+        let process = self.current[index];
+        let change = match self.changes[index] {
+            Change::Unknown => "?".to_string(),
+            Change::New => "new".to_string(),
+            Change::By(change) => format!(
+                "{}{}",
+                if change < 0 { "-" } else { "+" },
+                megabytes(change.unsigned_abs())
+            ),
+        };
+        let _ = write!(
+            self.text,
+            "{:>7} {:>8} {:>8} {:>9}  {:<15}  ",
+            process.pid,
+            megabytes(process.rss),
+            megabytes(process.swap),
+            change,
+            process.name()
+        );
+        self.proc_fs.command(process.pid, &mut self.text);
+        self.text.push('\n');
+    }
+
+    /// A snapshot now, for the support bundle, with the event under way if there is one.
+    pub fn bundle_snapshot(&mut self) -> String {
+        self.text.clear();
+        let unix = unix_now();
+        match self.proc_fs.meminfo() {
+            Some(info) => {
+                let mut title = String::from("When this support bundle was made.");
+                if let Some(event) = self.detector.event() {
+                    let _ = write!(
+                        title,
+                        " Memory has been low since {}, at its lowest {} MB.",
+                        vo_common::jobs::utc(event.started),
+                        megabytes(event.lowest)
+                    );
+                }
+                self.snapshot(&title, info, unix);
+            }
+            None => {
+                self.heading(unix);
+                let _ = writeln!(self.text, "/proc/meminfo couldn't be read.");
+            }
+        }
+        std::mem::take(&mut self.text)
+    }
+}
+
+/// kB as MB with one decimal.
+fn megabytes(kilobytes: u64) -> String {
+    format!("{:.1}", kilobytes as f64 / MB as f64)
+}
+
+fn scaled(seconds: f64) -> f64 {
+    vo_common::clock::seconds(seconds).as_secs_f64()
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
+
+/// `text` at the end of the log, which first moves to `<log>.1` when it would pass `limit`.
+fn append(path: &Path, text: &str, limit: u64) -> io::Result<()> {
+    let size = fs::metadata(path).map_or(0, |info| info.len());
+    if size > 0 && size + text.len() as u64 > limit {
+        let mut rotated = path.as_os_str().to_owned();
+        rotated.push(".1");
+        fs::rename(path, rotated)?;
+    }
+    let mut file = OpenOptions::new().create(true).append(true).mode(0o644).open(path)?;
+    file.write_all(text.as_bytes())
+}
+
+fn watcher() -> MutexGuard<'static, Watcher> {
+    static WATCHER: OnceLock<Mutex<Watcher>> = OnceLock::new();
+    WATCHER
+        .get_or_init(|| Mutex::new(Watcher::new(&host(PROC), host(LOG))))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Start the watcher's thread.
+pub fn start() {
+    let started = std::thread::Builder::new().name("memory".into()).spawn(|| {
+        let every = vo_common::clock::seconds(SAMPLE_SECONDS);
+        loop {
+            watcher().tick();
+            std::thread::sleep(every);
+        }
+    });
+    if let Err(error) = started {
+        log(&format!("Couldn't start the memory watcher: {error}"));
+    }
+}
+
+/// The support bundle's `memory-now.txt`.
+pub fn bundle_snapshot() -> String {
+    watcher().bundle_snapshot()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(available_mb: u64) -> Meminfo {
+        Meminfo {
+            available: available_mb * MB,
+            free: 4 * MB,
+            swap_total: 236 * MB,
+            swap_free: 200 * MB,
+        }
+    }
+
+    #[test]
+    fn meminfo_gives_available_free_and_swap() {
+        let text = b"MemTotal:         497584 kB\nMemFree:           19212 kB\nMemAvailable:     158112 kB\n\
+            Buffers:            1024 kB\nSwapCached:         2048 kB\nSwapTotal:        241660 kB\n\
+            SwapFree:         180000 kB\nHugePages_Total:       0\n";
+        let info = parse_meminfo(text).unwrap();
+        assert_eq!(
+            info,
+            Meminfo {
+                available: 158_112,
+                free: 19_212,
+                swap_total: 241_660,
+                swap_free: 180_000
+            }
+        );
+        assert_eq!(info.swap_used(), 61_660);
+        assert_eq!(parse_meminfo(b"MemTotal: 1 kB\nMemFree: 2 kB\n"), None);
+        assert_eq!(parse_meminfo(b"MemAvailable: x kB\n"), None);
+        assert_eq!(parse_meminfo(b""), None);
+    }
+
+    #[test]
+    fn status_gives_name_resident_and_swapped_memory() {
+        let text = b"Name:\tmoonraker\nUmask:\t0022\nState:\tS (sleeping)\nPid:\t812\nVmPeak:\t  120000 kB\n\
+            VmRSS:\t   61234 kB\nRssAnon:\t   50000 kB\nVmSwap:\t    1200 kB\nThreads:\t4\n";
+        let process = parse_status(812, text).unwrap();
+        assert_eq!(
+            (process.pid, process.name(), process.rss, process.swap, process.held()),
+            (812, "moonraker", 61_234, 1_200, 62_434)
+        );
+        // A kernel thread has no memory of its own.
+        assert_eq!(parse_status(2, b"Name:\tkthreadd\nState:\tS (sleeping)\n"), None);
+        // A name is at most 15 bytes, cut at a character's start.
+        let long = parse_status(9, "Name:\tabcdefghijklmné\nVmRSS:\t1 kB\n".as_bytes()).unwrap();
+        assert_eq!(long.name(), "abcdefghijklmn");
+        let swapless = parse_status(9, b"Name:\tx\nVmRSS:\t5 kB\n").unwrap();
+        assert_eq!((swapless.rss, swapless.swap), (5, 0));
+    }
+
+    #[test]
+    fn an_event_starts_when_memory_is_low_or_falls_fast() {
+        let mut detector = Detector::new(5.5, 10.0);
+        // #594's day: 158 MB, then 141, 114, 69: the fall of 89 MB in 2 s starts an event at 69 MB.
+        let mut unix = 1_000;
+        let mut step = |detector: &mut Detector, at: f64, available: u64| {
+            unix += 1;
+            detector.step(at, unix, info(available))
+        };
+        assert_eq!(step(&mut detector, 0.0, 158), Step::Nothing);
+        assert_eq!(step(&mut detector, 1.0, 141), Step::Nothing);
+        assert_eq!(step(&mut detector, 2.0, 114), Step::Nothing);
+        assert_eq!(
+            step(&mut detector, 3.0, 69),
+            Step::Started {
+                fell: 89 * MB,
+                seconds: 3.0
+            }
+        );
+        assert_eq!(step(&mut detector, 4.0, 42), Step::Nothing);
+        // 32 MB below where it started, a second snapshot, and only one.
+        assert_eq!(step(&mut detector, 5.0, 18), Step::Deeper);
+        assert_eq!(step(&mut detector, 6.0, 10), Step::Nothing);
+        assert_eq!(step(&mut detector, 7.0, 150), Step::Nothing);
+        // A dip below 96 MB starts the wait for recovery over.
+        assert_eq!(step(&mut detector, 12.0, 90), Step::Nothing);
+        assert_eq!(step(&mut detector, 13.0, 200), Step::Nothing);
+        assert_eq!(step(&mut detector, 22.0, 200), Step::Nothing);
+        let Step::Recovered(event) = step(&mut detector, 23.0, 222) else {
+            panic!("no recovery");
+        };
+        assert_eq!(
+            (
+                event.started,
+                event.lowest,
+                event.lowest_at,
+                event.up_since.map(|up| up.1)
+            ),
+            (1_004, 10 * MB, 1_007, Some(1_010))
+        );
+        assert!(detector.event().is_none());
+
+        // A slow slide starts one only once it is low.
+        let mut detector = Detector::new(5.5, 10.0);
+        for (at, available) in [(0.0, 120), (1.0, 100), (2.0, 90), (3.0, 80), (4.0, 70)] {
+            assert_eq!(step(&mut detector, at, available), Step::Nothing);
+        }
+        assert_eq!(
+            step(&mut detector, 5.0, 63),
+            Step::Started {
+                fell: 57 * MB,
+                seconds: 5.0
+            }
+        );
+
+        // A fast fall that stays above 128 MB is no event, nor one spread over more than 5 s.
+        let mut detector = Detector::new(5.5, 10.0);
+        assert_eq!(step(&mut detector, 0.0, 250), Step::Nothing);
+        assert_eq!(step(&mut detector, 1.0, 140), Step::Nothing);
+        let mut detector = Detector::new(5.5, 10.0);
+        assert_eq!(step(&mut detector, 0.0, 180), Step::Nothing);
+        assert_eq!(step(&mut detector, 6.0, 110), Step::Nothing);
+    }
+
+    #[test]
+    fn the_log_moves_aside_at_its_limit() {
+        let dir = std::env::temp_dir().join(format!("vo-memory-log-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("vo_memory.log");
+        append(&log, "first\n", 16).unwrap();
+        append(&log, "second\n", 16).unwrap();
+        assert_eq!(fs::read_to_string(&log).unwrap(), "first\nsecond\n");
+        append(&log, "third\n", 16).unwrap();
+        assert_eq!(fs::read_to_string(&log).unwrap(), "third\n");
+        assert_eq!(
+            fs::read_to_string(dir.join("vo_memory.log.1")).unwrap(),
+            "first\nsecond\n"
+        );
+        append(&log, "fourth one\n", 16).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("vo_memory.log.1")).unwrap(), "third\n");
+        // Text longer than the limit still goes in, alone.
+        append(&log, "a much longer line\n", 16).unwrap();
+        assert_eq!(fs::read_to_string(&log).unwrap(), "a much longer line\n");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn process_tree(dir: &Path, processes: &[(u32, &str, u64, u64, &str)]) {
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir.join("sys")).unwrap();
+        fs::create_dir_all(dir.join("2")).unwrap();
+        fs::write(dir.join("2/status"), "Name:\tkthreadd\n").unwrap();
+        for (pid, name, rss, swap, command) in processes {
+            let folder = dir.join(pid.to_string());
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(
+                folder.join("status"),
+                format!("Name:\t{name}\nVmRSS:\t{rss} kB\nVmSwap:\t{swap} kB\n"),
+            )
+            .unwrap();
+            fs::write(folder.join("cmdline"), command.replace(' ', "\0") + "\0").unwrap();
+        }
+    }
+
+    #[test]
+    fn a_snapshot_names_who_holds_and_who_grew() {
+        let dir = std::env::temp_dir().join(format!("vo-memory-proc-{}", std::process::id()));
+        let log = dir.with_extension("log");
+        let mut watcher = Watcher::new(&dir, log.clone());
+        process_tree(
+            &dir,
+            &[
+                (100, "klippy", 60 * MB, 0, "python3 klippy.py"),
+                (200, "moonraker", 50 * MB, 0, "python3 moonraker.py"),
+                (300, "small", 2 * MB, 0, "small"),
+            ],
+        );
+        fs::write(
+            dir.join("meminfo"),
+            "MemFree: 50000 kB\nMemAvailable: 200000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n",
+        )
+        .unwrap();
+        watcher.tick();
+        assert!(!log.exists());
+        // The hog starts, moonraker is pushed to swap, and `small` grows by 3 MB.
+        process_tree(
+            &dir,
+            &[
+                (100, "klippy", 60 * MB, 0, "python3 klippy.py"),
+                (200, "moonraker", 20 * MB, 25 * MB, "python3 moonraker.py"),
+                (300, "small", 5 * MB, 0, "small"),
+                (400, "hog", 140 * MB, 0, "python3 /dev/shm/hog.py --mb 140"),
+            ],
+        );
+        fs::write(
+            dir.join("meminfo"),
+            "MemFree: 3000 kB\nMemAvailable: 40000 kB\nSwapTotal: 241660 kB\nSwapFree: 200000 kB\n",
+        )
+        .unwrap();
+        watcher.tick();
+        let text = fs::read_to_string(&log).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].starts_with("== "), "{text}");
+        assert_eq!(lines[1], "Available memory fell 156.2 MB in 0 s, to 39.1 MB.");
+        assert_eq!(lines[2], "Available 39.1 MB, free 2.9 MB, swap used 40.7 of 236.0 MB.");
+        assert!(lines[3].starts_with("Processes holding the most memory (resident and swapped), and the change"));
+        assert_eq!(
+            lines[5],
+            "    400    140.0      0.0       new  hog              python3 /dev/shm/hog.py --mb 140"
+        );
+        assert_eq!(
+            lines[6],
+            "    100     60.0      0.0      +0.0  klippy           python3 klippy.py"
+        );
+        assert_eq!(
+            lines[7],
+            "    200     20.0     25.0      -5.0  moonraker        python3 moonraker.py"
+        );
+        assert_eq!(lines[8], "    300      5.0      0.0      +3.0  small            small");
+        assert!(lines[9].starts_with("(4 processes read in "), "{text}");
+        // No baseline is taken during the event, and a bundle's snapshot says it's under way.
+        let now = watcher.bundle_snapshot();
+        assert!(
+            now.contains("When this support bundle was made. Memory has been low since "),
+            "{now}"
+        );
+        assert!(now.contains("+3.0  small"), "{now}");
+        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_file(&log).unwrap();
+    }
+
+    #[test]
+    fn a_long_command_is_cut() {
+        let dir = std::env::temp_dir().join(format!("vo-memory-command-{}", std::process::id()));
+        let long = "x".repeat(150);
+        process_tree(&dir, &[(7, "long", MB, 0, &long)]);
+        let mut proc_fs = ProcFs::new(&dir);
+        let mut text = String::new();
+        proc_fs.command(7, &mut text);
+        assert_eq!(text, format!("{}...", "x".repeat(COMMAND_CHARS)));
+        let mut all = Vec::new();
+        proc_fs.walk(&mut all).unwrap();
+        assert_eq!(all.iter().map(|process| process.pid).collect::<Vec<_>>(), [7]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
