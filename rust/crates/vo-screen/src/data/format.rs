@@ -90,10 +90,20 @@ pub fn local_time(epoch: f64) -> (i32, u32, u32, u32, u32) {
     (year as i32, month, day, hour, minute)
 }
 
-/// The clock as the mockups show it: 24-hour "14:32".
-pub fn clock(epoch: f64) -> String {
+/// The clock: "14:32" on a 24-hour printer, as the mockups show it, and "2:32 PM" on a 12-hour one.
+pub fn clock(epoch: f64, twelve: bool) -> String {
     let (_, _, _, h, m) = local_time(epoch);
-    format!("{h}:{m:02}")
+    hour_minute(h, m, twelve)
+}
+
+/// An hour and minute on the printer's clock.
+pub fn hour_minute(h: u32, m: u32, twelve: bool) -> String {
+    if !twelve {
+        return format!("{h}:{m:02}");
+    }
+    let half = if h < 12 { "AM" } else { "PM" };
+    let h = if h.is_multiple_of(12) { 12 } else { h % 12 };
+    format!("{h}:{m:02} {half}")
 }
 
 /// Seconds until the local minute changes after `epoch`, for waking the clock.
@@ -104,6 +114,18 @@ pub fn to_next_minute(epoch: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_clocks() {
+        assert_eq!(hour_minute(14, 32, false), "14:32");
+        assert_eq!(hour_minute(9, 5, false), "9:05");
+        assert_eq!(hour_minute(0, 0, false), "0:00");
+        assert_eq!(hour_minute(14, 32, true), "2:32 PM");
+        assert_eq!(hour_minute(9, 5, true), "9:05 AM");
+        assert_eq!(hour_minute(0, 0, true), "12:00 AM");
+        assert_eq!(hour_minute(12, 0, true), "12:00 PM");
+        assert_eq!(hour_minute(23, 59, true), "11:59 PM");
+    }
 
     #[test]
     fn durations() {

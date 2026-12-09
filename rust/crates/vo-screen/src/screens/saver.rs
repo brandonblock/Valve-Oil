@@ -155,7 +155,7 @@ fn logo<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look) {
     let t = ui.theme;
     let name = s.identity.title();
     let name_style = TextStyle::new(38.0, BOLD);
-    let sub = format!("{} · {}", format::clock(s.now), status_line(s));
+    let sub = format!("{} · {}", format::clock(s.now, s.twelve_hour), status_line(s));
     let sub_style = TextStyle::new(19.0, SEMIBOLD);
     let tw = ui.measure(name, &name_style).max(ui.measure(&sub, &sub_style)).min(560.0);
     let (bw, bh) = (92.0 + 16.0 + tw, 92.0);
@@ -579,7 +579,7 @@ fn rain<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     // The file and the time, on a dark backing, in a corner that changes every few minutes.
     let name = format::display_name(&rain.file);
     let (ns, cs) = (TextStyle::new(13.0, REGULAR), TextStyle::new(15.0, SEMIBOLD));
-    let clock = format::clock(s.now);
+    let clock = format::clock(s.now, s.twelve_hour);
     let name = ui.fit(&name, &ns, 260.0);
     let w = 8.0 + ui.measure(&name, &ns) + 12.0 + ui.measure(&clock, &cs) + 8.0;
     let h = lh(15.0) + 8.0;

@@ -39,6 +39,7 @@ LOGS = f"{PRINTER_DATA}/logs"
 INSTALLER_LOCK = f"{PRINTER_DATA}/.vo_installer.lock"
 FIRMWARE_RECORD = f"{PRINTER_DATA}/.vo_firmware_update_pending.json"
 TIME_ZONE_RECORD = f"{PRINTER_DATA}/.vo_time_zone.json"
+CLOCK_RECORD = f"{PRINTER_DATA}/.vo_clock.json"
 TIMER = "/etc/systemd/system/vo-auto-update.timer"
 KLIPPER_CHOICE = f"{PRINTER_DATA}/.vo_klipper.json"
 KLIPPER_STATUS = f"{PRINTER_DATA}/.vo_klipper_status.json"
@@ -235,6 +236,34 @@ class StatusCase:
         except urllib.error.HTTPError as error:
             with error:
                 return error.code, {k.lower(): v for k, v in error.headers.items()}, error.read()
+
+    def fluidd_time_format(self, value: str | None = None) -> dict:
+        """Fluidd's time format in the fake Moonraker's database (`uiSettings.general.timeFormat` in `fluidd`), as the
+        status service reads, writes, and deletes it; `value` None is no value. Returns the store, whose `value` the
+        test reads and changes."""
+        store = {"value": value}
+        missing = (404, {"error": {"code": 404, "message": "Key 'uiSettings.general.timeFormat' in namespace 'fluidd' "
+                                                         "not found"}})
+
+        def item(value):
+            return {"result": {"namespace": "fluidd", "key": "uiSettings.general.timeFormat", "value": value}}
+
+        def post(body: bytes):
+            store["value"] = json.loads(body)["value"]
+            return item(store["value"])
+
+        def delete(_body: bytes):
+            if store["value"] is None:
+                return missing
+            value, store["value"] = store["value"], None
+            return item(value)
+
+        self.moonraker.routes.update({
+            "GET /server/database/item": lambda _body: missing if store["value"] is None else item(store["value"]),
+            "POST /server/database/item": post,
+            "DELETE /server/database/item": delete,
+        })
+        return store
 
     def get(self, path: str = "/api/status") -> tuple[int, dict]:
         status, _, data = self.call("GET", path)

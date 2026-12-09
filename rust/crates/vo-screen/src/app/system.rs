@@ -44,6 +44,7 @@ pub enum Call {
     WifiJoin,
     TimeZone,
     SetTimeZone,
+    SetClock,
 }
 
 /// A status-service answer, from its thread.
@@ -688,6 +689,15 @@ impl App {
                 tz.error.clear();
                 self.status_call(Call::SetTimeZone, "time-zone", Some(json!({ "zone": name })));
             }
+            Act::Clock(pick) => {
+                let tz = &mut self.state.system.time_zone;
+                if tz.clock_setting.is_some() {
+                    return;
+                }
+                tz.clock_setting = Some(pick.clone());
+                tz.clock_error.clear();
+                self.status_call(Call::SetClock, "clock", Some(json!({ "clock": pick })));
+            }
             Act::Brightness | Act::Stay => {}
             Act::Sleep(m) => {
                 self.state.system.prefs.sleep_minutes = m;
@@ -1056,6 +1066,22 @@ impl App {
                     crate::data::format::zone_changed();
                 }
             }
+            Call::SetClock => {
+                let tz = &mut self.state.system.time_zone;
+                tz.clock_setting = None;
+                match r.result.as_ref().ok().filter(|a| ok(a)).and_then(|a| vo_status::parse_clock(&a.body["clock"])) {
+                    Some(clock) => {
+                        self.state.twelve_hour = clock.twelve_hour;
+                        if let Some(st) = self.state.system.updates.status.as_mut() {
+                            st.clock = Some(clock);
+                        }
+                    }
+                    None => {
+                        let (e, _) = refusal(&r.result);
+                        tz.clock_error = e;
+                    }
+                }
+            }
             Call::WifiScan | Call::WifiJoin => {
                 let join = r.call == Call::WifiJoin;
                 let n = &mut self.state.system.network;
@@ -1125,6 +1151,9 @@ impl App {
                         }
                     }
                     u.expect_update = st.busy;
+                    if let Some(clock) = st.clock {
+                        self.state.twelve_hour = clock.twelve_hour;
+                    }
                     if let (Some(mine), Some(job)) = (u.uninstall_job.as_mut(), st.job.as_ref()) {
                         if job.id == mine.id {
                             *mine = job.clone();
@@ -1220,6 +1249,45 @@ mod tests {
         assert_eq!(text, "Update now can't start: a heater is on.");
         assert_eq!(reasons.len(), 1);
         assert_eq!(refusal(&Err("status service: refused".into())).0, "status service: refused");
+    }
+
+    fn app(fixture: &str) -> App {
+        use crate::data::moonraker::Moonraker;
+        use crate::ui::frame::MemoryPanel;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mr = Moonraker::start(
+            std::path::PathBuf::from("/nonexistent/vo-screen-clock-test.sock"),
+            tx.clone(),
+            Event::Moonraker,
+        );
+        let mut app = App::new(Box::new(MemoryPanel::new(800, 480)), mr, tx, Instant::now());
+        let (state, view) = crate::fixture::load(std::path::Path::new(fixture)).unwrap();
+        app.state = state;
+        app.view = view;
+        app
+    }
+
+    #[test]
+    fn a_clock_pick_goes_to_the_status_service_and_its_answer_sets_the_clock() {
+        let mut app = app("tests/fixtures/settings-about-12-hour.json");
+        assert!(app.state.twelve_hour);
+        app.settings_act(Act::Clock("24".into()));
+        assert_eq!(app.state.system.time_zone.clock_setting.as_deref(), Some("24"));
+        // A second tap while the first is on its way does nothing.
+        app.settings_act(Act::Clock("12".into()));
+        assert_eq!(app.state.system.time_zone.clock_setting.as_deref(), Some("24"));
+        let body = json!({"clock": {"hours": 24, "follows_zone": false, "country": "US", "zone_hours": 12}});
+        app.status_reply(Reply { call: Call::SetClock, result: Ok(Answer { status: 200, body }) });
+        assert_eq!(app.state.system.time_zone.clock_setting, None);
+        assert!(!app.state.twelve_hour);
+        let clock = app.state.system.updates.status.as_ref().and_then(|st| st.clock).unwrap();
+        assert!(!clock.follows_zone && clock.zone_twelve_hour);
+        // A refusal is said under the row, and the clock stays.
+        app.settings_act(Act::Clock("zone".into()));
+        let body = json!({"error": "Moonraker didn't answer, so the clock wasn't changed."});
+        app.status_reply(Reply { call: Call::SetClock, result: Ok(Answer { status: 503, body }) });
+        assert_eq!(app.state.system.time_zone.clock_error, "Moonraker didn't answer, so the clock wasn't changed.");
+        assert!(!app.state.twelve_hour);
     }
 
     #[test]

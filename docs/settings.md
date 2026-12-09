@@ -95,9 +95,17 @@ See [Installing, updating, and uninstalling](install.md) for the dry run and the
 
 The printer's time zone is the one its clock, the VO screen, and the [update window](install.md#update-window) use. QIDI's firmware leaves every printer on UTC. The first install or update that finds the printer still on UTC sets its zone, from the zone saved with the update window when there is one, else from the printer's public internet address (`ipapi.co`, or `worldtimeapi.org` if that doesn't answer). If neither answers, the printer stays on UTC and the next install or update tries again. Once Valve Oil has set the zone, and on a printer already on another zone, installs and updates leave it alone.
 
-Change it in Valve Oil UI's **Settings → General**, which also offers your browser's zone, on the VO screen's **Settings → About**, or over SSH with `~/valve-oil/auto-update.sh --timezone America/Chicago`. The VO screen's clock follows within a minute. Valve Oil UI shows times in your browser's zone, wherever the printer is.
+Change it in Valve Oil UI's **Settings → General**, which also offers your browser's zone, on the VO screen's **Settings → About**, or over SSH with `~/valve-oil/auto-update.sh --timezone America/Chicago`. The VO screen's clock follows within a minute, and the [clock](#clock) follows the zone when nobody has picked one. Valve Oil UI shows times in your browser's zone, wherever the printer is.
 
 [Uninstall](install.md#uninstall) puts back the zone the printer had before Valve Oil first set it.
+
+## Clock
+
+The printer's clock, 12-hour or 24-hour, is shared by Valve Oil UI, the VO screen, and Fluidd, in every browser. It's Fluidd's own time format setting. Valve Oil sets it from the printer's [time zone](#time-zone) to the clock most people in that zone's country use, 12-hour in the US, Canada, Australia, and India, for example, and 24-hour in most of Europe. A printer on UTC stays on 24-hour. It keeps following the zone until you pick a clock.
+
+Pick **From time zone**, **12-hour**, or **24-hour** in Valve Oil UI's **Settings → General** or on the VO screen's **Settings → About**. A time format picked in Fluidd's own settings counts as a pick too. Valve Oil UI and the VO screen change within a minute, and an open Fluidd tab when it's reloaded.
+
+[Uninstall](install.md#uninstall) takes the clock off again when Valve Oil set it from the zone and nobody changed it since.
 
 ## Touchscreen
 

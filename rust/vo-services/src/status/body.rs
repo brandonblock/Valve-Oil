@@ -239,6 +239,7 @@ pub fn status_body(jobs: &Jobs, checks: &CheckNow) -> Value {
     body.insert("uninstall".into(), uninstall(run_busy, &live, checking, locked));
     body.insert("klipper".into(), klipper::body(&live, run_busy, None, locked));
     body.insert("screen".into(), screen::body(&live, run_busy, checking, locked));
+    body.insert("clock".into(), super::clock::status());
     let mut body = Value::Object(body);
     let url = support::issue_url(&body);
     body["support"] = json!({ "issue_url": url });

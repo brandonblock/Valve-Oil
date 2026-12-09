@@ -6,14 +6,16 @@
 //! automatic updates and saves the update window ([`settings`]); starts Update now, Uninstall, and Check now from the
 //! installed bundle and runs the Diagnostics check ([`jobs`]); says which Klipper runs and switches it ([`klipper`]);
 //! says which app owns the touchscreen and switches it ([`screen`]); scans for and joins Wi-Fi networks, and changes
-//! the qidi password ([`wifi`]); shows and sets the printer's time zone ([`time_zone`]); makes the support bundle
+//! the qidi password ([`wifi`]); shows and sets the printer's time zone ([`time_zone`]) and its 12- or 24-hour clock
+//! ([`clock`]); makes the support bundle
 //! ([`support`]); streams the toolhead accelerometer to Valve Oil UI's Motion tab ([`accel`]); and names the processes
 //! holding the memory when the printer runs short of it ([`memory`]).
 //!
 //! API, under nginx's /vo-status/ prefix:
-//! - `GET api/status`, `GET api/wifi`, `GET api/diagnostics`, `GET api/support-bundle`, `GET api/time-zone`
+//! - `GET api/status`, `GET api/wifi`, `GET api/diagnostics`, `GET api/support-bundle`, `GET api/time-zone`,
+//!   `GET api/clock`
 //! - `POST api/auto-update`, `api/update-now`, `api/uninstall`, `api/klipper`, `api/screen`, `api/check-now`,
-//!   `api/diagnostics`, `api/wifi-scan`, `api/wifi-join`, `api/password`, `api/time-zone`
+//!   `api/diagnostics`, `api/wifi-scan`, `api/wifi-join`, `api/password`, `api/time-zone`, `api/clock`
 //! - `GET live`, a WebSocket from the same origin
 //!
 //! POSTs need the `X-Valve-Oil: status` header and a JSON body, and a same-origin Origin when a browser sends one.
@@ -21,6 +23,7 @@
 
 mod accel;
 mod body;
+mod clock;
 mod jobs;
 mod klipper;
 mod live;
@@ -54,7 +57,7 @@ const ACTION_CHECK: ActionCheck = ActionCheck {
     refuse_transfer_encoding: true,
     bad_length_status: 400,
 };
-const ROUTES: [&str; 14] = [
+const ROUTES: [&str; 15] = [
     "status",
     "auto-update",
     "update-now",
@@ -69,6 +72,7 @@ const ROUTES: [&str; 14] = [
     "wifi-join",
     "password",
     "time-zone",
+    "clock",
 ];
 const GET_ONLY: [&str; 3] = ["status", "support-bundle", "wifi"];
 
@@ -145,6 +149,7 @@ pub fn main(args: &[String]) -> u8 {
     };
     log(&format!("Listening on {LISTEN}"));
     memory::start();
+    clock::start();
     let service = Arc::new(Service {
         jobs,
         diagnostics,
@@ -192,6 +197,7 @@ impl Service {
             Some("diagnostics") => Reply::json(200, &self.diagnostics.current()),
             Some("wifi") => Reply::json(200, &self.wifi.body(None)),
             Some("time-zone") => Reply::json(200, &time_zone::body()),
+            Some("clock") => Reply::json(200, &json!({ "clock": clock::status() })),
             Some(_) => Reply::error(405, "Use POST.").header("Allow", "POST"),
             None => Reply::error(404, "Not found."),
         }
@@ -318,6 +324,7 @@ impl Service {
             }
             Some("wifi-join") => Ok(Reply::json(202, &self.wifi.join(&body)?)),
             Some("time-zone") => Ok(Reply::json(200, &time_zone::post(&body)?)),
+            Some("clock") => Ok(Reply::json(200, &clock::post(&body)?)),
             Some("password") => {
                 let (Some(Value::String(current)), Some(Value::String(new))) = (body.get("current"), body.get("new"))
                 else {

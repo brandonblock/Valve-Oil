@@ -906,6 +906,9 @@ function applyUpdates(name) {
     window: null,
     timezone: 'America/Chicago',
     timezoneSource: 'lookup',
+    // status/clock.rs: whether the clock follows the zone, and the time format it last wrote.
+    clockFollows: true,
+    clockWrote: null,
     release: '26.11.11.3',
     channel: 'release',
     commit: null,
@@ -1094,6 +1097,7 @@ function voStatusBody() {
     update_now: { allowed: refusal.length === 0, blocked_by: refusal.map((code) => ({ code, message: BLOCKERS[code] })) },
     // status/body.rs uninstall: Update now's reasons, and a QIDI firmware update that hasn't finished.
     uninstall: voUninstallOffer(running, live),
+    clock: voClock(),
     support: { issue_url: SUPPORT_ISSUE_URL },
   }
 }
@@ -1311,6 +1315,32 @@ const TIME_ZONES = [
 ]
 const timeZoneBody = () => ({ source: vo.timezoneSource, zone: vo.timezone ?? 'Etc/UTC', zones: TIME_ZONES })
 
+// status/clock.rs: the printer's clock is Fluidd's time format, which follows the zone's country until one is picked.
+// A few zones' countries stand in for zone.tab, and US and AU for the 12-hour regions.
+const ZONE_COUNTRIES = { 'America/Chicago': 'US', 'America/New_York': 'US', 'America/Denver': 'US', 'America/Los_Angeles': 'US', 'Australia/Sydney': 'AU', 'Europe/Berlin': 'DE', 'Europe/London': 'GB', 'Asia/Tokyo': 'JP' }
+const timeFormat = () => state.database?.fluidd?.uiSettings?.general?.timeFormat ?? null
+function setTimeFormat(value) {
+  const general = ((((state.database ??= {}).fluidd ??= {}).uiSettings ??= {}).general ??= {})
+  if (value == null) delete general.timeFormat
+  else general.timeFormat = value
+}
+function voClock(pick) {
+  const country = ZONE_COUNTRIES[vo.timezone ?? 'Etc/UTC'] ?? null
+  const want = country === 'US' || country === 'AU' ? 'hours12' : null
+  if (pick === 'zone') [vo.clockFollows, vo.clockWrote] = [true, timeFormat()]
+  else if (pick) {
+    vo.clockFollows = false
+    if (pick === '12') setTimeFormat('hours12')
+    else if (timeFormat() !== 'iso' && timeFormat() !== 'hours24') setTimeFormat('hours24')
+  }
+  if (vo.clockFollows && timeFormat() !== vo.clockWrote) vo.clockFollows = false
+  if (vo.clockFollows) {
+    if (timeFormat() !== want) setTimeFormat(want)
+    vo.clockWrote = want
+  }
+  return { hours: timeFormat() === 'hours12' ? 12 : 24, follows_zone: vo.clockFollows, country, zone_hours: want ? 12 : 24 }
+}
+
 async function statusApi(req, res, path) {
   const send = (code, body) => res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(body))
   // nginx answers for the service while Moonraker (its authorizer) or the service is down.
@@ -1324,6 +1354,7 @@ async function statusApi(req, res, path) {
     return res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' }).end(SUPPORT_BUNDLE)
   }
   if (req.method === 'GET' && route === 'time-zone') return send(200, timeZoneBody())
+  if (req.method === 'GET' && route === 'clock') return send(200, { clock: voClock() })
   if (req.method === 'GET') return route === 'status' ? send(200, voStatus()) : send(404, { error: 'Not found.' })
   if (req.method !== 'POST') return send(405, { error: 'Use GET.' })
   if (req.headers['x-valve-oil'] !== 'status') return send(403, { error: 'Missing X-Valve-Oil header.' })
@@ -1370,6 +1401,11 @@ async function statusApi(req, res, path) {
     if (!TIME_ZONES.includes(body.zone)) return send(400, { error: `${body.zone} isn't a time zone this printer knows.` })
     ;[vo.timezone, vo.timezoneSource] = [body.zone, 'operator']
     return send(200, timeZoneBody())
+  }
+  if (route === 'clock') {
+    if (Object.keys(body).length !== 1 || !['zone', '12', '24'].includes(body.clock))
+      return send(400, { error: 'Expected {"clock": "zone"}, "12", or "24".' })
+    return send(200, { clock: voClock(body.clock) })
   }
   if (route === 'update-now') {
     if (vo.refuseNext) {

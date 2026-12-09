@@ -6,12 +6,14 @@ import { setTheme, useThemePreference } from '../../lib/theme'
 import { deleteItem, getItem, VALVE_OIL_UI } from '../../state/database'
 import { Row, SettingsCard, TextField, UiToggleRow } from './common'
 import { useUiSetting } from './fluidd'
-import { browserLanguage, clockStore, LANGUAGES, languageStore, locale, setClock, setLanguage, t, type ClockChoice, type LangChoice } from '../../i18n'
+import { browserLanguage, LANGUAGES, languageStore, locale, setLanguage, t, type LangChoice } from '../../i18n'
 import { useStore } from '../../lib/store'
 import { poll, statusRequest, valveOil } from '../../state/valve-oil'
 import { voBrowserTimezone, VoStatusRequestError } from '../../qidi/vo-status'
 import { errorText } from '../../lib/browser'
 import { parseTimeZone, zoneClock, zoneGroups, zoneLabel, type TimeZoneStatus } from './time-zone'
+import { clockPick, type ClockPick } from './clock'
+import { pickClock, printerClock } from '../../state/printer-clock'
 import { ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon, PALETTE } from '../../lib/identity'
 import type { MessageKey } from '../../i18n'
 import { previewColor, useAccentColor, useCurrentIcon, useIcon } from '../../state/identity'
@@ -148,16 +150,29 @@ function LanguageRow() {
   )
 }
 
-/** 12- or 24-hour times, or the browser's. Kept in this browser; Fluidd has its own. */
+/** The printer's 12- or 24-hour clock, which Valve Oil UI, the VO screen, and Fluidd show. Hidden on an older Valve Oil
+ * whose status service has no clock. */
 function ClockRow() {
-  const choice = useStore(clockStore, (s) => s)
-  const sample = (clock: ClockChoice) => new Date(2000, 0, 1, 15, 4).toLocaleTimeString(locale(clock), { hour: 'numeric', minute: '2-digit' })
+  const clock = useStore(printerClock, (s) => s)
+  const [saving, setSaving] = useState(false)
+  if (!clock) return null
+  const sample = (hours: 12 | 24) => new Date(2000, 0, 1, 15, 4).toLocaleTimeString(locale(hours), { hour: 'numeric', minute: '2-digit' })
+  const pick = async (choice: ClockPick) => {
+    setSaving(true)
+    try {
+      await pickClock(choice)
+    } catch (e) {
+      toast(t('settings.general.clock_error', { error: errorText(e) }), 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
   return (
     <Row title={t('settings.general.clock')} sub={t('settings.general.clock_sub')}>
-      <select className="field w-auto" aria-label={t('settings.general.clock')} value={choice} onChange={(e) => setClock(e.target.value as ClockChoice)}>
-        <option value="auto">{t('settings.general.clock_auto', { example: sample('auto') })}</option>
-        <option value="12">{t('settings.general.clock_12', { example: sample('12') })}</option>
-        <option value="24">{t('settings.general.clock_24', { example: sample('24') })}</option>
+      <select className="field w-auto" aria-label={t('settings.general.clock')} value={clockPick(clock)} disabled={saving} onChange={(e) => void pick(e.target.value as ClockPick)}>
+        <option value="zone">{t('settings.general.clock_zone', { example: sample(clock.zone_hours) })}</option>
+        <option value="12">{t('settings.general.clock_12', { example: sample(12) })}</option>
+        <option value="24">{t('settings.general.clock_24', { example: sample(24) })}</option>
       </select>
     </Row>
   )
