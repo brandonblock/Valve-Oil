@@ -18,6 +18,23 @@
 # are sent HORIZON seconds ahead at most, so a call stops soon after the
 # sensor sees filament. Nothing here moves a motor or waits on the toolhead.
 #
+# A print that pauses without the operator asking gets the same alert: the
+# call when the pause settles, FIRST_REMINDER seconds later, then every
+# REMINDER seconds until REMIND_FOR seconds have passed, with the light
+# breathing amber. The pause settles once Klipper's G-code lock has been free
+# for PAUSE_SETTLE seconds, so a pause QIDI's automatic reload or Box
+# recovery resumes from by itself, inside the command that paused, gets no
+# call. It ends quietly when the print resumes or is cancelled. A load wait
+# during the pause, the operator loading the external spool, takes over, and
+# the pause plays nothing more. The pause's reason is read as it settles and
+# reported in `pause` until the print resumes or is cancelled; the UIs word
+# it.
+#
+# The operator's own pause stays quiet: one from Klipper's pause_resume/pause
+# endpoint (Moonraker's Pause, from Valve Oil UI, the VO screen, Fluidd, or
+# QIDI's app), or from a console script that is only PAUSE, M601, or M25.
+# Any other PAUSE alerts, also one inside a macro the operator ran.
+#
 # Saved variables:
 #   vo_load_alert_tune   a TUNES name (default knock), or off
 #   vo_load_alert_light  1 (default) uses the RGB light, 0 doesn't
@@ -25,6 +42,7 @@
 # VO_LOAD_ALERT_TEST [TUNE=] [PART=call|answer|both] plays a tune.
 
 import logging
+import time
 
 TUNE_VARIABLE = "vo_load_alert_tune"
 LIGHT_VARIABLE = "vo_load_alert_light"
@@ -101,6 +119,21 @@ WAIT_LIGHT = ("NEOPIXEL_ENABLE ENABLE=0\n"
 DONE_LIGHT = ("NEOPIXEL_ENABLE ENABLE=0\n"
               "NEOPIXEL_MODE M=1 RED=0 GREEN=255 BLUE=0")
 RESTORE_LIGHT = "VO_LIGHT_EFFECT"
+# How long Klipper's G-code lock must be free before a pause counts.
+PAUSE_SETTLE = 1.0
+# Console scripts that are the operator's own pause.
+OPERATOR_SCRIPTS = ("PAUSE", "M601", "M25")
+OPERATOR_ENDPOINTS = ("pause_resume/pause",)
+PRINT_STATES = ("printing", "paused")
+SPOOL_CHOICE = "gcode_macro _VO_START_SPOOL_CHOICE"
+STEP_LOSS = "vo_step_loss_monitor"
+STEP_LOSS_ACTIONS = ("pause", "recover")
+# QIDI's sub statuses that say why a print paused.
+SUB_STATUS_REASONS = {
+    "ext_filament_exhausted": "external_runout",
+    "box_filament_exhausted": "box_runout",
+    "auto_reloading_failed": "reload_failed",
+}
 LIGHT_COMMANDS = ("NEOPIXEL_ENABLE", "NEOPIXEL_MODE", "VO_LIGHT_EFFECT")
 TRUE_WORDS = ("1", "true", "yes", "on", "enable", "enabled")
 
@@ -137,6 +170,11 @@ class LoadAlert:
         self.last_answer = None
         self.light_lit = False
         self.restore_at = None
+        self.pause_resume = None
+        self.vendor_pause = None
+        # Nonzero while the operator's own pause request runs.
+        self.operator = 0
+        self.pause_wait = None
         self.gcode.register_command("VO_LOAD_ALERT_TEST",
                                     self.cmd_VO_LOAD_ALERT_TEST,
                                     desc=self.cmd_VO_LOAD_ALERT_TEST_help)
@@ -161,6 +199,57 @@ class LoadAlert:
             logging.info("vo_load_alert: active, beeper %s, light %s",
                          "found" if self.beeper else "missing",
                          "found" if self.has_light else "missing")
+        self._wrap_pause()
+
+    def _wrap_pause(self):
+        self.pause_resume = self.printer.lookup_object("pause_resume", None)
+        # QIDI's PAUSE macro takes the PAUSE name at klippy:connect, and
+        # vo_pause_timeout wraps it at klippy:ready, before or after this.
+        pause = self.gcode.register_command("PAUSE", None)
+        if self.pause_resume is None or pause is None:
+            if pause is not None:
+                self.gcode.register_command("PAUSE", pause)
+            logging.info("vo_load_alert: no PAUSE; pauses don't alert")
+            return
+        self.vendor_pause = pause
+        self.gcode.register_command(
+            "PAUSE", self.cmd_PAUSE,
+            desc=getattr(self.gcode, "gcode_help", {}).get("PAUSE"))
+        webhooks = self.printer.lookup_object("webhooks", None)
+        endpoints = getattr(webhooks, "_endpoints", None)
+        if not isinstance(endpoints, dict):
+            logging.info("vo_load_alert: Klipper's endpoints not found; the"
+                         " operator's pause alerts too")
+            return
+        for path in OPERATOR_ENDPOINTS:
+            if path in endpoints:
+                endpoints[path] = self._operator_endpoint(endpoints[path])
+        if "gcode/script" in endpoints:
+            endpoints["gcode/script"] = self._operator_script(
+                endpoints["gcode/script"])
+
+    def _operator_endpoint(self, handler):
+        def handle(web_request):
+            self.operator += 1
+            try:
+                return handler(web_request)
+            finally:
+                self.operator -= 1
+        return handle
+
+    def _operator_script(self, handler):
+        operator = self._operator_endpoint(handler)
+
+        def handle(web_request):
+            try:
+                script = web_request.get_str("script")
+            except Exception:
+                script = None
+            if isinstance(script, str) \
+                    and script.strip().upper() in OPERATOR_SCRIPTS:
+                return operator(web_request)
+            return handler(web_request)
+        return handle
 
     # -------------------------------------------------------------- settings
     def _variables(self):
@@ -192,6 +281,12 @@ class LoadAlert:
     def _detected(self, eventtime):
         return self._status(SENSOR, eventtime).get("filament_detected")
 
+    def _paused(self):
+        return bool(getattr(self.pause_resume, "is_paused", False))
+
+    def _print_state(self, eventtime):
+        return self._status("print_stats", eventtime).get("state")
+
     def _waiting_step(self, eventtime):
         task = self._status("multi_color_controller", eventtime).get("task")
         return hasattr(task, "get") and task.get("current_step") in WAIT_STEPS
@@ -205,6 +300,8 @@ class LoadAlert:
                 self._pump(eventtime)
             if self.watching:
                 self._watch(eventtime)
+            if self.pause_wait is not None:
+                self._watch_pause(eventtime)
             if self.restore_at is not None and eventtime >= self.restore_at:
                 self.restore_at = None
                 self._light(RESTORE_LIGHT)
@@ -215,7 +312,7 @@ class LoadAlert:
         if self.queue:
             return eventtime + PLAY_CHECK
         if self.episode is not None or self.wait_seen is not None \
-                or self.restore_at is not None:
+                or self.restore_at is not None or self.pause_wait is not None:
             return min(eventtime + WAIT_CHECK, self.restore_at or
                        self.reactor.NEVER)
         return eventtime + IDLE_CHECK if self.watching else self.reactor.NEVER
@@ -290,6 +387,104 @@ class LoadAlert:
         self._cancel()
         logging.info("vo_load_alert: the wait ended without filament")
         if self.light_lit:
+            self.restore_at = None
+            self._light(RESTORE_LIGHT)
+            self.light_lit = False
+
+    # ----------------------------------------------------------------- pause
+    def cmd_PAUSE(self, gcmd):
+        was_paused = self._paused()
+        operator = self.operator > 0
+        step_loss = getattr(self.printer.lookup_object(STEP_LOSS, None),
+                            "action", None) in STEP_LOSS_ACTIONS
+        try:
+            self.vendor_pause(gcmd)
+        finally:
+            if self._paused() and not was_paused:
+                self._paused_now(operator, step_loss)
+
+    def _paused_now(self, operator, step_loss):
+        eventtime = self.reactor.monotonic()
+        if operator:
+            self.pause_wait = None
+            logging.info("vo_load_alert: the operator paused the print")
+            return
+        if self._print_state(eventtime) not in PRINT_STATES:
+            return
+        self.pause_wait = {"since": time.time(), "free_since": None,
+                           "step_loss": step_loss, "reason": None,
+                           "step": "", "start": None, "next_call": None,
+                           "calls": 0, "tune": None, "light": False,
+                           "taken_over": False}
+        self._wake()
+
+    def _watch_pause(self, eventtime):
+        wait = self.pause_wait
+        if not self._paused() \
+                or self._print_state(eventtime) not in PRINT_STATES:
+            self._end_pause()
+            return
+        if wait["reason"] is None:
+            if self.gcode.get_mutex().test():
+                wait["free_since"] = None
+                return
+            if wait["free_since"] is None:
+                wait["free_since"] = eventtime
+                return
+            if eventtime - wait["free_since"] < PAUSE_SETTLE:
+                return
+            self._settle_pause(eventtime)
+        if self.episode is not None:
+            # A load wait plays its own call and answer.
+            wait["taken_over"] = True
+        if wait["taken_over"]:
+            return
+        if eventtime >= wait["next_call"] \
+                and eventtime - wait["start"] <= REMIND_FOR:
+            if wait["tune"] is not None:
+                self._play(wait["tune"], "call", eventtime)
+            wait["next_call"] = eventtime + (
+                REMINDER if wait["calls"] else FIRST_REMINDER)
+            wait["calls"] += 1
+
+    def _settle_pause(self, eventtime):
+        wait = self.pause_wait
+        wait["reason"], wait["step"] = self._reason(eventtime, wait)
+        wait["tune"] = self._tune()
+        wait["light"] = self.has_light and self._light_on()
+        wait["start"] = wait["next_call"] = eventtime
+        logging.info("vo_load_alert: the print paused (%s%s; tune %s,"
+                     " light %s)", wait["reason"],
+                     " " + wait["step"] if wait["step"] else "",
+                     wait["tune"] or OFF, "on" if wait["light"] else "off")
+        if wait["light"] and self.episode is None:
+            self.restore_at = None
+            self._light(WAIT_LIGHT)
+            self.light_lit = True
+
+    def _reason(self, eventtime, wait):
+        """Why the print paused, and the Box step for box_step."""
+        choice = self.printer.lookup_object(SPOOL_CHOICE, None)
+        if _truthy(getattr(choice, "variables", {}).get("pending")):
+            return "spool_choice", ""
+        sub = self._status("print_stats_manager", eventtime).get("sub_status")
+        if sub in SUB_STATUS_REASONS:
+            return SUB_STATUS_REASONS[sub], ""
+        task = self._status("multi_color_controller", eventtime).get("task")
+        if hasattr(task, "get") and task.get("is_paused"):
+            return "box_step", str(task.get("current_step") or "")
+        if wait["step_loss"]:
+            return "step_loss", ""
+        return "paused_by_print", ""
+
+    def _end_pause(self):
+        wait = self.pause_wait
+        self.pause_wait = None
+        if wait["reason"] is None or wait["taken_over"]:
+            return
+        logging.info("vo_load_alert: the pause ended")
+        self._cancel()
+        if self.light_lit and self.episode is None:
             self.restore_at = None
             self._light(RESTORE_LIGHT)
             self.light_lit = False
@@ -376,7 +571,21 @@ class LoadAlert:
                           % (tune, part))
 
     def get_status(self, eventtime):
-        return {"waiting": self.episode is not None}
+        wait = self.pause_wait
+        pause = None
+        if wait is not None and wait["reason"] is not None:
+            pause = {"reason": wait["reason"], "step": wait["step"],
+                     "since": wait["since"]}
+        return {"waiting": self.episode is not None, "pause": pause}
+
+
+def _truthy(value):
+    if isinstance(value, str):
+        return value.strip().lower() in TRUE_WORDS
+    try:
+        return float(value) != 0
+    except (TypeError, ValueError):
+        return False
 
 
 def load_config(config):

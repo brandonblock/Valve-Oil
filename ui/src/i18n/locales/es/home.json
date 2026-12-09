@@ -44,12 +44,46 @@
   },
   "runout": {
     "title": "{{slot}} se quedó sin filamento",
-    "hint": "Continúa desde otra ranura cargada, o carga una bobina nueva en {{slot}} y continúa desde ella. Reanudar vuelve a intentar {{slot}}.",
+    "title_external": "La bobina externa se quedó sin filamento",
+    "hint": "Continúa desde una ranura de {{family}} de cualquier color, desde la bobina externa o desde una bobina nueva en {{slot}}. Reanudar vuelve a intentar {{slot}}.",
+    "hint_any": "El filamento de {{slot}} no tiene material asignado, así que se ofrecen todas las ranuras cargadas. Reanudar vuelve a intentar {{slot}}.",
+    "hint_external": "Continúa desde una ranura del Box de {{family}}, o carga la bobina externa y reanuda.",
+    "hint_external_any": "La bobina externa no tiene filamento asignado, así que se ofrecen todas las ranuras cargadas del Box. O carga la bobina externa y reanuda.",
+    "hub_note": "Una ranura del Box carga a través del hub del Box, así que su tubo tiene que llegar al cabezal.",
     "continuing": "Cargando {{slot}} y reanudando la impresión…",
+    "continuing_external": "Calentando la boquilla. Empuja el filamento de la bobina externa en el cabezal, y la impresión se reanuda cuando esté cargado.",
+    "external": "Bobina externa",
+    "external_sub": "Empuja su filamento cuando la boquilla esté caliente",
     "same_filament": "Mismo filamento",
     "refilled": "Bobina nueva",
     "unknown_filament": "Filamento desconocido",
-    "none_loaded": "Ninguna ranura del Box tiene filamento. Carga una bobina para continuar."
+    "none_family": "Ninguna ranura cargada tiene {{family}}. Carga una bobina para continuar.",
+    "none_loaded": "Ninguna ranura del Box tiene filamento. Carga una bobina para continuar.",
+    "none_external": "Ninguna ranura del Box tiene {{family}}. Carga la bobina externa y reanuda.",
+    "none_external_any": "Ninguna ranura del Box tiene filamento. Carga la bobina externa y reanuda."
+  },
+  "pause_reason": {
+    "external_runout": {
+      "title": "La bobina externa se quedó sin filamento",
+      "body": "Su filamento se acabó en el cabezal. Carga la bobina externa y luego reanuda."
+    },
+    "reload_failed": {
+      "title": "El Box no pudo recargar",
+      "body": "Una ranura del Box se quedó sin filamento y la recarga automática no cargó otra ranura. Carga una bobina y luego reanuda."
+    },
+    "box_step": {
+      "title": "El QIDI Box se detuvo",
+      "body": "{{step}}. Soluciónalo en la tarjeta del Box y luego reanuda.",
+      "raw": "Paso {{step}}"
+    },
+    "step_loss": {
+      "title": "Un motor se saltó pasos",
+      "body": "Puede que el cabezal no esté en su posición. Reanudar hace home en X e Y primero."
+    },
+    "paused_by_print": {
+      "title": "La impresión se pausó sola",
+      "body": "El archivo de impresión o una macro la pausó, como para un cambio de filamento. Reanuda cuando estés listo."
+    }
   },
   "spool_choice": {
     "title": "Hay filamento cargado desde la bobina externa",

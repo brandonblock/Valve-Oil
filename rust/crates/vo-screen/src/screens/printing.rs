@@ -1,10 +1,12 @@
 //! Printing (mockup `printing`, approved 2026-12-06): the slicer's picture filling up as the print rises beside the
 //! percentage, layer, and time left; tiles for speed, flow, filament used, and fans; Pause, Tune, and Cancel; and a
 //! column with each heater's reading, power, and last ten minutes. Touching a heater opens the chart of all of them.
+//! While the print is paused on its own, a card in place of the tiles says why and what to do.
 
 use super::frame::CONTENT;
 use super::print_flow::PrintView;
 use super::Action;
+use crate::data::box_model;
 use crate::data::format;
 use crate::data::job::{FileMeta, Job, JobState};
 use crate::data::printer::{trend, Heater, Trend};
@@ -16,6 +18,7 @@ use crate::gfx::text::{baseline, TextStyle};
 use crate::ui::frame::Ui;
 use crate::ui::step::Step;
 use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, SEMIBOLD};
+use serde_json::Value;
 
 const GAP: f32 = 12.0;
 const COLUMN: f32 = 232.0;
@@ -111,11 +114,15 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintVi
     let left = job.remaining(meta).map(format::duration).unwrap_or_else(|| "—".into());
     widgets::text_runs(ui, nums.x, baseline(y, 24.0, 16.0), &[(&left, line, ink, 0.0), ("left", line, ink_3, 5.0)]);
 
-    // The live tiles, or while paused with a message, the message (VO UI's job card shows it while not printing).
+    // The live tiles, or while paused, why the print paused on its own, or Klipper's message (VO UI's job card shows
+    // it while not printing).
     let tiles = Rect::new(inner.x, pic.bottom() + GAP, inner.w, 77.0);
     let message = s.printer.text("print_stats", "message").trim().to_string();
     let resuming = s.printer.get("vo_pause_timeout", "resuming").as_bool() == Some(true);
-    if job.state == JobState::Paused && !message.is_empty() && !resuming {
+    let paused = job.state == JobState::Paused && !resuming;
+    if let Some(reason) = pause_reason(s).filter(|_| paused) {
+        pause_card(ui, tiles, &reason);
+    } else if paused && !message.is_empty() {
         message_box(ui, tiles, &message, false);
     } else {
         let tile_w = (inner.w - 3.0 * 8.0) / 4.0;
@@ -197,6 +204,68 @@ pub fn message_box(ui: &mut Ui<Action>, r: Rect, message: &str, error: bool) {
     let max = ((inner.h / lh(14.0)).floor() as usize).max(1);
     for (i, line) in widgets::wrap(ui, message, &style, inner.w, max).iter().enumerate() {
         widgets::text(ui, inner.x, inner.y + i as f32 * lh(14.0), lh(14.0), line, style, ink);
+    }
+}
+
+/// Why the print paused on its own and what to do, as VO UI's pause card says it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PauseReason {
+    pub title: &'static str,
+    pub body: String,
+    /// The Box's last error, after a Box step failed.
+    pub error: Option<String>,
+}
+
+/// `vo_load_alert`'s reason for a pause the operator didn't ask for, unless a screen of its own shows it (a Box slot
+/// runout, the start's spool question). None for the operator's own pause.
+pub fn pause_reason(s: &State) -> Option<PauseReason> {
+    let pause = s.printer.get("vo_load_alert", "pause");
+    let step = pause.get("step").and_then(Value::as_str).unwrap_or("");
+    let (title, body) = match pause.get("reason").and_then(Value::as_str)? {
+        "external_runout" => (
+            "The external spool ran out",
+            "Its filament ran out at the toolhead. Load the external spool, then resume.".to_string(),
+        ),
+        "reload_failed" => (
+            "The Box couldn't reload",
+            "A Box slot ran out and the automatic reload didn't load another slot. Load a spool, then resume.".into(),
+        ),
+        "box_step" => {
+            let step = box_model::failed_step_text(&s.printer, step);
+            let error = box_model::last_error_text(&s.console);
+            let body = format!("{step}. Fix it on the Box card, then resume.");
+            return Some(PauseReason { title: "The QIDI Box stopped", body, error });
+        }
+        "step_loss" => ("A motor slipped", "The toolhead may be off position. Resume homes X and Y first.".into()),
+        "paused_by_print" => (
+            "The print paused itself",
+            "The print file or a macro paused it, as for a filament change. Resume when you're ready.".into(),
+        ),
+        _ => return None,
+    };
+    Some(PauseReason { title, body, error: None })
+}
+
+/// The pause card in the warning color: the reason, what to do, and the Box's error, centred in `r`.
+fn pause_card(ui: &mut Ui<Action>, r: Rect, reason: &PauseReason) {
+    let t = ui.theme;
+    ui.push(Step::Box { r, radius: 8.0, fill: t.warn_tint, ring: None });
+    let inner = r.inset_xy(12.0, 7.0);
+    let (title_h, line_h) = (14.0 * 1.25, 12.0 * 1.25);
+    let style = TextStyle::new(12.0, 400);
+    let room = (((inner.h - title_h) / line_h).floor() as usize).max(1);
+    let error = reason.error.as_ref().filter(|_| room > 1);
+    let body = widgets::wrap(ui, &reason.body, &style, inner.w, room - error.is_some() as usize);
+    let lines = body.len() + error.is_some() as usize;
+    let mut y = inner.center_y() - (title_h + lines as f32 * line_h) / 2.0;
+    widgets::text_fit(ui, inner.x, y, title_h, reason.title, TextStyle::new(14.0, BOLD), t.warn, inner.w);
+    y += title_h;
+    for line in &body {
+        widgets::text(ui, inner.x, y, line_h, line, style, t.ink);
+        y += line_h;
+    }
+    if let Some(e) = error {
+        widgets::text_fit(ui, inner.x, y, line_h, e, style, t.ink_2, inner.w);
     }
 }
 
@@ -314,5 +383,31 @@ fn spark_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
     if let Some(log) = log {
         let spark = Rect::new(inner.x, inner.bottom() - 30.0, inner.w, 30.0);
         widgets::spark(ui, spark, log, color, (target > 0.0).then_some(target as f32), 10.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn pause_reasons_read_as_vo_ui_says_them() {
+        let mut s = State::default();
+        s.printer.merge(&json!({"vo_load_alert": {"waiting": false, "pause": null}}));
+        assert_eq!(pause_reason(&s), None, "the operator's own pause");
+        for screen in ["box_runout", "spool_choice"] {
+            s.printer.merge(&json!({"vo_load_alert": {"pause": {"reason": screen, "step": "", "since": 1.0}}}));
+            assert_eq!(pause_reason(&s), None, "{screen} has a screen of its own");
+        }
+        s.printer.merge(&json!({"vo_load_alert": {"pause": {"reason": "external_runout", "step": "", "since": 1.0}}}));
+        assert_eq!(pause_reason(&s).unwrap().title, "The external spool ran out");
+        s.console = vec!["!! Code:QDE_004_006; Message:Extruder loading failure.".into()];
+        s.printer.merge(&json!({"vo_load_alert": {"pause": {"reason": "box_step", "step": "EXT_CUT", "since": 1.0}}}));
+        let r = pause_reason(&s).unwrap();
+        assert_eq!(r.body, "Cutting filament failed. Fix it on the Box card, then resume.");
+        assert_eq!(r.error.as_deref(), Some("Extruder loading failure. (QDE_004_006)"));
+        s.printer.merge(&json!({"vo_load_alert": {"pause": {"reason": "box_step", "step": "BOX_NEW", "since": 1.0}}}));
+        assert_eq!(pause_reason(&s).unwrap().body, "Step BOX_NEW. Fix it on the Box card, then resume.");
     }
 }

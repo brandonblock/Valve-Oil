@@ -1,5 +1,5 @@
 //! The screens around Printing (mockups `print-start`, `tune`, `objects`, `runout`, `finished`, `cancel-ask`, and
-//! `temps-chart`, approved 2026-12-06): the print start's stages, Tune, leaving objects out, a pause after a Box
+//! `temps-chart`, approved 2026-12-06): the print start's stages, Tune, leaving objects out, a pause after a
 //! runout, the print start's question about the external spool, a finished print, and the heaters' chart. Their state while the operator uses them is [`PrintView`], part
 //! of what the operator is looking at; their touches are [`PrintAction`]s, which `app::print_flow` carries out with
 //! VO UI's commands.
@@ -23,6 +23,7 @@ use crate::data::format;
 use crate::data::heaters::{self, TargetRange};
 use crate::data::job::{Job, JobState};
 use crate::data::printer::{Klippy, Printer};
+use crate::data::qbox::EXTERNAL_SLOT;
 use crate::data::start_stages::{self, Stage};
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
@@ -193,23 +194,43 @@ impl From<PrintAction> for Action {
 }
 
 /// A runout pause as `vo_box_runout_continue` reports it (VO UI's `useRunout`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Runout {
+    /// The slot that ran out, [`EXTERNAL_SLOT`] for the external spool.
     pub slot: usize,
+    /// The family of the filament that ran out, empty when it isn't known.
+    pub family: String,
+    /// The slots the printer offers to continue from, in its order, [`EXTERNAL_SLOT`] for the external spool.
+    pub choices: Vec<usize>,
+    /// The slot QIDI's reload would pick, first in `choices`.
+    pub suggested: Option<usize>,
     pub continuing: Option<usize>,
     pub error: String,
 }
 
-/// `useRunout`: the print is paused because its Box slot ran out.
+impl Runout {
+    /// The external spool ran out, rather than a Box slot.
+    pub fn external(&self) -> bool {
+        self.slot == EXTERNAL_SLOT
+    }
+}
+
+/// `useRunout`: the print is paused because a Box slot ran out, or the external spool with a Box connected.
 pub fn runout(p: &Printer) -> Option<Runout> {
     let r = p.status.get("vo_box_runout_continue")?;
     if p.text("print_stats", "state") != "paused" || r.get("runout").and_then(|v| v.as_bool()) != Some(true) {
         return None;
     }
-    let slot = r.get("runout_slot").and_then(|v| v.as_i64()).filter(|s| *s >= 0)? as usize;
+    let slot_at = |key: &str| r.get(key).and_then(|v| v.as_i64()).filter(|s| *s >= 0).map(|s| s as usize);
+    let choices = r.get("choices").and_then(|v| v.as_array()).map_or_else(Vec::new, |a| {
+        a.iter().filter_map(|v| v.as_i64()).filter(|s| *s >= 0).map(|s| s as usize).collect()
+    });
     Some(Runout {
-        slot,
-        continuing: r.get("continuing").and_then(|v| v.as_i64()).filter(|s| *s >= 0).map(|s| s as usize),
+        slot: slot_at("runout_slot")?,
+        family: r.get("family").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        choices,
+        suggested: slot_at("suggested"),
+        continuing: slot_at("continuing"),
         error: r.get("error").and_then(|v| v.as_str()).unwrap_or("").to_string(),
     })
 }
@@ -285,7 +306,7 @@ pub fn bar(s: &State, view: &PrintView, job: &Job) -> Option<Bar> {
         Screen::Tune => Some(Bar { back: back("Tune"), progress, ..Bar::default() }),
         Screen::Objects => Some(Bar { back: back("Objects"), progress, ..Bar::default() }),
         Screen::Runout(r) => {
-            let slot = crate::data::qbox::slot_label(r.slot);
+            let slot = if r.external() { "external spool".to_string() } else { crate::data::qbox::slot_label(r.slot) };
             Some(Bar { status: format!("Paused · {slot} ran out"), warn: true, progress, ..Bar::default() })
         }
         Screen::SpoolChoice => Some(Bar {
@@ -413,7 +434,7 @@ pub fn warm(ui: &mut Ui<Action>, s: &State) {
     start::draw(ui, s, &job, &stages);
     tune::draw(ui, s, &view);
     objects::draw(ui, s, &view);
-    let r = Runout { slot: 0, continuing: None, error: String::new() };
+    let r = Runout { slot: 0, choices: vec![EXTERNAL_SLOT], ..Runout::default() };
     runout::draw(ui, s, &view, &r);
     spool_choice::draw(ui, s, &view);
     finished::draw(ui, s, &job);
@@ -505,16 +526,25 @@ mod tests {
         v.page = Page::Tune;
         assert_eq!(screen(&s, &v, &Job::read(&s.printer)), Some(Screen::Tune));
         v.page = Page::Main;
-        s.printer.merge(&json!({"print_stats": {"state": "paused"}, "vo_box_runout_continue": {"runout": true, "runout_slot": 1, "continuing": -1, "error": ""}}));
-        assert_eq!(
-            screen(&s, &v, &Job::read(&s.printer)),
-            Some(Screen::Runout(Runout { slot: 1, continuing: None, error: String::new() }))
-        );
+        s.printer.merge(&json!({"print_stats": {"state": "paused"}, "vo_box_runout_continue": {"runout": true, "source": "box", "tool": 1, "runout_slot": 1, "family": "PLA", "choices": [3, 0, 16], "suggested": 3, "continuing": -1, "error": ""}}));
+        let r = Runout {
+            slot: 1,
+            family: "PLA".into(),
+            choices: vec![3, 0, EXTERNAL_SLOT],
+            suggested: Some(3),
+            ..Runout::default()
+        };
+        assert_eq!(screen(&s, &v, &Job::read(&s.printer)), Some(Screen::Runout(r)));
         s.printer.set_objects(&json!({"objects": ["print_stats", "vo_box_runout_continue", spool_choice::MACRO]}));
         s.printer.merge(&json!({spool_choice::MACRO: {"pending": 1}}));
         assert_eq!(screen(&s, &v, &Job::read(&s.printer)), Some(Screen::SpoolChoice), "the start's question first");
         s.printer.merge(&json!({spool_choice::MACRO: {"pending": 0}}));
         assert!(matches!(screen(&s, &v, &Job::read(&s.printer)), Some(Screen::Runout(_))), "answered");
+        s.printer.merge(&json!({"vo_box_runout_continue": {"source": "external", "runout_slot": 16, "choices": [0], "suggested": -1}}));
+        let Some(Screen::Runout(r)) = screen(&s, &v, &Job::read(&s.printer)) else {
+            panic!("the external spool ran out")
+        };
+        assert!(r.external() && r.suggested.is_none() && r.choices == [0]);
         s.printer.merge(&json!({"print_stats": {"state": "complete"}}));
         assert_eq!(screen(&s, &v, &Job::read(&s.printer)), Some(Screen::Finished));
         s.printer.merge(&json!({"print_stats": {"state": "standby", "filename": ""}}));

@@ -11,6 +11,7 @@ import { TuneDialog } from '../components/printing/TunePanel'
 import { ExcludeObjectsButton } from '../components/printing/ExcludeObjects'
 import { PauseAtLayerButton } from '../components/printing/PauseAtLayer'
 import { RunoutContinue } from '../components/printing/RunoutContinue'
+import { PauseReason } from '../components/printing/PauseReason'
 import { StartStages } from '../components/printing/StartStages'
 import { StartSpoolChoice } from '../components/printing/StartSpoolChoice'
 import { CameraDeck } from '../components/home-deck/CameraDeck'
@@ -24,8 +25,7 @@ import { PhoneFoldTitle, usePhoneFold } from '../components/home-deck/fold'
 import { attempt } from '../components/toast'
 import { client, onKlippyReady, runGcode, useConnected } from '../state/printer'
 import { useBoxPresent } from '../state/box'
-import { jobProgress, remainingSeconds, useJob, useResuming, useStartSpoolChoice, useStartStages } from '../state/job'
-import { useRunout } from '../state/runout'
+import { jobProgress, remainingSeconds, useJob, usePauseReason, useResuming, useRunout, useStartSpoolChoice, useStartStages } from '../state/job'
 import { fileHistory, thumbnailUrl, useFileMeta, useFiles, useGcodesFile, useHistory, type HistoryJob } from '../state/files'
 import { discardPowerLoss, resumeAllowedNow, resumePowerLoss, usePowerLossOffer, type PowerLossOffer } from '../state/power-loss'
 import { displayName, fmtAgo, fmtDuration, fmtEta } from '../lib/format'
@@ -119,6 +119,7 @@ export function JobCard() {
   const reported = useResuming()
   const resuming = job.state === 'paused' ? (reported ?? (resumeSent ? { heating: false, target: 0 } : null)) : null
   const runout = useRunout()
+  const pause = usePauseReason()
   const spoolChoice = useStartSpoolChoice()
   // While the print start runs, its stages stand in for the progress, which hasn't begun.
   const stages = useStartStages()
@@ -183,6 +184,7 @@ export function JobCard() {
       </div>
       {job.message && job.state !== 'printing' && !resuming && <div className={`rounded-lg px-3 py-2 text-ink ${job.state === 'error' ? 'tone-bad' : 'tone-warn'}`}>{job.message}</div>}
       {runout && <RunoutContinue runout={runout} resuming={!!resuming} />}
+      {pause && <PauseReason pause={pause} resuming={!!resuming} onResume={resume} />}
       {spoolChoice && <StartSpoolChoice resuming={!!resuming} onResume={resume} onCancel={confirmCancel} />}
       {!finished ? (
         <>
@@ -217,8 +219,8 @@ export function JobCard() {
               <button className="btn btn-primary btn-lg px-2!" disabled>
                 <Loader2 size={14} className="spin" /> {t('home.job.resuming_button')}
               </button>
-            ) : spoolChoice ? null : job.state === 'paused' ? (
-              // The start's spool question above has its own resume.
+            ) : spoolChoice || pause ? null : job.state === 'paused' ? (
+              // The start's spool question and the pause card above have their own resume.
               <button className="btn btn-primary btn-lg px-2!" onClick={resume}>
                 <Play size={14} /> {t('home.job.resume')}
               </button>
