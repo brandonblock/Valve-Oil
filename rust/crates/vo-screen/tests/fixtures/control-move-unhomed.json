@@ -35,7 +35,8 @@
    "filament_diameter": 1.75,
    "min_temp": 0,
    "max_temp": 375,
-   "target_max_temp": 350
+   "target_max_temp": 350,
+   "min_extrude_temp": 135
   },
   "heater_bed": {
    "min_temp": -100,
@@ -79,7 +80,8 @@
   "extruder": {
    "temperature": 212.4,
    "target": 250,
-   "power": 0
+   "power": 0,
+   "can_extrude": true
   },
   "heater_bed": {
    "temperature": 58.1,
