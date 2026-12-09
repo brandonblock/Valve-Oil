@@ -4187,17 +4187,7 @@ def _reject_operation_unsafe_for_compare(operation_id: str, *, spec: SystemOptim
         _reject_symlink_path(_map_path(root, spec.apt_sources.file), root=root)
         return
     if operation_id == "qidiclient_static_gifs":
-        destination = _map_path(root, spec.qidiclient_static_gifs.destination)
-        _reject_symlink_path(destination, root=root)
-        archive_path = Path(spec.qidiclient_static_gifs.archive)
-        if archive_path.exists():
-            try:
-                with tarfile.open(archive_path, "r:gz") as archive:
-                    for member in archive.getmembers():
-                        if member.isfile():
-                            _reject_symlink_path(destination / member.name, root=root)
-            except tarfile.TarError as exc:
-                raise SystemOptimizationError("qidiclient static GIF archive could not be read.") from exc
+        _gif_archive_hashes_safe_to_compare(spec=spec, root=root)
         return
     if operation_id in GUARDED_FILE_PATCHES:
         _reject_symlink_path(_map_path(root, GUARDED_FILE_PATCHES[operation_id].file(spec)), root=root)
@@ -4221,6 +4211,12 @@ def _dry_run_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, ro
 
 
 def _operation_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, root: Path, run, block_qidi_updates: bool | None = None) -> bool:
+    if operation_id == "qidiclient_static_gifs":
+        # One read of the archive serves both the symlink refusal and the compare.
+        archive_hashes = _gif_archive_hashes_safe_to_compare(spec=spec, root=root)
+        return archive_hashes is None or not _gifs_match_archive(
+            _map_path(root, spec.qidiclient_static_gifs.destination), archive_hashes
+        )
     _reject_operation_unsafe_for_compare(operation_id, spec=spec, root=root)
     if operation_id == "dns":
         resolv = _map_path(root, spec.dns.resolv_conf)
@@ -4237,11 +4233,6 @@ def _operation_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, 
     if operation_id == "apt_sources":
         path = _map_path(root, spec.apt_sources.file)
         return not path.exists() or path.read_text(encoding="utf-8") != spec.apt_sources.content
-    if operation_id == "qidiclient_static_gifs":
-        return not _gifs_match_archive(
-            _map_path(root, spec.qidiclient_static_gifs.destination),
-            Path(spec.qidiclient_static_gifs.archive),
-        )
     if operation_id in GUARDED_FILE_PATCHES:
         guarded = GUARDED_FILE_PATCHES[operation_id]
         path = _map_path(root, guarded.file(spec))
@@ -4780,18 +4771,40 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
     return {}
 
 
-def _gifs_match_archive(destination: Path, archive_relative_path: Path) -> bool:
-    archive_path = archive_relative_path
-    if not archive_path.is_absolute():
-        archive_path = Path(__file__).resolve().parents[1] / archive_relative_path
+def _gif_archive_path(spec: SystemOptimizationsSpec) -> Path:
+    """The bundle's GIF archive. The manifest names it relative to installer/, as the apply reads it."""
+    archive = Path(spec.qidiclient_static_gifs.archive)
+    return archive if archive.is_absolute() else Path(__file__).resolve().parents[1] / archive
+
+
+def _gif_archive_hashes_safe_to_compare(*, spec: SystemOptimizationsSpec, root: Path) -> dict[str, str] | None:
+    """The archive's member hashes, after refusing a symlink at the destination or at any member under it.
+
+    None when the bundle has no archive, which leaves the operation to the apply's own checks.
+    """
+    destination = _map_path(root, spec.qidiclient_static_gifs.destination)
+    _reject_symlink_path(destination, root=root)
+    archive_path = _gif_archive_path(spec)
+    if not archive_path.exists():
+        return None
     try:
-        for relative, expected in _archive_file_hashes(archive_path).items():
+        hashes = _archive_file_hashes(archive_path)
+    except (OSError, tarfile.TarError) as exc:
+        raise SystemOptimizationError("qidiclient static GIF archive could not be read.") from exc
+    for relative in hashes:
+        _reject_symlink_path(destination / relative, root=root)
+    return hashes
+
+
+def _gifs_match_archive(destination: Path, archive_hashes: dict[str, str]) -> bool:
+    try:
+        for relative, expected in archive_hashes.items():
             target = destination / relative
             if not target.exists() or not target.is_file():
                 return False
             if hashlib.sha256(target.read_bytes()).hexdigest() != expected:
                 return False
-    except (OSError, tarfile.TarError):
+    except OSError:
         return False
     return True
 
