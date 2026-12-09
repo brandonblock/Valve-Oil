@@ -368,9 +368,10 @@ class RpcFailure(Exception):
 class FakeMoonraker:
     """Moonraker's HTTP API on 127.0.0.1:7125 and its Unix socket under a `Printer`'s root.
 
-    `objects` answers /printer/objects/query (each name unquoted); `routes` maps "GET /path" or "POST /path" to a JSON
-    answer or a (status, JSON) pair, or to a function of the request's body that returns one; `methods` maps a JSON-RPC
-    method on the socket to its result, or to a function of the params that returns it or raises `RpcFailure`. With
+    `objects` answers /printer/objects/query (each name unquoted); `routes` maps "GET /path", "POST /path", or
+    "DELETE /path" to a JSON answer or a (status, JSON) pair, or to a function of the request's body that returns one;
+    `methods` maps a JSON-RPC method on the socket to its result, or to a function of the params that returns it or
+    raises `RpcFailure`. With
     `drop` set, HTTP connections close without an answer, as a stuck or restarting Moonraker drops them, so a client
     sees no answer rather than an error. Every request is recorded in `requests` as (method, path or RPC method,
     body or params), and each RPC call also in `calls` as (time.monotonic(), method, params). With `http=False` only the
@@ -433,6 +434,9 @@ class FakeMoonraker:
 
             def do_POST(self) -> None:
                 self._answer("POST")
+
+            def do_DELETE(self) -> None:
+                self._answer("DELETE")
 
         self.http = None
         if http:

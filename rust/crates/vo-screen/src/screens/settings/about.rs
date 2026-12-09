@@ -1,4 +1,4 @@
-//! Settings → About: the printer's time zone (`time_zone`), then the versions VO UI's Settings → About lists that the
+//! Settings → About: the printer's time zone and clock (`time_zone`), then the versions VO UI's Settings → About lists that the
 //! printer reports, Valve Oil's release (with its dev build) and the QIDI firmware from the status service, and
 //! Klipper's, Moonraker's, and the host name from Moonraker.
 
@@ -11,7 +11,7 @@ use crate::ui::frame::Ui;
 use crate::ui::step::Step;
 use crate::ui::widgets::{self, lh, SEMIBOLD};
 
-const ROW: f32 = 56.0;
+const ROW: f32 = 52.0;
 
 /// The rows: (name, value or None when unknown, a note under the value).
 pub fn rows(s: &State) -> Vec<(&'static str, Option<String>, Option<String>)> {
@@ -39,8 +39,14 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
     let t = ui.theme;
     let (line, ink, ink_2, ink_3) = (t.line, t.ink, t.ink_2, t.ink_3);
     let rows = rows(s);
-    super::time_zone::row(ui, s, Rect::new(c.x, c.y, c.w, super::time_zone::ROW_CARD));
-    let top = c.y + super::time_zone::ROW_CARD + 12.0;
+    // The time zone and the clock share a card.
+    let (zone_h, clock_h) = (super::time_zone::ROW_CARD, super::time_zone::CLOCK_ROW);
+    let first = Rect::new(c.x, c.y, c.w, zone_h + 1.0 + clock_h);
+    widgets::card(ui, first);
+    super::time_zone::row(ui, s, Rect::new(c.x, c.y, c.w, zone_h));
+    ui.push(Step::Box { r: Rect::new(c.x, c.y + zone_h, c.w, 1.0), radius: 0.0, fill: line, ring: None });
+    super::time_zone::clock_row(ui, s, Rect::new(c.x, c.y + zone_h + 1.0, c.w, clock_h));
+    let top = first.bottom() + 12.0;
     let r = Rect::new(c.x, top, c.w, rows.len() as f32 * ROW);
     widgets::card(ui, r);
     // Before the status service has answered, Valve Oil's own versions are still coming.

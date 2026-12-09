@@ -42,7 +42,7 @@ pub struct Bar {
 
 /// The top bar's title area, left of the clock, which a screen with its own title draws in.
 pub fn title_area(ui: &Ui<Action>, s: &State) -> Rect {
-    let clock_w = ui.measure(&format::clock(s.now), &TextStyle::new(15.0, SEMIBOLD));
+    let clock_w = ui.measure(&format::clock(s.now, s.twelve_hour), &TextStyle::new(15.0, SEMIBOLD));
     let title_x = RAIL + 16.0;
     Rect::new(title_x, 0.0, clock_right(ui, s) - clock_w - 12.0 - title_x, BAR - 1.0)
 }
@@ -92,7 +92,7 @@ pub fn frame(ui: &mut Ui<Action>, s: &State, look: &Look, view: &View, bar: &Bar
         let stop = Rect::new(800.0 - 16.0 - stop_w, mid - 20.0, stop_w, 40.0);
         widgets::estop(ui, stop, "Stop", 15.0, Action::Stop);
     }
-    let clock = format::clock(s.now);
+    let clock = format::clock(s.now, s.twelve_hour);
     let clock_style = TextStyle::new(15.0, SEMIBOLD);
     let clock_x =
         widgets::text_right(ui, clock_right(ui, s), mid - lh(15.0) / 2.0, lh(15.0), &clock, clock_style, ink_2);

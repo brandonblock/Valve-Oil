@@ -32,15 +32,19 @@ export function browserLanguage(): Lang {
 
 export const resolveLanguage = (choice: LangChoice): Lang => choice === 'auto' ? browserLanguage() : choice
 
-/** A clock picked in Settings, or `auto` to follow the browser's. */
-export type ClockChoice = 'auto' | '12' | '24'
-export const CLOCK_KEY = 'vo-clock'
+/** The printer's clock: 12- or 24-hour, or null before the printer has said, when the browser's own is used. */
+export type ClockHours = 12 | 24 | null
+/** The printer's clock as this browser last saw it, so a reload starts on it rather than on the browser's own. */
+export const PRINTER_CLOCK_KEY = 'vo-printer-clock'
+/** A per-browser clock an unreleased build kept; the printer's clock replaced it. */
+const OLD_CLOCK_KEY = 'vo-clock'
 
-export function savedClock(): ClockChoice {
+export function savedClock(): ClockHours {
   try {
-    const v = localStorage.getItem(CLOCK_KEY)
-    return v === '12' || v === '24' ? v : 'auto'
+    localStorage.removeItem(OLD_CLOCK_KEY)
+    const v = localStorage.getItem(PRINTER_CLOCK_KEY)
+    return v === '12' ? 12 : v === '24' ? 24 : null
   } catch {
-    return 'auto'
+    return null
   }
 }

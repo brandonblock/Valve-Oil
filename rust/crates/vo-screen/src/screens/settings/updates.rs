@@ -123,7 +123,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates) -> Rect {
     if let Some(up) = &result {
         let mut text = vo_status::result_title(up);
         if let Some(f) = up.finished_at {
-            text += &format!(" · {}", format::clock(f));
+            text += &format!(" · {}", format::clock(f, s.twelve_hour));
         }
         if !up.step_label.is_empty() {
             text += &format!(". It stopped at: {}.", up.step_label);

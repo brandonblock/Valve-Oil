@@ -100,7 +100,7 @@ Only Valve Oil UI's own text changes language. What the printer writes stays in 
 
 ### Clock
 
-Times follow your browser's clock, which usually comes from its language. A browser set to English often reports US English and shows a 12-hour clock, such as `3:04 PM`, even where 24 hours is the norm. **Settings → General → Clock** picks **12-hour** or **24-hour** instead, kept in that browser. The printer's touchscreen follows the printer's own settings. Fluidd has its own time format setting.
+Times follow the printer's [clock](settings.md#clock), 12-hour or 24-hour, whatever language your browser is in. **Settings → General → Clock** picks it for the whole printer, so the VO screen and Fluidd change too. Dates keep your browser's order, so a German browser shows `9 Dec`.
 
 Corrections and new languages are welcome as pull requests. See [`ui/README.md`](../ui/README.md#translations).
 

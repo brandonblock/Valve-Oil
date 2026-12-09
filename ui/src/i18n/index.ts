@@ -8,8 +8,8 @@
 // from a language falls back to English.
 import { createStore } from '../lib/store'
 import { en } from './en'
-import { CLOCK_KEY, resolveLanguage, savedChoice, savedClock, STORAGE_KEY, type ClockChoice, type Lang, type LangChoice } from './preference'
-export { LANGUAGES, browserLanguage, type ClockChoice, type Lang, type LangChoice } from './preference'
+import { PRINTER_CLOCK_KEY, resolveLanguage, savedChoice, savedClock, STORAGE_KEY, type ClockHours, type Lang, type LangChoice } from './preference'
+export { LANGUAGES, browserLanguage, type ClockHours, type Lang, type LangChoice } from './preference'
 
 export type Messages = typeof en
 
@@ -97,32 +97,31 @@ export async function setLanguage(choice: LangChoice) {
   await apply(choice)
 }
 
-/** The clock picked in Settings → General, kept in this browser. The app remounts when it changes. */
-export const clockStore = createStore<ClockChoice>(savedClock())
+/** The printer's clock, which every time follows. The app remounts when it changes. */
+export const clockStore = createStore<ClockHours>(savedClock())
 
-/** Switches between the browser's clock and a 12- or 24-hour one, and remembers the choice in this browser. */
-export function setClock(choice: ClockChoice) {
+/** Takes the printer's clock, and keeps it in this browser for the next load. */
+export function setClock(hours: 12 | 24) {
   try {
-    if (choice === 'auto') localStorage.removeItem(CLOCK_KEY)
-    else localStorage.setItem(CLOCK_KEY, choice)
+    localStorage.setItem(PRINTER_CLOCK_KEY, String(hours))
   } catch {
-    // Private browsing without storage: the choice lasts until the page reloads.
+    // Private browsing without storage: the next load starts on the browser's clock until the printer says.
   }
-  clockStore.set(choice)
+  if (clockStore.get() !== hours) clockStore.set(hours)
 }
 
 /**
  * The locale for dates, times, and lists: the browser's own when it's in the language shown, so an en-GB browser keeps
  * its date order. Otherwise the language shown, with the browser's region and clock, so a de-DE browser reading English
- * gets 9 Dec, 15:04 and not Dec 9, 3:04 PM. A clock picked in Settings replaces the browser's.
+ * gets 9 Dec, 15:04 and not Dec 9, 3:04 PM. The printer's clock, once known, replaces the browser's.
  */
-export function locale(clock: ClockChoice = clockStore.get()): string {
+export function locale(clock: ClockHours = clockStore.get()): string {
   const lang = languageStore.get().lang
   const own = typeof navigator === 'undefined' ? '' : navigator.language
   const ownLanguage = own && own.toLowerCase().split('-')[0] === lang
   try {
     const region = own && !ownLanguage ? new Intl.Locale(own).maximize().region : undefined
-    const hourCycle = clock === '24' ? 'h23' : clock === '12' ? 'h12' : own && !ownLanguage ? new Intl.DateTimeFormat(own, { hour: 'numeric' }).resolvedOptions().hourCycle : undefined
+    const hourCycle = clock === 24 ? 'h23' : clock === 12 ? 'h12' : own && !ownLanguage ? new Intl.DateTimeFormat(own, { hour: 'numeric' }).resolvedOptions().hourCycle : undefined
     const base = ownLanguage ? own : lang
     return region || hourCycle ? new Intl.Locale(base, { region, hourCycle }).toString() : base
   } catch {

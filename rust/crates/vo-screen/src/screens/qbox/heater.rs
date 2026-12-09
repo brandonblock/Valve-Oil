@@ -219,7 +219,7 @@ fn running(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Cl
     match left {
         Some(l) if l > 0.0 => {
             let time = format!("{} left", format::duration(l));
-            let ends = format!(" · ends {}", format::clock(s.now + l));
+            let ends = format!(" · ends {}", format::clock(s.now + l, s.twelve_hour));
             widgets::text_runs(
                 ui,
                 p.x,

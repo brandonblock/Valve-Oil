@@ -166,6 +166,8 @@ pub enum Act {
     Region(String),
     /// Set the printer's zone.
     Zone(String),
+    /// Pick the printer's clock: `zone`, `12`, or `24`.
+    Clock(String),
     /// Leave the keyboard or the Time zone page.
     Back,
     /// The question's answer.

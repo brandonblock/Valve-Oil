@@ -222,7 +222,7 @@ pub fn status_line(s: &State) -> String {
 fn printing_line(s: &State, job: &Job, pct: f64) -> String {
     match job.state {
         JobState::Printing => match job.remaining(s.meta.get(&job.filename)) {
-            Some(left) => format!("Printing · {pct}% · done at {}", format::clock(s.now + left)),
+            Some(left) => format!("Printing · {pct}% · done at {}", format::clock(s.now + left, s.twelve_hour)),
             None => format!("Printing · {pct}%"),
         },
         _ => format!("Printing · {pct}%"),

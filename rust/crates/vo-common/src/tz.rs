@@ -124,6 +124,42 @@ fn zone_names_in(root: &Path) -> Vec<String> {
     names
 }
 
+/// The regions whose usual clock is 12-hour: CLDR 49's `supplemental/timeData` regions whose `_preferred` is `h`.
+pub const TWELVE_HOUR_REGIONS: [&str; 99] = [
+    "AE", "AG", "AL", "AS", "AU", "BB", "BD", "BH", "BM", "BN", "BO", "BS", "BT", "CA", "CO", "CR", "CU", "CY", "DJ",
+    "DM", "DO", "DZ", "EC", "EG", "EH", "ER", "ET", "FJ", "FM", "GD", "GH", "GM", "GR", "GT", "GU", "GY", "HK", "HN",
+    "IN", "IQ", "JM", "JO", "KH", "KI", "KN", "KP", "KR", "KW", "KY", "LB", "LC", "LR", "LS", "LY", "MH", "MO", "MP",
+    "MR", "MW", "MX", "MY", "NA", "NI", "NZ", "OM", "PA", "PE", "PG", "PH", "PK", "PR", "PS", "PW", "QA", "SA", "SB",
+    "SD", "SG", "SL", "SO", "SS", "SV", "SY", "SZ", "TC", "TD", "TN", "TO", "TT", "TW", "UM", "US", "VC", "VE", "VG",
+    "VI", "VU", "WS", "YE",
+];
+
+/// Whether `country`'s usual clock is 12-hour.
+pub fn twelve_hour(country: &str) -> bool {
+    TWELVE_HOUR_REGIONS.binary_search(&country).is_ok()
+}
+
+/// The country of the zone `name`, as `zone.tab` lists it, else the first `zone1970.tab` gives it; None for a zone
+/// neither lists, such as UTC.
+pub fn country(name: &str) -> Option<String> {
+    country_in(&host(ZONEINFO), name)
+}
+
+fn country_in(root: &Path, name: &str) -> Option<String> {
+    ["zone.tab", "zone1970.tab"].iter().find_map(|table| {
+        let table = fs::read_to_string(root.join(table)).ok()?;
+        table
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .find_map(|line| {
+                let mut fields = line.split('\t');
+                let codes = fields.next()?;
+                (fields.nth(1)? == name).then(|| codes.split(',').next().unwrap_or("").to_string())
+            })
+            .filter(|code| code.len() == 2 && code.bytes().all(|byte| byte.is_ascii_uppercase()))
+    })
+}
+
 fn walk(dir: &Path, prefix: &str, found: &mut Vec<String>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -617,6 +653,40 @@ mod tests {
             fn drop(&mut self) {
                 let _ = std::fs::remove_dir_all(&self.0);
             }
+        }
+    }
+
+    #[test]
+    fn a_zone_has_its_country_from_zone_tab_else_zone1970_tab() {
+        let dir = tempdir::Dir::new("vo-tz-country");
+        fs::write(
+            dir.path().join("zone.tab"),
+            "# comment\nUS\t+415100-0873900\tAmerica/Chicago\tCentral\nDE\t+5230+01322\tEurope/Berlin\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("zone1970.tab"),
+            "#codes\tcoord\tTZ\nUS\t+415100-0873900\tAmerica/Chicago\nAU,AQ\t-3352+15113\tAustralia/Sydney\n",
+        )
+        .unwrap();
+        assert_eq!(country_in(dir.path(), "America/Chicago").as_deref(), Some("US"));
+        assert_eq!(country_in(dir.path(), "Europe/Berlin").as_deref(), Some("DE"));
+        assert_eq!(country_in(dir.path(), "Australia/Sydney").as_deref(), Some("AU"));
+        assert_eq!(country_in(dir.path(), "Etc/UTC"), None);
+        assert_eq!(country_in(dir.path(), "UTC"), None);
+        fs::remove_file(dir.path().join("zone.tab")).unwrap();
+        fs::remove_file(dir.path().join("zone1970.tab")).unwrap();
+        assert_eq!(country_in(dir.path(), "America/Chicago"), None);
+    }
+
+    #[test]
+    fn the_twelve_hour_regions_are_sorted_and_cldrs() {
+        assert!(TWELVE_HOUR_REGIONS.windows(2).all(|pair| pair[0] < pair[1]));
+        for region in ["US", "CA", "AU", "IN", "PH", "NZ", "KR"] {
+            assert!(twelve_hour(region), "{region}");
+        }
+        for region in ["GB", "DE", "FR", "JP", "BR", "IE", "CN", ""] {
+            assert!(!twelve_hour(region), "{region}");
         }
     }
 

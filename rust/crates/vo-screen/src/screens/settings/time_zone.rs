@@ -12,11 +12,14 @@ use crate::gfx::text::TextStyle;
 use crate::screens::frame::CONTENT;
 use crate::screens::Action;
 use crate::ui::frame::Ui;
+use crate::ui::segments::{self, Segment};
 use crate::ui::step::Step;
 use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, SEMIBOLD};
 
-/// The row's card on About.
+/// The Time zone row on About.
 pub const ROW_CARD: f32 = 64.0;
+/// The Clock row under it, in the same card.
+pub const CLOCK_ROW: f32 = 60.0;
 /// A place's row in the list.
 pub const ROW: f32 = 52.0;
 const REGIONS_W: f32 = 250.0;
@@ -27,11 +30,10 @@ const REGION_GAP: f32 = 8.0;
 /// The rows the list shows above the chosen place when the page opens on its region.
 const ABOVE_CHOSEN: usize = 3;
 
-/// The Time zone row at the top of About, in `r`: the zone and its time on a button that opens the page.
+/// The Time zone row at the top of About's first card, in `r`: the zone and its time on a button that opens the page.
 pub fn row(ui: &mut Ui<Action>, s: &State, r: Rect) {
     let t = ui.theme;
     let (ink, ink_3) = (t.ink, t.ink_3);
-    widgets::card(ui, r);
     let inner = r.inset_xy(16.0, 0.0);
     widgets::text(
         ui,
@@ -57,7 +59,7 @@ pub fn row(ui: &mut Ui<Action>, s: &State, r: Rect) {
         return;
     };
     let name = time_zone::label(&info.zone);
-    let clock = tz.clock(&info.zone, s.now).unwrap_or_default();
+    let clock = tz.clock(&info.zone, s.now, s.twelve_hour).unwrap_or_default();
     let style = TextStyle::new(16.0, SEMIBOLD);
     let clock_style = TextStyle::new(16.0, SEMIBOLD);
     let (name_w, clock_w) = (ui.measure(&name, &style), ui.measure(&clock, &clock_style));
@@ -69,6 +71,50 @@ pub fn row(ui: &mut Ui<Action>, s: &State, r: Rect) {
     x += widgets::text(ui, x, top, lh(16.0), &name, style, ink) + 12.0;
     x += widgets::text(ui, x, top, lh(16.0), &clock, clock_style, ink_3) + 12.0;
     ui.push(Step::Icon { icon: Icon::ChevronRight, x, y: b.center_y() - 9.0, size: 18.0, color: ink_3 });
+}
+
+/// The Clock row under the time zone, in `r`: the printer's clock for VO UI, the VO screen, and Fluidd, following the
+/// time zone or picked, with the printer's refusal of the last pick under its name.
+pub fn clock_row(ui: &mut Ui<Action>, s: &State, r: Rect) {
+    let t = ui.theme;
+    let (ink, bad) = (t.ink, t.bad);
+    let inner = r.inset_xy(16.0, 0.0);
+    let tz = &s.system.time_zone;
+    let clock = s.system.updates.status.as_ref().and_then(|st| st.clock);
+    let pick = tz.clock_setting.clone().or_else(|| {
+        clock.map(|c| match (c.follows_zone, c.twelve_hour) {
+            (true, _) => "zone".to_string(),
+            (false, true) => "12".to_string(),
+            (false, false) => "24".to_string(),
+        })
+    });
+    let zone = match clock {
+        Some(c) if c.zone_twelve_hour => "From time zone (12-hour)",
+        Some(_) => "From time zone (24-hour)",
+        None => "From time zone",
+    };
+    let choices = [("zone", zone), ("12", "12-hour"), ("24", "24-hour")]
+        .into_iter()
+        .map(|(value, name)| Segment {
+            label: Label::new(name, 15.0),
+            on: pick.as_deref() == Some(value),
+            action: Action::Settings(Act::Clock(value.to_string())),
+            enabled: clock.is_some() && tz.clock_setting.is_none(),
+        })
+        .collect::<Vec<_>>();
+    let w = segments::width(ui, &choices, 14.0);
+    let x = inner.right() - w;
+    segments::segments(ui, x, r.center_y() - 22.0, 44.0, 14.0, choices);
+    let name_w = x - 12.0 - inner.x;
+    if tz.clock_error.is_empty() {
+        let top = inner.center_y() - lh(16.0) / 2.0;
+        widgets::text(ui, inner.x, top, lh(16.0), "Clock", TextStyle::new(16.0, SEMIBOLD), ink);
+    } else {
+        let top = inner.center_y() - (lh(16.0) + lh(12.5)) / 2.0;
+        widgets::text(ui, inner.x, top, lh(16.0), "Clock", TextStyle::new(16.0, SEMIBOLD), ink);
+        let error = format!("Not set: {}", tz.clock_error);
+        widgets::text_fit(ui, inner.x, top + lh(16.0), lh(12.5), &error, TextStyle::new(12.5, 400), bad, name_w);
+    }
 }
 
 /// The top bar on the page: back, and its name with the printer's refusal under it.
@@ -170,7 +216,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, page: &TimeZonePage) {
                 color: t.accent_ink,
             });
         }
-        let clock = tz.clock(name, s.now).unwrap_or_default();
+        let clock = tz.clock(name, s.now, s.twelve_hour).unwrap_or_default();
         let clock_style = TextStyle::new(15.0, 400);
         let clock_right = check_x - 12.0;
         let clock_x = widgets::text_right(

@@ -218,7 +218,7 @@ class Network(StatusCase):
         self.assertEqual(body["scan"]["current"], {"ssid": "Shop", "signal": -60, "frequency": 5180, "security": "wpa"})
         self.assertEqual([n["ssid"] for n in body["scan"]["networks"] if n["current"]], ["Shop"])
         # QIDI's touchscreen Wi-Fi switch is turned on once a join has worked, as the touchscreen writes it.
-        posts = [(path, json.loads(data)) for method, path, data in failed_calls if path.startswith("/server/database")]
+        posts = [(path, json.loads(data)) for method, path, data in failed_calls if path.startswith("/server/database/config")]
         self.assertEqual(posts, [("/server/database/config/select", {"section": "general", "key": "wlan"}),
                                  ("/server/database/config/update", {"section": "general", "key": "wlan", "value": "1"})])
         joins = [call for call in self.printer.calls("systemd-run") if WIFI_JOIN in " ".join(call)]
@@ -247,7 +247,7 @@ class Network(StatusCase):
             body = self.joined()
             self.assertEqual((body["join"]["state"], body["join"]["address"]), ("joined", "10.0.0.8"))
             self.assertIsNone(json.loads(self.printer.path("/.fake/wifi_join.input").read_text())["password"])
-        self.assertEqual([path for _, path, _ in self.moonraker.requests if path.startswith("/server/database")],
+        self.assertEqual([path for _, path, _ in self.moonraker.requests if path.startswith("/server/database/config")],
                          ["/server/database/config/select"] * 2)
         # The script's answers, as it gives them.
         for state, join in (
