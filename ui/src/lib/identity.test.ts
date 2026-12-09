@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
-import { accentCss, accentVars, appTitle, contrast, DEFAULT_APP_TITLE, DEFAULT_TITLE, ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon, normalizeHex, pageTitle, PALETTE, TEXT_CONTRAST, tintedFavicon } from './identity'
+import { accentCss, accentVars, appTitle, contrast, DEFAULT_APP_TITLE, DEFAULT_TITLE, ICON_MAX_BYTES, iconFileProblem, iconHref, isSvgIcon, normalizeHex, pageTitle, PALETTE, tabTitle, TEXT_CONTRAST, tintedFavicon } from './identity'
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
@@ -16,6 +16,20 @@ describe('pageTitle', () => {
   ])('%j gives %j', (name, title) => expect(pageTitle(name)).toBe(title))
 
   it('matches the title index.html starts with', () => expect(read('../../index.html')).toContain(`<title>${DEFAULT_TITLE}</title>`))
+})
+
+describe('tabTitle', () => {
+  it('is the page title with no print', () => {
+    expect(tabTitle('Max 4', null)).toBe('Max 4 · Valve Oil')
+    expect(tabTitle('', null)).toBe('Valve Oil UI')
+  })
+
+  it('starts with the progress while printing', () => {
+    expect(tabTitle('Max 4', { state: 'printing', pct: 45 })).toBe('45% · Max 4 · Valve Oil')
+    expect(tabTitle(null, { state: 'printing', pct: 0 })).toBe('0% · Valve Oil UI')
+  })
+
+  it('says paused while paused', () => expect(tabTitle('Max 4', { state: 'paused', pct: 45 })).toBe('Paused · 45% · Max 4 · Valve Oil'))
 })
 
 describe('appTitle', () => {
