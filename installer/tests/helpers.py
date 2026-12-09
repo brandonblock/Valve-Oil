@@ -617,6 +617,20 @@ def fake_host_run(root: Path):
     return run
 
 
+def as_earlier_releases_wrote_state(state_path: Path) -> None:
+    """Leave the installed state as releases before 26.12.06.1 wrote it, as block YAML in vo_state.yaml with no JSON
+    record beside it."""
+    import yaml
+
+    from installer.runtime.state_file import load_state_document, state_paths
+
+    record, copy = state_paths(state_path)
+    document = load_state_document(state_path)
+    copy.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    copy.chmod(0o600)
+    record.unlink(missing_ok=True)
+
+
 def snapshot_tree(root: Path) -> dict[str, bytes]:
     snapshot: dict[str, bytes] = {}
     if not root.exists():

@@ -44,6 +44,7 @@ from .mainboard_firmware import BACKUP_DIRECTORY as MAINBOARD_BACKUP_DIRECTORY, 
 from .naming import REPOSITORY_URL
 from .path_safety import ensure_runtime_path_has_no_symlink_components
 from .safety import BOX_RECOVERY_MARKER, MAINBOARD_RECOVERY_MARKER, THR_RECOVERY_MARKER
+from .state_file import copy_path, state_paths
 from .sudo import authenticate_sudo, run_sudo
 from .thr_firmware import (
     BACKUP_DIRECTORY as THR_BACKUP_DIRECTORY,
@@ -232,7 +233,7 @@ def existing_installation(paths, manifest) -> bool:
 
     # A new install that stopped before writing its state is finished by the next run, as an install over its own.
     return any(path.exists() for path in (
-        paths.printer_data_root / manifest.state_file, admission_path(paths), enrollment_path(paths),
+        copy_path(paths.printer_data_root / manifest.state_file), admission_path(paths), enrollment_path(paths),
         install_started_path(paths)))
 
 
@@ -594,13 +595,23 @@ def printer_details(paths) -> str:
     hostname, user name, address, or network name: the kernel's build string and free text are left out.
     """
     lines = []
-    state = paths.config_root / "vo_state.yaml"
+    record, copy = state_paths(paths.config_root / "vo_state.json")
     try:
-        text = state.read_text(encoding="utf-8")
-        version = re.search(r"^  version: *'?([0-9.]+)", text, re.M).group(1)
-        installed = re.search(r"^installed_at: *'?([0-9T:.+Z -]+?)'?$", text, re.M).group(1)
+        # The copy decides, as for every reader (state_file.choose_state_text). It is JSON since 26.12.06.1, a pointer to
+        # the record in a later release, and YAML before, which is matched rather than parsed.
+        text = copy.read_text(encoding="utf-8")
+        try:
+            state = json.loads(text)
+            if "package" not in state:
+                state = json.loads(record.read_text(encoding="utf-8"))
+            version, installed = state["package"]["version"], state["installed_at"]
+        except ValueError:
+            version = re.search(r"^  version: *'?([0-9.]+)", text, re.M).group(1)
+            installed = re.search(r"^installed_at: *'?([0-9T:.+Z -]+?)'?$", text, re.M).group(1)
+        if not (re.fullmatch(r"[0-9.]+", version) and re.fullmatch(r"[0-9T:.+Z -]+", installed)):
+            raise ValueError("not a version and time")
         lines.append(f"Valve Oil: {version} installed {installed}")
-    except (OSError, AttributeError):
+    except (OSError, AttributeError, KeyError, TypeError, ValueError):
         lines.append("Valve Oil: not installed")
     try:
         for name, part in json.loads(paths.firmware_manifest_path.read_text(encoding="utf-8")).items():

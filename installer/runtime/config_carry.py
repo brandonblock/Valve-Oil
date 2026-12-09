@@ -32,6 +32,7 @@ from .errors import PathSafetyError
 from .fs_atomic import atomic_write_bytes
 from .klipper_cfg import AUTOSAVE_HEADER
 from .path_safety import ensure_runtime_path_has_no_symlink_components
+from .state_file import parse_state_text, snapshot_state
 
 CONFIG = "config"
 # The file names QIDI's preinst keeps wherever they are, and the folder it removes whole first.
@@ -102,8 +103,8 @@ def valve_oil_edits(manifest, state_text: bytes | None) -> ValveOilEdits:
             edits.includes.add((_relative(spec.file), match.group("name").strip()))
     edits.includes.add(("printer.cfg", EARLIER_INCLUDE.strip()[1:-1]))
     try:
-        state = yaml.safe_load(state_text) if state_text else None
-    except yaml.YAMLError:
+        state = parse_state_text(state_text) if state_text else None
+    except (ValueError, yaml.YAMLError):
         state = None
     ledger = state.get("patch_ledger") if isinstance(state, dict) else None
     for entry in ledger if isinstance(ledger, list) else ():
@@ -128,7 +129,7 @@ def carry(*, config_root: Path, printer_data_root: Path, backup_zip: Path, stock
         result.not_carried.append(f"none of them, since this release has no copy of the replaced firmware's config "
                                   f"to compare them with")
         return result
-    edits = valve_oil_edits(manifest, replaced.get("vo_state.yaml"))
+    edits = valve_oil_edits(manifest, snapshot_state(snapshot))
     for relative in sorted(replaced):
         if not _deleted_by_package(relative) or _not_the_operators(relative):
             continue

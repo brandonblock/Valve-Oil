@@ -30,7 +30,8 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-/// Frames as a print's status changes them, four a second: readings, power, speed, flow, and filament.
+/// Frames as a print's status changes them, once a second as Klipper sends it, each with the charts' sample. Each
+/// update changes the readings, power, speed, flow, and filament.
 fn updates(
     state: &mut crate::data::state::State,
     look: &Look,
@@ -47,11 +48,9 @@ fn updates(
             "extruder": {"temperature": 250.0 + (f * 1.7).sin() * 0.6, "power": 0.45 + (f * 0.9).sin() * 0.05},
             "heater_bed": {"temperature": 60.0 + (f * 1.3).sin() * 0.3, "power": 0.22 + (f * 0.7).sin() * 0.03},
             "motion_report": {"live_velocity": 150.0 + (f * 0.37).sin() * 80.0, "live_extruder_velocity": 5.0 + (f * 0.37).sin() * 2.0},
-            "print_stats": {"filament_used": 18230.0 + f * 7.0, "print_duration": 8040.0 + f * 0.25},
+            "print_stats": {"filament_used": 18230.0 + f * 28.0, "print_duration": 8040.0 + f},
         }));
-        if i % 4 == 0 {
-            state.printer.sample();
-        }
+        state.printer.sample();
         let t = std::time::Instant::now();
         let frame = record_as_the_app_does(state, look, view, renderer, &mut hits);
         record += t.elapsed().as_secs_f64();

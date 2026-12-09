@@ -55,8 +55,8 @@ a `Gesture::Drag`. Pickers and other things that open over a screen are drawn af
 UI's switch and `ui::picker` a list of choices over the screen, for what a `<select>` does in VO UI.
 
 Objects a screen reads must be subscribed: add them to `SUBSCRIBE` in `src/data/printer.rs`. Each subscribed field
-that changes costs the printer a message, and the screen a frame, though frames for Klipper's status alone come at most
-twice a second (`src/app/pace.rs`) while a touch's comes at once. An object only one page needs, such as the
+that changes costs the printer a message, and the screen a frame, though Klipper sends its status once a second and each
+update makes one frame, with the charts' sample (`src/app/pace.rs`), while a touch's comes at once. An object only one page needs, such as the
 toolhead's position on Objects, goes in `Printer::extra` while that page shows and comes out after.
 
 Memory has the least room of the budget. A screen drops what it holds when the operator leaves it (Files drops its
@@ -67,10 +67,11 @@ the new screen doesn't run, which the other services' code and the start-up warm
 
 `bench/measure.sh` measures CPU, memory, time to the first frame, and tap-to-panel time for scripted taps on Home,
 Home with a print's status stream (`bench/print_relay.py`, which passes Moonraker through and replaces Klipper's
-status with a print's, so nothing moves or heats), Files, Box, Settings, and standby. It stops QIDI's touchscreen app
-while it runs and starts it after. Copy `installer/system/vo_services/vo-services` and both files to a folder in
-`/tmp` on the printer and run `sh measure.sh <folder> [seconds] [screens]`. `TAPS` sets how many times it taps each
-way (10) and `GAP` the seconds between taps (1.5). With `VO_SCREEN_LOG` set, as the bench sets it, each tap's frame
+status with a print's once a second, as Klipper sends it, so nothing moves or heats), Files, Box, Settings, and
+standby. It stops the touchscreen app that runs, the installed VO screen or QIDI's, while it runs and starts it after.
+Copy `installer/system/vo_services/vo-services` and both files to a folder in `/tmp` on the printer and run
+`sh measure.sh <folder> [seconds] [screens]`. `TAPS` sets how many times it taps each way (10) and `GAP` the seconds
+between taps (1.5). With `VO_SCREEN_LOG` set, as the bench sets it, each tap's frame
 also gets a `tap-stages` line in the log: the time from the touch to the loop taking it up, handling it, waiting for
 the frame, building it, finding what changed, rasterizing, and copying to the panel, with the page faults and context
 switches the main thread took meanwhile.

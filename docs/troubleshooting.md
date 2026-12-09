@@ -276,11 +276,17 @@ def run(*cmd):
     try: return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
     except Exception as exc: return f"unavailable ({exc.__class__.__name__})"
 home = os.path.expanduser("~")
-state = os.path.join(home, "printer_data/config/vo_state.yaml")
+config = os.path.join(home, "printer_data/config")
 try:
-    text = open(state).read()
-    print("Valve Oil:", re.search(r"^  version: *'?([0-9.]+)", text, re.M).group(1),
-          "installed", re.search(r"^installed_at: *'?([^'\n]+)", text, re.M).group(1))
+    text = open(os.path.join(config, "vo_state.yaml")).read()
+    try:
+        state = json.loads(text)
+        if "package" not in state:
+            state = json.load(open(os.path.join(config, "vo_state.json")))
+        print("Valve Oil:", state["package"]["version"], "installed", state["installed_at"])
+    except ValueError:
+        print("Valve Oil:", re.search(r"^  version: *'?([0-9.]+)", text, re.M).group(1),
+              "installed", re.search(r"^installed_at: *'?([^'\n]+)", text, re.M).group(1))
 except Exception:
     print("Valve Oil: not installed")
 try:

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Moonraker as a printer mid-print sees it, without printing: a Unix socket that passes everything through to the
 real Moonraker except Klipper's status, which it replaces with a print's (the nozzle and bed holding, the chamber
-warming, the toolhead moving, progress, layers, and filament used), four times a second as Moonraker sends it.
+warming, the toolhead moving, progress, layers, and filament used), once a second as Klipper sends it through
+Moonraker.
 Nothing is sent to Klipper, so nothing moves or heats.
 
     python3 print_relay.py --listen /tmp/vo-print.sock [--moonraker ~/printer_data/comms/moonraker.sock]
@@ -19,7 +20,7 @@ import threading
 import time
 
 ETX = b"\x03"
-RATE = 0.25  # seconds between status updates, as Moonraker sends them
+RATE = 1.0  # seconds between status updates, as Klipper sends them on QIDI's Klipper and on Valve Oil's
 
 
 class Print:
