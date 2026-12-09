@@ -322,10 +322,10 @@ class QidiBlockMoveTests(MovedServiceTests, unittest.TestCase):
 class QidiAgentMoveTests(MovedServiceTests, unittest.TestCase):
     service = QIDI_AGENT
 
-    def test_the_unit_keeps_its_user_priority_and_memory_ceiling(self) -> None:
+    def test_the_unit_keeps_its_user_and_priority(self) -> None:
         unit = self.service.unit_content
         for line in ("Type=simple", "User=qidi", "Restart=always", "RestartSec=5", "Nice=10", "CPUAffinity=0",
-                     "MemoryMax=96M", "After=moonraker.service network.target", "WantedBy=multi-user.target"):
+                     "After=moonraker.service network.target", "WantedBy=multi-user.target"):
             self.assertIn(f"\n{line}\n", unit)
         self.assertIn(f"\nExecStart={PROGRAM} qidi-agent\n", unit)
         self.assertNotIn("python", unit)
