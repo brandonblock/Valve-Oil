@@ -4,8 +4,12 @@ import copy
 import hashlib
 import io
 import json
+import random
 import shutil
+import subprocess
+import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 from dataclasses import replace
@@ -35,9 +39,26 @@ from installer.runtime.models import (
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
 from installer.runtime.source_patches import SourcePatchError, validate_source_state
-from installer.runtime.state_file import load_installed_state, write_installed_state
+from installer.runtime import auto_update, board_firmware, state_file
+from installer.runtime.fs_atomic import atomic_write_text
+from installer.runtime.state_file import (
+    StateValidationError,
+    copy_path,
+    load_installed_state,
+    render_state,
+    state_present,
+    write_installed_state,
+)
 from installer.runtime.uninstall import run_uninstall
-from installer.tests.helpers import REPO_ROOT, build_env, copy_base_runtime, load_source, moonraker_urlopen
+from installer.tests.helpers import (
+    REPO_ROOT,
+    as_earlier_releases_wrote_state,
+    build_env,
+    copy_base_runtime,
+    load_source,
+    moonraker_urlopen,
+    temp_path,
+)
 
 
 class InstallerCompatibilityTests(unittest.TestCase):
@@ -439,6 +460,180 @@ class InstallerCompatibilityTests(unittest.TestCase):
                 ["installer/package.yaml", "installer/klipper/macros/globals.cfg"],
             )
             self.assertEqual(envelope_path.read_bytes(), before)
+
+
+class InstalledStateFileTests(unittest.TestCase):
+    """The installed state is JSON in config/vo_state.json, with the same text in config/vo_state.yaml. Releases before
+    26.12.06.1 read only the YAML copy, with their pure-Python YAML parser, which took about 3 s a read on the printers.
+    Their install, uninstall, and restore read it, and so does their update check, again after it ran this release's
+    installer (by its own name for it, or by the new package.yaml's). Run by hand, their uninstall removes only the copy,
+    and their install writes only the copy."""
+
+    def setUp(self) -> None:
+        self.manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+        self.envelope = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
+        self.printer_root, self.paths = _runtime_paths()
+        self.record = self.printer_root / self.manifest.state_file
+        self.copy = copy_path(self.record)
+
+    def install(self) -> None:
+        run_install(self.paths, self.manifest, PlainReporter(io.StringIO()),
+                    urlopen=moonraker_urlopen(saved_variables_path=self.printer_root / "config/saved_variables.cfg"))
+
+    def uninstall(self) -> None:
+        run_uninstall(self.paths, self.manifest, self.envelope, PlainReporter(io.StringIO()),
+                      input_stream=io.StringIO("Y\nN\n"), urlopen=moonraker_urlopen())
+
+    def test_an_install_writes_the_record_and_the_copy_earlier_releases_read(self) -> None:
+        self.install()
+        data = self.record.read_bytes()
+        self.assertEqual(self.copy.read_bytes(), data)
+        self.assertEqual({path.stat().st_mode & 0o777 for path in (self.record, self.copy)}, {0o600})
+        document = json.loads(data)
+        self.assertEqual(yaml.safe_load(data.decode("utf-8")), document)
+        self.assertEqual(document["package"]["version"], self.manifest.package.version)
+
+    def test_every_state_reads_back_the_same_through_earlier_releases_yaml_parser(self) -> None:
+        # QIDI's macro text in the patch ledger is Chinese; files and the host can carry any character.
+        rng = random.Random(20261208)
+        risky = ((0, 0x250), (0x2000, 0x2100), (0xd7f0, 0xd800), (0xe000, 0xe010), (0xfff0, 0x10000),
+                 (0x10000, 0x110000))
+
+        def text(length: int) -> str:
+            return "".join(chr(rng.randrange(*rng.choice(risky))) for _ in range(length))
+
+        documents = [{"text": "执行 M84：正在重置归零状态标志位... 🙂", "big": 2 ** 70, "flags": [True, False, None]},
+                     {"k" * 1022: "the longest key that parser reads"}]
+        documents += [{text(5): [text(30), {text(3): text(10)}], text(4): -(10 ** 20), "": ""} for _ in range(500)]
+        for document in documents:
+            rendered = render_state(document)
+            rendered.encode("utf-8")
+            self.assertEqual(json.loads(rendered), document)
+            self.assertEqual(yaml.safe_load(rendered), document)
+        # What that parser can't read back is refused before anything is written.
+        for refused in ({"fraction": 0.5}, {"nested": [{"exponent": 1e20}]}, {"k" * 1023: 1}, {"half": "\ud800"},
+                        {1: "not a string key"}, {"bytes": b"x"}):
+            with self.subTest(refused=str(refused)[:40]):
+                with self.assertRaises(StateValidationError):
+                    render_state(refused)
+
+    def test_the_yaml_copy_decides_which_state_counts(self) -> None:
+        self.install()
+        current = self.record.read_bytes()
+        # A release before 26.12.06.1 wrote the copy last, after a downgrade. Its state counts until a write of this
+        # release puts it in both files.
+        as_earlier_releases_wrote_state(self.record)
+        self.record.write_bytes(current)
+        older = self.copy.read_text(encoding="utf-8").replace(
+            f"version: {self.manifest.package.version}", "version: 26.12.03.2")
+        self.assertNotEqual(older, self.copy.read_text(encoding="utf-8"))
+        self.copy.write_text(older, encoding="utf-8")
+        self.assertEqual(load_installed_state(self.record).package_version, "26.12.03.2")
+        self.assertEqual(auto_update.installed_release(self.paths), "26.12.03.2")
+        self.assertTrue(write_installed_state(self.record, load_installed_state(self.record)))
+        self.assertEqual(self.record.read_bytes(), self.copy.read_bytes())
+        self.assertEqual(json.loads(self.record.read_bytes())["package"]["version"], "26.12.03.2")
+        # A run stopped between the copy and the record leaves the newer copy, which counts.
+        state = load_installed_state(self.record)
+        written = []
+
+        def stops_after_the_copy(path, text, **kwargs):
+            if written:
+                raise OSError("power cut")
+            written.append(path)
+            atomic_write_text(path, text, **kwargs)
+
+        with mock.patch("installer.runtime.state_file.atomic_write_text", stops_after_the_copy):
+            with self.assertRaises(OSError):
+                write_installed_state(self.record, replace(state, package_version="26.12.06.9"))
+        self.assertEqual(written, [self.copy])
+        self.assertEqual(load_installed_state(self.record).package_version, "26.12.06.9")
+        # A later release may leave a pointer to the record in the copy.
+        write_installed_state(self.record, state)
+        self.copy.write_text(json.dumps({"schema_version": 2, "record_file": "config/vo_state.json"}), encoding="utf-8")
+        self.assertEqual(load_installed_state(self.record).package_version, "26.12.03.2")
+        self.record.unlink()
+        with self.assertRaises(StateValidationError):
+            load_installed_state(self.record)
+        # An earlier release's uninstall removed only the copy. There is no state, and the record left over goes.
+        self.copy.write_bytes(current)
+        self.record.write_bytes(current)
+        self.uninstall()
+        self.record.write_bytes(current)
+        self.assertFalse(state_present(self.record))
+        self.assertIsNone(auto_update.installed_release(self.paths))
+        self.uninstall()
+        self.assertFalse(self.record.exists())
+
+    def test_an_update_from_an_earlier_release_writes_both_files_from_its_state(self) -> None:
+        self.install()
+        as_earlier_releases_wrote_state(self.record)
+        self.copy.write_text(self.copy.read_text(encoding="utf-8").replace(
+            f"version: {self.manifest.package.version}", "version: 26.12.03.2"), encoding="utf-8")
+        before = load_installed_state(self.record)
+        self.install()
+        after = load_installed_state(self.record)
+        self.assertEqual(self.record.read_bytes(), self.copy.read_bytes())
+        self.assertEqual(after.package_version, self.manifest.package.version)
+        self.assertEqual([(entry.id, entry.expected) for entry in after.patch_ledger],
+                         [(entry.id, entry.expected) for entry in before.patch_ledger])
+        self.uninstall()
+        self.assertFalse(self.record.exists() or self.copy.exists())
+
+    def test_a_run_reads_the_state_once_and_leaves_an_unchanged_state_alone(self) -> None:
+        # The hourly check read it four or five times, each a full YAML parse.
+        self.install()
+        state_file._LOADED.clear()  # as in a run of its own
+        reads = []
+        read = state_file._read
+
+        def counted(path):
+            reads.append(path.name)
+            return read(path)
+
+        with mock.patch("installer.runtime.state_file._read", counted):
+            for _ in range(3):
+                self.assertEqual(auto_update.installed_release(self.paths), self.manifest.package.version)
+            self.assertEqual(sorted(reads), ["vo_state.json", "vo_state.yaml"])
+            before = [(path.stat().st_ino, path.stat().st_mtime_ns) for path in (self.record, self.copy)]
+            self.assertFalse(write_installed_state(self.record, load_installed_state(self.record)))
+            self.assertEqual([(path.stat().st_ino, path.stat().st_mtime_ns) for path in (self.record, self.copy)],
+                             before)
+            # A file replaced since is read again.
+            self.copy.write_text(self.copy.read_text(encoding="utf-8"), encoding="utf-8")
+            self.assertEqual(auto_update.installed_release(self.paths), self.manifest.package.version)
+            self.assertEqual(len(reads), 4)
+
+    def test_printer_details_and_the_docs_block_read_the_state_of_every_release(self) -> None:
+        docs = (REPO_ROOT / "docs/troubleshooting.md").read_text(encoding="utf-8")
+        block = docs.split("python3 - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        self.install()
+        current, version = self.record.read_bytes(), self.manifest.package.version
+        installed_at = json.loads(current)["installed_at"]
+        as_earlier_releases_wrote_state(self.record)
+        earlier = self.copy.read_bytes()
+        pointer = json.dumps({"schema_version": 2, "record_file": "config/vo_state.json"}).encode("utf-8")
+        cases = {
+            "this release": ({"vo_state.json": current, "vo_state.yaml": current}, f"{version} installed {installed_at}"),
+            "an earlier release": ({"vo_state.yaml": earlier}, f"{version} installed {installed_at}"),
+            "a later release's pointer": ({"vo_state.json": current, "vo_state.yaml": pointer},
+                                          f"{version} installed {installed_at}"),
+            "a record without its copy": ({"vo_state.json": current}, "not installed"),
+            "nothing": ({}, "not installed"),
+        }
+        for name, (files, expected) in cases.items():
+            with self.subTest(name):
+                home = temp_path("vo-printer-details-")
+                config = home / "printer_data/config"
+                config.mkdir(parents=True)
+                for file_name, data in files.items():
+                    (config / file_name).write_bytes(data)
+                paths = types.SimpleNamespace(printer_data_root=home / "printer_data", config_root=config,
+                                              firmware_manifest_path=home / "none.json")
+                self.assertEqual(board_firmware.printer_details(paths).splitlines()[0], f"Valve Oil: {expected}")
+                printed = subprocess.run([sys.executable, "-I", "-c", block], env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+                                         capture_output=True, text=True, timeout=60).stdout
+                self.assertEqual(printed.splitlines()[0], f"Valve Oil: {expected}")
 
 
 def _state(

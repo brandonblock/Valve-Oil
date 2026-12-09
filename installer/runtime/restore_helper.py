@@ -33,6 +33,7 @@ from .path_safety import ensure_external_path_has_no_symlink_components
 from .process_restart import read_printer_info, write_restart_marker
 from .interaction import maybe_restart_pending_service
 from .rollback import RollbackJournal
+from .state_file import parse_state_text, snapshot_state
 from .sudo import authenticate_sudo, run_sudo
 
 
@@ -352,12 +353,12 @@ def _validate_external_restore_targets(
 
 
 def _snapshot_source_firmware(snapshot: dict[str, SnapshotEntry]) -> tuple[bool, str | None]:
-    state = snapshot.get("config/vo_state.yaml")
-    if not isinstance(state, bytes):
+    state = snapshot_state(snapshot)
+    if state is None:
         return False, None
     try:
-        raw = yaml.safe_load(state)
-    except yaml.YAMLError as exc:
+        raw = parse_state_text(state)
+    except (ValueError, yaml.YAMLError) as exc:
         raise RestoreHelperError("Archived installed state is malformed.") from exc
     if not isinstance(raw, dict):
         raise RestoreHelperError("Archived installed state is malformed.")

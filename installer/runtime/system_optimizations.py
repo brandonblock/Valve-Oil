@@ -81,7 +81,7 @@ from .path_safety import ensure_runtime_path_has_no_symlink_components
 from .process_restart import server_info_url
 from .install_screen import touchscreen_held
 from .safety import FIRMWARE_UPDATE_RUN_ENV
-from .state_file import StateValidationError, load_installed_state, write_installed_state
+from .state_file import StateValidationError, load_installed_state, state_present, write_installed_state
 from .sudo import authenticate_sudo, run_sudo, run_sudo_ignore_failure, run_sudo_or_raise
 
 SYSTEM_ROOT_ENV = "VO_SYSTEM_ROOT"
@@ -907,7 +907,7 @@ def recover_pending_system_optimization(
         return False
     ledger: dict[str, Any] = {}
     state_path = paths.printer_data_root / manifest.state_file
-    if state_path.exists():
+    if state_present(state_path):
         try:
             state = load_installed_state(state_path)
         except StateValidationError:
@@ -962,7 +962,7 @@ def maybe_reconcile_system_optimizations(
     if manifest.system_optimizations is None:
         return
     state_path = paths.printer_data_root / manifest.state_file
-    if not state_path.exists():
+    if not state_present(state_path):
         return
     try:
         state = load_installed_state(state_path)
@@ -994,6 +994,7 @@ def maybe_reconcile_system_optimizations(
     except InstallerError as exc:
         reporter.line(f"{messages.SYSTEM_OPTIMIZATIONS_FAILED} {getattr(exc, 'message', str(exc))}")
     updated = _replace_system_ledger(state, ledger)
+    # Unchanged, as on most hourly reconciles, neither is written again.
     write_installed_state(state_path, updated)
     keep_system_ledger_copy(paths, updated.system_ledger, environ=environ)
     _clear_committed_rockchip_journal(paths, ledger)
@@ -1937,8 +1938,9 @@ def keep_system_ledger_copy(paths: RuntimePaths, ledger: dict[str, Any] | None, 
         return
     with suppress(OSError, TypeError, ValueError):
         if isinstance(ledger, dict) and ledger.get("restore_preimages"):
-            atomic_write_text(paths.printer_data_root / KEPT_LEDGER_FILE,
-                              json.dumps({"system_ledger": ledger}) + "\n", mode=0o600)
+            path, text = paths.printer_data_root / KEPT_LEDGER_FILE, json.dumps({"system_ledger": ledger}) + "\n"
+            if path.is_symlink() or not path.is_file() or path.read_bytes() != text.encode("utf-8"):
+                atomic_write_text(path, text, mode=0o600)
         else:
             atomic_delete(paths.printer_data_root / KEPT_LEDGER_FILE)
 
@@ -1960,25 +1962,30 @@ def earlier_system_ledgers(paths: RuntimePaths) -> list[dict[str, Any]]:
         return []
 
 
+EARLIER_STATE_MEMBER = "config/tltg_optimized_state.yaml"
+
+
 def _earlier_system_ledgers(paths: RuntimePaths) -> list[dict[str, Any]]:
     from .backup import list_installer_backups
     from .naming import INSTALL_BACKUP_LABEL_PREFIX
-    from .state_file import parse_installed_state
-    import yaml
+    from .state_file import COPY_FILE, RECORD_FILE, choose_state_text, parse_installed_state, parse_state_text
     import zipfile
 
     found = []
     with suppress(OSError, ValueError, KeyError, TypeError):
         found.append(json.loads((paths.printer_data_root / KEPT_LEDGER_FILE).read_text(encoding="utf-8"))["system_ledger"])
-    members = ("config/vo_state.yaml", "config/tltg_optimized_state.yaml")
     for archive in reversed(list_installer_backups(paths.printer_data_root, install_label_prefix=INSTALL_BACKUP_LABEL_PREFIX)):
         if archive.kind == "uninstall":
             break
         try:
             with zipfile.ZipFile(archive.path) as backup:
-                member = next((name for name in members if name in backup.namelist()), None)
-                if member is not None:
-                    found.append(parse_installed_state(yaml.safe_load(backup.read(member))).system_ledger)
+                names = set(backup.namelist())
+                member = {name: backup.read(name) for name in (RECORD_FILE, COPY_FILE) if name in names}
+                # Backups from before 26.11.22.3 hold the state under its earlier name.
+                text = (choose_state_text(member.get(RECORD_FILE), member.get(COPY_FILE))
+                        or (backup.read(EARLIER_STATE_MEMBER) if EARLIER_STATE_MEMBER in names else None))
+                if text is not None:
+                    found.append(parse_installed_state(parse_state_text(text)).system_ledger)
         except Exception:  # a damaged or unreadable backup only means one source fewer
             continue
     return [ledger for ledger in found if isinstance(ledger, dict) and ledger.get("restore_preimages")
@@ -4215,17 +4222,7 @@ def _reject_operation_unsafe_for_compare(operation_id: str, *, spec: SystemOptim
         _reject_symlink_path(_map_path(root, spec.apt_sources.file), root=root)
         return
     if operation_id == "qidiclient_static_gifs":
-        destination = _map_path(root, spec.qidiclient_static_gifs.destination)
-        _reject_symlink_path(destination, root=root)
-        archive_path = Path(spec.qidiclient_static_gifs.archive)
-        if archive_path.exists():
-            try:
-                with tarfile.open(archive_path, "r:gz") as archive:
-                    for member in archive.getmembers():
-                        if member.isfile():
-                            _reject_symlink_path(destination / member.name, root=root)
-            except tarfile.TarError as exc:
-                raise SystemOptimizationError("qidiclient static GIF archive could not be read.") from exc
+        _gif_archive_hashes_safe_to_compare(spec=spec, root=root)
         return
     if operation_id in GUARDED_FILE_PATCHES:
         _reject_symlink_path(_map_path(root, GUARDED_FILE_PATCHES[operation_id].file(spec)), root=root)
@@ -4249,6 +4246,12 @@ def _dry_run_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, ro
 
 
 def _operation_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, root: Path, run, block_qidi_updates: bool | None = None) -> bool:
+    if operation_id == "qidiclient_static_gifs":
+        # One read of the archive serves both the symlink refusal and the compare.
+        archive_hashes = _gif_archive_hashes_safe_to_compare(spec=spec, root=root)
+        return archive_hashes is None or not _gifs_match_archive(
+            _map_path(root, spec.qidiclient_static_gifs.destination), archive_hashes
+        )
     _reject_operation_unsafe_for_compare(operation_id, spec=spec, root=root)
     if operation_id == "dns":
         resolv = _map_path(root, spec.dns.resolv_conf)
@@ -4265,11 +4268,6 @@ def _operation_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, 
     if operation_id == "apt_sources":
         path = _map_path(root, spec.apt_sources.file)
         return not path.exists() or path.read_text(encoding="utf-8") != spec.apt_sources.content
-    if operation_id == "qidiclient_static_gifs":
-        return not _gifs_match_archive(
-            _map_path(root, spec.qidiclient_static_gifs.destination),
-            Path(spec.qidiclient_static_gifs.archive),
-        )
     if operation_id in GUARDED_FILE_PATCHES:
         guarded = GUARDED_FILE_PATCHES[operation_id]
         path = _map_path(root, guarded.file(spec))
@@ -4811,18 +4809,40 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
     return {}
 
 
-def _gifs_match_archive(destination: Path, archive_relative_path: Path) -> bool:
-    archive_path = archive_relative_path
-    if not archive_path.is_absolute():
-        archive_path = Path(__file__).resolve().parents[1] / archive_relative_path
+def _gif_archive_path(spec: SystemOptimizationsSpec) -> Path:
+    """The bundle's GIF archive. The manifest names it relative to installer/, as the apply reads it."""
+    archive = Path(spec.qidiclient_static_gifs.archive)
+    return archive if archive.is_absolute() else Path(__file__).resolve().parents[1] / archive
+
+
+def _gif_archive_hashes_safe_to_compare(*, spec: SystemOptimizationsSpec, root: Path) -> dict[str, str] | None:
+    """The archive's member hashes, after refusing a symlink at the destination or at any member under it.
+
+    None when the bundle has no archive, which leaves the operation to the apply's own checks.
+    """
+    destination = _map_path(root, spec.qidiclient_static_gifs.destination)
+    _reject_symlink_path(destination, root=root)
+    archive_path = _gif_archive_path(spec)
+    if not archive_path.exists():
+        return None
     try:
-        for relative, expected in _archive_file_hashes(archive_path).items():
+        hashes = _archive_file_hashes(archive_path)
+    except (OSError, tarfile.TarError) as exc:
+        raise SystemOptimizationError("qidiclient static GIF archive could not be read.") from exc
+    for relative in hashes:
+        _reject_symlink_path(destination / relative, root=root)
+    return hashes
+
+
+def _gifs_match_archive(destination: Path, archive_hashes: dict[str, str]) -> bool:
+    try:
+        for relative, expected in archive_hashes.items():
             target = destination / relative
             if not target.exists() or not target.is_file():
                 return False
             if hashlib.sha256(target.read_bytes()).hexdigest() != expected:
                 return False
-    except (OSError, tarfile.TarError):
+    except OSError:
         return False
     return True
 
@@ -4968,7 +4988,7 @@ def recover_pending_legacy_system_ledger_migration(paths: RuntimePaths, state_pa
         atomic_delete(journal)
         return
     referenced = False
-    if state_path.exists():
+    if state_present(state_path):
         state = load_installed_state(state_path)
         preimages = state.system_ledger.get("restore_preimages", {}) if isinstance(state.system_ledger, dict) else {}
         gif_preimage = preimages.get("qidiclient_static_gifs", {}) if isinstance(preimages, dict) else {}

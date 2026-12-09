@@ -127,6 +127,7 @@ The services listen only on the printer itself, and Moonraker checks every reque
 | `~/printer_data/.vo_experimental_updates` | There while [experimental updates](install.md#experimental-updates) are on. |
 | `~/printer_data/.vo_auto_update_settings.json` | The [update window](install.md#update-window). |
 | `/etc/localtime` and `/etc/timezone`, set with `timedatectl`, and `~/printer_data/.vo_time_zone.json` | The printer's [time zone](settings.md#time-zone), which the first install sets while the printer is on UTC. The record keeps the zone the printer had before, which uninstall puts back, and its presence stops installs from setting the zone again. |
+| `~/printer_data/config/vo_state.json` and `vo_state.yaml` | What Valve Oil installed and changed, which updates, uninstall, and `restore.sh` read. Both hold the same record, and `vo_state.yaml` is the one earlier releases read. Uninstall removes both. |
 | `~/printer_data/config/vo_auto_update_state.json` | The installed build and the last one the update check found. |
 | `~/printer_data/.vo_update_lights_hold.json` | Keeps the [chamber light](install.md#the-chamber-light) off after an automatic update that started with it off. |
 | `~/printer_data/.vo_status.json` (and its `.vo_status.lock`), `.vo_progress.json`, `.vo_update_check.json`, `.vo_board_admission.json`, and `.vo_install_started` | What's waiting, each board's firmware, the progress of the install running now or the last one, and what the last board reads found. |
