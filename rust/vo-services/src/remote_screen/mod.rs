@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use vo_common::{paths, pyjson, signals::Stop};
-use vo_http::websocket::{self, Connection, Ended, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
+use vo_http::websocket::{self, Connection, Ended, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT};
 
 use framebuffer::{Encoder, Framebuffer, Unavailable};
 use touch::Touchscreen;
@@ -97,6 +97,7 @@ struct State {
     framebuffer: Option<Arc<Framebuffer>>,
     touch: Option<Arc<Touchscreen>>,
     touch_error: Option<String>,
+    /// The newest frame, as the binary WebSocket message each viewer is sent.
     latest: Option<Arc<Vec<u8>>>,
     /// Changes each time the devices close, so a capture thread of an earlier session stops.
     session: u64,
@@ -343,7 +344,7 @@ impl Server {
                 }
                 start = framebuffer.capture(&mut current)?;
                 if !last.as_ref().is_some_and(|last| framebuffer::same(last, &current)) {
-                    let jpeg = Arc::new(encoder.encode(framebuffer, &current)?);
+                    let message = Arc::new(encoder.encode(framebuffer, &current)?);
                     // The buffers trade places, so the next capture reuses the older one.
                     let older = last.replace(std::mem::take(&mut current));
                     current = older.unwrap_or_default();
@@ -352,9 +353,9 @@ impl Server {
                     if state.session != session {
                         return Ok(());
                     }
-                    state.latest = Some(Arc::clone(&jpeg));
+                    state.latest = Some(Arc::clone(&message));
                     for viewer in &state.viewers {
-                        viewer.offer(Arc::clone(&jpeg));
+                        viewer.offer(Arc::clone(&message));
                     }
                 }
             }
@@ -488,7 +489,8 @@ impl Viewer {
             let frame = outbox.frame.take();
             drop(outbox);
             let sent = match frame {
-                Some(frame) => self.send(OP_BINARY, &frame),
+                // Already a binary message ([`framebuffer::Encoder::encode`]).
+                Some(message) => self.write(&message),
                 None => self.send(OP_PING, b""),
             };
             if sent.is_err() {

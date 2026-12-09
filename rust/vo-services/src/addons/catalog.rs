@@ -1,22 +1,28 @@
 //! The add-on list: `addons.sh list --json`, which starts the installer runtime and takes several seconds on the
-//! printer, so it is kept.
+//! printer, so it is kept, also across restarts and boots in `list.json` beside the job files.
 //!
-//! The list is loaded when the service starts and loaded again in the background when the package or anything the
-//! list depends on changes on disk; requests get the current list meanwhile. A finished job loads it again before its
-//! result is reported, so the page never shows a finished job beside its add-on's earlier state.
+//! The list is loaded when the service starts, unless the kept one was made by this program from what is on disk now,
+//! and loaded again in the background when the package or anything the list depends on changes on disk; requests get
+//! the current list meanwhile. A finished job loads it again before its result is reported, so the page never shows a
+//! finished job beside its add-on's earlier state. Each installed add-on's service state is read when it is asked for
+//! ([`service_states`]), not kept with the list.
 
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use vo_common::{command, paths, pytext};
 
 use super::{log, ADDONS_ROOT, ADDONS_SH};
 
 const MANIFEST: &str = "/home/qidi/valve-oil/installer/package.yaml";
+/// The list as last loaded, with what it was made from (installer/runtime keeps no other copy).
+const KEPT: &str = "/home/qidi/.cache/valve-oil/addons/list.json";
+const MAX_KEPT_BYTES: u64 = 1 << 20;
+const SYSTEMCTL_TIMEOUT: Duration = Duration::from_secs(5);
 const UNIT_DIR: &str = "/etc/systemd/system";
 const HOME: &str = "/home/qidi";
 const LIST_TIMEOUT: Duration = Duration::from_secs(120);
@@ -40,14 +46,24 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// The list, loading in the background from now.
+    /// The list: the one kept from an earlier start when it still holds, else loading in the background from now.
     pub fn start() -> Arc<Catalog> {
         let catalog = Arc::new(Catalog {
             state: Mutex::new(State::default()),
             loading: Mutex::new(()),
         });
-        let loader = Arc::clone(&catalog);
-        thread::spawn(move || loader.reload(false));
+        let signature = signature();
+        match kept(&signature) {
+            Some(entries) => {
+                let mut state = catalog.state();
+                state.entries = Some(entries);
+                state.signature = signature;
+            }
+            None => {
+                let loader = Arc::clone(&catalog);
+                thread::spawn(move || loader.reload(false));
+            }
+        }
         catalog
     }
 
@@ -86,7 +102,10 @@ impl Catalog {
             }
         }
         let (entries, error) = match list() {
-            Ok(entries) => (Some(entries), None),
+            Ok(entries) => {
+                keep(&signature, &entries);
+                (Some(entries), None)
+            }
             Err(error) => {
                 log(&format!("Add-on list failed: {error}"));
                 (None, Some(LIST_FAILED.to_string()))
@@ -157,6 +176,82 @@ fn signature() -> Signature {
     signature.push(modified(&paths::host(UNIT_DIR)));
     signature.push(modified(&paths::host(HOME)));
     signature
+}
+
+/// The running program, as its file's identity: a list kept by another build of it isn't used.
+fn program() -> &'static Value {
+    static PROGRAM: OnceLock<Value> = OnceLock::new();
+    PROGRAM.get_or_init(|| {
+        // /proc/self/exe is the file running even once an update has replaced it.
+        let info = std::fs::metadata("/proc/self/exe").or_else(|_| std::env::current_exe().and_then(std::fs::metadata));
+        match info {
+            Ok(info) => json!([info.dev(), info.ino(), info.size(), info.mtime(), info.mtime_nsec()]),
+            Err(_) => Value::Null,
+        }
+    })
+}
+
+/// The kept list, when this program made it from what is on disk now.
+fn kept(signature: &Signature) -> Option<Vec<Entry>> {
+    if program().is_null() {
+        return None;
+    }
+    let kept = vo_common::jobs::read_json(&paths::host(KEPT), MAX_KEPT_BYTES)?;
+    if kept.get("program") != Some(program()) || kept.get("signature") != Some(&json!(signature)) {
+        return None;
+    }
+    kept.get("addons")?
+        .as_array()?
+        .iter()
+        .map(|entry| entry.as_object().cloned())
+        .collect()
+}
+
+/// Keep the list for the next start; one that can't be written is loaded again then.
+fn keep(signature: &Signature, entries: &[Entry]) {
+    if program().is_null() {
+        return;
+    }
+    let path: PathBuf = paths::host(KEPT);
+    let value = json!({"program": program(), "signature": signature, "addons": entries});
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|_| vo_common::jobs::write_json(&path, &value));
+    if let Err(error) = written {
+        log(&format!("Couldn't keep the add-on list: {error}"));
+    }
+}
+
+/// Each installed add-on's service state now, as `systemctl is-active` gives it (installer/runtime/addons.py
+/// service_active), in its entry's `service.active`: one `systemctl` for all of them.
+pub fn service_states(entries: &mut [Entry]) {
+    let units: Vec<String> = entries
+        .iter()
+        .filter_map(|entry| entry.get("service")?.get("name")?.as_str())
+        .map(|name| format!("{name}.service"))
+        .collect();
+    if units.is_empty() {
+        return;
+    }
+    let mut args = vec!["is-active"];
+    args.extend(units.iter().map(String::as_str));
+    let output = command::run(Path::new("systemctl"), &args, SYSTEMCTL_TIMEOUT).ok();
+    let mut states = output
+        .as_ref()
+        .map(|output| output.stdout.lines().map(str::trim).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter();
+    for entry in entries.iter_mut() {
+        let Some(Value::Object(service)) = entry.get_mut("service") else {
+            continue;
+        };
+        if !service.get("name").is_some_and(Value::is_string) {
+            continue;
+        }
+        let state = states.next().filter(|state| !state.is_empty()).unwrap_or("unknown");
+        service.insert("active".into(), json!(state));
+    }
 }
 
 fn modified(path: &Path) -> Option<(i64, i64)> {

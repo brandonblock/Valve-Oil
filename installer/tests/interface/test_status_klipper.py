@@ -63,7 +63,7 @@ class Klipper(StatusCase):
         self.assertEqual(self.call("GET", "/api/klipper")[0], 405)
         self.assertFalse(self.exists(KLIPPER_CHOICE))
 
-        # Installed. The launcher's check runs Klipper's Python, and is kept until a file it reads changes or 60 s pass.
+        # Installed. The launcher's check runs Klipper's Python, and is kept until a file it reads changes.
         self.printer.write(KLIPPER_LAUNCHER, "")
         self.printer.set_fake_state("klippy_python", {"check": INSTALLED})
         state = self.klipper()
@@ -75,7 +75,23 @@ class Klipper(StatusCase):
         self.printer.path(f"{HOME}/vo-klipper").mkdir()
         self.klipper()
         self.assertEqual(len(self.checks()), 2)
-        self.wait_until(lambda: self.klipper() and len(self.checks()) == 3, "the check's cache running out", timeout=6)
+        # The tree's marker lists its files; QIDI's compiled modules sit in its klippy folder.
+        tree_file = self.printer.write(f"{HOME}/vo-klipper/klippy/extras/box_stepper.py", "")
+        self.write_json(f"{HOME}/vo-klipper/.vo-klipper.json", {"schema": 1, "files": {
+            "klippy/extras/box_stepper.py": {"size": 0, "mtime_ns": 0, "sha256": ""}}})
+        module = self.printer.write(f"{HOME}/klipper/klippy/extras/box_detect.so", "")
+        self.klipper()
+        self.assertEqual(len(self.checks()), 3)
+        # Once its 60 s run out, the check runs again only when something it reads has changed since its answer.
+        time.sleep(3.2)
+        self.klipper()
+        self.assertEqual(len(self.checks()), 3)
+        for changed in (tree_file, module):
+            with self.subTest(changed=changed.name):
+                count = len(self.checks())
+                os.utime(changed, ns=(1, 1))
+                self.wait_until(lambda: self.klipper() and len(self.checks()) == count + 1, "the check run again",
+                                timeout=6)
         # A print, a kept firmware update, or a board's rescue waiting refuse the switch to Valve Oil's.
         self.moonraker.objects["print_stats"]["state"] = "printing"
         self.assertEqual(self.switch({"use": "valve_oil"}), (409, {
@@ -207,6 +223,7 @@ class Klipper(StatusCase):
                 "extruder": {"target": 0.0}, "heater_bed": {"target": 0.0}}
         # No socket either: unknown.
         self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), ["printer_state_unknown"])
+        klipper_heaters = False
         for status, state, expected in (
             (idle, "ready", []),
             ({**idle, "print_stats": {"state": "paused"}}, "ready", ["printing"]),
@@ -220,9 +237,12 @@ class Klipper(StatusCase):
                     self.assertEqual(self.codes(body["update_now"]["blocked_by"]), expected)
                     self.assertEqual(body["uninstall"]["allowed"], expected in ([], ["klipper_not_ready"]))
                     self.assertTrue(klipper.requests)
+                    # The print state, with the heaters an earlier answer listed.
                     query = next(request for request in klipper.requests if request["method"] == "objects/query")
+                    heaters = {"extruder": None, "heater_bed": None} if klipper_heaters else {}
                     self.assertEqual(query, {"id": 1, "method": "objects/query", "params": {"objects": {
-                        "print_stats": None, "virtual_sdcard": None, "webhooks": None, "heaters": None}}})
+                        "print_stats": None, "virtual_sdcard": None, "webhooks": None, "heaters": None, **heaters}}})
+                    klipper_heaters = klipper_heaters or bool(status)
                 finally:
                     klipper.close()
         # What Moonraker answers, even an error, stands.

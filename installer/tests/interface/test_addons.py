@@ -114,6 +114,48 @@ class Addons(AddonsCase):
             # starts another.
             self.wait_until(lambda: self.get() and self.lists() >= number, f"reload {number}")
 
+    def test_the_list_is_kept_across_starts_until_what_it_reads_changes(self) -> None:
+        # addons.sh list takes seconds of the printer's CPU, so a start doesn't run it when the list kept from the last
+        # start was made from what is on disk now.
+        first = self.start()
+        body = self.get()[1]
+        first.stop()
+        self.start()
+        self.assertEqual(self.get()[1], body)
+        self.assertEqual(self.lists(), 1)
+        self.service.stop()
+        os.utime(self.printer.path(MANIFEST), (5, 5))
+        self.start()
+        self.assertEqual(self.get()[1], body)
+        self.assertEqual(self.lists(), 2)
+        # A list kept by another build of the program is loaded again.
+        self.service.stop()
+        kept = self.printer.path(f"{STATE_DIR}/list.json")
+        kept.write_text(json.dumps({**json.loads(kept.read_text()), "program": None}))
+        self.start()
+        self.get()
+        self.assertEqual(self.lists(), 3)
+
+    def test_an_installed_addons_service_state_is_read_when_asked_for(self) -> None:
+        # The list's service state is as old as the list; each answer reads it from systemd again, for all at once.
+        listed = [entry("octoeverywhere"), {**entry("tailscale", "installed"), "service": {"name": "tailscaled",
+                                                                                           "active": "active"}},
+                  {**entry("zerotier", "installed"), "service": {"name": "zerotier-one", "active": "active"}}]
+        self.printer.set_fake_state("addons.sh", {"list": {"addons": listed}})
+        self.printer.set_fake_state("systemctl", {"units": {"tailscaled.service": "active"}})
+        self.start()
+
+        def states() -> list:
+            return [item["service"] and item["service"]["active"] for item in self.get()[1]["addons"]]
+
+        self.assertEqual(states(), [None, "active", "inactive"])
+        self.printer.set_fake_state("systemctl", {"units": {"tailscaled.service": "failed",
+                                                            "zerotier-one.service": "activating"}})
+        self.assertEqual(states(), [None, "failed", "activating"])
+        self.assertEqual(self.printer.calls("systemctl")[-1],
+                         ["systemctl", "is-active", "tailscaled.service", "zerotier-one.service"])
+        self.assertEqual(self.lists(), 1)
+
     def test_printer_busy_follows_prints_and_calibrations_but_not_heaters(self) -> None:
         self.start()
         for print_state, idle_state, busy in (("printing", "Printing", True), ("paused", "Idle", True),

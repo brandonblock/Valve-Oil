@@ -137,7 +137,9 @@ pub fn status_body(jobs: &Jobs, checks: &CheckNow) -> Value {
     let outside = !update_settings.in_window();
     let live = live::live_printer();
     let run_busy = jobs.busy() || run_active(&record(data.get("run")));
-    let busy = run_busy || installer_lock_held();
+    // Read once for the whole answer.
+    let locked = installer_lock_held();
+    let busy = run_busy || locked;
     let checking = checks.running() || timer::check_running();
     let mut pending: Vec<Object> = records(data.get("pending"))
         .iter()
@@ -174,7 +176,7 @@ pub fn status_body(jobs: &Jobs, checks: &CheckNow) -> Value {
     auto_update.insert("scheduled".into(), json!(is_file(timer::TIMER)));
     auto_update.extend(update_settings.fields());
     auto_update.insert("in_window".into(), json!(!outside));
-    let mut check_now = check_now_block(run_busy, checking);
+    let mut check_now = check_now_block(run_busy, checking, locked);
     check_now.insert("last".into(), checks.current().map_or(Value::Null, Value::Object));
     let mut body = Map::new();
     body.insert("schema".into(), json!(1));
@@ -233,10 +235,10 @@ pub fn status_body(jobs: &Jobs, checks: &CheckNow) -> Value {
         "printer_busy".into(),
         json!(live.as_ref().is_some_and(|codes| codes.contains(&live::PRINTING))),
     );
-    body.insert("update_now".into(), update_now(run_busy, &live, checking));
-    body.insert("uninstall".into(), uninstall(run_busy, &live, checking));
-    body.insert("klipper".into(), klipper::body(&live, run_busy, None));
-    body.insert("screen".into(), screen::body(&live, run_busy, checking));
+    body.insert("update_now".into(), update_now(run_busy, &live, checking, locked));
+    body.insert("uninstall".into(), uninstall(run_busy, &live, checking, locked));
+    body.insert("klipper".into(), klipper::body(&live, run_busy, None, locked));
+    body.insert("screen".into(), screen::body(&live, run_busy, checking, locked));
     let mut body = Value::Object(body);
     let url = support::issue_url(&body);
     body["support"] = json!({ "issue_url": url });
@@ -264,14 +266,14 @@ fn live_blockers(recorded: Vec<Value>, live: &Live, enabled: bool, outside: Opti
 }
 
 /// Whether POST api/check-now starts a check now: every reason it would refuse.
-fn check_now_block(busy: bool, checking: bool) -> Map<String, Value> {
+fn check_now_block(busy: bool, checking: bool, locked: bool) -> Map<String, Value> {
     let mut codes = Vec::new();
     if checking {
         codes.push("check_running");
     }
     if busy {
         codes.push("run_in_progress");
-    } else if installer_lock_held() {
+    } else if locked {
         codes.push("installer_busy");
     }
     if !is_file(BOOTSTRAP) {
@@ -283,10 +285,11 @@ fn check_now_block(busy: bool, checking: bool) -> Map<String, Value> {
     }
 }
 
-fn action_codes(busy: bool, checking: bool) -> Vec<&'static str> {
+/// `locked`: whether an installer run holds its lock ([`installer_lock_held`]).
+fn action_codes(busy: bool, checking: bool, locked: bool) -> Vec<&'static str> {
     if busy {
         vec!["run_in_progress"]
-    } else if installer_lock_held() {
+    } else if locked {
         vec!["installer_busy"]
     } else if checking {
         vec!["check_running"]
@@ -296,8 +299,8 @@ fn action_codes(busy: bool, checking: bool) -> Vec<&'static str> {
 }
 
 /// Whether POST api/update-now starts a run now: every reason it would refuse, or the run would stop at once.
-fn update_now(busy: bool, live: &Live, checking: bool) -> Value {
-    let mut codes = action_codes(busy, checking);
+fn update_now(busy: bool, live: &Live, checking: bool, locked: bool) -> Value {
+    let mut codes = action_codes(busy, checking, locked);
     codes.extend(live.clone().unwrap_or_else(|| vec![live::UNKNOWN]));
     let mut blocked = blockers(&codes);
     // While a firmware update is recorded, update now continues it, and only a board's rescue has to come first
@@ -313,8 +316,8 @@ fn update_now(busy: bool, live: &Live, checking: bool) -> Value {
 
 /// Whether POST api/uninstall starts one now: every reason it would refuse, or the uninstall would stop at once. The
 /// uninstall's own check lets a Klipper halted on an error through (safety.ensure_printer_idle allow_halted).
-fn uninstall(busy: bool, live: &Live, checking: bool) -> Value {
-    let mut codes = action_codes(busy, checking);
+fn uninstall(busy: bool, live: &Live, checking: bool, locked: bool) -> Value {
+    let mut codes = action_codes(busy, checking, locked);
     codes.extend(
         live.clone()
             .unwrap_or_else(|| vec![live::UNKNOWN])

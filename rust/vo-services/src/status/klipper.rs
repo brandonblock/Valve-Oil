@@ -4,7 +4,9 @@
 //! (installer/klipper/extras/klipper_switch.py) switches through POST api/klipper too.
 
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -28,6 +30,14 @@ const LAUNCHER: &str = "/usr/local/lib/vo_klipper_launch.py";
 const KLIPPER_PYTHON: &str = "/home/qidi/klippy-env/bin/python";
 /// installer/runtime/klipper_tree.py TREE_ROOT.
 const TREE: &str = "/home/qidi/vo-klipper";
+/// What the launcher's `--check` reads besides the files above (installer/system/vo_klipper_launch.py DEFAULTS and
+/// its file names). Keep [`fingerprint`] in step with `decide` there.
+const MARKER: &str = "/home/qidi/vo-klipper/.vo-klipper.json";
+const CHELPER: &str = "/home/qidi/vo-klipper/klippy/chelper";
+const QIDI_KLIPPY: &str = "/home/qidi/klipper/klippy";
+const INSTALLER_HOLD: &str = "/home/qidi/printer_data/.vo_klipper_hold.json";
+const DROPIN: &str = "/etc/systemd/system/klipper.service.d/vo-klipper.conf";
+const MAX_MARKER_BYTES: u64 = 4 << 20;
 pub const CHOICES: [&str; 2] = ["valve_oil", "qidi"];
 pub const SOURCES: [&str; 2] = ["ui", "console"];
 const CHECK_CACHE_SECONDS: f64 = 60.0;
@@ -62,12 +72,18 @@ struct CheckCache {
     key: Vec<StatKey>,
     until: Option<Instant>,
     value: Option<Check>,
+    /// The fingerprint of what the check read when it last answered ([`fingerprint`]); None when it didn't answer.
+    fingerprint: Option<u64>,
+    /// The marker's stat and the files it lists, read again when the marker changes.
+    marker: Option<(FileKey, Vec<String>)>,
 }
 
 static CHECK_CACHE: Mutex<CheckCache> = Mutex::new(CheckCache {
     key: Vec::new(),
     until: None,
     value: None,
+    fingerprint: None,
+    marker: None,
 });
 
 /// The restart a switch asked for: running is reported as unknown until Moonraker has restarted Klipper, as the Klipper
@@ -124,8 +140,18 @@ fn run_check() -> Option<Object> {
 }
 
 /// `{available, unavailable_reason, reason, version}` from the launcher's check, kept until a file it reads changes or
-/// its cache runs out, as each check starts a Python.
+/// its cache runs out, as each check starts a Python. When the cache runs out, the check runs again only if
+/// [`fingerprint`] of what it reads has changed since its last answer, so an unchanged printer starts no Python.
 pub fn check() -> Check {
+    checked(false)
+}
+
+/// As [`check`], with the files the check reads looked at now rather than when the cache runs out.
+fn check_now() -> Check {
+    checked(true)
+}
+
+fn checked(now_fresh: bool) -> Check {
     if !is_file(LAUNCHER) {
         return Check {
             available: false,
@@ -141,11 +167,24 @@ pub fn check() -> Check {
     let mut cache = CHECK_CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let now = Instant::now();
     if let (Some(until), Some(value)) = (cache.until, &cache.value) {
-        if cache.key == key && now < until {
+        if !now_fresh && cache.key == key && now < until {
             return value.clone();
         }
     }
-    let value = match run_check() {
+    let marker = marker_files(cache.marker.take());
+    let print = fingerprint(&marker.1);
+    cache.marker = Some(marker);
+    if let (Some(value), Some(last)) = (&cache.value, cache.fingerprint) {
+        if last == print {
+            let value = value.clone();
+            cache.key = key;
+            cache.until = Some(now + clock::seconds(CHECK_CACHE_SECONDS));
+            return value;
+        }
+    }
+    let answer = run_check();
+    let fingerprint = answer.is_some().then_some(print);
+    let value = match answer {
         None => Check {
             available: false,
             unavailable_reason: Some("Valve Oil's Klipper launcher didn't answer its check".into()),
@@ -166,12 +205,131 @@ pub fn check() -> Check {
             }
         }
     };
-    *cache = CheckCache {
-        key,
-        until: Some(now + clock::seconds(CHECK_CACHE_SECONDS)),
-        value: Some(value.clone()),
-    };
+    cache.key = key;
+    cache.until = Some(now + clock::seconds(CHECK_CACHE_SECONDS));
+    cache.value = Some(value.clone());
+    cache.fingerprint = fingerprint;
     value
+}
+
+/// A file's lstat: its times, size, identity, and type, or None when it is missing.
+type FileKey = Option<(i64, i64, i64, i64, u64, u64, u32)>;
+
+fn file_key(info: &fs::Metadata) -> (i64, i64, i64, i64, u64, u64, u32) {
+    (
+        info.mtime(),
+        info.mtime_nsec(),
+        info.ctime(),
+        info.ctime_nsec(),
+        info.size(),
+        info.ino(),
+        info.mode(),
+    )
+}
+
+fn lstat_key(path: &Path) -> FileKey {
+    fs::symlink_metadata(path).ok().as_ref().map(file_key)
+}
+
+fn follow_key(path: &Path) -> FileKey {
+    fs::metadata(path).ok().as_ref().map(file_key)
+}
+
+/// The paths the tree's marker lists, relative to the tree (`files`) or to QIDI's klippy (`qidi_modules`, marked with a
+/// leading `qidi:`), kept while the marker's stat is the same.
+fn marker_files(kept: Option<(FileKey, Vec<String>)>) -> (FileKey, Vec<String>) {
+    let path = host(MARKER);
+    let key = lstat_key(&path);
+    if let Some((kept_key, files)) = kept {
+        if kept_key == key {
+            return (kept_key, files);
+        }
+    }
+    let mut files = Vec::new();
+    if let Some(Value::Object(marker)) = vo_common::jobs::read_json(&path, MAX_MARKER_BYTES) {
+        if let Some(Value::Object(listed)) = marker.get("files") {
+            files.extend(listed.keys().cloned());
+        }
+        if let Some(Value::Object(listed)) = marker.get("qidi_modules") {
+            files.extend(listed.keys().map(|name| format!("qidi:{name}")));
+        }
+    }
+    (key, files)
+}
+
+/// The launcher's `_safe`: a relative path with no empty, `.`, or `..` part.
+fn safe(relative: &str) -> bool {
+    !relative.is_empty()
+        && !relative.starts_with('/')
+        && relative.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+/// A hash of the stat of everything the launcher's `--check` reads: its own files, the tree's marker and each file it
+/// lists, the chelper folder's files, and the compiled modules in QIDI's klippy. Any change the check notices (a file
+/// added, removed, or replaced, or its size or time changed) changes it.
+fn fingerprint(marker_files: &[String]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for path in [
+        LAUNCHER,
+        CHOICE_FILE,
+        STATUS_FILE_KLIPPER,
+        READY_FILE,
+        TREE,
+        MARKER,
+        body::FIRMWARE_MANIFEST,
+        FIRMWARE_UPDATE_RECORD,
+        INSTALLER_HOLD,
+        DROPIN,
+    ] {
+        let path = host(path);
+        (lstat_key(&path), follow_key(&path)).hash(&mut hasher);
+    }
+    let tree = host(TREE);
+    let qidi = host(QIDI_KLIPPY);
+    for relative in marker_files {
+        let (root, relative) = match relative.strip_prefix("qidi:") {
+            Some(relative) => (&qidi, relative),
+            None => (&tree, relative.as_str()),
+        };
+        if safe(relative) {
+            (relative, lstat_key(&root.join(relative))).hash(&mut hasher);
+        }
+    }
+    let chelper = host(CHELPER);
+    let mut names: Vec<_> = fs::read_dir(&chelper)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.file_name()))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    for name in names {
+        (&name, follow_key(&chelper.join(&name))).hash(&mut hasher);
+    }
+    compiled_modules(&qidi, &mut hasher);
+    hasher.finish()
+}
+
+/// The `.so` files under QIDI's klippy, as the launcher's `os.walk` finds them: not inside `__pycache__` or a linked
+/// folder.
+fn compiled_modules(folder: &Path, hasher: &mut DefaultHasher) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let name = entry.file_name();
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            if name != "__pycache__" {
+                compiled_modules(&path, hasher);
+            }
+        } else if name.to_string_lossy().ends_with(".so") {
+            (&path, lstat_key(&path), follow_key(&path)).hash(hasher);
+        }
+    }
 }
 
 /// The Klipper Moonraker knows of: whether Moonraker answered, Klipper's state, and its klippy folder's parent.
@@ -235,7 +393,7 @@ fn printing(live: &Live, process: &Process) -> Option<bool> {
 
 /// Every reason POST api/klipper wouldn't switch to `choice` now. Going back to QIDI's Klipper needs only no print
 /// and no installer run, as QIDI's is the way out when Valve Oil's doesn't start.
-fn blockers(choice: &str, printing: Option<bool>, busy: bool, check: &Check) -> Vec<Value> {
+fn blockers(choice: &str, printing: Option<bool>, busy: bool, locked: bool, check: &Check) -> Vec<Value> {
     let mut codes = match printing {
         None => vec!["printer_state_unknown"],
         Some(true) => vec!["printing"],
@@ -243,7 +401,7 @@ fn blockers(choice: &str, printing: Option<bool>, busy: bool, check: &Check) -> 
     };
     if busy {
         codes.push("run_in_progress");
-    } else if installer_lock_held() {
+    } else if locked {
         codes.push("installer_busy");
     }
     let mut blocked: Vec<Value> = codes.iter().map(|code| blocker(code, switch_message(code))).collect();
@@ -269,8 +427,8 @@ fn blockers(choice: &str, printing: Option<bool>, busy: bool, check: &Check) -> 
     blocked
 }
 
-/// The status's klipper block.
-pub fn body(live: &Live, busy: bool, process: Option<Process>) -> Value {
+/// The status's klipper block. `locked`: whether an installer run holds its lock.
+pub fn body(live: &Live, busy: bool, process: Option<Process>, locked: bool) -> Value {
     let selected = choice();
     let check = check();
     let launch = record(read_json(STATUS_FILE_KLIPPER, MAX_BODY * 4).as_ref());
@@ -306,7 +464,7 @@ pub fn body(live: &Live, busy: bool, process: Option<Process>) -> Value {
         });
     }
     let to = if selected == "valve_oil" { "qidi" } else { "valve_oil" };
-    let blocked = blockers(to, printing(live, &process), busy, &check);
+    let blocked = blockers(to, printing(live, &process), busy, locked, &check);
     json!({
         "available": check.available,
         "unavailable_reason": check.unavailable_reason,
@@ -328,7 +486,8 @@ pub fn switch(choice: &str, source: &str, jobs: &Jobs) -> Result<Value, Refusal>
     let busy = jobs.busy() || body::run_active(&run);
     let process = process();
     let live = live::live_printer();
-    let blocked = blockers(choice, printing(&live, &process), busy, &check());
+    let locked = installer_lock_held();
+    let blocked = blockers(choice, printing(&live, &process), busy, locked, &check_now());
     if !blocked.is_empty() {
         return Err(Refusal::conflict("Klipper can't be switched now", blocked));
     }
@@ -349,7 +508,7 @@ pub fn switch(choice: &str, source: &str, jobs: &Jobs) -> Result<Value, Refusal>
         "Klipper: {choice} chosen from the {source}; restarting Klipper"
     ));
     thread::spawn(restart_later);
-    Ok(body(&live, busy, Some(process)))
+    Ok(body(&live, busy, Some(process), locked))
 }
 
 fn restart_later() {
@@ -437,6 +596,14 @@ fn firmware_restart_if_board_shut_down(wait: f64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marker_paths_are_safe_as_the_launcher_reads_them() {
+        assert!(safe("klippy/klippy.py"));
+        for unsafe_path in ["", "/etc/passwd", "klippy/../x", "./klippy", "klippy//x", "klippy/"] {
+            assert!(!safe(unsafe_path), "{unsafe_path}");
+        }
+    }
 
     #[test]
     fn trees_are_told_apart_by_path() {

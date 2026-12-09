@@ -29,7 +29,7 @@ mod print_state;
 mod resume;
 
 use std::path::PathBuf;
-use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
@@ -157,7 +157,7 @@ pub struct Agent {
     connection: Mutex<Option<Connection>>,
     inner: Mutex<Inner>,
     events: Mutex<mpsc::Sender<(&'static str, Map<String, Value>)>>,
-    writes: Mutex<mpsc::Sender<(&'static str, String)>>,
+    writes: Writes,
     files: files::Files,
 }
 
@@ -222,11 +222,7 @@ impl Agent {
 
     /// Write a print_state row, after those before it.
     fn write_print_state(&self, key: &'static str, value: String) {
-        let _ = self
-            .writes
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .send((key, value));
+        self.writes.push(key, value);
     }
 
     // ---- Moonraker's side --------------------------------------------------------------------------------------
@@ -256,6 +252,7 @@ impl Agent {
         camera_keeper::status_update(self, inner, changes);
     }
 
+    /// Keep [`NOTIFICATIONS`] in step with the methods taken here.
     fn notification(self: &Arc<Self>, method: &str, params: Option<Value>) {
         match method {
             "notify_status_update" => {
@@ -381,7 +378,22 @@ impl rpc::Handler for Handler {
     fn notification(&self, _connection: &Connection, method: &str, params: Option<Value>) {
         self.0.notification(method, params);
     }
+
+    fn takes(&self, method: &str) -> bool {
+        NOTIFICATIONS.contains(&method)
+    }
 }
+
+/// The notifications [`Agent::notification`] acts on.
+const NOTIFICATIONS: [&str; 7] = [
+    "notify_status_update",
+    "notify_klippy_ready",
+    "notify_klippy_shutdown",
+    "notify_klippy_disconnected",
+    "notify_gcode_response",
+    "notify_filelist_changed",
+    "notify_timelapse_event",
+];
 
 fn connect_once(agent: &Arc<Agent>, socket: &std::path::Path) -> Result<(), String> {
     let connection =
@@ -407,8 +419,39 @@ fn connect_once(agent: &Arc<Agent>, socket: &std::path::Path) -> Result<(), Stri
     Ok(())
 }
 
-fn writer(agent: Arc<Agent>, writes: mpsc::Receiver<(&'static str, String)>) {
-    for (key, value) in writes {
+/// The print_state rows waiting to be written, in the order they were first asked for, with one value per key: a row
+/// asked for again before it was written is written once, with its newest value. When Moonraker keeps up, each row is
+/// written as it comes; after Moonraker stalled (issue #489), the rows asked for meanwhile go once each, not every
+/// value they held in turn.
+#[derive(Default)]
+struct Writes {
+    rows: Mutex<Vec<(&'static str, String)>>,
+    waiting: Condvar,
+}
+
+impl Writes {
+    fn push(&self, key: &'static str, value: String) {
+        let mut rows = self.rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match rows.iter_mut().find(|(waiting, _)| *waiting == key) {
+            Some(row) => row.1 = value,
+            None => rows.push((key, value)),
+        }
+        self.waiting.notify_one();
+    }
+
+    /// The next row to write, waiting for one.
+    fn next(&self) -> (&'static str, String) {
+        let mut rows = self.rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        while rows.is_empty() {
+            rows = self.waiting.wait(rows).unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        rows.remove(0)
+    }
+}
+
+fn writer(agent: Arc<Agent>) {
+    loop {
+        let (key, value) = agent.writes.next();
         let params = json!({"section": "print_state", "key": key, "value": value});
         if let Err(error) = agent.call("server.database.config.update", Some(params)) {
             log(&format!("writing print_state.{key} failed: {error}"));
@@ -450,7 +493,6 @@ pub fn main(args: &[String]) -> u8 {
         return 1;
     };
     let (events, published) = mpsc::channel();
-    let (writes, written) = mpsc::channel();
     let agent = Arc::new(Agent {
         name,
         version: firmware_version(manifest.as_ref()).unwrap_or_default(),
@@ -467,12 +509,12 @@ pub fn main(args: &[String]) -> u8 {
             ssdp_stale: false,
         }),
         events: Mutex::new(events),
-        writes: Mutex::new(writes),
+        writes: Writes::default(),
         files: files::Files::default(),
     });
     {
         let agent = Arc::clone(&agent);
-        thread::spawn(move || writer(agent, written));
+        thread::spawn(move || writer(agent));
     }
     {
         let agent = Arc::clone(&agent);

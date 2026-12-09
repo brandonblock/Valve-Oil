@@ -38,19 +38,57 @@ const ZEROTIER_PROGRAM: &str = "/home/qidi/vo-addons/zerotier/app/zerotier-one";
 const ZEROTIER_HOME: &str = "/home/qidi/vo-addons/zerotier-data";
 const ZEROTIER_UNAVAILABLE: &str = "ZeroTier isn't answering yet. It can take a few seconds after starting.";
 
+/// How long Tailscale's and ZeroTier's state, which their CLIs give, is kept for the page: one of its polls, so
+/// another viewer, or the faster polls while a change runs, don't start the CLIs again.
+const CLI_STATUS_SECONDS: f64 = 10.0;
+
+static CLI_STATUS: Mutex<Vec<(&'static str, Instant, Value)>> = Mutex::new(Vec::new());
+
 /// An installed add-on's state for the page, for those that have one.
 pub fn status(addon: &str) -> Option<Value> {
     match addon {
         "octoeverywhere" => Some(octoeverywhere_status()),
         "obico" => Some(obico::status()),
-        "tailscale" => Some(tailscale_status()),
-        "zerotier" => Some(zerotier_status()),
+        "tailscale" => Some(kept("tailscale", tailscale_status)),
+        "zerotier" => Some(kept("zerotier", zerotier_status)),
         _ => None,
     }
 }
 
+/// `read()`, or its answer from the last poll.
+fn kept(addon: &'static str, read: fn() -> Value) -> Value {
+    let now = Instant::now();
+    {
+        let cache = CLI_STATUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((_, _, value)) = cache.iter().find(|(name, until, _)| *name == addon && now < *until) {
+            return value.clone();
+        }
+    }
+    let value = read();
+    let mut cache = CLI_STATUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.retain(|(name, _, _)| *name != addon);
+    cache.push((addon, now + clock::seconds(CLI_STATUS_SECONDS), value.clone()));
+    value
+}
+
+/// Forget the kept state, after something changed it: an add-on's action, or an add-on change.
+pub fn forget() {
+    CLI_STATUS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+}
+
 /// An add-on's own action, answered here rather than run as an add-on change; None for any other.
 pub fn action(addon: &str, action: &str, body: &Map<String, Value>) -> Option<Result<Value, Refusal>> {
+    let answer = answer_action(addon, action, body);
+    if answer.is_some() {
+        forget();
+    }
+    answer
+}
+
+fn answer_action(addon: &str, action: &str, body: &Map<String, Value>) -> Option<Result<Value, Refusal>> {
     Some(match (addon, action) {
         ("octoeverywhere", "link-code") => octoeverywhere_link_code(),
         ("tailscale", "login") => tailscale_login(),

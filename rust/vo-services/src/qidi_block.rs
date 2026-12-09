@@ -46,7 +46,12 @@ const CHECK_SECONDS: f64 = 5.0;
 const REFRESH_SECONDS: f64 = 300.0;
 /// frpc restarts 30 s after it stops.
 const FRP_CHECK_SECONDS: f64 = 30.0;
+/// With systemd's invocation records to tell when frpc started, it is asked about at least this often all the same.
+const FRP_BACKSTOP_SECONDS: f64 = 300.0;
 const FRP_UNIT: &str = "frpc.service";
+/// systemd keeps a link per unit here naming its invocation, which is new at each start (also each restart).
+const UNITS: &str = "/run/systemd/units";
+const FRP_CGROUP: &str = "/sys/fs/cgroup/system.slice/frpc.service";
 const IP_TIMEOUT: Duration = Duration::from_secs(10);
 const SYSTEMCTL_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -134,6 +139,9 @@ pub struct Files {
     pub frpc: PathBuf,
     pub ip: PathBuf,
     pub systemctl: PathBuf,
+    /// systemd's unit records, and frpc's control group.
+    pub units: PathBuf,
+    pub frp_cgroup: PathBuf,
 }
 
 impl Files {
@@ -144,6 +152,8 @@ impl Files {
             frpc: paths::host(FRPC),
             ip: paths::host(IP),
             systemctl: paths::host(SYSTEMCTL),
+            units: paths::host(UNITS),
+            frp_cgroup: paths::host(FRP_CGROUP),
         }
     }
 }
@@ -579,6 +589,38 @@ fn stop_frp(host: &mut dyn Host, files: &Files) -> bool {
     true
 }
 
+/// frpc's invocation as systemd records it, which changes at each start: Some(None) while it has none, and None when
+/// systemd keeps no such records here, so only asking tells.
+fn frp_invocation(files: &Files) -> Option<Option<PathBuf>> {
+    files
+        .units
+        .is_dir()
+        .then(|| fs::read_link(files.units.join(format!("invocation:{FRP_UNIT}"))).ok())
+}
+
+/// Whether frpc has a process now, from its control group.
+fn frp_populated(files: &Files) -> bool {
+    fs::read_to_string(files.frp_cgroup.join("cgroup.procs")).is_ok_and(|procs| !procs.trim().is_empty())
+}
+
+/// Whether to ask systemd about frpc now: at the first check; then every 30 s, or where systemd's records tell when
+/// frpc started, once it started again (a start, or a restart after it failed, which it waits out "activating"), while
+/// it has a process, and every 5 minutes all the same.
+type Invocation = Option<Option<PathBuf>>;
+
+fn frp_due(files: &Files, invocation: &Invocation, last: &Option<(f64, Invocation)>, now: f64) -> bool {
+    let Some((at, seen)) = last else {
+        return true;
+    };
+    let since = now - at;
+    match invocation {
+        None => since >= FRP_CHECK_SECONDS,
+        Some(_) => {
+            seen != invocation || since >= FRP_BACKSTOP_SECONDS || (since >= FRP_CHECK_SECONDS && frp_populated(files))
+        }
+    }
+}
+
 // ---- The service ----------------------------------------------------------------------------------------------------
 
 fn apply(names: &[String], addresses: &[IpAddr], files: &Files, host: &mut dyn Host) -> io::Result<bool> {
@@ -602,7 +644,7 @@ pub fn run(files: &Files, host: &mut dyn Host) -> u8 {
     let mut current: Option<(Vec<String>, Vec<IpAddr>)> = None;
     let mut seen: Option<Stamp> = None;
     let mut refreshed: Option<f64> = None;
-    let mut frp_checked: Option<f64> = None;
+    let mut frp_checked: Option<(f64, Invocation)> = None;
     let mut ready = false;
     let mut status = 0;
     while !host.stopping() {
@@ -631,9 +673,11 @@ pub fn run(files: &Files, host: &mut dyn Host) -> u8 {
                 }
             }
         }
-        if frp_checked.is_none_or(|at| now - at >= FRP_CHECK_SECONDS) {
+        // Read before asking, so a start while systemd is asked shows at the next check.
+        let invocation = frp_invocation(files);
+        if frp_due(files, &invocation, &frp_checked, now) {
             stop_frp(host, files);
-            frp_checked = Some(now);
+            frp_checked = Some((now, invocation));
         }
         if !ready {
             // QIDI's app and Moonraker start once the first check is done.
@@ -678,6 +722,8 @@ mod tests {
         routes: BTreeSet<(String, String)>,
         frpc: String,
         calls: Vec<Vec<String>>,
+        /// When frpc's state was asked for, in seconds from the start.
+        asked_at: Vec<f64>,
         clock: f64,
         waits: usize,
         waited: usize,
@@ -696,6 +742,7 @@ mod tests {
                     .collect(),
                 frpc: "inactive".into(),
                 calls: Vec::new(),
+                asked_at: Vec::new(),
                 clock: 1000.0,
                 waits,
                 waited: 0,
@@ -746,7 +793,10 @@ mod tests {
                 }
             } else {
                 match args {
-                    ["is-active", _] => output.stdout = format!("{}\n", self.frpc),
+                    ["is-active", _] => {
+                        self.asked_at.push(self.clock - 1000.0);
+                        output.stdout = format!("{}\n", self.frpc);
+                    }
                     ["stop", _] => self.frpc = "inactive".into(),
                     _ => panic!("unexpected systemctl {args:?}"),
                 }
@@ -813,6 +863,8 @@ mod tests {
                 frpc: dir.join("frpc.json"),
                 ip: dir.join("ip"),
                 systemctl: dir.join("systemctl"),
+                units: dir.join("units"),
+                frp_cgroup: dir.join("frpc.service"),
             };
             Scratch { dir, files }
         }
@@ -1015,6 +1067,35 @@ mod tests {
                 .count(),
             6
         );
+    }
+
+    #[test]
+    fn with_systemds_records_frpc_is_asked_about_when_it_started_or_has_a_process() {
+        let scratch = Scratch::new();
+        let units = scratch.files.units.clone();
+        let cgroup = scratch.files.frp_cgroup.clone();
+        fs::create_dir_all(&units).unwrap();
+        fs::create_dir_all(&cgroup).unwrap();
+        // 111 waits of 5 s: 550 s.
+        let mut fake = Fake::new(&scratch.files, 111);
+        fake.on_wait = Some(Box::new(move |waited| {
+            let link = units.join("invocation:frpc.service");
+            match waited {
+                // frpc starts, and starts again after it failed.
+                10 => std::os::unix::fs::symlink("0e310872e1fb4d919f33d60733529c51", &link).unwrap(),
+                30 => {
+                    fs::remove_file(&link).unwrap();
+                    std::os::unix::fs::symlink("2e246f05b1c04074a106a8f906e1f1b7", &link).unwrap();
+                }
+                // A process in its control group that outlives a stop.
+                40 => fs::write(cgroup.join("cgroup.procs"), "4242\n").unwrap(),
+                52 => fs::write(cgroup.join("cgroup.procs"), "").unwrap(),
+                _ => {}
+            }
+        }));
+        run(&scratch.files, &mut fake);
+        // At the start, after each start, every 30 s while it has a process, and 5 minutes after the last.
+        assert_eq!(fake.asked_at, [0.0, 50.0, 150.0, 200.0, 230.0, 530.0]);
     }
 
     #[test]

@@ -153,6 +153,7 @@ impl Service {
             return Reply::error(404, "Not found.");
         }
         let (mut entries, error) = self.catalog.entries();
+        catalog::service_states(&mut entries);
         for entry in &mut entries {
             let id = entry.get("id").and_then(Value::as_str).unwrap_or("").to_string();
             let installed = matches!(
