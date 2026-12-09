@@ -102,6 +102,28 @@
 # then goes to klippy.log with the stacks it spent its time in, most
 # frequent first. This needs a Klipper that records when its loop last went
 # round (Valve Oil's, upstream v0.14); on QIDI's it does nothing.
+#
+# Memory lock: when another program takes most of the host's memory, the
+# kernel swaps out memory Klipper isn't touching at that moment and drops its
+# code pages, and Klipper waits for them when it next needs them. On a field
+# Max 4 (issue #594) available memory fell from 158 MB to 19 MB in 7 s, every
+# Klipper thread froze for about 3.4 s, and X and Y slipped. Klipper's memory
+# is locked with mlockall when this module loads. That locks what is resident
+# now, and every page of every mapping, current or later, once Klipper
+# touches it (MCL_ONFAULT), so thread stacks and malloc's reserved arenas cost
+# only what Klipper uses. On the test Plus 5, idle Klipper held the same 57 MB either
+# way. A process that filled memory and zram and kept touching its pages
+# swapped 30 MB of unlocked Klipper out, with 258 to 715 major page faults
+# and its timers up to 143 to 363 ms late; a locked Klipper took no faults
+# and ran its timers at most 77 to 116 ms late. Locking only the mappings
+# that existed at start-up still let 12 MB of later ones be swapped out.
+# QIDI's SHAPER_CALIBRATE holds its samples in Klipper, about 53 MB at the
+# Plus 5's 1600 Hz and 105 MB at 3200 Hz for one axis, locked while held and
+# returned when freed. klipper.service's vo-priority.conf raises the
+# locked-memory limit (service_priority.py). Without it mlockall fails,
+# klippy.log says so, and Klipper runs unlocked. What Klipper keeps can't be
+# swapped, so the drop-in also has the kernel's out-of-memory killer pick
+# another process first.
 
 import collections
 import copy
@@ -213,6 +235,66 @@ REACTOR_WAIT = "_check_fd_activity"
 # The KlipperHealth of the running Klipper; the endstop wrapper outlives a
 # RESTART, which creates a new one.
 _current = [None]
+
+# mlockall(2) flags, the same on every architecture QIDI's printers use.
+MCL_CURRENT = 1
+MCL_FUTURE = 2
+MCL_ONFAULT = 4
+# Klipper's memory as it is now and every mapping it makes later, each page
+# locked once it is touched.
+MEMORY_LOCK = MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT
+# What mlockall did in this process, kept across RESTARTs. "error" is None
+# once it locked, or the error it failed with.
+_memory_lock = {}
+
+
+def _proc_kb(path, field):
+    try:
+        with open(path) as handle:
+            for line in handle:
+                if line.startswith(field + ":"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _mlockall(flags):
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mlockall.argtypes = (ctypes.c_int,)
+    if libc.mlockall(flags) != 0:
+        errno = ctypes.get_errno()
+        raise OSError(errno, os.strerror(errno))
+
+
+def lock_memory(mlockall=_mlockall, proc="/proc/self"):
+    """Lock Klipper's memory in RAM, once per process, and say in
+    klippy.log what is locked or why it isn't."""
+    if "error" not in _memory_lock:
+        try:
+            mlockall(MEMORY_LOCK)
+            _memory_lock["error"] = None
+        except Exception as e:
+            _memory_lock["error"] = e
+    error = _memory_lock["error"]
+    if error is None:
+        logging.info("vo_klipper_health: memory locked in RAM, %s kB of "
+                     "%s kB resident so far; the rest locks as Klipper "
+                     "uses it",
+                     _proc_kb(proc + "/smaps_rollup", "Locked"),
+                     _proc_kb(proc + "/status", "VmRSS"))
+        return
+    try:
+        import resource
+        limit = resource.getrlimit(resource.RLIMIT_MEMLOCK)[0]
+        limit = ("unlimited" if limit == resource.RLIM_INFINITY
+                 else "%d kB" % (limit // 1024,))
+    except Exception:
+        limit = "unknown"
+    logging.info("vo_klipper_health: memory not locked (%s, locked-memory "
+                 "limit %s); Klipper runs unlocked and can be swapped out "
+                 "when memory runs low", error, limit)
 
 
 def _and_list(items):
@@ -1239,6 +1321,7 @@ class KlipperHealth:
         self.last_underrun_report = None
         self.underruns_skipped = 0
         _current[0] = self
+        lock_memory()
         try:
             import mcu
         except ImportError:
