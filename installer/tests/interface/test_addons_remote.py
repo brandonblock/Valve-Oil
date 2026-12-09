@@ -199,7 +199,10 @@ class Remote(AddonsCase):
             "problems": [], "login_url": "https://login.tailscale.com/a/abc"})
         for url in ("javascript:alert(1)", "https://a b", None, "https://" + "a" * 301):
             self.printer.set_fake_state("tailscale", {"status": {"BackendState": "NeedsLogin", "AuthURL": url}})
-            self.assertIsNone(self.statuses()["tailscale"]["login_url"])
+            # Read again once the last poll's answer runs out.
+            self.wait_until(lambda: self.statuses()["tailscale"]["login_url"] is None, "the address dropped")
+            self.printer.set_fake_state("tailscale", {"status": {"BackendState": "NeedsLogin", "AuthURL": "https://a"}})
+            self.wait_until(lambda: self.statuses()["tailscale"]["login_url"], "a good address again")
 
     def test_tailscale_that_isnt_answering(self) -> None:
         unavailable = {"unavailable": "Tailscale isn't answering yet. It can take a few seconds after starting."}
@@ -255,8 +258,25 @@ class Remote(AddonsCase):
         self.assertIn(["zerotier-one", "-q", home, "-j", "info"], self.printer.calls("zerotier-one"))
         self.assertIn(["zerotier-one", "-q", home, "-j", "listnetworks"], self.printer.calls("zerotier-one"))
         self.printer.set_fake_state("zerotier-one", {"info": ZT_INFO})
-        self.assertEqual(self.statuses()["zerotier"],
-                         {"unavailable": "ZeroTier isn't answering yet. It can take a few seconds after starting."})
+        self.wait_until(lambda: self.statuses()["zerotier"] == {
+            "unavailable": "ZeroTier isn't answering yet. It can take a few seconds after starting."}, "unavailable")
+
+    def test_tailscale_and_zerotier_are_asked_once_a_poll(self) -> None:
+        # Their CLIs give the state; another viewer, or the faster polls while a change runs, get the last poll's
+        # answer for 10 s (0.5 s here). An action of theirs is answered fresh, and the page's next poll is too.
+        self.start()
+
+        def asked() -> tuple[int, int]:
+            return (len([call for call in self.printer.calls("tailscale") if "status" in call]),
+                    len([call for call in self.printer.calls("zerotier-one") if "info" in call]))
+
+        self.statuses()
+        self.statuses()
+        self.assertEqual(asked(), (1, 1))
+        self.wait_until(lambda: self.statuses() and asked() == (2, 2), "the state asked for again")
+        self.printer.set_fake_state("zerotier-one", {"info": ZT_INFO, "networks": []})
+        self.assertEqual(self.post("/api/addons/zerotier/join", {"network": "8056c2e21c000002"})[0], 200)
+        self.assertEqual([network["id"] for network in self.statuses()["zerotier"]["networks"]], ["8056c2e21c000002"])
 
     def test_zerotier_joins_and_leaves_networks_by_id(self) -> None:
         self.start()

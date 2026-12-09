@@ -3,7 +3,8 @@ its call in `.fake/calls.jsonl` and keeps its state in `.fake/<command>.json` un
 through the `Printer`.
 
 - `ip`: prohibit routes by protocol (`ip -4|-6 route show|replace|del ...`); addresses in `refuse` are refused.
-- `systemctl`: units' active states (`is-active`, `start`, `stop`, `restart`); other verbs succeed.
+- `systemctl`: units' active states (`is-active`, `show --property=ActiveState --value`, `start`, `stop`, `restart`);
+  other verbs succeed.
 - `systemd-run`: runs its command line as the current user, with `--setenv` and `--working-directory` applied and
   printer paths moved under the root; with `refuse` set it fails as systemd-run does when polkit refuses.
 - `timedatectl`: `set-timezone <zone>` links /etc/localtime under the root to the zone's file and writes /etc/timezone,
@@ -95,6 +96,10 @@ def systemctl(args):
         active = [units.get(unit, "inactive") for unit in rest]
         print("\n".join(active))
         return 0 if all(value == "active" for value in active) else 3
+    if verb == "show" and rest[:2] == ["--property=ActiveState", "--value"]:
+        # An empty line between units, as systemctl prints them.
+        print("\n\n".join(units.get(unit, "inactive") for unit in rest[2:]))
+        return 0
     if verb in ("start", "restart", "stop"):
         for unit in rest:
             units[unit] = "inactive" if verb == "stop" else "active"

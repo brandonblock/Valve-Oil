@@ -628,6 +628,33 @@ class Status(StatusCase):
         for action in ("update_now", "uninstall", "check_now"):
             self.assertEqual(state[action]["blocked_by"], [installer_missing])
 
+    def test_one_klipper_query_answers_a_poll(self) -> None:
+        # Klipper answers a query at its next status pass, about once a second, so a second query in a row waits for
+        # another pass. From the second poll on, the heaters Klipper listed are asked for with the print state.
+        objects = self.moonraker.objects
+        self.start()
+
+        def queries() -> list[str]:
+            return [path for _, path, _ in self.moonraker.requests if path.startswith("/printer/objects/query")]
+
+        self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), [])
+        self.assertEqual(queries(), ["/printer/objects/query?print_stats&virtual_sdcard&webhooks&heaters",
+                                     "/printer/objects/query?extruder&heater_bed"])
+        objects["heater_bed"]["target"] = 60.0
+        self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), ["heaters_on"])
+        objects["heater_bed"]["target"] = 0.0
+        self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), [])
+        both = "/printer/objects/query?print_stats&virtual_sdcard&webhooks&heaters&extruder&heater_bed"
+        self.assertEqual(queries()[2:], [both, both])
+        # A heater Klipper lists anew, or one answered without a target, is asked for on its own, as at the first poll.
+        objects["heaters"]["available_heaters"] = ["extruder", "heater_bed", "heater_generic chamber"]
+        objects["heater_generic chamber"] = {"target": 45}
+        self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), ["heaters_on"])
+        self.assertEqual(queries()[4:], [both, "/printer/objects/query?extruder&heater_bed&heater_generic%20chamber"])
+        objects["heater_generic chamber"] = {}
+        self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), ["printer_state_unknown"])
+        self.assertEqual(len(queries()), 8)
+
     def test_only_an_exclusive_installer_lock_holds_the_printer(self) -> None:
         # Linux's /proc/locks, as a print start in Klipper (READ) and an installer run (WRITE) leave it.
         lock = self.printer.write(INSTALLER_LOCK, "")
@@ -685,21 +712,22 @@ class StatusTimers(StatusCase):
 
     def test_the_timers_next_check_and_its_check_running_are_read_with_their_cache(self) -> None:
         def timer_calls() -> list[list[str]]:
-            # The touchscreen's apps are asked about too (test_status_screen.py).
-            return [call for call in self.printer.calls("busctl") if "vo_2dauto_2dupdate" in " ".join(call)]
+            return self.printer.calls("busctl") + [
+                call for call in self.printer.calls("systemctl") if "vo-auto-update.service" in call]
+
+        def check_state(state: str) -> None:
+            self.printer.set_fake_state("systemctl", {"units": {"vo-auto-update.service": state}})
 
         self.start()
         self.assertIsNone(self.status()["check"]["next_at"])
         self.assertEqual(timer_calls(), [])
         # Once the timer is installed, systemd's properties say when the check runs next and whether it runs now.
         self.printer.write(TIMER, "")
+        # Both of the timer's times from one busctl, the realtime one first.
         timer = "get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/vo_2dauto_2dupdate_2etimer " \
-                "org.freedesktop.systemd1.Timer"
-        service = "get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/vo_2dauto_2dupdate_2eservice " \
-                  "org.freedesktop.systemd1.Unit ActiveState"
-        self.printer.set_fake_state("busctl", {"answers": {
-            f"{timer} NextElapseUSecRealtime": {"stdout": "t 1800000000000000\n"},
-            service: {"stdout": 's "activating"\n'}}})
+                "org.freedesktop.systemd1.Timer NextElapseUSecRealtime NextElapseUSecMonotonic"
+        self.printer.set_fake_state("busctl", {"answers": {timer: {"stdout": "t 1800000000000000\nt 0\n"}}})
+        check_state("activating")
         self.restart()
         body = self.status()
         self.assertEqual((body["check"]["next_at"], body["check"]["running"], body["auto_update"]["scheduled"]),
@@ -715,10 +743,9 @@ class StatusTimers(StatusCase):
         calls = len(timer_calls())
         self.status()
         self.assertEqual(len(timer_calls()), calls)
-        self.printer.set_fake_state("busctl", {"answers": {
-            f"{timer} NextElapseUSecMonotonic": {"stdout": "t 5000000\n"},
-            f"{timer} NextElapseUSecRealtime": {"stdout": "t 0\n"},
-            service: {"stdout": 's "inactive"\n'}}})
+        # A timer with monotonic triggers only, as this one is, has no realtime time.
+        self.printer.set_fake_state("busctl", {"answers": {timer: {"stdout": "t 0\nt 5000000\n"}}})
+        check_state("inactive")
         self.wait_until(lambda: not self.status()["check"]["running"], "the check's state read again", timeout=5)
         self.assertEqual(self.status()["check"]["next_at"], "2027-01-15T08:00:00Z")
         expected = time.time() + 5 - time.clock_gettime(time.CLOCK_MONOTONIC)
@@ -727,7 +754,7 @@ class StatusTimers(StatusCase):
         when = datetime.strptime(next_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
         self.assertLess(abs(when - expected), 3)
         # Unreadable properties are no time.
-        self.printer.set_fake_state("busctl", {"answers": {f"{timer} NextElapseUSecRealtime": {"stdout": "s nope\n"}}})
+        self.printer.set_fake_state("busctl", {"answers": {timer: {"stdout": "s nope\ns nope\n"}}})
         self.wait_until(lambda: self.status()["check"]["next_at"] is None, "no next check", timeout=12)
 
 

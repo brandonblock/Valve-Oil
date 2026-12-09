@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import signal
 import sqlite3
+import time
 
 from installer.tests.interface.harness import Printer, Service, for_each_implementation
 
@@ -28,6 +30,9 @@ class QidiBlock:
     def setUp(self) -> None:
         self.printer = Printer()
         self.addCleanup(self.printer.remove)
+        self.prepare_printer()
+
+    def prepare_printer(self) -> None:
         self.printer.write("/etc/hosts", STOCK_HOSTS)
         self.printer.write(FRPC, json.dumps({"serverAddr": "frp7.qidi3dprinter.com", "serverPort": 7080}))
         database = self.printer.path(DATABASE)
@@ -116,6 +121,28 @@ class QidiBlock:
                 self.assertEqual(self.printer.fake_state("systemctl")["units"]["frpc.service"], "inactive")
                 service.stop()
                 self.assertIn(f"stopped QIDI's frpc ({state})", service.output)
+
+    def test_frps_state_is_asked_for_when_systemd_records_a_start(self) -> None:
+        # systemd links each unit's invocation in /run/systemd/units, new at every start and restart. With those
+        # records, a stopped frpc isn't asked about every 30 s, and one that starts is stopped at the next check.
+        self.printer = Printer(time_scale=0.02)
+        self.addCleanup(self.printer.remove)
+        self.prepare_printer()
+        units = self.printer.path("/run/systemd/units")
+        units.mkdir(parents=True)
+        service = self.start_ready()
+        # 60 s of the service's time: two 30 s checks without the records.
+        time.sleep(1.2)
+        asked = [["systemctl", "is-active", "frpc.service"]]
+        self.assertEqual(self.printer.calls("systemctl"), asked)
+        self.printer.set_fake_state("systemctl", {"units": {"frpc.service": "activating"}})
+        os.symlink("2e246f05b1c04074a106a8f906e1f1b7", units / "invocation:frpc.service")
+        deadline = time.monotonic() + 10
+        while ["systemctl", "stop", "frpc.service"] not in self.printer.calls("systemctl"):
+            self.assertLess(time.monotonic(), deadline, "frpc wasn't stopped")
+            time.sleep(0.02)
+        self.assertEqual(self.printer.calls("systemctl"), [*asked, *asked, ["systemctl", "stop", "frpc.service"]])
+        service.stop()
 
     def test_a_stopped_frp_client_is_left_alone(self) -> None:
         service = self.start_ready()

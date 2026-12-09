@@ -44,10 +44,14 @@ pub const TEST_PORTS_ENV: &str = "VO_SERVICES_TEST_PORTS";
 /// A fixed local address or URL ending in `:port`, such as `127.0.0.1:7133` or `http://127.0.0.1:7125`, as it is. Under
 /// `VO_SERVICES_TEST_ROOT` its port is moved to the one `VO_SERVICES_TEST_PORTS` names for it, if any.
 pub fn local(address: &str) -> Cow<'_, str> {
-    if std::env::var_os(TEST_ROOT_ENV).is_none_or(|root| root.is_empty()) {
+    static PORTS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if crate::paths::test_root().is_none() {
         return Cow::Borrowed(address);
     }
-    moved(address, &std::env::var(TEST_PORTS_ENV).unwrap_or_default())
+    moved(
+        address,
+        PORTS.get_or_init(|| std::env::var(TEST_PORTS_ENV).unwrap_or_default()),
+    )
 }
 
 fn moved<'a>(address: &'a str, ports: &str) -> Cow<'a, str> {

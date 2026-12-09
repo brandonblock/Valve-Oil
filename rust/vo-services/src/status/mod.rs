@@ -28,6 +28,7 @@ mod settings;
 mod support;
 mod time_zone;
 mod timer;
+mod units;
 mod util;
 mod wifi;
 mod zip;
@@ -267,7 +268,13 @@ impl Service {
                 let status = self.status();
                 let busy = self.jobs.busy() || status["run"]["state"] == json!("running");
                 let checking = status["check"]["running"] == json!(true);
-                let blocked = screen::blockers(choice, &live::live_printer(), busy, checking);
+                let blocked = screen::blockers(
+                    choice,
+                    &live::live_printer(),
+                    busy,
+                    checking,
+                    live::installer_lock_held(),
+                );
                 if !blocked.is_empty() {
                     return Err(Refusal::conflict("The touchscreen app can't be switched now", blocked));
                 }

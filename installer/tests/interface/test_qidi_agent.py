@@ -6,10 +6,11 @@ files, LAN discovery, and the camera keeper it also runs have their own modules.
 from __future__ import annotations
 
 import json
+import threading
 import time
 
 from installer.tests.interface.agent_printer import BY_ID, MANIFEST, SOC_FILES, SUBSCRIBED, AgentCase, manifest
-from installer.tests.interface.harness import for_each_implementation
+from installer.tests.interface.harness import WAIT, for_each_implementation
 
 IDENTITY = {"client_name": "QD_MAX4", "version": "01.01.07.02", "type": "agent", "url": "local"}
 
@@ -149,6 +150,37 @@ class PrintState(AgentCase):
                          [("extrude_factor", "1.000000"), ("current_layer", "3"), ("file_position", "1500")])
 
 
+class PrintStateBacklog(AgentCase):
+    """Rows asked for while Moonraker doesn't answer are written once each, with their newest values."""
+
+    def methods(self) -> dict:
+        self.asked, self.answering = threading.Event(), threading.Event()
+
+        def update(params):
+            self.asked.set()
+            self.answering.wait(WAIT)
+            return {"status": "success"}
+
+        return {**super().methods(), "server.database.config.update": update}
+
+    def test_a_stalled_moonraker_gets_each_rows_newest_value_once(self) -> None:
+        self.start()
+        self.moonraker.status_update(printing(virtual_sdcard={"file_position": 2000}))
+        # Moonraker holds the first row's answer while the print moves on twice.
+        self.assertTrue(self.asked.wait(WAIT))
+        self.moonraker.status_update({"virtual_sdcard": {"file_position": 3100}})
+        self.moonraker.status_update({"print_stats": {"info": {"current_layer": 5}},
+                                      "virtual_sdcard": {"file_position": 4200}})
+        time.sleep(0.3)
+        self.answering.set()
+        for key, value in (("file_position", "4200"), ("current_layer", "5")):
+            self.moonraker.wait_for("server.database.config.update",
+                                    where=lambda params: (params["key"], params["value"]) == (key, value))
+        rows = [(params["key"], params["value"]) for params in self.moonraker.called("server.database.config.update")]
+        # The file position went from 2000 to 4200 while the first row waited; only 4200 is written.
+        self.assertEqual([value for key, value in rows if key == "file_position"], ["4200"])
+
+
 class ErrorResume(AgentCase):
     """After the Klipper errors QIDI's app resumed from, Klipper is restarted and the print resumed, with the app's
     waits: 2 s after FIRMWARE_RESTART, then until Klipper is ready, then 40 s more."""
@@ -260,5 +292,6 @@ class BoxCount(AgentCase):
 
 for_each_implementation("qidi-agent", globals(), Agent)
 for_each_implementation("qidi-agent", globals(), PrintState)
+for_each_implementation("qidi-agent", globals(), PrintStateBacklog)
 for_each_implementation("qidi-agent", globals(), ErrorResume)
 for_each_implementation("qidi-agent", globals(), BoxCount)

@@ -3,6 +3,7 @@
 //! lock.
 
 use std::fs;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
@@ -84,9 +85,22 @@ pub fn klipper_state() -> Option<String> {
     }
 }
 
+/// The heaters Klipper listed at the last answer, whose targets are asked for with the print state, so one query
+/// answers a poll. Klipper sends one answer per pass of its status timer, about once a second, and a second query in a
+/// row waits for the next pass.
+static HEATERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// The printer's state as the installer's checks see it (firmware_update.printer_blockers).
 pub fn live_printer() -> Live {
-    let status = objects(&["print_stats", "virtual_sdcard", "webhooks", "heaters"]).ok()?;
+    const STATE: [&str; 4] = ["print_stats", "virtual_sdcard", "webhooks", "heaters"];
+    let remembered = HEATERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let mut wanted: Vec<&str> = STATE.to_vec();
+    for name in &remembered {
+        if !wanted.contains(&name.as_str()) {
+            wanted.push(name);
+        }
+    }
+    let status = objects(&wanted).ok()?;
     let state = record(status.get("print_stats")).get("state").cloned();
     let state = match state {
         Some(Value::String(state)) if !state.is_empty() => state,
@@ -119,12 +133,26 @@ pub fn live_printer() -> Live {
     let Some(names) = names else {
         return Some(vec![UNKNOWN]);
     };
+    if names != remembered {
+        *HEATERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = names.clone();
+    }
     if names.is_empty() {
         return Some(Vec::new());
     }
-    let wanted: Vec<&str> = names.iter().map(String::as_str).collect();
-    let Ok(targets) = objects(&wanted) else {
-        return Some(vec![UNKNOWN]);
+    // The targets from the same answer when it has every heater's, else from a query of their own as before: a heater
+    // Klipper didn't list last time, or one it answered without a target.
+    let answered = names == remembered
+        && names
+            .iter()
+            .all(|name| finite(record(status.get(name)).get("target")).is_some());
+    let targets = if answered {
+        status
+    } else {
+        let wanted: Vec<&str> = names.iter().map(String::as_str).collect();
+        let Ok(targets) = objects(&wanted) else {
+            return Some(vec![UNKNOWN]);
+        };
+        targets
     };
     for name in &names {
         match finite(record(targets.get(name)).get("target")) {

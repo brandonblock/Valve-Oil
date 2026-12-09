@@ -13,19 +13,14 @@ from installer.tests.interface.status_printer import BOOTSTRAP, PRINTER_DATA, ST
 
 CHOICE = f"{PRINTER_DATA}/{touchscreen.CHOICE_FILE}"
 JOB = f"{STATE_DIR}/job.json"
-UNITS = {"valve_oil": "/org/freedesktop/systemd1/unit/vo_2dscreen_2eservice",
-         "qidi": "/org/freedesktop/systemd1/unit/qidi_2dclient_2eservice"}
+UNITS = {"valve_oil": "vo-screen.service", "qidi": "qidi-client.service"}
 
 
 class Screen(StatusCase):
-    def run_app(self, app: str | None) -> None:
-        """The touchscreen app systemd says runs, through busctl as the service asks it."""
-        answers = {}
-        for name, unit in UNITS.items():
-            state = "active" if name == app else "inactive"
-            key = f"get-property org.freedesktop.systemd1 {unit} org.freedesktop.systemd1.Unit ActiveState"
-            answers[key] = {"stdout": f's "{state}"\n'}
-        self.printer.set_fake_state("busctl", {"answers": answers})
+    def run_app(self, app: str | None, state: str = "active") -> None:
+        """The touchscreen app systemd says runs, through systemctl as the service asks it."""
+        self.printer.set_fake_state("systemctl", {"units": {
+            unit: state if name == app else "inactive" for name, unit in UNITS.items()}})
 
     def screen(self) -> dict:
         return self.wait_until(lambda: self.status()["screen"], "the status")
@@ -94,6 +89,9 @@ class Screen(StatusCase):
         self.run_app("valve_oil")
         state = self.settle("valve_oil")
         self.assertEqual((state["fallback"], state["switch"]["to"]), (None, "qidi"))
+        # A unit waiting to restart counts as running.
+        self.run_app("qidi", "activating")
+        self.assertEqual(self.settle("qidi")["switch"]["to"], "valve_oil")
         # Nothing running and a choice that can't be read: the VO screen is the choice, QIDI's app is offered.
         self.printer.write(CHOICE, "{not json")
         self.run_app(None)
@@ -102,4 +100,24 @@ class Screen(StatusCase):
         self.assertEqual(json.loads(json.dumps(state))["running"], None)
 
 
+class ScreenUnits(StatusCase):
+    # At full time, so the states read once are still kept when the status reaches the screen's block.
+    time_scale = 1.0
+
+    def test_one_systemctl_answers_for_every_unit_a_status_reports(self) -> None:
+        # The update check's service and both touchscreen apps, read together, and kept a few seconds.
+        self.printer.write(vo_screen_service.UNIT_FILE, vo_screen_service.UNIT_CONTENT)
+        self.printer.write("/etc/systemd/system/vo-auto-update.timer", "")
+        self.printer.set_fake_state("systemctl", {"units": {"vo-auto-update.service": "activating",
+                                                            "vo-screen.service": "active"}})
+        self.start()
+        body = self.status()
+        self.assertEqual((body["check"]["running"], body["screen"]["running"]), (True, "valve_oil"))
+        self.assertEqual(self.printer.calls("systemctl"), [[
+            "systemctl", "show", "--property=ActiveState", "--value", "vo-auto-update.service", "vo-screen.service",
+            "qidi-client.service"]])
+        self.assertFalse([call for call in self.printer.calls("busctl") if "ActiveState" in call])
+
+
 for_each_implementation("status", globals(), Screen)
+for_each_implementation("status", globals(), ScreenUnits)

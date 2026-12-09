@@ -641,31 +641,35 @@ fn read_3mf(
 // ---- .gcode -----------------------------------------------------------------------------------------------------------
 
 /// Python's str.splitlines().
-fn split_lines(text: &str) -> Vec<&str> {
-    let mut lines = Vec::new();
+fn split_lines(text: &str) -> impl Iterator<Item = &str> {
     let mut start = 0;
     let mut characters = text.char_indices().peekable();
-    while let Some((at, character)) = characters.next() {
-        let breaks = matches!(
-            character,
-            '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-        );
-        if !breaks {
-            continue;
-        }
-        lines.push(&text[start..at]);
-        start = at + character.len_utf8();
-        if character == '\r' {
-            if let Some((next, '\n')) = characters.peek().copied() {
-                characters.next();
-                start = next + 1;
+    std::iter::from_fn(move || {
+        while let Some((at, character)) = characters.next() {
+            let breaks = matches!(
+                character,
+                '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+            );
+            if !breaks {
+                continue;
             }
+            let line = &text[start..at];
+            start = at + character.len_utf8();
+            if character == '\r' {
+                if let Some((next, '\n')) = characters.peek().copied() {
+                    characters.next();
+                    start = next + 1;
+                }
+            }
+            return Some(line);
         }
-    }
-    if start < text.len() {
-        lines.push(&text[start..]);
-    }
-    lines
+        if start < text.len() {
+            let line = &text[start..];
+            start = text.len();
+            return Some(line);
+        }
+        None
+    })
 }
 
 fn gcode_comments(path: &str) -> HashMap<&'static str, String> {
@@ -691,7 +695,7 @@ fn gcode_comments(path: &str) -> HashMap<&'static str, String> {
             return found;
         }
     };
-    for block in [head, tail] {
+    'blocks: for block in [head, tail] {
         let text = String::from_utf8_lossy(&block);
         for line in split_lines(&text) {
             for (key, prefix) in GCODE_COMMENTS {
@@ -700,6 +704,10 @@ fn gcode_comments(path: &str) -> HashMap<&'static str, String> {
                     let value = &line[prefix.len() - 1..];
                     found.insert(key, value.trim_end_matches('\r').to_string());
                 }
+            }
+            // Only the first of each counts, so the rest needn't be read.
+            if found.len() == GCODE_COMMENTS.len() {
+                break 'blocks;
             }
         }
     }
@@ -750,7 +758,11 @@ fn walk(folder: &Path, found: &mut Vec<(String, &'static str)>) {
     let mut folders = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        let is_folder = std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_dir());
+        // The entry's own type needs no stat; a link is a folder when what it links to is one.
+        let is_folder = match entry.file_type() {
+            Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+            _ => std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_dir()),
+        };
         if is_folder {
             folders.push(path);
             continue;
@@ -1026,8 +1038,10 @@ mod tests {
 
     #[test]
     fn lines_split_as_pythons() {
-        assert_eq!(split_lines("a\r\nb\rc\nd\u{b}e"), vec!["a", "b", "c", "d", "e"]);
-        assert_eq!(split_lines("a\n"), vec!["a"]);
-        assert_eq!(split_lines(""), Vec::<&str>::new());
+        let lines = |text| split_lines(text).collect::<Vec<_>>();
+        assert_eq!(lines("a\r\nb\rc\nd\u{b}e"), vec!["a", "b", "c", "d", "e"]);
+        assert_eq!(lines("a\n"), vec!["a"]);
+        assert_eq!(lines("a\n\nb"), vec!["a", "", "b"]);
+        assert_eq!(lines(""), Vec::<&str>::new());
     }
 }
