@@ -5,9 +5,10 @@
 # Valve Oil's macros print the same text in the console at startup and after
 # every home. Problems: a missing input shaper calibration, or one saved
 # before the installer last flashed the THR, an X/Y motor slip reported by
-# vo_step_loss_monitor (until X and Y are homed again), and a board the
-# installer can't flash because its bootloader or firmware isn't supported
-# yet. The installer leaves that board's shareable report, with a prefilled
+# vo_step_loss_monitor (until X and Y are homed again), a Max 4 closed-loop
+# X/Y driver that hasn't answered for 30 s, reported by vo_closed_loop_watch
+# (until it answers), and a board the installer can't flash because its
+# bootloader or firmware isn't supported yet. The installer leaves that board's shareable report, with a prefilled
 # support-issue link, in Klipper's log folder as vo_thr_firmware.json,
 # vo_mainboard_firmware.json, or vo_box_firmware_box<N>.json, and the
 # calibration a THR flash found as vo_input_shaper_thr_flash.json; the
@@ -224,6 +225,18 @@ class PrinterWarnings:
             "id": "xy_step_loss",
             "level": "error",
             "title": "X/Y lost position.",
+            "message": message,
+        }]
+
+    def _closed_loop(self):
+        watch = self.printer.lookup_object("vo_closed_loop_watch", None)
+        message = getattr(watch, "message", None)
+        if not message:
+            return []
+        return [{
+            "id": "closed_loop_driver",
+            "level": "error",
+            "title": "A closed-loop motor driver isn't answering.",
             "message": message,
         }]
 
@@ -559,7 +572,8 @@ class PrinterWarnings:
 
     def get_status(self, eventtime=None):
         try:
-            warnings = (self._step_loss() + self._input_shaper()
+            warnings = (self._step_loss() + self._closed_loop()
+                        + self._input_shaper()
                         + self._box_firmware() + self._klipper(eventtime)
                         + self._unknown_filament(eventtime)
                         + self._box_humidity()

@@ -16,6 +16,7 @@ from .mirror import mirror_tree, remove_tree, validate_managed_tree_source
 from .models import Manifest, RuntimePaths
 from .path_safety import ensure_runtime_path_has_no_symlink_components, ensure_runtime_tree_has_no_symlinks
 from .rollback import RollbackJournal
+from .state_file import state_present
 from .sudo import SudoError, authenticate_sudo, run_sudo
 
 LEGACY_RESET_FIRMWARE_TOKEN = "legacy-manual-reset"
@@ -137,7 +138,7 @@ def detect_legacy_manual_install(
     paths: RuntimePaths,
     manifest: Manifest,
 ) -> LegacyManualInstallReport | None:
-    if (paths.printer_data_root / manifest.state_file).exists() or install_started_path(paths).exists():
+    if state_present(paths.printer_data_root / manifest.state_file) or install_started_path(paths).exists():
         return None
 
     markers = []

@@ -45,7 +45,7 @@ from pathlib import Path
 
 from . import (box_config, config_carry, install_screen, qidi_package, safety, saved_calibration, touchscreen,
                update_screen, valve_oil_status)
-from .auto_update import KIND_ENV, LOCK_HELD_ENV, TIMER_NAME
+from .auto_update import KIND_ENV, LOCK_HELD_ENV, STATE_POINTER_READER_ENV, TIMER_NAME
 from .backup import build_install_backup_label, create_config_backup, utc_now
 from .board_firmware import NEEDS_IMAGE, UNREAD, load_board_admission, record_board_admission
 from .box_firmware import usb_path_for_serial
@@ -1643,8 +1643,8 @@ def _install(ctx: _Run) -> None:
     ctx.systemctl("start", KLIPPER_AND_MOONRAKER)
     ctx.show(update_screen.UPDATING)
     bootstrap = ctx.paths.bundle_root / "installer/runtime/bootstrap.py"
-    env = {**os.environ, **ctx.environ, LOCK_HELD_ENV: "1", KIND_ENV: ctx.record["kind"],
-           safety.FIRMWARE_UPDATE_RUN_ENV: ctx.record["id"]}
+    env = {**os.environ, **ctx.environ, LOCK_HELD_ENV: "1", STATE_POINTER_READER_ENV: "1",
+           KIND_ENV: ctx.record["kind"], safety.FIRMWARE_UPDATE_RUN_ENV: ctx.record["id"]}
     kwargs = {"stdout": ctx.log, "stderr": subprocess.STDOUT} if ctx.log is not None else {}
     result = run_installer([sys.executable, "-I", "-S", str(bootstrap), "install", "--yes", "--plain"], run=ctx.run,
                            cwd=str(ctx.paths.bundle_root), env=env, text=True, **kwargs)

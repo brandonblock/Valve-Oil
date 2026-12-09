@@ -185,7 +185,7 @@ backup:
   label_prefix: "vo-before-install"
 
 state:
-  record_file: "config/vo_state.yaml"
+  record_file: "config/vo_state.json"
 
 preflight:
   required_files:
@@ -372,6 +372,9 @@ install:
     - id: step_loss_monitor
       source: "klipper/extras/step_loss_monitor.py"
       destination: "klippy/extras/vo_step_loss_monitor.py"
+    - id: closed_loop_watch
+      source: "klipper/extras/closed_loop_watch.py"
+      destination: "klippy/extras/vo_closed_loop_watch.py"
     - id: homing_guard
       source: "klipper/extras/homing_guard.py"
       destination: "klippy/extras/vo_homing_guard.py"

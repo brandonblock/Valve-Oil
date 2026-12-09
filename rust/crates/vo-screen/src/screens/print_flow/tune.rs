@@ -209,6 +209,7 @@ pub fn keypad(ui: &mut Ui<Action>, s: &State, screen: Rect, heater: &str, entry:
         selected: false,
         error: refused,
         can_set: !entry.is_empty(),
+        off: true,
     };
     keypad::keypad(ui, screen, &look, on);
 }
