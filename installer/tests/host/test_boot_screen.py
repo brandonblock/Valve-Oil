@@ -191,14 +191,43 @@ class BootAnimationTests(unittest.TestCase):
 
     def test_nothing_is_drawn_while_a_firmware_update_or_an_install_holds_the_screen(self):
         root = temp_path("boot-animation-owned")
+        boot_id = root / "boot_id"
+        boot_id.write_text("this-boot\n")
         drew = []
-        self.globals.update(PRINTER_DATA=str(root), app_running=lambda: False, Screen=lambda: drew.append(True))
-        for owner in self.player.SCREEN_OWNERS:
+        self.globals.update(PRINTER_DATA=str(root), BOOT_ID=str(boot_id), app_running=lambda: False,
+                            Screen=lambda: drew.append(True))
+        contents = {self.player.FIRMWARE_UPDATE: "{}", self.player.INSTALL_SCREEN: "4242\nthis-boot\n"}
+        self.assertEqual(sorted(contents), sorted(self.player.SCREEN_OWNERS))
+        for owner, content in contents.items():
             with self.subTest(owner=owner):
-                (root / owner).write_text("{}")
+                (root / owner).write_text(content)
                 self.assertEqual(self.player.main(), 0)
+                self.assertTrue((root / owner).exists())
                 (root / owner).unlink()
         self.assertEqual(drew, [])
+
+    def test_an_install_marker_from_an_earlier_boot_doesnt_hold_the_screen(self):
+        # The USB installer restarts the printer while it holds the screen, so its marker outlives that boot. Kept, it
+        # stopped the animation, and with it the only program to take the display off the bootloader's logo (#604).
+        root = temp_path("boot-animation-stale")
+        boot_id = root / "boot_id"
+        boot_id.write_text("this-boot\n")
+        log = root / "boot.log"
+        self.globals.update(PRINTER_DATA=str(root), BOOT_ID=str(boot_id), LOG=str(log))
+        marker = root / self.player.INSTALL_SCREEN
+        for content in ("4242\nan-earlier-boot\n", "4242\n"):  # the second, as releases before the boot id wrote it
+            with self.subTest(content=content):
+                marker.write_text(content)
+                self.globals["_log"] = log.open("w", encoding="utf-8")
+                self.assertFalse(self.player.screen_owned())
+                self.assertFalse(marker.exists())
+                self.globals["_log"].close()
+                self.assertIn("removed an install's screen marker from an earlier boot", log.read_text())
+        # Which boot wrote it can't be told without a boot id: the install may be running, so it holds the screen.
+        marker.write_text("4242\nthis-boot\n")
+        boot_id.unlink()
+        self.assertTrue(self.player.screen_owned())
+        self.assertTrue(marker.exists())
 
     def test_the_animation_hands_the_screen_to_either_touchscreen_app(self):
         # QIDI's app is known by its process name, and the VO screen by the unit its services program runs in, since

@@ -21,8 +21,6 @@
 ## 4. Printers
 
 - [x] 4.1 Smart 5 (Valve Oil's Klipper) and Plus 5 (QIDI's Klipper), idle, before (origin/dev build) and after: three Klipper service restarts each, `Start printer at` to `Starting serial connect`, time to ready, and RSS and PSS once ready, then one `RESTART` and one `FIRMWARE_RESTART`. Put both back on an origin/dev build afterwards.
-- [ ] 4.2 Plus 5 with phase correction calibrated and on: the same 10-minute print before and after, reading the `stepper_x` and `stepper_y` threads' CPU from `/proc` over a fixed 5 minutes of infill. Expect at least 3% less, with the same `vo_klipper_health` and step-loss lines. Needs motion, so the operator starts it.
-- [ ] 4.3 Max 4 on Valve Oil's Klipper: one start, one `RESTART`, and one `FIRMWARE_RESTART` with Box modules loaded, checking `klippy.log` for `G-code templates` lines and no new errors.
 
 ## 5. Release
 

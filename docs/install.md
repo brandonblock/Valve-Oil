@@ -107,6 +107,7 @@ Every install and update applies these. Each release is tested with them on. Uni
 - The printer's package sources pointed at Debian's official servers.
 - Unused services turned off: `xl2tpd`, `bluetooth`, and [QIDI's AI detection](settings.md#qidis-ai-detection), `algo_app`, on the Max 4, which runs it on the printer.
 - [ADB](#adb) taken off the network.
+- [Limits on SSH connections](#ssh-connection-limits) that haven't logged in yet, so a burst of them can't use up the printer's memory.
 - A fix for a broken QIDI boot service that left the printer's storage in slow synchronous mode.
 - Compressed swap in memory ([zram](#zram-swap)), so the printer doesn't run out of memory.
 - The CPU at full speed, so Klipper's short bursts of work don't start slowed down.
@@ -139,6 +140,14 @@ QIDI's system runs ADB (Android Debug Bridge) as `root`, with no password, on TC
 The installer takes ADB off the network. ADB over the USB-C port of the board inside the printer keeps working, as a way back onto a printer that has lost its network. Plug a cable from that port into a computer and run `adb shell`. A Mac's USB-C port may not see the board through a USB-C to USB-C cable. Use a USB-A port, or a USB-C to USB-A adapter.
 
 To check that ADB is off the network, run `sudo ss -tlnp | grep 5555` over SSH. It should print nothing.
+
+### SSH connection limits
+
+The printer lets at most 3 SSH connections wait to log in at once. It turns away half of the new connections while one is waiting and three quarters while two are, and drops a connection that hasn't logged in after 20 seconds. Each waiting connection holds several MB of the printer's memory, and a burst of them once stalled a Max 4's Klipper mid-print ([issue #594](https://github.com/thelegendtubaguy/valve-oil/issues/594)). Logged-in sessions don't count, so you can stay logged in from several places. A login with a key takes under a second, so one `ssh` or `scp` after another always gets in. Valve Oil UI's [SSH console](valve-oil-ui.md#ssh-console) isn't affected.
+
+Connections started at the same moment, such as a script's parallel `scp` commands, may be closed with `kex_exchange_identification: read: Connection reset by peer`. Run them one after another, retry, or share one connection with SSH's `ControlMaster` option.
+
+The limits are in `/etc/ssh/sshd_config.d/vo-limits.conf`. If you already have a file of that name, the installer keeps yours, and the printer runs without Valve Oil's limits. To see the limits in effect, run `sudo sshd -T | grep -E 'maxstartups|logingracetime'` over SSH.
 
 ### The `qidi` password
 

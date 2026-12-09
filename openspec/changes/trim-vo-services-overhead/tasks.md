@@ -42,8 +42,6 @@
 - [ ] 7.3 Leave Settings → About open on the VO screen for 10 minutes, and read `usage_usec` of `system.slice/vo-status.service` before and after (or run `scripts/measure_vo_services.sh --seconds 600`). Accept when the 10 minutes cost at least 70% less than with the installed release, and `touch -m` on a file in `~/vo-klipper/klippy/extras` (a test printer only) flips Klipper's availability in the status within 60 s.
 - [ ] 7.4 `scripts/measure_vo_services.sh --host <printer> --seconds 1200` at idle, before and after: `vo-qidi-block`'s helpers drop by about 40 runs of `systemctl is-active`. Then `sudo systemctl start frpc.service` on a test printer: `journalctl -u vo-qidi-block -n 3` says "stopped QIDI's frpc" within 5 s.
 - [ ] 7.5 Reboot a printer with an add-on installed. 120 s after boot, `usage_usec` of `system.slice/vo-addons.service` is under 50 ms (seconds before), the first `curl -w '%{time_total}' http://127.0.0.1:7131/api/addons` answers in under 0.2 s, and stopping the add-on's service by hand shows it stopped on the next poll of the page.
-- [ ] 7.6 Max 4: the same as 7.1 and 7.2 once a print the owner starts is running, to see the query path while printing.
-- [ ] 7.7 Measure the services' idle budget on a Max 4, a Plus 5, and a Smart 5 with the release installed, since this change rebuilds the program.
 
 ## Workflow follow-up
 

@@ -7,6 +7,7 @@
 mod pace;
 mod print_flow;
 mod probe;
+mod probe_notice;
 mod saver;
 mod system;
 
@@ -101,6 +102,8 @@ enum Req {
     System(system::MrReq),
     /// For the screensavers.
     Saver(saver::SaverReq),
+    /// The probe Z offset notice's "I understand".
+    ProbeNotice,
 }
 
 /// Runs the VO screen on the touchscreen until it's stopped.
@@ -305,6 +308,7 @@ impl App {
                 self.gesture(g);
             }
             self.print_tick(now);
+            self.probe_notice_tick(now);
             if self.trim_at.is_some_and(|at| now >= at) {
                 // A screen left behind, or every screen drawn once: what it ran no longer needs to stay mapped.
                 self.trim_at = None;
@@ -359,6 +363,7 @@ impl App {
             self.trim_at,
             self.pace.due(),
             self.saver_previews_at,
+            self.probe_notice_due(),
         ]
         .into_iter()
         .flatten()
@@ -397,6 +402,11 @@ impl App {
         let ready = self.state.printer.klippy == Klippy::Ready && self.state.printer.status.contains_key("print_stats");
         let mark = if self.first_frame {
             self.first_frame = false;
+            // The display shows the framebuffer, not the bootloader's logo, even when the boot animation didn't play.
+            if let Err(e) = self.panel.show() {
+                eprintln!("vo-screen: the display may still show the boot logo: {e}");
+                self.note(format_args!("show failed: {e}"));
+            }
             // The panel shows the VO screen: a notify unit is started.
             notify::ready();
             " first-frame"
@@ -557,6 +567,9 @@ impl App {
     }
 
     fn gesture(&mut self, g: Gesture) {
+        if self.probe_notice_shown() {
+            return self.probe_notice_gesture(g);
+        }
         let hit = |hits: &[(Rect, Action)], x: f32, y: f32| {
             hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, a)| a.clone())
         };
@@ -705,6 +718,7 @@ impl App {
             }
             Action::Klipper(a) => self.klipper_act(a),
             Action::Settings(a) => self.settings_act(a),
+            Action::ProbeNotice(a) => self.probe_notice_act(a),
         }
         self.watch_moves();
     }
@@ -947,6 +961,7 @@ impl App {
             Req::Files(r) => self.files_reply(r, v),
             Req::Print(why) => self.print_reply(why, Ok(v)),
             Req::Move => self.move_done(),
+            Req::ProbeNotice => self.probe_notice_answered(None),
             Req::BoxSettings => {
                 self.loading.remove("box-settings");
                 qbox::take_settings(&mut self.state, &v);
@@ -1006,6 +1021,10 @@ impl App {
                 self.toast(Toast::error(message, Instant::now()));
             }
             Req::Files(r) => self.files_refused(r, message),
+            Req::ProbeNotice => {
+                self.note(format_args!("refused: {message}"));
+                self.probe_notice_answered(Some(message));
+            }
             Req::Print(why) => {
                 self.note(format_args!("refused: {message}"));
                 self.print_reply(why, Err(message.to_string()));
@@ -1170,7 +1189,7 @@ mod tests {
     use crate::ui::frame::MemoryPanel;
     use std::path::Path;
 
-    fn app() -> App {
+    pub(super) fn app() -> App {
         let (tx, _rx) = mpsc::channel();
         let mr = Moonraker::start(PathBuf::from("/nonexistent/vo-screen-app-test.sock"), tx.clone(), Event::Moonraker);
         let mut app = App::new(Box::new(MemoryPanel::new(800, 480)), mr, tx, Instant::now());

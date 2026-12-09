@@ -467,6 +467,12 @@ Checked on the Max 4 (`01.01.07.02`), Plus 5 (`01.01.02.02`), and Smart 5 (`01.0
 - **Runtime-confirmed (all three):** no file under `/etc`, `/root`, `/usr/local/bin`, or `/home/qidi` outside Valve Oil's own bundles holds `qiditech` other than that `config.xml` and a `qidiclient` core dump. Nothing in QIDI's firmware was seen using the `qidi` password.
 - **Runtime-confirmed (all three):** the kernel has no Yama module (`/proc/sys/kernel/yama/ptrace_scope` is missing), so any `qidi` process can trace any other process whose user IDs are all `qidi`. `/proc/sys/fs/suid_dumpable` is `0`.
 
+## SSH server
+
+- **Runtime-confirmed (Plus 5 `01.01.02.02`, 2026-12-09):** `openssh-server` `1:8.4p1-5+deb11u3`. `/etc/ssh/sshd_config` is Debian bullseye's, with `Include /etc/ssh/sshd_config.d/*.conf` on line 13 before any setting, `PermitRootLogin yes`, and `MaxStartups` and `LoginGraceTime` left at their defaults (`10:30:100`, 120 s). `/etc/ssh/sshd_config.d` was empty. `ssh.service` is Debian's unit, whose `ExecReload` runs `sshd -t` before sending `SIGHUP`, with `KillMode=process`. `ssh.socket` is inactive. Not checked on the Max 4 or Smart 5.
+- **Runtime-confirmed (same Plus 5):** 30 TCP connections to port 22 at once that only read the banner left 24 `sshd: [accepted]` root processes of about 6.4 MB RSS each, and the other 6 were closed. MemAvailable fell from about 268 MB to 196–210 MB until the connections closed. With `MaxStartups 1:50:3` and `LoginGraceTime 20`, the same burst left 3, which sshd closed after 20 s, and MemAvailable moved by under 3 MB. A reload with `systemctl reload ssh.service` kept an open session running.
+- **Runtime-confirmed (Max 4, issue #594 kernel log):** a burst of SSH connections left 46 `sshd` processes, 18 root monitors of 4–17 MB RSS (160 MB together) and 21 unprivileged children of about 1.7 MB, when the OOM killer ran with swap full.
+
 ## Wi-Fi
 
 Checked on the Max 4 (`01.01.07.02`), Plus 5 (`01.01.02.02`), and Smart 5 (`01.01.02.01`) test printers on 2026-12-06, with QIDI's app running. The Max 4 was on Ethernet with QIDI's Wi-Fi switch off. The Plus 5 and Smart 5 were on Wi-Fi only. A root script added a network beside the saved one over `wpa_supplicant`'s control socket and selected it, with a wrong password and with a name no access point had, then removed it and turned the saved one back on. On the Max 4 it also joined a second real network and went back. `wpa_supplicant`'s log level was `DEBUG` meanwhile, which logs every control command, `SET_NETWORK` values as `[REMOVED]`.
