@@ -6,6 +6,7 @@ import { client, useConnected } from '../../state/printer'
 import { useValveOil, useValveOilView, watchValveOil } from '../../state/valve-oil'
 import { href } from '../../lib/router'
 import { t } from '../../i18n'
+import { klipperVersion, moonrakerVersion } from './versions'
 
 type Versions = { klipper?: string; moonraker?: string; hostname?: string; fluidd?: string }
 
@@ -15,12 +16,12 @@ function useVersions(): Versions {
   useEffect(() => {
     if (!open) return
     client
-      .call<{ software_version?: string; hostname?: string }>('printer.info')
-      .then((r) => setV((x) => ({ ...x, klipper: r.software_version, hostname: r.hostname })))
+      .call<{ software_version?: string; klipper_path?: string; hostname?: string }>('printer.info')
+      .then((r) => setV((x) => ({ ...x, klipper: klipperVersion(r), hostname: r.hostname })))
       .catch(() => {})
     client
-      .call<{ moonraker_version?: string }>('server.info')
-      .then((r) => setV((x) => ({ ...x, moonraker: r.moonraker_version })))
+      .call<{ moonraker_version?: string; api_version_string?: string }>('server.info')
+      .then((r) => setV((x) => ({ ...x, moonraker: moonrakerVersion(r) })))
       .catch(() => {})
   }, [open])
   // Fluidd's build writes release_info.json beside its index; Valve Oil installs its fork's build at the web root.
@@ -44,7 +45,7 @@ export function AboutSettings() {
     ['valve_oil', 'Valve Oil', view?.release ?? undefined, view && view.devBuild != null ? (view.devBuild ? t('settings.about.dev_build_n', { n: view.devBuild }) : t('settings.about.dev_build')) : undefined],
     ['firmware', t('settings.about.qidi_firmware'), view?.firmware ?? undefined],
     ['fluidd', 'Fluidd', v.fluidd],
-    ['klipper', 'Klipper', v.klipper],
+    ['klipper', 'Klipper', v.klipper === 'qidi' ? t('settings.klipper.name.qidi') : v.klipper],
     ['moonraker', 'Moonraker', v.moonraker],
     ['hostname', t('settings.about.host_name'), v.hostname],
   ]

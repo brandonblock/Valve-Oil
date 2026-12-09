@@ -9,7 +9,7 @@ use crate::data::commands;
 use crate::data::lights;
 use crate::data::printer::Klippy;
 use crate::data::status_service::{self, Answer};
-use crate::data::system::ScreenPrefs;
+use crate::data::system::{ScreenPrefs, Versions};
 use crate::data::time_zone;
 use crate::data::vo_status::{self, parse_job};
 use crate::data::wifi;
@@ -1213,12 +1213,12 @@ impl App {
                     }
                 }
                 let versions = &mut self.state.system.versions;
-                versions.klipper = v["software_version"].as_str().map(String::from).or(versions.klipper.take());
+                versions.klipper = Versions::klipper(&v).or(versions.klipper.take());
                 versions.hostname = v["hostname"].as_str().map(String::from).or(versions.hostname.take());
             }
             MrReq::ServerInfo => {
                 let versions = &mut self.state.system.versions;
-                versions.moonraker = v["moonraker_version"].as_str().map(String::from).or(versions.moonraker.take());
+                versions.moonraker = Versions::moonraker(&v).or(versions.moonraker.take());
             }
         }
     }

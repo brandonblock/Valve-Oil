@@ -376,6 +376,46 @@ Every install and update SHALL apply the host OS optimizations without asking th
 - **AND** later execution clears the requirement only after post-boot verification succeeds
 - **AND** dry-run, active, or unknown printer state performs no reboot
 
+### Requirement: Host records follow Valve Oil's own files
+An install, update, or automatic-update check SHALL take a host file whose record holds a different hash back as Valve Oil's only when the file is byte for byte what a Valve Oil build wrote at that path over the original the record keeps, and SHALL otherwise preserve and report it as modified by the operator.
+
+#### Scenario: A record left by a restore is repaired
+- **WHEN** the installed state records an earlier build's hash for a host file Valve Oil changed, and the file is exactly what the installing build, a release or dev build from 26.11.22.3 up to the merge of #610, or the record copy kept in `printer_data` says Valve Oil wrote there over the same original
+- **THEN** the run records the file as Valve Oil's, replaces it with its own build's file as for an unchanged one, and keeps the record of what was there before Valve Oil
+- **AND** it prints one line per repaired file naming it, and a dry run says which records it would repair
+- **AND** the next run finds nothing to repair, and uninstall puts back QIDI's originals and removes Valve Oil's files
+
+#### Scenario: A file the operator changed stays theirs
+- **WHEN** such a file matches no Valve Oil build
+- **THEN** the run leaves it and its record as they are and reports it as modified after install and preserved
+- **AND** uninstall leaves it in place
+
+### Requirement: A restore leaves one release
+`restore.sh` SHALL leave the configuration, Valve Oil's Klipper and the Valve Oil modules in QIDI's Klipper, and the host files on one Valve Oil release, with an installed state whose record of host changes describes the host files that are there.
+
+#### Scenario: Restoring a backup an update made
+- **WHEN** a restore on a printer with Valve Oil installed puts back a backup whose installed state records a different Valve Oil version, macro tree, patch set, or Klipper source than the installed state it replaces, or the installed state is gone
+- **THEN** after putting the backup back and verifying it, the restore installs the installed release over it, as an update would, so Klipper starts with it
+- **AND** the operator's own files and settings are as the backup holds them
+- **AND** an install that doesn't finish leaves the restored configuration, and the restore says to run `./install.sh`
+
+#### Scenario: Restoring a backup of the installed release
+- **WHEN** the backup's installed state records the same version, macro tree, patches, and Klipper source as the installed state it replaces
+- **THEN** the backup is put back as it is, with no install after it
+
+#### Scenario: The host record stays
+- **WHEN** a restore puts back a backup holding an installed state, on a printer with an installed state or a kept copy of its host record
+- **THEN** the restored installed state holds that record of the host's Valve Oil changes in place of the backup's
+- **AND** the next install replaces and records the host files as it would without the restore, and none is reported as modified after install
+
+#### Scenario: Finishing a recovery
+- **WHEN** a restore runs with the recovery sentinel present
+- **THEN** it puts the backup back exactly, with no install after it, so the sentinel can be cleared against it
+
+#### Scenario: Restoring without Valve Oil installed
+- **WHEN** a restore runs on a printer without Valve Oil installed, as after an uninstall
+- **THEN** it puts the backup back as it is, with no install after it
+
 ### Requirement: Recoverable Moonraker metadata optimization
 Normal install and update SHALL apply recognized Moonraker metadata optimizations independently of optional OS optimization policy, retain original source preimages, and preserve unrecognized or operator-modified source.
 
