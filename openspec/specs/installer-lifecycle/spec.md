@@ -1058,6 +1058,7 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 #### Scenario: The tree is installed for supported firmware
 - **WHEN** install or update runs on firmware listed under `system_optimizations.klipper_tree.qidi_modules` and QIDI's live compiled modules match that list
 - **THEN** it stages the tree with the printer's overlay, every package extra module, copies of QIDI's compiled modules, and the prebuilt C helper library as the newest file in its directory, writes the tree's marker last, and moves it into place, keeping the replaced tree until the host transaction ends
+- **AND** it compiles the tree's Python modules with Klipper's Python before moving it into place, so Klipper's first start on the tree doesn't, and a module that doesn't compile is left for Klipper to report
 - **AND** it installs the launcher and the `klipper.service` drop-in that starts Klipper through it
 - **AND** QIDI's `~/klipper` is left unchanged
 
@@ -1105,6 +1106,31 @@ Normal install and update SHALL install the package's Klipper tree (`klipper/`, 
 #### Scenario: The tree's C helper library is reproducible
 - **WHEN** `scripts/build_klipper_chelper.py` builds `klipper/klippy/chelper` with the printers' toolchain
 - **THEN** the library and the digest of its sources match the package's pinned build
+- **AND** the tree's prepared C declarations are the ones cffi makes from the declarations in `klippy/chelper/__init__.py`
+
+#### Scenario: Klipper starts without parsing its C declarations
+- **WHEN** Valve Oil's Klipper opens its C helper library
+- **THEN** it uses the prepared declarations when they record a digest of its current declarations, and parses the declarations as before when they don't or can't be loaded
+
+### Requirement: Klipper's compiled templates kept between starts
+Normal install and update SHALL make Klipper keep each G-code template it compiles, in memory across `RESTART`, `FIRMWARE_RESTART`, and `SAVE_CONFIG` and in `~/printer_data/.vo_klipper_jinja_cache` across Klipper starts, for QIDI's Klipper and Valve Oil's alike, independently of optional OS optimization policy, without replacing anything in QIDI's Klipper virtualenv, and SHALL keep the change reversible. A template SHALL run the code Jinja2 compiles from its text.
+
+#### Scenario: Install adds the cache beside QIDI's virtualenv
+- **WHEN** QIDI's Python 3.9 Klipper virtualenv exists
+- **THEN** the installer adds the cache module to it, and only then a path file that imports it when that Python starts, before Klipper reads its configuration, and Klipper restarts once
+- **AND** an existing module or path file that is not the package's is left unchanged and reported
+
+#### Scenario: A start reuses the templates the last one compiled
+- **WHEN** Klipper becomes ready after a start that compiled any template
+- **THEN** it writes the templates its configuration uses to the cache file, and the next start compiles only templates whose text, Jinja2 version, or Python version differ
+
+#### Scenario: Macro edits and bad cache files
+- **WHEN** an operator edits a macro, or the cache file is damaged, truncated, or written by another Jinja2 or Python
+- **THEN** Klipper compiles the changed or unreadable templates as it would without the cache, and a template that fails to compile reports the same error and is not kept
+
+#### Scenario: Uninstall removes the cache
+- **WHEN** uninstall finds the package's path file and module
+- **THEN** it removes the path file, then the module and the cache file, and restarts Klipper, leaving QIDI's virtualenv as it was
 
 ### Requirement: Klipper and Moonraker come back after exiting outside systemd
 Normal install and update SHALL make systemd start Klipper and Moonraker again when their processes exit without systemd stopping them, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.

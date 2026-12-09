@@ -21,8 +21,5 @@
 
 ## 4. On printers (owner)
 
-- [ ] 4.1 Two-Box printer, idle, user-run Box loads (Box motors move). Load and unload one slot 5 times before and after, holding one connection to `~/printer_data/comms/klippy.sock` that sends `{"id":n,"method":"info"}` every 20 ms and logs replies over 40 ms. Match the spikes with `vo_klipper_health: N endstop syncs from HH:MM:SS passed`. Accept when the median spike at a main-load end is under 25 ms after (60 to 125 ms before).
-- [ ] 4.2 Same printer and probe, around a user-run Box print start (`BOX_PRINT_START`'s saves). Accept one spike under 30 ms after (80 to 110 ms before).
-- [ ] 4.3 Any printer, idle, `printer.cfg` backed up first. `BED_MESH_PROFILE SAVE=vo_perf_test` then `SAVE_CONFIG_QD`, then `BED_MESH_PROFILE REMOVE=vo_perf_test` and `SAVE_CONFIG_QD`, 3 times, with the probe above running. Accept no `vo_klipper_health: Klipper's main loop was blocked for` line and no probe gap over 50 ms, with the profile saved and removed in `printer.cfg`.
-- [ ] 4.4 Any printer, idle. With the probe above, run `VO_RS_BOX_REPORT` 3 times 10 s apart after a Klipper restart. Accept no probe gap over 60 ms and a report file newer than each command's start.
-- [ ] 4.5 A Box on Valve Oil's Box firmware with a Creality tag, a Bambu tag, and a blank MIFARE Classic tag in turn, inserted or read with `READ_RFID` (slot motor moves, user-run). Each reads as before.
+- [ ] 4.3 Any printer, idle, `printer.cfg` backed up first. `BED_MESH_PROFILE SAVE=vo_perf_test` then `SAVE_CONFIG_QD`, then `BED_MESH_PROFILE REMOVE=vo_perf_test` and `SAVE_CONFIG_QD`, 3 times, with a probe running: one connection to `~/printer_data/comms/klippy.sock` that sends `{"id":n,"method":"info"}` every 20 ms and logs replies over 40 ms. Accept no `vo_klipper_health: Klipper's main loop was blocked for` line and no probe gap over 50 ms, with the profile saved and removed in `printer.cfg`.
+- [ ] 4.4 Any printer, idle. With 4.3's probe running, run `VO_RS_BOX_REPORT` 3 times 10 s apart after a Klipper restart. Accept no probe gap over 60 ms and a report file newer than each command's start.
