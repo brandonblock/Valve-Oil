@@ -13,6 +13,8 @@ pub const BRIGHTNESS_DEFAULT: f64 = 100.0;
 /// Never, then the minutes offered (VO UI's `SLEEP_CHOICES`).
 pub const SLEEP_CHOICES: [u32; 4] = [0, 5, 10, 30];
 pub const SLEEP_DEFAULT: u32 = 10;
+pub const SLEEP_DURING_PRINT_DEFAULT: bool = false;
+pub const CASELIGHT_SLEEP_DEFAULT: bool = true;
 
 /// What the VO screen shows once it has slept (VO UI's `SCREENSAVERS`): the backlight off, the clock, or one of the
 /// fun ones. Every one but Off keeps moving, so nothing stays in one place on the panel.
@@ -71,22 +73,35 @@ pub struct ScreenPrefs {
     pub brightness: f64,
     /// 0 for never.
     pub sleep_minutes: u32,
+    /// Whether the VO screen may sleep while a print runs. A paused print wakes it either way.
+    pub sleep_during_print: bool,
     pub screensaver: Saver,
+    /// Whether sleeping turns `output_pin caselight` off (and restores it on wake).
+    pub caselight_sleep: bool,
 }
 
 impl Default for ScreenPrefs {
     fn default() -> Self {
-        ScreenPrefs { brightness: BRIGHTNESS_DEFAULT, sleep_minutes: SLEEP_DEFAULT, screensaver: Saver::Clock }
+        ScreenPrefs {
+            brightness: BRIGHTNESS_DEFAULT,
+            sleep_minutes: SLEEP_DEFAULT,
+            sleep_during_print: SLEEP_DURING_PRINT_DEFAULT,
+            screensaver: Saver::Clock,
+            caselight_sleep: CASELIGHT_SLEEP_DEFAULT,
+        }
     }
 }
 
 impl ScreenPrefs {
-    /// Reads `{brightness, sleep_minutes, screensaver}`; a value missing or out of range reads as VO UI reads it.
+    /// Reads `{brightness, sleep_minutes, sleep_during_print, screensaver, caselight_sleep}`; a value missing or out of
+    /// range reads as VO UI reads it.
     pub fn from_value(v: &Value) -> ScreenPrefs {
         ScreenPrefs {
             brightness: brightness(&v["brightness"]),
             sleep_minutes: sleep_minutes(&v["sleep_minutes"]),
+            sleep_during_print: sleep_during_print(&v["sleep_during_print"]),
             screensaver: Saver::from_value(&v["screensaver"]),
+            caselight_sleep: caselight_sleep(&v["caselight_sleep"]),
         }
     }
 }
@@ -99,6 +114,14 @@ pub fn brightness(v: &Value) -> f64 {
 /// A stored sleep time as one of the choices (VO UI's `sleepMinutes`).
 pub fn sleep_minutes(v: &Value) -> u32 {
     v.as_u64().map(|m| m as u32).filter(|m| SLEEP_CHOICES.contains(m)).unwrap_or(SLEEP_DEFAULT)
+}
+
+pub fn sleep_during_print(v: &Value) -> bool {
+    v.as_bool().unwrap_or(SLEEP_DURING_PRINT_DEFAULT)
+}
+
+pub fn caselight_sleep(v: &Value) -> bool {
+    v.as_bool().unwrap_or(CASELIGHT_SLEEP_DEFAULT)
 }
 
 /// Valve Oil's status and what's been asked of it.
@@ -266,9 +289,38 @@ mod tests {
     #[test]
     fn prefs_read_as_vo_ui_reads_them() {
         let p = ScreenPrefs::from_value(&json!({"brightness": 20, "sleep_minutes": 7, "screensaver": "lava"}));
-        assert_eq!(p, ScreenPrefs { brightness: 50.0, sleep_minutes: 10, screensaver: Saver::Clock });
+        assert_eq!(
+            p,
+            ScreenPrefs {
+                brightness: 50.0,
+                sleep_minutes: 10,
+                sleep_during_print: false,
+                screensaver: Saver::Clock,
+                caselight_sleep: true
+            }
+        );
         let p = ScreenPrefs::from_value(&json!({"brightness": 72.4, "sleep_minutes": 0, "screensaver": "rain"}));
-        assert_eq!(p, ScreenPrefs { brightness: 72.0, sleep_minutes: 0, screensaver: Saver::Rain });
+        assert_eq!(
+            p,
+            ScreenPrefs {
+                brightness: 72.0,
+                sleep_minutes: 0,
+                sleep_during_print: false,
+                screensaver: Saver::Rain,
+                caselight_sleep: true
+            }
+        );
+        let p = ScreenPrefs::from_value(&json!({"sleep_during_print": true, "caselight_sleep": false}));
+        assert_eq!(
+            p,
+            ScreenPrefs {
+                brightness: 100.0,
+                sleep_minutes: 10,
+                sleep_during_print: true,
+                screensaver: Saver::Clock,
+                caselight_sleep: false
+            }
+        );
         assert_eq!(ScreenPrefs::from_value(&Value::Null), ScreenPrefs::default());
     }
 }

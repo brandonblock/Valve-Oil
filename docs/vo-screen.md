@@ -26,9 +26,11 @@ Switching isn't possible while a print is running, paused, or starting, while Va
 
 ## Brightness and sleep
 
-Set the VO screen's brightness, from 50% to 100%, and **Sleep when idle** in Valve Oil UI's **Settings → Touchscreen** or on the VO screen's **Settings → Screen**. A change on either shows on the other. They don't change QIDI's app.
+Set the VO screen's brightness, from 50% to 100%, **Sleep when idle**, **Sleep during prints**, and **Turn off case light on sleep** in Valve Oil UI's **Settings → Touchscreen**. On the VO screen, the first three are on **Settings → Screen** and the case light one is on **Control → Lights**. A change on either shows on the other. They don't change QIDI's app.
 
-After the time chosen in **Sleep when idle** without a touch (10 minutes unless you change it), the VO screen shows its screensaver. It only does that between prints, never while a print is running, starting, or paused. A touch wakes it and does nothing else, so the touch that wakes it can't press a button. **Never** keeps it awake.
+After the time chosen in **Sleep when idle** without a touch (10 minutes unless you change it), the VO screen shows its screensaver. It only sleeps between prints unless **Sleep during prints** is on, and a paused print wakes it either way. A touch wakes it and does nothing else, so the touch that wakes it can't press a button. **Never** keeps it awake.
+
+When **Turn off case light on sleep** is on (the default), sleeping turns the case light off and waking turns it back on. During a print with timelapse enabled, the case light stays on so the frames aren't dark.
 
 Choose the screensaver under **Screensaver** in the same places:
 

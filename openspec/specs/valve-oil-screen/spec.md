@@ -7,7 +7,7 @@ The VO screen is Valve Oil's touchscreen app. This capability covers the operato
 ## Requirements
 
 ### Requirement: The VO screen's brightness and sleep are set from either UI
-VO UI and the VO screen SHALL each set the VO screen's brightness (50% to 100%), its standby time between prints (never, 5, 10, or 30 minutes), and its screensaver, kept on the printer, so a change made on either SHALL show on the other and SHALL hold across restarts, updates, and a reset of VO UI's preferences. A stored value out of range SHALL be used as the nearest allowed brightness, or as the clock.
+VO UI and the VO screen SHALL each set the VO screen's brightness (50% to 100%), its standby time (never, 5, 10, or 30 minutes), whether it may sleep during prints (default off), its screensaver, and whether sleeping turns off the case light (default on), kept on the printer, so a change made on either SHALL show on the other and SHALL hold across restarts, updates, and a reset of VO UI's preferences. A stored value out of range SHALL be used as the nearest allowed brightness, or as the clock.
 
 #### Scenario: Brightness set in VO UI
 - **WHEN** an operator changes the VO screen's brightness in VO UI
@@ -214,16 +214,24 @@ The VO screen SHALL show the printer's name, accent color, and icon as VO UI set
 - **WHEN** an operator sets the printer's icon in VO UI
 - **THEN** the VO screen shows that icon at the top of its rail and offers no control to change it
 
-### Requirement: Standby only between prints
-After the idle time the operator sets, the VO screen SHALL show the operator's screensaver, but only while no print is running, paused, or starting. Off SHALL turn the backlight off, and a screensaver with nothing to show SHALL show the clock. A touch SHALL wake the VO screen at the operator's brightness without acting on what was under the finger.
+### Requirement: Standby
+After the idle time the operator sets, while Klipper is ready and Moonraker is connected, the VO screen SHALL show the operator's screensaver between prints, and while a print runs when sleeping during prints is enabled. A paused print SHALL wake it. Off SHALL turn the backlight off, and a screensaver with nothing to show SHALL show the clock. A touch SHALL wake the VO screen at the operator's brightness without acting on what was under the finger.
 
 #### Scenario: Idle printer
 - **WHEN** no print is running, paused, or starting and nobody touches the screen for the set idle time
 - **THEN** the VO screen shows the operator's screensaver
 
-#### Scenario: Long print
-- **WHEN** a print runs longer than the set idle time without a touch
+#### Scenario: Long print with sleep disabled
+- **WHEN** sleeping during prints is off and a print runs longer than the set idle time without a touch
 - **THEN** the VO screen keeps showing the print
+
+#### Scenario: Long print with sleep enabled
+- **WHEN** sleeping during prints is on and a print runs longer than the set idle time without a touch
+- **THEN** the VO screen shows its screensaver
+
+#### Scenario: Paused print
+- **WHEN** sleeping during prints is on and a print pauses while the VO screen sleeps
+- **THEN** the VO screen wakes
 
 #### Scenario: Clock
 - **WHEN** the screensaver is Clock and the VO screen sleeps
@@ -240,6 +248,29 @@ After the idle time the operator sets, the VO screen SHALL show the operator's s
 #### Scenario: Nothing to show yet
 - **WHEN** the screensaver is Gallery on a printer with no finished print, or Spools on one without a Box
 - **THEN** the VO screen shows the clock
+
+### Requirement: Case light on sleep
+When case-light sleep is enabled and the case light is on, sleep SHALL turn `output_pin caselight` off with `SET_PIN`, not QIDI's `SMART_STATUS` or `ui:sleep` events, except during a print with timelapse enabled. A light sleep turned off SHALL come back on once Klipper is ready, even after a reconnect or a vo-services restart, when the VO screen wakes, a timelapse print starts, or case-light sleep is turned off. A light changed from elsewhere while the VO screen sleeps SHALL be left as set.
+
+#### Scenario: Sleeping turns the case light off
+- **WHEN** case-light sleep is on, the case light is on, and the VO screen sleeps between prints or during a print without timelapse
+- **THEN** Valve Oil turns `output_pin caselight` off
+
+#### Scenario: Long print with timelapse enabled
+- **WHEN** sleeping during prints is on, timelapse is enabled, and a print runs longer than the set idle time without a touch
+- **THEN** the VO screen shows its screensaver without turning `output_pin caselight` off
+
+#### Scenario: Waking restores only a light sleep turned off
+- **WHEN** the VO screen turned `output_pin caselight` off on sleep and a touch or a paused print wakes it
+- **THEN** the VO screen restores `output_pin caselight` to its configured scale, whereas a light that was already off before sleep stays off
+
+#### Scenario: Wake while Moonraker or Klipper is unavailable
+- **WHEN** the VO screen wakes because Moonraker disconnected or Klipper stopped, or vo-services restarts, after sleep turned the case light off
+- **THEN** the VO screen turns `output_pin caselight` back on once Moonraker is connected and Klipper is ready
+
+#### Scenario: Case light changed elsewhere while asleep
+- **WHEN** sleep turned the case light off and an operator turns it on, or on and off again, from VO UI while the VO screen sleeps
+- **THEN** waking leaves the case light as the operator set it
 
 ### Requirement: Setting a target on the touchscreen
 The VO screen's − and + SHALL step a heater's target through off, its lowest allowed target, every multiple of the step between, and its highest allowed target, and SHALL be disabled at off and at the highest target. The new target SHALL show on the panel at the tap, and a quick run of taps SHALL send one command. Touching the target SHALL open a keypad that accepts only the heater's allowed range or off.
@@ -276,3 +307,14 @@ Every screensaver but Off SHALL move or drift across the panel, so that no part 
 #### Scenario: A moving screensaver
 - **WHEN** Logo, Rain, or Spools shows
 - **THEN** only the parts that move are drawn again, once a second
+
+### Requirement: Lights on the touchscreen
+When the printer has `output_pin caselight` or `gcode_macro VO_LIGHT_EFFECT`, Control SHALL offer a Lights tab with live case-light control (`SET_PIN`), the case-light sleep toggle, and RGB effect controls (`VO_LIGHT_EFFECT`) matching VO UI's Light control—including an effect picker sub-page for Solid, Breathe, Flow, Rainbow, Comet, Spread, Flash, and Printer status.
+
+#### Scenario: Picking an RGB effect on the touchscreen
+- **WHEN** an operator opens Control → Lights, taps the RGB effect button, and selects Rainbow
+- **THEN** the VO screen sends `VO_LIGHT_EFFECT EFFECT=rainbow` and returns to the Lights tab showing Rainbow
+
+#### Scenario: Toggling case light and sleep behavior on the touchscreen
+- **WHEN** an operator toggles the case light or its sleep setting on Control → Lights
+- **THEN** the VO screen sends `SET_PIN PIN=caselight` for live control and saves `vo_screen.caselight_sleep` to Moonraker's database so VO UI reflects the same choice

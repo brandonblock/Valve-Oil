@@ -249,6 +249,9 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
         Tab::Home if !printing => {
             view.preheat.as_ref().map(|_| ("Preheat".into(), Action::Preheat(preheat::Act::Back)))
         }
+        Tab::Control if view.control.light_picker => {
+            Some(("RGB effect".into(), Action::Control(control::Act::RgbPicker(false))))
+        }
         _ => None,
     };
     let home = view.tab == Tab::Home;

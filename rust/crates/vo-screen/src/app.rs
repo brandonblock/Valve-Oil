@@ -46,6 +46,8 @@ pub const UNSUPPORTED_PANEL: u8 = 78;
 const WAIT_SHOWN: Duration = Duration::from_millis(3500);
 /// How often the printer's name, accent, and icon are read again, since Moonraker doesn't announce changes to them.
 const IDENTITY_EVERY: Duration = Duration::from_secs(60);
+/// Frame step for the RGB effect previews while Control → Lights is open.
+const LIGHT_PREVIEW_STEP: Duration = Duration::from_millis(75);
 /// How long a file whose metadata Moonraker refused waits before it's asked for again, unless Moonraker says the file
 /// changed first.
 const META_RETRY: Duration = Duration::from_secs(60);
@@ -104,6 +106,14 @@ enum Req {
     Saver(saver::SaverReq),
     /// The probe Z offset notice's "I understand".
     ProbeNotice,
+    /// Moonraker timelapse settings.
+    Timelapse,
+    /// Persisted caselight-slept state read on connect.
+    CaselightSlept,
+    /// Restoring the case light after standby.
+    CaselightRestore,
+    /// Background caselight sleep command or DB persistence update.
+    CaselightBg,
 }
 
 /// Runs the VO screen on the touchscreen until it's stopped.
@@ -190,6 +200,8 @@ pub struct App {
     roots: HashMap<String, PathBuf>,
     /// When Settings' screensaver drawings are next checked, after new data for them or as they come into view.
     saver_previews_at: Option<Instant>,
+    /// Next animation tick for Control → Lights RGB effect previews.
+    light_preview_at: Option<Instant>,
     /// The moment Settings' screensaver drawings show, from when it opened until it's left.
     previews_now: Option<f64>,
     /// The drawings left to check (screensaver, card, row), made one a pass.
@@ -248,6 +260,7 @@ impl App {
             loading: HashSet::new(),
             roots: HashMap::new(),
             saver_previews_at: None,
+            light_preview_at: None,
             previews_now: None,
             previews_todo: Vec::new(),
             pictures_for: None,
@@ -329,7 +342,36 @@ impl App {
                 next_identity = now + IDENTITY_EVERY;
                 self.request_identity();
             }
+            if self.light_animating() {
+                if self.light_preview_at.is_none_or(|at| now >= at) {
+                    self.state.now = format::now();
+                    self.dirty = true;
+                    self.light_preview_at = Some(now + LIGHT_PREVIEW_STEP);
+                }
+            } else {
+                self.light_preview_at = None;
+            }
             self.system_tick(now);
+        }
+    }
+
+    /// Whether Control → Lights shows an RGB preview that moves: the effect picker, or an effect other than Solid. Printer
+    /// status moves only between prints; during one it shows the print's progress.
+    fn light_animating(&self) -> bool {
+        if self.view.standby
+            || self.view.tab != Tab::Control
+            || self.view.control.sub != control::Sub::Lights
+            || !crate::data::lights::has_rgb(&self.state.printer)
+        {
+            return false;
+        }
+        if self.view.control.light_picker {
+            return true;
+        }
+        match crate::data::lights::LightState::read(&self.state.printer).effect {
+            Some(crate::data::lights::Effect::Status) => control::print_progress(&self.state).is_none(),
+            Some(e) => e.has_period(),
+            None => false,
         }
     }
 
@@ -363,6 +405,7 @@ impl App {
             self.trim_at,
             self.pace.due(),
             self.saver_previews_at,
+            self.light_preview_at,
             self.probe_notice_due(),
         ]
         .into_iter()
@@ -450,7 +493,7 @@ impl App {
         self.warmed = true;
         let started = Instant::now();
         let tabs = [Tab::Home, Tab::Files, Tab::Box, Tab::Control, Tab::Settings];
-        let subs = [control::Sub::Move, control::Sub::Heat, control::Sub::Fans];
+        let subs = [control::Sub::Move, control::Sub::Heat, control::Sub::Fans, control::Sub::Lights];
         for (tab, sub) in tabs.into_iter().flat_map(|t| subs.map(move |s| (t, s))) {
             if tab != Tab::Control && sub != control::Sub::Move {
                 continue;
@@ -697,6 +740,9 @@ impl App {
             Action::Tune => self.open_tune(),
             Action::Temps => self.open_temps(),
             Action::Print(a) => self.print_act(a),
+            Action::Control(control::Act::CaselightSleep(enabled)) => {
+                self.settings_act(crate::screens::settings::Act::CaselightSleep(enabled));
+            }
             Action::Control(a) => {
                 for call in control::act(&mut self.view.control, &self.state, a, Instant::now()) {
                     if control::waits_for(&call) {
@@ -810,6 +856,7 @@ impl App {
                 self.view.control.inflight = 0;
                 self.view.control.forced = None;
                 self.files_reset();
+                self.caselight_disconnected();
                 self.dirty = true;
             }
             Incoming::Notify { method, params } => self.notify(&method, params),
@@ -833,11 +880,17 @@ impl App {
         );
         // The VO screen's brightness and sleep, which VO UI may change too.
         self.request("server.database.get_item", json!({"namespace": "valve_oil_ui", "key": "vo_screen"}), Req::Screen);
+        self.request(
+            "server.database.get_item",
+            json!({"namespace": "valve_oil_ui", "key": "vo_screen_caselight_slept"}),
+            Req::CaselightSlept,
+        );
     }
 
     /// Klipper is ready: learn its objects and subscribe; the rest is read once the subscription is answered.
     fn klippy_ready(&mut self) {
         self.listing = true;
+        self.caselight_klippy_lost();
         self.request("printer.objects.list", Value::Null, Req::Objects);
     }
 
@@ -872,6 +925,7 @@ impl App {
                 if self.state.spoolman {
                     self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId);
                 }
+                self.timelapse_component(components.iter().any(|c| c == "timelapse"));
                 if self.state.printer.klippy == Klippy::Ready && !self.listing {
                     self.klippy_ready();
                 }
@@ -901,7 +955,10 @@ impl App {
             Req::Resubscribe => {
                 self.state.printer.merge_owned(v.get_mut("status").map(Value::take).unwrap_or_default())
             }
-            Req::Settings => self.state.printer.set_settings(&v["status"]["configfile"]["settings"]),
+            Req::Settings => {
+                self.state.printer.set_settings(&v["status"]["configfile"]["settings"]);
+                self.caselight_settings_ready();
+            }
             Req::TempStore => self.state.printer.load_temperature_store(&v),
             Req::Commands => {
                 self.state.commands =
@@ -925,6 +982,10 @@ impl App {
             Req::Fluidd | Req::Identity | Req::Screen => {}
             Req::System(r) => self.system_reply(r, v),
             Req::Saver(r) => self.saver_reply(r, v),
+            Req::Timelapse => self.timelapse_reply(Some(&v)),
+            Req::CaselightSlept => self.caselight_slept_loaded(v["value"].as_bool().unwrap_or(false)),
+            Req::CaselightRestore => self.caselight_restore_done(true, None),
+            Req::CaselightBg => {}
             Req::Roots => {
                 for root in v.as_array().into_iter().flatten() {
                     if let (Some(name), Some(path)) = (root["name"].as_str(), root["path"].as_str()) {
@@ -999,6 +1060,13 @@ impl App {
             // A key that was never saved means the default (Moonraker answers -32601 over its socket, 404 over HTTP).
             Req::Fluidd | Req::Identity => {}
             Req::Screen => self.screen_prefs(None),
+            Req::CaselightSlept | Req::CaselightBg => {}
+            Req::Settings => {
+                self.note(format_args!("request failed ({code}): {message}"));
+                self.caselight_settings_ready();
+            }
+            Req::Timelapse => self.timelapse_reply(None),
+            Req::CaselightRestore => self.caselight_restore_done(false, Some(message)),
             // Klipper isn't ready, or is restarting: asked again in 2 seconds.
             Req::System(_) => {}
             // Without Moonraker's history, the screensavers that need it show the clock.
@@ -1051,7 +1119,13 @@ impl App {
 
     fn notify(&mut self, method: &str, mut params: Value) {
         if method == "notify_status_update" {
-            self.state.printer.merge_owned(params.get_mut(0).map(Value::take).unwrap_or_default());
+            let status = params.get_mut(0).map(Value::take).unwrap_or_default();
+            let caselight =
+                status.get(crate::data::lights::CASELIGHT_PIN).and_then(|o| o.get("value")).and_then(Value::as_f64);
+            self.state.printer.merge_owned(status);
+            if let Some(v) = caselight {
+                self.caselight_status_changed(v);
+            }
             self.after_status();
             self.pace.status();
             return;
@@ -1065,10 +1139,12 @@ impl App {
             }
             "notify_klippy_shutdown" => {
                 self.state.printer.klippy = Klippy::Shutdown;
+                self.caselight_klippy_lost();
                 self.dirty = true;
             }
             "notify_klippy_disconnected" => {
                 self.state.printer.klippy = Klippy::Disconnected;
+                self.caselight_klippy_lost();
                 self.dirty = true;
             }
             "notify_history_changed" => {
