@@ -8,7 +8,7 @@ A restore by a release before 26.12.06.1 put the backup's installed state back, 
 
 - When an install, update, or automatic-update check finds a host file its record doesn't describe, and the file is byte for byte what some Valve Oil build wrote there over the original the record keeps, the file is Valve Oil's. The run records it as it is and replaces it with its own build's file as for any unchanged file, keeps the record of QIDI's original for uninstall, and prints one line naming the file.
 - A file that matches no Valve Oil build is the operator's and is preserved and reported, as before.
-- The known builds are the installing build itself, a list of the file each release and dev build from 26.11.22.3 on created, generated from the repository's history and checked against every release tag and the build, and the record copy kept in `printer_data`.
+- The known builds are the installing build itself, a fixed list of the files each release and dev build from 26.11.22.3 up to the merge of #610 created, and the record copy kept in `printer_data`. The list never grows, since from #610 on a restore keeps the record of the host files, so only a restore by an earlier build leaves one stale.
 - A dry run says which records it would repair.
 
 ## Capabilities
@@ -24,6 +24,5 @@ None.
 ## Impact
 
 - `installer/runtime/system_optimizations.py`, `installer/runtime/host_file_versions.py`, `installer/runtime/host_file_versions.txt`.
-- `scripts/check_host_file_versions.py`, `scripts/check_changed.py`.
 - `installer/tests/lifecycle/test_failed_run_one_release.py`.
 - `CHANGELOG.md`.

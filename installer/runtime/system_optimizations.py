@@ -1862,10 +1862,10 @@ def _same_original(preimage: dict[str, Any], other: dict[str, Any]) -> bool:
 def _written_by_valve_oil(operation_id: str, *, spec: SystemOptimizationsSpec, root: Path, preimage: Any,
                           kept: _KeptRecords) -> str | None:
     """The SHA-256 of the file of a host change whose record doesn't describe it when the file is, byte for byte, what
-    some Valve Oil build wrote there over the original the record's preimage holds, so it is still Valve Oil's: this
-    build's own file in any form its options give it, a file the package creates as a release or dev build created it
-    (host_file_versions), or the file the kept ledger copy records (_KeptRecords). None for anything else, which stays
-    the operator's. A reviewed binary's ownership is decided by _binary_original instead."""
+    some Valve Oil build wrote there over the original the record's preimage holds, so it is still Valve Oil's. The
+    builds known are this build, in any form its options give the file, the releases and dev builds up to #610 for a
+    file the package creates (host_file_versions), and the build the kept ledger copy records (_KeptRecords). None for
+    anything else, which stays the operator's. A reviewed binary's ownership is decided by _binary_original instead."""
     guarded = GUARDED_FILE_PATCHES.get(operation_id)
     if guarded is None or guarded.binary is not None or guarded.removes or not isinstance(preimage, dict):
         return None

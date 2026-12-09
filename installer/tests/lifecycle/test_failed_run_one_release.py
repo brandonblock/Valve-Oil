@@ -85,6 +85,36 @@ RESTARTS = "restarting services"
 RUN_RECORDS = (f"{MANIFEST.backup.label_prefix}-", f"{system_optimizations.SYSTEM_BACKUP_DIR}/", "logs/")
 
 
+# The 12 files Valve Oil creates among the 14 host files the Smart 5's record called modified on 2026-12-09, each with
+# the hash its record held, 26.12.03.2's, and the hash of the file there, a later dev build's.
+SMART5_STALE_FILES = (
+    ("moonraker_fixes_module", "fb594fcc20a08dfff162bb51b0bda877b1fe1863464d04c7a79d050749abcbc4",
+     "6a9a8cfd7eb1ceeeaf744fcbf9a35b6636a3b2ec9fc6b33878c5846414c37457"),
+    ("moonraker_priority", "addc497a725f525f968d3e6e66346f50eddf61f11273a19904d640ab54dce181",
+     "a397bd62bb3261b60cca4379a476d56af33e90d84e23c34b42f228cfdd8bd2fe"),
+    ("qidi_tuning_replacement", "aa5066ec77124d03bf6c5d41f2d6b28237c73513080fa1043d4b35f8fc02576d",
+     "b3b84a46e8afa687c964bc62312933bcf44a49ef9bafd74df995b9c1c2871599"),
+    ("irqbalance_pinned_irqs", "0d092e8f7533f3c67ffd1a4d111c951eb1606c379cbfd6f8bb5937d19d87bb36",
+     "4496f446435044410a8fe72fefd03bfd22b4704fd0e6dd0bc8897bf5d481d0db"),
+    ("remote_screen_unit", "7314d0bb654cd247d0b2bbb0f9c734364fed1cce3f53b977180002b64e945f1a",
+     "d01c1792b57baf567259443f53ce0963d04efdd0a668aca69042a7010bfb20d6"),
+    ("addons_service_unit", "269ac154b9bcabbc93289ca165aa5791714c977ee61d9353b00a48ed9a7dc593",
+     "dc6f4782b313048149be0c6d09335fcbcc3686da4f68864c3a89886da12b195c"),
+    ("status_service_unit", "e9944aef84a6f10fe54e9120142acad2f0f671fb2521e7f61543c2c9b83c7003",
+     "48f2c2e08aa589561679dae1115da6506397d8d5756d2745dcaa20df1a41f419"),
+    ("boot_animation_player", "de8b3004025c14e92006826f8f6a52ec4087fcecebbb88feb009cf355e7c441b",
+     "8792cbb53c3a47c5bac259855ad4406ab4c20524b1fb879b67098db73eae16a7"),
+    ("box_monitor", "4185999d713e3ad077c3320f44be8cca0d960ac0cc9fb1baf9f32f45ace5e0b0",
+     "96461582f5e7b30bc0efd26863ea439f7e7aefa0af541fc248b230db23cad816"),
+    ("box_monitor_rule", "46238685349744af9f2b2919290210daad37c2b52d2f5ace3c05620c6cff637a",
+     "8207d68520a7c2bcdd0ce13cc19b1c70c60e13422b02325b4ed31c114a7aac87"),
+    ("auto_update_service", "1ee7267406ec5564d5f1aa232ee9ed9d0ed450db0232a97a479fb59bb737f924",
+     "60788fffcb207fc9ba34c767feda963efb2954bb9c1bc61900323fbad5d0e54f"),
+    ("vo_klipper_launcher", "06e7ce83909b2e1348ede0c6205c2b9a7505f06e6ca8a1a9d931431d829f19a8",
+     "9acfdbdf1613e145f010d343a867c336404dcdf135055b070859eb76e9d7cc2e"),
+)
+
+
 class _Klipper:
     """Klipper behind the stand-in Moonraker: a start runs what the launcher picks, and is ready only when the tree it
     runs has each Valve Oil module the configuration loads, as installed in QIDI's Klipper with that configuration."""
@@ -461,7 +491,7 @@ class FailedRunOneReleaseTests(unittest.TestCase):
         return output.getvalue()
 
     def test_an_install_repairs_the_records_a_restore_by_an_earlier_release_left(self):
-        """The host files are the installing release's own, and nothing else records them: the install records them as
+        """The host files are the installing release's own, and nothing else records them. The install records them as
         they are, says so for each, and uninstall then removes Valve Oil's files and puts QIDI's file_manager.py back."""
         paths, env, root, later, klipper, qidi, stale = self._stale()
         self._forget_later_record(paths, stale)
@@ -497,14 +527,14 @@ class FailedRunOneReleaseTests(unittest.TestCase):
 
     def test_an_install_repairs_a_record_of_a_file_another_build_wrote(self):
         """The launcher is a dev build's, neither the earlier release's nor the installing one's. It is recognized from
-        the list of every build's files, or from the ledger copy kept in printer_data while that still records it, and
-        replaced with the installing release's."""
+        the list of the files each build up to #610 created, or from the ledger copy kept in printer_data while that
+        still records it, and replaced with the installing release's."""
         middle = klipper_tree.launcher_source() + "# a dev build's\n"
-        for source in ("every build's files", "the kept ledger copy"):
+        for source in ("the list of builds", "the kept ledger copy"):
             with self.subTest(source):
                 paths, env, root, later, klipper, _, stale = self._stale(middle=middle)
                 listed = set(host_file_versions._written())
-                if source == "every build's files":
+                if source == "the list of builds":
                     self._forget_later_record(paths, stale)
                     listed.add((klipper_tree.LAUNCHER_OPERATION, hashlib.sha256(middle.encode()).hexdigest()))
                 output = io.StringIO()
@@ -521,7 +551,7 @@ class FailedRunOneReleaseTests(unittest.TestCase):
                 self.assertFalse(launcher.exists())
 
     def test_an_install_keeps_a_file_the_operator_changed_under_a_stale_record(self):
-        """A launcher no Valve Oil build wrote is the operator's, though its record is stale too: the install and
+        """A launcher no Valve Oil build wrote is the operator's, though its record is stale too. The install and
         uninstall leave it as it is."""
         paths, env, root, later, klipper, _, stale = self._stale()
         self._forget_later_record(paths, stale)
@@ -538,6 +568,14 @@ class FailedRunOneReleaseTests(unittest.TestCase):
         self.assertEqual(self._records_disagreeing(paths, root), [klipper_tree.LAUNCHER_FILE])
         self._uninstall(paths, env, root)
         self.assertEqual(launcher.read_text(encoding="utf-8"), edited)
+
+    def test_the_list_of_builds_recognizes_the_smart_5s_files(self):
+        """Both the earlier release's file each stale record on the Smart 5 named and the dev build's file that was
+        there are Valve Oil's to the list, so an install repairs those records on any printer left as the Smart 5 was."""
+        for operation_id, recorded, there in SMART5_STALE_FILES:
+            with self.subTest(operation_id):
+                self.assertTrue(host_file_versions.created(operation_id, recorded))
+                self.assertTrue(host_file_versions.created(operation_id, there))
 
     def _auto_update(self, paths, env, root, later, klipper, run) -> list[str]:
         """The earlier release's update check installs the later release's bundle. Returns ["the install"] when that

@@ -2,8 +2,8 @@
 
 ## 1. Known builds
 
-- [x] 1.1 Add `scripts/check_host_file_versions.py`, which lists the SHA-256 of each file the package creates in each release tag and first-parent `dev` commit from 26.11.22.3 on by running that build's code, and fails when the list lacks the checkout's files or a release tag; add it to `scripts/check_changed.py` for `installer/runtime/` and `installer/system/`; verify the list holds the 12 created files' hashes from the Smart 5's 14 stale records, both the recorded and the live ones.
-- [x] 1.2 Read the list in `installer/runtime/host_file_versions.py`, once and only when asked.
+- [x] 1.1 Generate once the SHA-256 of each file the package creates in each release tag and first-parent `dev` commit from 26.11.22.3 up to and including 671f9748, by running that build's code, into `installer/runtime/host_file_versions.txt`, saying in its header why it stops there; verify the list holds the recorded and on-disk hashes of the Smart 5's 12 created files among its 14 stale records, in `test_the_list_of_builds_recognizes_the_smart_5s_files`.
+- [x] 1.2 Read the list in `installer/runtime/host_file_versions.py`, once and only when asked, with no check or release step that adds to it.
 
 ## 2. Repair
 

@@ -69,9 +69,6 @@ CHECKS = (
     # Earlier releases' updaters load the new package.yaml, and read the installed state, with their own code.
     Check("release-manifests", (PY, "scripts/check_release_manifest_loads.py"),
           paths=("installer/package.yaml", "installer/runtime/state_file.py", "scripts/check_release_manifest_loads.py")),
-    # The files every build wrote to the host, by which an install recognizes one its record doesn't describe.
-    Check("host-file-versions", (PY, "scripts/check_host_file_versions.py"),
-          paths=("installer/runtime/", "installer/system/", "scripts/check_host_file_versions.py")),
     Check("stock-config", (PY, "scripts/check_stock_config.py"),
           paths=("config/", "installer/stock/", "openspec/contracts/stock-config.json",
                  "scripts/check_stock_config.py")),
