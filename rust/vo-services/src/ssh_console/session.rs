@@ -45,6 +45,8 @@ pub struct Inner {
     pub detached_since: Option<Instant>,
     /// Set when the service ends the shell, so its exit is reported for that reason.
     pub ending: Option<Reason>,
+    /// Set once the shell has exited, with why, so a page attaching after its page was told is told the same.
+    pub ended: Option<Reason>,
 }
 
 impl Session {
@@ -98,6 +100,7 @@ impl Session {
                 last_input: Instant::now(),
                 detached_since: None,
                 ending: None,
+                ended: None,
             }),
         });
         Ok((session, child, reader))
@@ -226,6 +229,7 @@ mod tests {
             last_input: Instant::now(),
             detached_since: None,
             ending: None,
+            ended: None,
         }
     }
 

@@ -22,7 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from installer.runtime import klipper_tree, static_build
+from installer.runtime import klipper_tree, static_build, yaml_twin
 from installer.runtime.manifest import load_manifest
 from installer.runtime.naming import (
     ARCHIVE_NAME,
@@ -141,6 +141,8 @@ def check_bundle(archive_path: Path, workspace: Path) -> None:
     except static_build.StaticBuildError as exc:
         raise SystemExit(f"bundle Valve Oil UI archive is invalid: {exc.message}") from exc
     check_klipper_tree(bundle_root, package_manifest)
+    check_parsed_twins(bundle_root)
+    check_compiled_runtime(bundle_root)
     package_version = read_package_version(bundle_root / "installer/package.yaml")
     help_output = run_command([str(bundle_root / "install.sh"), "--help"], cwd=bundle_root, env=os.environ.copy())
     if help_output.returncode != 0:
@@ -220,6 +222,46 @@ environ = dict(os.environ)
 paths = resolve_runtime_paths(bundle_root=bundle_root, environ=environ)
 run_install(paths, load_manifest(paths.installer_root / "package.yaml"), PlainReporter(sys.stdout), environ=environ)
 """
+
+
+# Python 3.9's compiled files (importlib.util.MAGIC_NUMBER on the printers' Python).
+PRINTER_PYC_MAGIC = (3425).to_bytes(2, "little") + b"\r\n"
+
+
+def check_compiled_runtime(bundle_root: Path) -> None:
+    """Every compiled file in the unpacked bundle is the printers' Python's, of a source beside it, and still matches
+    that source as Python checks it at import (modification time and size), so the printer uses it rather than
+    compiling the source again."""
+    # Imported here: the stand-in printers' scripts import this module from inside the bundle, which hasn't the builder.
+    from scripts.build_installer_bundle import COMPILED_DIRECTORIES
+
+    for directory in COMPILED_DIRECTORIES:
+        for compiled in sorted((bundle_root / directory).rglob("*.pyc")):
+            name = compiled.relative_to(bundle_root)
+            stem, _, tag = compiled.name.partition(".")
+            source = compiled.parent.parent / f"{stem}.py"
+            header = compiled.read_bytes()[:16]
+            if compiled.parent.name != "__pycache__" or tag != "cpython-39.pyc" or not source.is_file():
+                raise SystemExit(f"bundle has a compiled file that isn't the printers' Python's for a source: {name}")
+            status = source.stat()
+            if (header[:4] != PRINTER_PYC_MAGIC or int.from_bytes(header[4:8], "little") != 0
+                    or int.from_bytes(header[8:12], "little") != int(status.st_mtime) & 0xFFFFFFFF
+                    or int.from_bytes(header[12:16], "little") != status.st_size & 0xFFFFFFFF):
+                raise SystemExit(f"bundle compiled file doesn't match its source as unpacked: {name}")
+
+
+def check_parsed_twins(bundle_root: Path) -> None:
+    """Each JSON twin is of its YAML as bundled, and holds what YAML reads from it (installer/runtime/yaml_twin.py)."""
+    import yaml
+
+    for name in ("installer/package.yaml", "installer/supported_upgrade_sources.yaml"):
+        path = bundle_root / name
+        text = path.read_text(encoding="utf-8")
+        found, value = yaml_twin.load(path, text)
+        if not found:
+            raise SystemExit(f"bundle smoke test found no current JSON twin of {name}")
+        if value != yaml.safe_load(text):
+            raise SystemExit(f"bundle JSON twin of {name} differs from the YAML")
 
 
 def check_klipper_tree(bundle_root: Path, manifest) -> None:

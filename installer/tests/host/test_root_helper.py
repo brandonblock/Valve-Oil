@@ -188,6 +188,31 @@ class HandOverTests(unittest.TestCase):
         again.assert_called_once_with(["install", "--yes"])
 
 
+class InstallPriorityTests(unittest.TestCase):
+    """The hourly update check's unit runs it at nice 10 on CPUs 0 and 3. The root helper it forks, and so every install
+    and board tool it runs, gets nice 0 on every CPU back, as before; a run started otherwise, such as Valve Oil UI's
+    Check now at nice 19, keeps the priority it was given."""
+
+    def changes(self, environ: dict[str, str]) -> list[tuple]:
+        calls = []
+        with mock.patch("os.setpriority", side_effect=lambda which, thread, nice: calls.append(("nice", thread, nice))), \
+                mock.patch("os.sched_setaffinity", create=True,
+                           side_effect=lambda thread, cpus: calls.append(("cpus", thread, tuple(cpus)))):
+            bootstrap.restore_install_priority(environ)
+        return calls
+
+    def test_every_thread_gets_the_units_install_priority(self) -> None:
+        calls = self.changes({bootstrap.INSTALL_NICE_ENV: "0"})
+        threads = sorted({thread for _, thread, _ in calls})
+        self.assertTrue(threads)
+        every_cpu = tuple(range(os.cpu_count()))
+        self.assertCountEqual(calls, [change for thread in threads
+                                      for change in (("nice", thread, 0), ("cpus", thread, every_cpu))])
+
+    def test_a_run_the_unit_didnt_start_keeps_its_priority(self) -> None:
+        self.assertEqual(self.changes({}), [])
+
+
 class WithoutHelperTests(unittest.TestCase):
     """A run started as `qidi`, as an operator's over SSH, uses sudo and the password as before."""
 

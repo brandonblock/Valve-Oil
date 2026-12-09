@@ -41,6 +41,38 @@ HANDED_OVER_ENV = ("VO_INSTALLER_LOCK_HELD", "TLTG_OPTIMIZED_INSTALLER_LOCK_HELD
 NOT_PASSED_ENV = ("VO_SUDO_PASSWORD", "TLTG_OPTIMIZED_SUDO_PASSWORD")
 SYSTEMD_RUN = ("systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--property=KillMode=process")
 SYSTEMD_RUN_PROBE_SECONDS = 60
+# The nice value an install, board flash, or firmware update runs at, when the run itself was started at a lower
+# priority on fewer CPUs: the hourly update check's unit sets it (auto_update.SERVICE_CONTENT).
+INSTALL_NICE_ENV = "VO_INSTALL_NICE"
+
+
+def restore_install_priority(environ: dict[str, str] | None = None) -> None:
+    """Put every thread of this process at INSTALL_NICE_ENV's nice value on every CPU, when the environment names one.
+
+    The root helper does it as it starts, so the commands it runs for the check start as before. The check does it once
+    it is about to install or flash, which the unit's LimitNICE lets the printer's user do."""
+    value = (os.environ if environ is None else environ).get(INSTALL_NICE_ENV)
+    if value is None:
+        return
+    try:
+        nice = int(value)
+    except ValueError:
+        return
+    cpus = range(os.cpu_count() or 1)
+    try:
+        threads = [int(name) for name in os.listdir("/proc/self/task")]
+    except (OSError, ValueError):
+        threads = [0]
+    # Nice and CPUs are per thread on Linux; a thread that ended meanwhile is skipped.
+    for thread in threads:
+        try:
+            os.setpriority(os.PRIO_PROCESS, thread, nice)
+        except OSError:
+            pass
+        try:
+            os.sched_setaffinity(thread, cpus)
+        except (OSError, AttributeError):
+            pass
 
 
 def handed_over_without_root() -> bool:
@@ -95,6 +127,7 @@ def start_root_helper() -> socket.socket | None:
         try:
             installer_end.close()
             os.setsid()
+            restore_install_priority()
             serve_root_helper(helper_end)
         except BaseException:
             code = 1
@@ -226,7 +259,8 @@ def copy_bundle(source: Path, target: Path, owner: pwd.struct_passwd) -> Path:
     staging = target.with_name(f".{target.name}.{os.getpid()}")
     previous = target.with_name(f".{target.name}.{os.getpid()}.previous")
     shutil.rmtree(staging, ignore_errors=True)
-    shutil.copytree(source, staging, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+    # With the bundle's compiled files, which Python uses only while each source keeps its modification time and size.
+    shutil.copytree(source, staging, symlinks=True)
     for directory, dirnames, filenames in os.walk(staging):
         os.lchown(directory, owner.pw_uid, owner.pw_gid)
         for name in dirnames + filenames:
