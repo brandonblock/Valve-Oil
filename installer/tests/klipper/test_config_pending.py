@@ -449,6 +449,32 @@ class StockSaveInThread:
         self.printer.callbacks()
         self.assertEqual(self.pending(), {})
 
+    def test_idle_garbage_collection_waits_for_the_save(self):
+        # Klipper collects garbage when its main loop is idle, as it is while the command waits. The save makes
+        # objects in its thread, and a full collection then would hold the main loop, so it waits for the save's end.
+        reactor = self.printer.reactor
+        collect = lambda eventtime, start_busy_time: True
+        for layout in ("QIDI's Klipper", "Valve Oil's Klipper"):
+            with self.subTest(layout=layout):
+                if layout == "QIDI's Klipper":
+                    reactor._check_gc = True
+                    held = lambda: reactor._check_gc is False
+                    resumed = lambda: reactor._check_gc is True
+                else:
+                    del reactor._check_gc
+                    reactor._idle_callback = collect
+                    reactor.set_idle_notifier = lambda callback: setattr(reactor, "_idle_callback", callback)
+                    held = lambda: reactor._idle_callback(0., 0.) is False
+                    resumed = lambda: reactor._idle_callback is collect
+                self.config.set("probe", "z_offset", "0.250" if layout == "QIDI's Klipper" else "0.300")
+                during = []
+                with mock.patch.object(os, "system", side_effect=lambda command: during.append(held())):
+                    self.printer.run("SAVE_CONFIG_QD")
+                self.assertEqual(during, [True])
+                self.assertTrue(resumed())
+                self.printer.finish_saves()
+                self.printer.callbacks()
+
     def test_another_modules_wrapper_stays_on_the_main_loop(self):
         # Only Klipper's own handler is known to read the config and write files alone.
         def wrap(printer):
