@@ -7,6 +7,7 @@
 - [x] 1.5 Batch mode, base and changed tree run one after the other: the `trapq_append` hash and the decoded step streams of the field print through `-i` and through `virtual_sdcard`, fade at 10 mm and off.
 - [x] 1.6 The real `_process_commands` of both trees compared line by line over the field print, every string up to 5 characters of a G-code alphabet, and 300,000 generated move lines, with and without an acknowledgement, ready and not ready.
 - [x] 1.7 TMC UART frames and CRCs compared against the bit-by-bit code for every read frame and 100,000 write frames and replies.
+- [x] 1.8 Batch mode (`-o`) generates the remaining steps at exit and lets the output thread write everything queued before it stops. The step-stream tests on Linux could get an output with no steps for any motor, or one cut short, depending on which finished first.
 
 ## 2. Valve Oil's modules
 

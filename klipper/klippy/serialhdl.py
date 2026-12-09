@@ -3,7 +3,7 @@
 # Copyright (C) 2016-2021  Kevin O'Connor <kevin@koconnor.net>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import logging, threading, os
+import logging, threading, os, time
 import serial
 
 import msgproto, chelper, util
@@ -15,6 +15,7 @@ class SerialReader:
     def __init__(self, reactor, mcu_name=""):
         self.reactor = reactor
         self.warn_prefix = ""
+        self.is_fileoutput = False
         self.mcu_name = mcu_name
         if self.mcu_name:
             self.warn_prefix = "mcu '%s': " % (self.mcu_name)
@@ -206,6 +207,7 @@ class SerialReader:
             if ret:
                 break
     def connect_file(self, debugoutput, dictionary, pace=False):
+        self.is_fileoutput = True
         self.serial_dev = debugoutput
         self.msgparser.process_identify(dictionary, decompress=False)
         self.serialqueue = self.ffi_main.gc(
@@ -221,8 +223,25 @@ class SerialReader:
         pending_notifications = self.pending_notifications.copy()
         for pn in pending_notifications.values():
             pn.complete(None)
+    def _drain_file_output(self):
+        # Valve Oil: batch mode (-o) writes the commands from the background
+        # thread, and serialqueue_exit() stops it with whatever it hasn't
+        # written yet, so the output could lose its last steps. Let it
+        # write everything queued first.
+        end = time.monotonic() + 10.
+        while time.monotonic() < end:
+            stats = dict(item.split('=', 1)
+                         for item in self.stats(0.).split() if '=' in item)
+            if (stats.get('ready_bytes', '0') == '0'
+                    and stats.get('upcoming_bytes', '0') == '0'):
+                return
+            time.sleep(0.001)
+        logging.warning("%sBatch output still had commands to write at exit",
+                        self.warn_prefix)
     def disconnect(self):
         if self.serialqueue is not None:
+            if self.is_fileoutput:
+                self._drain_file_output()
             self.ffi_lib.serialqueue_exit(self.serialqueue)
             if self.background_thread is not None:
                 self.background_thread.join()

@@ -432,6 +432,11 @@ class GCodeDispatch:
             self.printer.send_event("gcode:request_restart", print_time)
             toolhead.dwell(0.500)
             toolhead.wait_moves()
+            if not getattr(toolhead, 'can_pause', True):
+                # Valve Oil: in batch mode (-o) nothing waits for the
+                # moves, and the main loop can end before its flush timer
+                # generates their steps, so generate them now.
+                toolhead.flush_step_generation()
         self.printer.request_exit(result)
     cmd_RESTART_help = "Reload config file and restart host software"
     def cmd_RESTART(self, gcmd):
