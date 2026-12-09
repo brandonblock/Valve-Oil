@@ -1,6 +1,6 @@
 # X/Y lag tracer
 
-`dev_xy_lag_trace.py` is a Klipper module for the Max 4 that measures how far its closed-loop X/Y motors lag their commanded position while moving, and can hold Klipper's main loop on purpose to force a step underrun. It's for development only, and the installer never ships it. It sends the motor drivers only the position-error query the step-loss monitor uses.
+`dev_xy_lag_trace.py` is a Klipper module that measures how far the Max 4's closed-loop X/Y motors lag their commanded position while moving, times how soon steps go out when the step lead is short, and can hold Klipper's main loop on purpose to force a step underrun. It loads on every printer, and the lag trace needs the Max 4. It's for development only, and the installer never ships it. It sends the motor drivers only the position-error query the step-loss monitor uses.
 
 ```sh
 scripts/xy_lag_trace/xy_lag_trace.sh install qidi@<printer-ip>   # copy the module, restart Klipper
@@ -32,3 +32,13 @@ SHAPER_CALIBRATE AXIS=X
 ```
 
 Valve Oil's Klipper keeps about 2 s of steps queued, so a block shorter than that should leave motion unbroken, and a longer one should end in a step underrun that the console reports. On the Max 4 the jolt after it can slip the X/Y motors, as in issue #454.
+
+## Timing catch-ups
+
+With the tracer installed on Valve Oil's Klipper, on any printer, `klippy.log` gets a line for each catch-up, the step generation that tops up a short step lead at each motion start and after a block:
+
+```
+dev_xy_lag_trace: catch-up: first steps due in 250 ms, sent after 41.2 ms (to +0.700 s), all sent after 183.0 ms (to +2.200 s), 209 ms to spare
+```
+
+"Sent" is when the steps reached Klipper's serial queue, timed from the start of the catch-up. "To spare" is how long before the first steps were due they went out; a negative one means they ran late. A catch-up made in one call shows the same time twice.

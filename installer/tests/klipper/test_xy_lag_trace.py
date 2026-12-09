@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import types
 import unittest
+from unittest import mock
 
 from installer.tests.helpers import REPO_ROOT, load_source
 from installer.tests.klipper_fakes import CommandError, Reactor
@@ -157,6 +158,36 @@ class XYLagTraceTest(unittest.TestCase):
         self.assertIn("(160 ms)", logs.output[0])
         self.assertIn("steps=+0.200 asked=+1.000", logs.output[0])
         self.assertIn("length): 0.50 0.60", logs.output[0])
+
+    def test_catch_ups_log_when_their_first_steps_went_out(self) -> None:
+        printer = Printer()
+        printer.reactor.now = 100.      # the boards' print time is the reactor's time here
+        tracer = printer.tracer
+        mq = types.SimpleNamespace(last_step_gen_time=90.)
+
+        def gen_steps(*args):
+            mq.last_step_gen_time = args[2]
+            return 0
+        mq.steppersyncmgr_gen_steps = gen_steps
+        tracer.motion_queuing = mq
+        tracer._time_catch_ups()
+        clock = iter([0., .040, .045, .180, 1., 1.004, 2., 2.150])
+        with mock.patch.object(trace.time, "monotonic", lambda: next(clock)), \
+                self.assertLogs(level="WARNING") as logs:
+            # A motion start 0.25 s ahead: the first part, then the rest
+            tracer._sync_print_time(100., 100., 100.25)
+            mq.steppersyncmgr_gen_steps(None, 100.65, 100.7, 0., 1)
+            mq.steppersyncmgr_gen_steps(None, 102.15, 102.2, 0., 0)
+            # A quarter-second batch isn't a catch-up
+            mq.steppersyncmgr_gen_steps(None, 102.4, 102.45, 0., 0)
+            # A catch-up in one call, as before the first part was sent on its own
+            mq.last_step_gen_time = 100.4
+            mq.steppersyncmgr_gen_steps(None, 102.15, 102.2, 0.)
+        self.assertEqual(len(logs.output), 2)
+        self.assertIn("catch-up: first steps due in 250 ms, sent after 40.0 ms (to +0.700 s), all sent after"
+                      " 180.0 ms (to +2.200 s), 210 ms to spare", logs.output[0])
+        self.assertIn("catch-up: first steps due in 400 ms, sent after 150.0 ms (to +2.200 s), all sent after"
+                      " 150.0 ms (to +2.200 s), 250 ms to spare", logs.output[1])
 
     def test_block_needs_one_trigger(self) -> None:
         printer = Printer()

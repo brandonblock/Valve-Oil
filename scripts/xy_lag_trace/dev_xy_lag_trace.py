@@ -23,6 +23,11 @@
 #   each late step generation that follows (Valve Oil's Klipper), the lead and
 #   the main-loop blocks of 0.1 s or more in the 5 s before it.
 #
+# On Valve Oil's Klipper it also logs each catch-up, a step generation that
+# tops up a short step lead (each motion start, and after a block), to
+# klippy.log: how soon its first steps were due, when its first steps and
+# when all of them reached the serial queue, and how far ahead they went.
+#
 # It sends the drivers nothing but the position-error query.
 
 import logging
@@ -36,6 +41,9 @@ SLIP_THRESHOLD = 768
 REPLY_TIMEOUT = 0.5
 BLOCK_LIMIT = 5.
 HZ_POLL = 0.05
+# A step generation of more than this beyond the steps already generated, or
+# beyond the boards' clock, is a catch-up; batches are 0.25 s.
+CATCH_UP_SPAN = 0.3
 # Acceleration buckets the summary reports, mm/s^2.
 ACCEL_BUCKETS = (0., 2500., 7500., 15000., 25000.)
 
@@ -87,6 +95,8 @@ class XYLagTrace:
         self.counts = {}
         self.handle = None
         self.timer = None
+        self.restart_time = 0.
+        self.catch_up = None
         for name in STEPPERS:
             self.printer.register_event_handler(
                 "cl:" + name, lambda data, name=name: self._rx(name, data))
@@ -97,6 +107,8 @@ class XYLagTrace:
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler(
             "vo_motion_queuing:late_step_gen", self._late_step_gen)
+        self.printer.register_event_handler(
+            "toolhead:sync_print_time", self._sync_print_time)
         self.gcode.register_command(
             "DEV_XY_LAG_TRACE", self.cmd_DEV_XY_LAG_TRACE,
             desc="Development: log the X/Y motors' position error while moving")
@@ -120,6 +132,7 @@ class XYLagTrace:
         self.motion_queuing = lookup("motion_queuing", None)
         self.health = lookup("vo_klipper_health", None)
         self.timer = self.reactor.register_timer(self._poll)
+        self._time_catch_ups()
 
     # ----------------------------------------------------------------- trace
     def _write(self, line):
@@ -275,6 +288,59 @@ class XYLagTrace:
             " length): %s", start, est, (est - start) * 1000.,
             self._lead(now), ", ".join("%.2f %.2f" % (ago, length)
                                        for ago, length in blocks) or "none")
+
+    # ------------------------------------------------------------ catch-ups
+    def _sync_print_time(self, curtime, est_print_time, print_time):
+        # Motion restarting after the toolhead was still: its first steps
+        # are due at print_time.
+        self.restart_time = print_time
+
+    def _time_catch_ups(self):
+        """Wrap motion_queuing's step generation call (Valve Oil's Klipper)
+        to time catch-ups. A catch-up made in two calls, the first part and
+        then the rest, is logged once, after the second."""
+        mq = self.motion_queuing
+        gen_steps = getattr(mq, "steppersyncmgr_gen_steps", None)
+        if gen_steps is None or not hasattr(mq, "last_step_gen_time"):
+            return
+
+        def timed(*args):
+            start = time.monotonic()
+            est = self.mcu.estimated_print_time(self.reactor.monotonic())
+            last = mq.last_step_gen_time
+            ret = gen_steps(*args)
+            try:
+                self._generated(start, time.monotonic(), est, last, args[2],
+                                len(args) > 4 and bool(args[4]))
+            except Exception:
+                logging.exception("dev_xy_lag_trace: catch-up timing")
+            return ret
+        mq.steppersyncmgr_gen_steps = timed
+
+    def _generated(self, start, end, est, last, step_gen_time, partial):
+        first = self.catch_up
+        if first is not None:
+            self.catch_up = None
+            self._log_catch_up(first, end, step_gen_time)
+            return
+        if not partial and step_gen_time - max(last, est) <= CATCH_UP_SPAN:
+            return
+        record = (start, end, est, max(last, self.restart_time),
+                  step_gen_time)
+        if partial:
+            self.catch_up = record
+            return
+        self._log_catch_up(record, end, step_gen_time)
+
+    def _log_catch_up(self, first, end, step_gen_time):
+        start, first_end, est, due, first_to = first
+        due_ms = (due - est) * 1000.
+        first_ms = (first_end - start) * 1000.
+        logging.warning(
+            "dev_xy_lag_trace: catch-up: first steps due in %.0f ms, sent"
+            " after %.1f ms (to +%.3f s), all sent after %.1f ms (to +%.3f s),"
+            " %.0f ms to spare", due_ms, first_ms, first_to - est,
+            (end - start) * 1000., step_gen_time - est, due_ms - first_ms)
 
     def _block(self, seconds):
         logging.warning("dev_xy_lag_trace: holding the main loop for %.2f s;"
