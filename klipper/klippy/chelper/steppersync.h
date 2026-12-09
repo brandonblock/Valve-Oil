@@ -28,6 +28,7 @@ struct steppersync *steppersyncmgr_alloc_steppersync(
 struct syncemitter *steppersyncmgr_gen_steps(struct steppersyncmgr *ssm
                                              , double flush_time
                                              , double gen_steps_time
-                                             , double clear_history_time);
+                                             , double clear_history_time
+                                             , int partial);
 
 #endif // steppersync.h
