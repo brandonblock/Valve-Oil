@@ -735,6 +735,24 @@ The THR transfer SHALL require supported firmware, idle ready state, zero heater
 - **WHEN** the installer runs with `--dry-run`
 - **THEN** it reports the proposed THR work without service changes, serial access, or firmware backup creation
 
+### Requirement: Probe Z offset back at QIDI's value once
+The first install or update SHALL leave printer.cfg's `[probe_air]` `z_offset` at its firmware's stock value, with no SAVE_CONFIG copy, and record the check in `~/printer_data/.vo_probe_offset_reset.json`. Only a printer whose used offset differed SHALL get a reset to acknowledge. Until then prints SHALL refuse to start, and Valve Oil UI, the VO screen, and Fluidd SHALL show a dialog only acknowledging closes. Later runs SHALL leave the offset alone.
+
+#### Scenario: Changed offset
+- **WHEN** the offset Klipper uses isn't the stock value, which is the section's option, or the block's when SAVE_CONFIG commented out the section's line
+- **THEN** the section holds the stock value, the block's copy is gone, and the record holds the old and stock values unacknowledged
+- **AND** every dialog says what changed and to set the Z offset only with the print Z offset
+- **AND** a print start fails with a message naming `VO_PROBE_OFFSET_ACKNOWLEDGE` until someone acknowledges it in a dialog or with that command
+
+#### Scenario: Stock offset saved by SAVE_CONFIG
+- **WHEN** the section's line is commented out and the block holds the stock value
+- **THEN** the section holds the stock value again, the block's copy is gone, and the record says nothing was reset
+- **AND** no dialog shows and prints start as before
+
+#### Scenario: Offset set after the check
+- **WHEN** a later install or update runs on a printer with the record
+- **THEN** printer.cfg's probe offset is left as the operator set it
+
 ### Requirement: Package-owned Klipper extra modules
 Install and update SHALL place each bundled package-owned Klipper extra module, together with Valve Oil's configuration section that loads it, and uninstall SHALL remove the module only when it still matches the bundled payload.
 

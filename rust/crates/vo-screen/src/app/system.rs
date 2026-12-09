@@ -276,11 +276,15 @@ impl App {
         }
 
         // Standby: after the sleep time without a touch, only between prints and while Klipper is ready.
-        let busy = self.print_active() || self.state.printer.klippy != Klippy::Ready || !self.state.connected;
+        // The probe Z offset notice wakes it too, and keeps it lit until it's acknowledged.
+        let busy = self.print_active()
+            || self.state.printer.klippy != Klippy::Ready
+            || !self.state.connected
+            || self.probe_notice_shown();
         if busy {
             self.sys.active_at = now;
         }
-        if self.view.standby && (busy || minutes == 0) && !self.sys.held_standby {
+        if self.view.standby && (busy || minutes == 0) && (!self.sys.held_standby || self.probe_notice_shown()) {
             self.view.standby = false;
             self.sys.active_at = now;
             self.dirty = true;
