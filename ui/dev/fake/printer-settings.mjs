@@ -6,7 +6,7 @@ export function install(fake) {
   fake.settings({ 'closed_loop x': {}, 'closed_loop y': {} })
   fake.status((status) => {
     status.vo_bed_mesh_fade ??= { fade_end: 10 }
-    for (const name of ['vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_homing_guard', 'vo_step_loss_monitor', 'vo_box_humidity', 'vo_box_circulation', 'vo_resonance_sweep', 'vo_box_link_monitor']) {
+    for (const name of ['vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_homing_guard', 'vo_step_loss_monitor', 'vo_box_humidity', 'vo_box_circulation', 'vo_resonance_sweep', 'vo_box_link_monitor', 'vo_load_alert']) {
       status[name] ??= {}
     }
   })
