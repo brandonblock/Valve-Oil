@@ -28,6 +28,20 @@ class _Status:
         return self.status
 
 
+class _PrintStats:
+    """print_stats, whose state attribute Valve Oil's modules read, as its status reports it."""
+
+    def __init__(self, state):
+        self.status = {"state": state}
+
+    @property
+    def state(self):
+        return self.status["state"]
+
+    def get_status(self, eventtime=None):
+        return self.status
+
+
 class MacroStatusTest(unittest.TestCase):
     """The facts macros read must match what they read before from the
     printer objects, for each way a Box connects."""
@@ -132,8 +146,11 @@ class PrinterWarningsTest(unittest.TestCase):
     warning for each Box the installer left a firmware report for."""
 
     def warnings(self, shaper, unshaped_accel=10000, log_dir=None, saved=None, extra=None):
+        return self.module(shaper, unshaped_accel, log_dir, saved, extra).get_status(1.)["warnings"]
+
+    def module(self, shaper, unshaped_accel=10000, log_dir=None, saved=None, extra=None):
         objects = {
-            "vo_macro_status": _Status(max_accel=30000., input_shaper=lambda: shaper,
+            "vo_macro_status": _Status(max_accel=30000., input_shaper=lambda: dict(shaper),
                                          saved_shaper_freq=lambda axis: (saved or {}).get(axis, 0.)),
             "gcode_macro _vo_globals": _Status(variables={"unshaped_accel": unshaped_accel}),
             **(extra or {}),
@@ -155,7 +172,7 @@ class PrinterWarningsTest(unittest.TestCase):
 
         warnings = printer_warnings.PrinterWarnings(Printer())
         handlers["klippy:ready"]()
-        return warnings.get_status(1.)["warnings"]
+        return warnings
 
     def test_unsupported_box_firmware_reports(self) -> None:
         calibrated = {"loaded": True, "unshaped_axes": "", "saved": True}
@@ -335,6 +352,23 @@ class PrinterWarningsTest(unittest.TestCase):
         capped, = self.warnings({"loaded": True, "unshaped_axes": "", "saved": False}, unshaped_accel=40000)
         self.assertIn("30000 mm/s²", capped["message"])
 
+    def test_settled_warnings_are_worked_out_every_few_seconds(self) -> None:
+        # Klipper's status pass asks every second; the input shaper, board
+        # report and fallback warnings follow within SETTLED_POLL, the X/Y
+        # warnings at once.
+        shaper = {"loaded": True, "unshaped_axes": "", "saved": True}
+        monitor = _Status(message=None)
+        warnings = self.module(shaper, extra={"vo_step_loss_monitor": monitor})
+        self.assertEqual(warnings.get_status(1.)["warnings"], [])
+        shaper["unshaped_axes"] = "x"
+        monitor.message = "X slipped."
+        ids = [w["id"] for w in warnings.get_status(2.)["warnings"]]
+        self.assertEqual(ids, ["xy_step_loss"])
+        later = warnings.get_status(1. + printer_warnings.SETTLED_POLL)["warnings"]
+        self.assertEqual([w["id"] for w in later], ["xy_step_loss", "input_shaper_off"])
+        self.assertEqual([w["id"] for w in warnings.get_status()["warnings"]],
+                         ["xy_step_loss", "input_shaper_off"])
+
 
 chamber_exhaust_guard = load_extra("chamber_exhaust_guard")
 
@@ -415,7 +449,7 @@ class ChamberExhaustGuardTest(unittest.TestCase):
         guard_obj.check = check
         guard_obj.heater = types.SimpleNamespace(get_temp=lambda e: (sim.temp, target))
         guard_obj.fan = types.SimpleNamespace(get_status=lambda e: {"speed": sim.fan})
-        guard_obj.print_stats = types.SimpleNamespace(get_status=lambda e: {"state": sim.state})
+        guard_obj.print_stats = type("PrintStats", (), {"state": property(lambda stats: sim.state)})()
         guard_obj.sdcard = types.SimpleNamespace(is_cmd_from_sd=lambda: sim.from_file)
         guard_obj.stopped = guard_obj.stopping = False
         guard_obj.reset_edge(None)
@@ -970,7 +1004,7 @@ class PrimeHandoffTest(unittest.TestCase):
 
         gcode = types.SimpleNamespace(register_command=register_command, gcode_help={},
                                       run_script_from_command=run_script_from_command)
-        print_stats = _Status({"state": state})
+        print_stats = _PrintStats(state)
         objects = {
             "gcode": gcode,
             "print_stats": print_stats,

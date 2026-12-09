@@ -86,6 +86,10 @@ CONTINUE_IT = ("Continue it with Update now or by running the Valve Oil"
                " installer.")
 BOOT_ID = "/proc/sys/kernel/random/boot_id"
 FILAMENT_POLL = 5.
+# The input shaper, board report and Klipper fallback warnings are worked
+# out at most this often. Klipper's status pass asks for the list every
+# second while Valve Oil UI, the VO screen or Fluidd is connected.
+SETTLED_POLL = 5.
 SLOT_LETTERS = "ABCD"
 
 
@@ -136,6 +140,13 @@ class PrinterWarnings:
         self.box_change = False
         self.filament_next = 0.
         self.unknown_filaments = []
+        self.filament_warnings = []
+        self.settled_next = 0.
+        self.settled_warnings = []
+        # The pending work warnings and the release they were made for,
+        # until the pending files are read again.
+        self.pending_warnings = None
+        self.pending_installed = None
 
     def _read(self, name):
         try:
@@ -159,6 +170,7 @@ class PrinterWarnings:
                 boards.append((match.group(1), name, self._read(name)))
         self.box_reports = sorted(reports, key=lambda report: report[0])
         self.board_reports = sorted(boards, key=lambda report: report[1])
+        self.settled_next = 0.
         self.thr_flash_shaper = {}
         if THR_FLASH in names:
             for axis in ("x", "y"):
@@ -304,7 +316,11 @@ class PrinterWarnings:
         if eventtime is None or eventtime >= self.filament_next:
             self.filament_next = (eventtime or 0.) + FILAMENT_POLL
             self.unknown_filaments = self._unknown_slots(eventtime)
-        found = self.unknown_filaments
+            self.filament_warnings = self._unknown_filament_warning(
+                self.unknown_filaments)
+        return self.filament_warnings
+
+    def _unknown_filament_warning(self, found):
         if not found:
             return []
         places = [where for where, _ in found]
@@ -343,11 +359,12 @@ class PrinterWarnings:
         }]
 
     def _refresh_pending(self, eventtime):
+        """Reads the pending work again when due; True when it did."""
         if self.data_dir is None:
-            return
+            return False
         if eventtime is not None:
             if eventtime < self.pending_next:
-                return
+                return False
             self.pending_next = eventtime + PENDING_POLL
         marker = os.path.join(self.data_dir, ENROLLMENT_FILE)
         self.enrolled = os.path.isfile(marker) and not os.path.islink(marker)
@@ -376,6 +393,7 @@ class PrinterWarnings:
                     self.pending = value
         self.run_active = self._run_active(self._pending_run())
         self.box_change = self._box_change_waiting()
+        return True
 
     def _box_change_waiting(self):
         path = os.path.join(self.data_dir, BOX_CHANGE_FILE)
@@ -467,7 +485,16 @@ class PrinterWarnings:
         return "New firmware is waiting for %s." % ", ".join(names)
 
     def _pending_work(self, eventtime):
-        self._refresh_pending(eventtime)
+        refreshed = self._refresh_pending(eventtime)
+        installed = self._installed_release()
+        if not refreshed and self.pending_warnings is not None \
+                and installed == self.pending_installed:
+            return self.pending_warnings
+        self.pending_warnings = self._pending_warnings(installed)
+        self.pending_installed = installed
+        return self.pending_warnings
+
+    def _pending_warnings(self, installed):
         warnings = []
         run = self._pending_run()
         step = self._pending_text(run.get("step_label"))
@@ -517,7 +544,6 @@ class PrinterWarnings:
         items = self.pending.get("pending")
         items = [item for item in items if isinstance(item, dict)] if (
             isinstance(items, list)) else []
-        installed = self._installed_release()
         for kind in ("release", "firmware", "board"):
             group = [item for item in items if item.get("kind") == kind
                      and not (kind == "release"
@@ -572,9 +598,13 @@ class PrinterWarnings:
 
     def get_status(self, eventtime=None):
         try:
+            if eventtime is None or eventtime >= self.settled_next:
+                self.settled_next = (eventtime or 0.) + SETTLED_POLL
+                self.settled_warnings = (
+                    self._input_shaper() + self._box_firmware()
+                    + self._klipper(eventtime))
             warnings = (self._step_loss() + self._closed_loop()
-                        + self._input_shaper()
-                        + self._box_firmware() + self._klipper(eventtime)
+                        + self.settled_warnings
                         + self._unknown_filament(eventtime)
                         + self._box_humidity()
                         + self._pending_work(eventtime))

@@ -7,6 +7,27 @@ import logging
 
 
 ######################################################################
+# Valve Oil: table CRC8-ATM
+######################################################################
+
+# The CRC is linear, so for each byte crc = ZERO8[crc] ^ BYTE[b], where
+# ZERO8 advances a CRC through eight zero bits and BYTE is the CRC of the
+# byte alone. Both tables come from the bit-by-bit loop upstream runs.
+def _bitwise_crc8(data, crc=0):
+    for b in data:
+        for i in range(8):
+            if (crc >> 7) ^ (b & 0x01):
+                crc = (crc << 1) ^ 0x07
+            else:
+                crc = (crc << 1)
+            crc &= 0xff
+            b >>= 1
+    return crc
+_CRC8_BYTE = [_bitwise_crc8([b]) for b in range(256)]
+_CRC8_ZERO8 = [_bitwise_crc8([0], c) for c in range(256)]
+
+
+######################################################################
 # TMC uart analog mux support
 ######################################################################
 
@@ -88,6 +109,7 @@ class MCU_TMC_uart_bitbang:
             self.analog_mux = MCU_analog_mux(self.mcu, self.cmd_queue,
                                              select_pins_desc)
         self.instances = {}
+        self.read_frames = {}
         self.tmcuart_send_cmd = None
         self.mcu.register_config_callback(self.build_config)
     def build_config(self):
@@ -121,14 +143,10 @@ class MCU_TMC_uart_bitbang:
     def _calc_crc8(self, data):
         # Generate a CRC8-ATM value for a bytearray
         crc = 0
+        zero8 = _CRC8_ZERO8
+        byte = _CRC8_BYTE
         for b in data:
-            for i in range(8):
-                if (crc >> 7) ^ (b & 0x01):
-                    crc = (crc << 1) ^ 0x07
-                else:
-                    crc = (crc << 1)
-                crc &= 0xff
-                b >>= 1
+            crc = zero8[crc] ^ byte[b]
         return crc
     def _add_serial_bits(self, data):
         # Add serial start and stop bits to a message in a bytearray
@@ -138,15 +156,18 @@ class MCU_TMC_uart_bitbang:
             b = (d << 1) | 0x200
             out |= (b << pos)
             pos += 10
-        res = bytearray()
-        for i in range((pos+7)//8):
-            res.append((out >> (i*8)) & 0xff)
-        return res
+        return bytearray(out.to_bytes((pos+7)//8, 'little'))
     def _encode_read(self, sync, addr, reg):
         # Generate a uart read register message
-        msg = bytearray([sync, addr, reg])
-        msg.append(self._calc_crc8(msg))
-        return self._add_serial_bits(msg)
+        # Valve Oil: the frame for a register never changes, so it's built
+        # once
+        key = (sync, addr, reg)
+        frame = self.read_frames.get(key)
+        if frame is None:
+            msg = bytearray([sync, addr, reg])
+            msg.append(self._calc_crc8(msg))
+            frame = self.read_frames[key] = bytes(self._add_serial_bits(msg))
+        return bytearray(frame)
     def _encode_write(self, sync, addr, reg, val):
         # Generate a uart write register message
         msg = bytearray([sync, addr, reg, (val >> 24) & 0xff,

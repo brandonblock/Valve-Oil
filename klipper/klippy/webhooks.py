@@ -563,6 +563,9 @@ class QueryStatusHelper:
                     # Valve Oil: the same status object as last time (most
                     # gcode_macro objects) has no changes to send
                     continue
+                if res == lres:
+                    # Valve Oil: nor has an equal one, compared in C
+                    continue
                 cres = {}
                 if obj_name in DEEP_COMPARISON_MODULES:
                     # QIDI: send only the nested parts that changed

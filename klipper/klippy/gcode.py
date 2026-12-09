@@ -221,33 +221,59 @@ class GCodeDispatch:
         self._respond_state("Ready")
     # Parse input into commands
     args_r = re.compile('([A-Z_]+|[A-Z*])')
+    # Valve Oil: a move in its usual form, upper case, single spaces, no
+    # comment, line number or checksum.
+    plain_move_r = re.compile(
+        r'G[01](?: [XYZEF]-?[0-9]*\.?[0-9]*)+').fullmatch
     def _process_commands(self, commands, need_ack=True):
         # 使用本地世代值以支持外部中断（如取消打印）后跳出循环
         local_epoch = self.abort_epoch
+        # Valve Oil: looked up once per script rather than once per line
+        args_split = self.args_r.split
+        plain_move = self.plain_move_r
+        strip = str.strip
+        cmd_default = self.cmd_default
         for line in commands:
             if self.abort_epoch != local_epoch:
                 break
             # Ignore comments and leading/trailing spaces
             line = origline = line.strip()
-            if not line and not need_ack and self.is_printer_ready:
-                # Valve Oil: a blank script line, which cmd_default ignores.
+            if (not line or line[0] == ';') and not need_ack \
+                    and self.is_printer_ready:
+                # Valve Oil: a blank or comment script line, which
+                # cmd_default only logs.
+                if line:
+                    logging.debug(line)
                 continue
-            cpos = line.find(';')
-            if cpos >= 0:
-                line = line[:cpos]
-            # Break line into parts and determine command
-            parts = self.args_r.split(line.upper())
-            if ''.join(parts[:2]) == 'N':
-                # Skip line number at start of command
-                cmd = ''.join(parts[3:5]).strip()
+            if plain_move(line) is not None:
+                # Valve Oil: a move in its usual form, such as
+                # "G1 X1.2 Y3.4 E.05", whose words are the parts the general
+                # parser below would find.
+                words = line.split(' ')
+                cmd = words[0]
+                params = {w[0]: w[1:] for w in words}
             else:
-                cmd = ''.join(parts[:3]).strip()
-            # Build gcode "params" dictionary
-            params = { parts[i]: parts[i+1].strip()
-                       for i in range(1, len(parts), 2) }
+                cpos = line.find(';')
+                if cpos >= 0:
+                    line = line[:cpos]
+                # Break line into parts and determine command
+                parts = args_split(line.upper())
+                # Valve Oil: index tests in place of the joins
+                if len(parts) < 3:
+                    # No letters at all
+                    cmd = parts[0].strip()
+                    params = {}
+                else:
+                    if parts[1] == 'N' and not parts[0]:
+                        # Skip line number at start of command
+                        cmd = ''.join(parts[3:5]).strip()
+                    else:
+                        cmd = (parts[0] + parts[1] + parts[2]).strip()
+                    # Build gcode "params" dictionary
+                    params = dict(zip(parts[1::2], map(strip, parts[2::2])))
             gcmd = GCodeCommand(self, cmd, origline, params, need_ack)
             # Invoke handler for command
-            handler = self.gcode_handlers.get(cmd, self.cmd_default)
+            handler = self.gcode_handlers.get(cmd, cmd_default)
             try:
                 handler(gcmd)
             except self.error as e:
@@ -262,7 +288,8 @@ class GCodeDispatch:
                 self._respond_error(msg)
                 if not need_ack:
                     raise
-            gcmd.ack()
+            if need_ack:
+                gcmd.ack()
     def abort_waits(self):
         # 递增世代计数，令当前命令处理循环尽快中断
         self.abort_epoch += 1
@@ -405,6 +432,11 @@ class GCodeDispatch:
             self.printer.send_event("gcode:request_restart", print_time)
             toolhead.dwell(0.500)
             toolhead.wait_moves()
+            if not getattr(toolhead, 'can_pause', True):
+                # Valve Oil: in batch mode (-o) nothing waits for the
+                # moves, and the main loop can end before its flush timer
+                # generates their steps, so generate them now.
+                toolhead.flush_step_generation()
         self.printer.request_exit(result)
     cmd_RESTART_help = "Reload config file and restart host software"
     def cmd_RESTART(self, gcmd):

@@ -679,6 +679,10 @@ class GCodeRequestQueue:
         return eventtime + max(0., next_time - REQUEST_AHEAD - est_print_time)
 
     def _flush_notification(self, print_time, clock):
+        if not self.rqueue:
+            # Every step flush calls this for every queue. An empty one has
+            # nothing to send and its timer is already at NEVER.
+            return
         eventtime = self.reactor.monotonic()
         est_print_time = self.mcu.estimated_print_time(eventtime)
         self._release(min(print_time, est_print_time + REQUEST_AHEAD),

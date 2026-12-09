@@ -11,6 +11,12 @@ import shutil
 
 VALID_GCODE_EXTS = ['gcode', 'g', 'gco']
 
+# Valve Oil: the longest the print file's work handler runs G-code lines
+# before it lets the rest of the main loop run. It otherwise yielded only at
+# each 8 KB read and where the toolhead pauses, which it doesn't while it
+# primes after a standstill.
+WORK_YIELD_TIME = 0.025
+
 DEFAULT_ERROR_GCODE = """
 {% if 'heaters' in printer %}
    TURN_OFF_HEATERS
@@ -497,7 +503,9 @@ class VirtualSD:
                     
                     cumulative_read = 0
                     last_reported_prog = 0.0
-                    chunk_size = 1024 * 1024 * 1 
+                    # Valve Oil: 256 KiB pieces (QIDI's were 1 MiB), so
+                    # each inflate and write between yields stays short.
+                    chunk_size = 256 * 1024
 
                     for zinfo, dest_path in active_tasks:
                         extracted_filepaths.append(dest_path)
@@ -671,6 +679,8 @@ class VirtualSD:
         partial_input = ""
         lines = []
         error_message = None
+        monotonic = self.reactor.monotonic
+        next_yield = monotonic() + WORK_YIELD_TIME
         # Recreate the file to balance the wear on the eMMC
         # if self.plr_enabled:
         #     file_path = "/home/qidi/scripts/plr/plr_record"
@@ -702,6 +712,7 @@ class VirtualSD:
                 partial_input = lines.pop()
                 lines.reverse()
                 self.reactor.pause(self.reactor.NOW)
+                next_yield = monotonic() + WORK_YIELD_TIME
                 continue
             # Pause if any other request is pending in the gcode class
             if gcode_mutex.test():
@@ -710,10 +721,10 @@ class VirtualSD:
             # Dispatch command
             self.cmd_from_sd = True
             line = lines.pop()
-            if sys.version_info.major >= 3:
-                next_file_position = self.file_position + len(line.encode()) + 1
-            else:
+            if line.isascii():
                 next_file_position = self.file_position + len(line) + 1
+            else:
+                next_file_position = self.file_position + len(line.encode()) + 1
             self.next_file_position = next_file_position
             try:
                 self.lines += 1
@@ -754,6 +765,10 @@ class VirtualSD:
                     return self.reactor.NEVER
                 lines = []
                 partial_input = ""
+            if monotonic() >= next_yield:
+                # Valve Oil: let the rest of the main loop run between lines
+                self.reactor.pause(self.reactor.NOW)
+                next_yield = monotonic() + WORK_YIELD_TIME
         logging.info("Exiting SD card print (position %d)", self.file_position)
         # if self.plr_enabled:
         #     plr_file.close()
