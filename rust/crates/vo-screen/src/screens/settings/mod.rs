@@ -127,6 +127,8 @@ pub enum Act {
     /// The brightness slider; the app reads where along it from the touch.
     Brightness,
     Sleep(u32),
+    SleepDuringPrint(bool),
+    CaselightSleep(bool),
     /// Open or close the screensaver page.
     SaverPicker(bool),
     /// Choose the screensaver.

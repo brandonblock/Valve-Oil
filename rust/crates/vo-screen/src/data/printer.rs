@@ -108,6 +108,8 @@ const SUBSCRIBE: &[&str] = &[
     "vo_box_runout_continue",
     "vo_box_rfid",
     "vo_box_heat",
+    "output_pin caselight",
+    "gcode_macro VO_LIGHT_EFFECT",
     "gcode_macro SET_PRINT_STATS_INFO",
 ];
 /// Object types subscribed in full: every object whose name starts with one of these.
@@ -120,7 +122,7 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     (crate::screens::print_flow::spool_choice::MACRO, &["pending"]),
 ];
 /// Configuration sections kept from `configfile.settings`: heater limits and the bed's size.
-const SETTINGS: &[&str] = &["extruder", "heater_bed", "stepper_x", "stepper_y"];
+const SETTINGS: &[&str] = &["extruder", "heater_bed", "stepper_x", "stepper_y", "output_pin caselight"];
 /// Objects subscribed only while Control's Move tab shows them, since the toolhead's position changes with every move.
 /// `idle_timeout` says whether Klipper is busy, which a move without homing waits out.
 const SUBSCRIBE_MOVES: &[(&str, &[&str])] = &[

@@ -82,6 +82,8 @@ pub struct State {
     pub thumbs: HashMap<String, Thumb>,
     /// Moonraker has its Spoolman component.
     pub spoolman: bool,
+    /// Moonraker has its timelapse component enabled.
+    pub timelapse_enabled: bool,
     pub spool: Option<Spool>,
     /// The Files screen's folder, results, and thumbnails, and the print setup's file.
     pub files: super::files::Files,

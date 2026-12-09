@@ -528,6 +528,10 @@
     "sleep_minutes": "{{minutes}} min",
     "screensaver": "Salvapantallas",
     "screensaver_sub": "Lo que muestra la VO screen cuando entra en reposo. Apagado apaga su retroiluminación. Los demás se mueven para que nada quede encendido en el mismo sitio.",
+    "sleep_during_print": "Reposo durante la impresión",
+    "sleep_during_print_sub": "Permite que la VO screen entre en reposo mientras hay una impresión activa.",
+    "caselight_sleep": "Apagar luz interior al dormir",
+    "caselight_sleep_sub": "Apaga la luz interior al dormir y la restaura al despertar, salvo que el timelapse esté activo al imprimir.",
     "screensaver_name": {
       "off": "Apagado",
       "clock": "Reloj",

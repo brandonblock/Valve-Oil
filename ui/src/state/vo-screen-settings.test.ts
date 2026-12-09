@@ -1,7 +1,19 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('./database', () => ({ VALVE_OIL_UI: 'valve_oil_ui' }))
-import { BRIGHTNESS_DEFAULT, BRIGHTNESS_MIN, SCREENSAVER_DEFAULT, SLEEP_DEFAULT, brightness, screensaver, sleepMinutes } from './vo-screen-settings'
+import {
+  BRIGHTNESS_DEFAULT,
+  BRIGHTNESS_MIN,
+  CASELIGHT_SLEEP_DEFAULT,
+  SCREENSAVER_DEFAULT,
+  SLEEP_DEFAULT,
+  SLEEP_DURING_PRINT_DEFAULT,
+  brightness,
+  caselightSleep,
+  screensaver,
+  sleepDuringPrint,
+  sleepMinutes,
+} from './vo-screen-settings'
 
 // The VO screen reads the same keys; a value it wrote, or one left by hand, never leaves the touchscreen dark or
 // sleeping on a time VO UI can't show.
@@ -22,9 +34,23 @@ describe('the VO screen settings read from the database', () => {
     expect(sleepMinutes(null)).toBe(SLEEP_DEFAULT)
   })
 
+  it('reads sleep_during_print as boolean with default false', () => {
+    expect(sleepDuringPrint(true)).toBe(true)
+    expect(sleepDuringPrint(false)).toBe(false)
+    expect(sleepDuringPrint(1)).toBe(SLEEP_DURING_PRINT_DEFAULT)
+    expect(sleepDuringPrint(undefined)).toBe(SLEEP_DURING_PRINT_DEFAULT)
+  })
+
   it('reads only the screensavers the VO screen has, else the clock', () => {
     for (const s of ['off', 'clock', 'logo', 'gallery', 'spools', 'stats', 'rain']) expect(screensaver(s)).toBe(s)
     expect(screensaver('lava')).toBe(SCREENSAVER_DEFAULT)
     expect(screensaver(undefined)).toBe('clock')
+  })
+
+  it('reads caselight_sleep as boolean with default true', () => {
+    expect(caselightSleep(false)).toBe(false)
+    expect(caselightSleep(true)).toBe(true)
+    expect(caselightSleep('true')).toBe(CASELIGHT_SLEEP_DEFAULT)
+    expect(caselightSleep(undefined)).toBe(CASELIGHT_SLEEP_DEFAULT)
   })
 })

@@ -82,6 +82,8 @@ pub struct Local {
     sliding: bool,
     /// The brightness the backlight was last set to.
     backlight: Option<f64>,
+    /// True when standby turned `output_pin caselight` off so wake restores it.
+    caselight_slept: bool,
 }
 
 impl Local {
@@ -101,6 +103,7 @@ impl Local {
             held_standby: false,
             sliding: false,
             backlight: None,
+            caselight_slept: false,
         }
     }
 }
@@ -263,18 +266,27 @@ impl App {
             self.load_wifi();
         }
 
-        // Standby: after the sleep time without a touch, only between prints and while Klipper is ready.
-        let busy = self.print_active() || self.state.printer.klippy != Klippy::Ready || !self.state.connected;
-        if busy {
+        // Standby: after the sleep time without a touch while Klipper is ready and Moonraker is connected,
+        // between prints unless `sleep_during_print` is enabled.
+        let print_active = self.print_active();
+        let can_sleep = self.state.printer.klippy == Klippy::Ready
+            && self.state.connected
+            && (!print_active || self.state.system.prefs.sleep_during_print);
+        if !can_sleep {
             self.sys.active_at = now;
         }
         let minutes = self.state.system.prefs.sleep_minutes;
-        if self.view.standby && (busy || minutes == 0) && !self.sys.held_standby {
+        if self.view.standby && (!can_sleep || minutes == 0) && !self.sys.held_standby {
             self.view.standby = false;
             self.sys.active_at = now;
             self.dirty = true;
+            self.wake_caselight();
             self.apply_backlight();
+        } else if self.view.standby && print_active && self.state.timelapse_enabled && self.sys.caselight_slept {
+            // A timelapse print started while the screen was already asleep: restore the case light.
+            self.wake_caselight();
         } else if !self.view.standby
+            && can_sleep
             && minutes > 0
             && now.duration_since(self.sys.active_at) >= Duration::from_secs(minutes as u64 * 60)
         {
@@ -287,6 +299,7 @@ impl App {
             self.pressed = None;
             self.sys.standby_key = None;
             self.dirty = true;
+            self.sleep_caselight(print_active);
             self.saver_load();
             self.apply_backlight();
         }
@@ -300,6 +313,7 @@ impl App {
             if self.view.standby {
                 self.view.standby = false;
                 self.dirty = true;
+                self.wake_caselight();
                 self.apply_backlight();
                 return true;
             }
@@ -352,6 +366,46 @@ impl App {
     pub(super) fn slide_released(&mut self) {
         if std::mem::take(&mut self.sys.sliding) {
             self.send(commands::screen_brightness(self.state.system.prefs.brightness));
+        }
+    }
+
+    fn caselight_scale(&self) -> f64 {
+        self.state
+            .printer
+            .settings
+            .get("output_pin caselight")
+            .and_then(|v| v.get("scale"))
+            .and_then(Value::as_f64)
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .unwrap_or(1.0)
+    }
+
+    fn sleep_caselight(&mut self, print_active: bool) {
+        self.sys.caselight_slept = false;
+        let has_light = self.state.printer.has("output_pin caselight");
+        let value = self.state.printer.num("output_pin caselight", "value").unwrap_or(0.0);
+        if should_sleep_caselight(
+            self.state.system.prefs.caselight_sleep,
+            print_active,
+            self.state.timelapse_enabled,
+            has_light,
+            value,
+        ) {
+            self.sys.caselight_slept = true;
+            self.send(commands::set_pin("caselight", 0.0));
+        }
+    }
+
+    fn wake_caselight(&mut self) {
+        if !std::mem::take(&mut self.sys.caselight_slept) {
+            return;
+        }
+        if self.state.printer.klippy == Klippy::Ready
+            && self.state.connected
+            && self.state.printer.has("output_pin caselight")
+            && self.state.printer.num("output_pin caselight", "value").unwrap_or(0.0) <= 0.0
+        {
+            self.send(commands::set_pin("caselight", self.caselight_scale()));
         }
     }
 
@@ -428,6 +482,17 @@ impl App {
             Act::Sleep(m) => {
                 self.state.system.prefs.sleep_minutes = m;
                 self.send(commands::screen_sleep(m));
+            }
+            Act::SleepDuringPrint(enabled) => {
+                self.state.system.prefs.sleep_during_print = enabled;
+                self.send(commands::screen_sleep_during_print(enabled));
+            }
+            Act::CaselightSleep(enabled) => {
+                self.state.system.prefs.caselight_sleep = enabled;
+                if !enabled {
+                    self.wake_caselight();
+                }
+                self.send(commands::caselight_sleep(enabled));
             }
             Act::SaverPicker(open) => {
                 local.picker = open;
@@ -952,5 +1017,35 @@ mod tests {
         assert_eq!(views.len(), 5);
         assert!(views.iter().all(|v| v.tab == Tab::Settings));
         assert!(views.last().unwrap().settings.edit.is_some());
+    }
+}
+
+fn should_sleep_caselight(
+    caselight_sleep: bool,
+    print_active: bool,
+    timelapse_enabled: bool,
+    has_caselight: bool,
+    caselight_value: f64,
+) -> bool {
+    caselight_sleep && has_caselight && caselight_value > 0.0 && !(print_active && timelapse_enabled)
+}
+
+#[cfg(test)]
+mod caselight_tests {
+    use super::should_sleep_caselight;
+
+    #[test]
+    fn sleeps_caselight_when_idle_or_printing_without_timelapse() {
+        assert!(should_sleep_caselight(true, false, false, true, 1.0));
+        assert!(should_sleep_caselight(true, false, true, true, 1.0));
+        assert!(should_sleep_caselight(true, true, false, true, 1.0));
+    }
+
+    #[test]
+    fn keeps_caselight_for_timelapse_or_when_off_or_disabled() {
+        assert!(!should_sleep_caselight(true, true, true, true, 1.0));
+        assert!(!should_sleep_caselight(false, false, false, true, 1.0));
+        assert!(!should_sleep_caselight(true, false, false, false, 1.0));
+        assert!(!should_sleep_caselight(true, false, false, true, 0.0));
     }
 }

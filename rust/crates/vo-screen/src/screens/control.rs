@@ -21,6 +21,7 @@ use super::Action;
 use crate::data::commands::Call;
 use crate::data::control::{self, Fan, Toolhead, DEFAULT_STEP, FORCE_MOVE_COMMAND, STEPS, Z_SPEED, Z_STEP_MAX};
 use crate::data::heaters::{self, TargetRange, TARGET_STEP};
+use crate::data::lights::{self, Effect, LightChange, LightState, Speed};
 use crate::data::printer::{Heater, Printer};
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -52,6 +53,7 @@ pub enum Sub {
     Move,
     Heat,
     Fans,
+    Lights,
 }
 
 /// What a touch on Control asks for.
@@ -85,6 +87,15 @@ pub enum Act {
     /// A fan's slider (an index into the fans), dragged.
     Fan(usize),
     FansOff,
+    CaselightToggle,
+    CaselightSleep(bool),
+    RgbPower,
+    RgbPicker(bool),
+    RgbEffect(Effect),
+    RgbColor(usize),
+    RgbBrightness,
+    RgbSpeed(Speed),
+    RgbReverse,
 }
 
 /// A heater target shown before Klipper reports it: waiting to be sent after a run of taps, or sent.
@@ -135,6 +146,12 @@ pub struct ControlView {
     pub dragging: Option<(usize, f64, f64)>,
     /// Fan speeds sent and not yet reported: fan object, percent, when.
     pub fans_sent: Vec<(String, f64, Instant)>,
+    /// The RGB effect picker sub-page is open over Lights.
+    pub light_picker: bool,
+    /// The RGB brightness slider being dragged: its value when the drag began and its value now.
+    pub dragging_rgb: Option<(f64, f64)>,
+    /// RGB brightness sent and not yet reported: percent, when.
+    pub rgb_brightness_sent: Option<(f64, Instant)>,
     /// Why a touch did nothing, for the app to show as VO UI's error toast.
     pub say: Option<String>,
 }
@@ -154,6 +171,9 @@ impl Default for ControlView {
             drafts: Vec::new(),
             dragging: None,
             fans_sent: Vec::new(),
+            light_picker: false,
+            dragging_rgb: None,
+            rgb_brightness_sent: None,
             say: None,
         }
     }
@@ -166,6 +186,8 @@ impl ControlView {
         self.ask_cool_down = false;
         self.ask_unhomed = false;
         self.dragging = None;
+        self.light_picker = false;
+        self.dragging_rgb = None;
     }
 
     /// Turns "Move without homing" off, as when the operator leaves Move or the screen sleeps.
@@ -223,7 +245,7 @@ impl ControlView {
     /// anything shown changed.
     pub fn flush(&mut self, p: &Printer, now: Instant) -> (Vec<Call>, bool) {
         let mut calls = Vec::new();
-        let before = (self.drafts.len(), self.fans_sent.len());
+        let before = (self.drafts.len(), self.fans_sent.len(), self.rgb_brightness_sent.is_some());
         for d in self.drafts.iter_mut() {
             if d.due.is_some_and(|due| due <= now) {
                 d.due = None;
@@ -239,12 +261,35 @@ impl ControlView {
                     .is_some_and(|at| now.duration_since(at) < SHOW_SENT && klipper_target(p, &d.object) != d.value)
         });
         self.fans_sent.retain(|(o, pct, at)| now.duration_since(*at) < SHOW_SENT && control::fan_percent(p, o) != *pct);
-        (calls, before != (self.drafts.len(), self.fans_sent.len()))
+        if let Some((pct, at)) = self.rgb_brightness_sent {
+            let st = LightState::read(p);
+            let current = if st.is_on() { st.brightness } else { 0.0 };
+            if now.duration_since(at) >= SHOW_SENT || current == pct {
+                self.rgb_brightness_sent = None;
+            }
+        }
+        (calls, before != (self.drafts.len(), self.fans_sent.len(), self.rgb_brightness_sent.is_some()))
     }
 
     /// The target shown for a heater: one tapped or sent, else Klipper's.
     pub fn target(&self, p: &Printer, object: &str) -> f64 {
         self.drafts.iter().find(|d| d.object == object).map_or_else(|| klipper_target(p, object), |d| d.value)
+    }
+
+    /// RGB brightness shown: dragged, sent, or Klipper's (0 when off).
+    pub fn rgb_brightness(&self, p: &Printer) -> f64 {
+        if let Some((_, v)) = self.dragging_rgb {
+            return v;
+        }
+        if let Some((v, _)) = self.rgb_brightness_sent {
+            return v;
+        }
+        let st = LightState::read(p);
+        if st.is_on() {
+            st.brightness
+        } else {
+            0.0
+        }
     }
 
     /// A fan's speed shown: dragged, sent, or Klipper's.
@@ -401,8 +446,47 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
         }
         Act::Key(key) => return keypad_key(view, p, key, now),
         // A slider changes only by dragging; a tap does nothing, as on VO UI's sliders.
-        Act::Fan(_) => {}
+        Act::Fan(_) | Act::RgbBrightness | Act::CaselightSleep(_) => {}
         Act::FansOff => return control::fans_off(p).into_iter().map(Call::gcode).collect(),
+        Act::CaselightToggle if lights::has_caselight(p) => return vec![lights::toggle_caselight(p)],
+        Act::CaselightToggle => {}
+        Act::RgbPower if lights::has_rgb(p) => {
+            let st = LightState::read(p);
+            let next = if st.is_on() { "off" } else { "on" };
+            return gcode(lights::effect_gcode(LightChange { effect: Some(next), ..LightChange::default() }));
+        }
+        Act::RgbPower => {}
+        Act::RgbPicker(open) => view.light_picker = open && lights::has_rgb(p),
+        Act::RgbEffect(effect) if lights::has_rgb(p) => {
+            view.light_picker = false;
+            return gcode(lights::effect_gcode(LightChange { effect: Some(effect.id()), ..LightChange::default() }));
+        }
+        Act::RgbEffect(_) => {}
+        Act::RgbColor(i) if lights::has_rgb(p) => {
+            if let Some(&hex) = lights::SWATCHES.get(i) {
+                let st = LightState::read(p);
+                let effect = match st.effect {
+                    Some(e) if e.takes_color() => e.id(),
+                    _ => Effect::Solid.id(),
+                };
+                return gcode(lights::effect_gcode(LightChange {
+                    effect: Some(effect),
+                    rgb: Some(lights::hue_of(hex)),
+                    ..LightChange::default()
+                }));
+            }
+        }
+        Act::RgbColor(_) => {}
+        Act::RgbSpeed(speed) if lights::has_rgb(p) => {
+            return gcode(lights::effect_gcode(LightChange { speed: Some(speed), ..LightChange::default() }));
+        }
+        Act::RgbSpeed(_) => {}
+        Act::RgbReverse if lights::has_rgb(p) => {
+            let st = LightState::read(p);
+            let dir = if st.direction != 0 { 0 } else { 1 };
+            return gcode(lights::effect_gcode(LightChange { direction: Some(dir), ..LightChange::default() }));
+        }
+        Act::RgbReverse => {}
     }
     Vec::new()
 }
@@ -476,36 +560,69 @@ fn fans_areas() -> (Rect, Rect) {
 
 /// A finger dragging from `from` to `to` on Control. Returns whether the screen changed.
 pub fn drag(view: &mut ControlView, s: &State, a: &Act, from: (f32, f32), to: (f32, f32)) -> bool {
-    let Act::Fan(i) = *a else { return false };
-    let fans = control::fans(&s.printer);
-    let (Some(fan), Some((_, track))) = (fans.get(i), fan_rows(fans.len()).get(i).copied()) else { return false };
-    let start = match view.dragging {
-        Some((j, start, _)) if j == i => start,
-        _ => view.fan_percent(&s.printer, i, fan),
-    };
-    let v = slider_value(start as f32, to.0 - from.0, track.w, 0.0, 100.0, 1.0) as f64;
-    let changed = view.dragging.map(|d| d.2) != Some(v);
-    view.dragging = Some((i, start, v));
-    changed
+    match *a {
+        Act::Fan(i) => {
+            let fans = control::fans(&s.printer);
+            let (Some(fan), Some((_, track))) = (fans.get(i), fan_rows(fans.len()).get(i).copied()) else {
+                return false;
+            };
+            let start = match view.dragging {
+                Some((j, start, _)) if j == i => start,
+                _ => view.fan_percent(&s.printer, i, fan),
+            };
+            let v = slider_value(start as f32, to.0 - from.0, track.w, 0.0, 100.0, 1.0) as f64;
+            let changed = view.dragging.map(|d| d.2) != Some(v);
+            view.dragging = Some((i, start, v));
+            changed
+        }
+        Act::RgbBrightness if lights::has_rgb(&s.printer) => {
+            let track = rgb_brightness_track(lights::has_caselight(&s.printer));
+            let start = view.dragging_rgb.map_or_else(|| view.rgb_brightness(&s.printer), |d| d.0);
+            let v = slider_value(start as f32, to.0 - from.0, track.w, 0.0, 100.0, 1.0) as f64;
+            let changed = view.dragging_rgb.map(|d| d.1) != Some(v);
+            view.dragging_rgb = Some((start, v));
+            changed
+        }
+        _ => false,
+    }
 }
 
-/// The finger lifted: a dragged fan's speed is sent.
+/// The finger lifted: a dragged fan's speed or RGB brightness is sent.
 pub fn release(view: &mut ControlView, s: &State, now: Instant) -> Vec<Call> {
-    let Some((i, start, v)) = view.dragging.take() else { return Vec::new() };
-    let fans = control::fans(&s.printer);
-    let Some(fan) = fans.get(i) else { return Vec::new() };
-    if v == start {
-        return Vec::new();
+    if let Some((i, start, v)) = view.dragging.take() {
+        let fans = control::fans(&s.printer);
+        let Some(fan) = fans.get(i) else { return Vec::new() };
+        if v == start {
+            return Vec::new();
+        }
+        view.fans_sent.retain(|(o, _, _)| *o != fan.object);
+        view.fans_sent.push((fan.object.clone(), v, now));
+        return vec![Call::gcode(control::fan_gcode(fan, v))];
     }
-    view.fans_sent.retain(|(o, _, _)| *o != fan.object);
-    view.fans_sent.push((fan.object.clone(), v, now));
-    vec![Call::gcode(control::fan_gcode(fan, v))]
+    if let Some((start, v)) = view.dragging_rgb.take() {
+        if v == start || !lights::has_rgb(&s.printer) {
+            return Vec::new();
+        }
+        view.rgb_brightness_sent = Some((v, now));
+        let st = LightState::read(&s.printer);
+        let change = if v == 0.0 {
+            LightChange { effect: Some("off"), ..LightChange::default() }
+        } else {
+            LightChange {
+                effect: Some(st.effect.map_or("on", Effect::id)),
+                brightness: Some(v),
+                ..LightChange::default()
+            }
+        };
+        return vec![Call::gcode(lights::effect_gcode(change))];
+    }
+    Vec::new()
 }
 
 // ---- drawing ----
 
 /// The top bar's tabs, from `x` across the bar.
-pub fn title(ui: &mut Ui<Action>, view: &ControlView, x: f32) {
+pub fn title(ui: &mut Ui<Action>, s: &State, view: &ControlView, x: f32) {
     // Options 38 tall with 16 px sides, in a box 3 px bigger all round.
     let y = ((BAR - 1.0) - (38.0 + 6.0)) / 2.0;
     let tab = |icon, text, sub| Segment {
@@ -514,11 +631,14 @@ pub fn title(ui: &mut Ui<Action>, view: &ControlView, x: f32) {
         action: Action::Control(Act::Sub(sub)),
         enabled: true,
     };
-    let options = vec![
+    let mut options = vec![
         tab(Icon::Move, "Move", Sub::Move),
         tab(Icon::Flame, "Temperatures", Sub::Heat),
         tab(Icon::Fan, "Fans", Sub::Fans),
     ];
+    if lights::has_any(&s.printer) || view.sub == Sub::Lights {
+        options.push(tab(Icon::Lightbulb, "Lights", Sub::Lights));
+    }
     segments::segments(ui, x, y, 38.0, 16.0, options);
 }
 
@@ -527,6 +647,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         Sub::Move => draw_move(ui, s, view),
         Sub::Heat => draw_heat(ui, s, view),
         Sub::Fans => draw_fans(ui, s, view),
+        Sub::Lights if view.light_picker => draw_light_picker(ui, s),
+        Sub::Lights => draw_lights(ui, s, view),
     }
 }
 
@@ -964,6 +1086,317 @@ fn draw_fans(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
     widgets::button(ui, off, ButtonKind::Plain, Label::new("All fans off", 16.0), ui_act(Act::FansOff), running);
 }
 
+fn light_row(ui: &mut Ui<Action>, r: Rect, title: &str, first: bool) -> Rect {
+    let (line, ink) = (ui.theme.line, ui.theme.ink);
+    if !first {
+        ui.push(Step::Box { r: Rect::new(r.x, r.y, r.w, 1.0), radius: 0.0, fill: line, ring: None });
+    }
+    let inner = Rect::new(r.x + 16.0, r.y, r.w - 32.0, r.h);
+    widgets::text(ui, inner.x, inner.center_y() - lh(16.0) / 2.0, lh(16.0), title, TextStyle::new(16.0, SEMIBOLD), ink);
+    inner
+}
+
+fn rgb_card_y(has_caselight: bool) -> f32 {
+    if has_caselight {
+        CONTENT.y + 112.0 + 12.0
+    } else {
+        CONTENT.y
+    }
+}
+
+fn rgb_brightness_track(has_caselight: bool) -> Rect {
+    let row_y = rgb_card_y(has_caselight) + 56.0 * 2.0;
+    let right = CONTENT.right() - 16.0;
+    let value_w = 68.0;
+    let track_w = 320.0;
+    let track_x = right - value_w - 16.0 - track_w;
+    Rect::new(track_x, row_y + (56.0 - 44.0) / 2.0, track_w, 44.0)
+}
+
+fn print_progress(s: &State) -> Option<f64> {
+    let job = crate::data::job::Job::read(&s.printer);
+    (job.state.active() && s.printer.klippy == crate::data::printer::Klippy::Ready).then(|| job.progress())
+}
+
+fn draw_led_strip(ui: &mut Ui<Action>, s: &State, r: Rect, effect: Option<Effect>, st: LightState) {
+    let (inset, line) = (ui.theme.inset, ui.theme.line);
+    ui.push(Step::Box {
+        r,
+        radius: 6.0,
+        fill: Color::rgb(12, 15, 22),
+        ring: Some(crate::ui::step::Ring::inset(line, 1.0)),
+    });
+    let count = 7usize;
+    let pad = 4.0;
+    let gap = 3.0;
+    let seg_w = (r.w - pad * 2.0 - gap * (count as f32 - 1.0)) / count as f32;
+    let seg_h = (r.h - pad * 2.0).max(4.0);
+    // Offset by 2250 ms so whole-minute fixture timestamps show every effect mid-cycle while live time sweeps smoothly.
+    let t_ms = s.now * 1000.0 + 2250.0;
+    let progress = print_progress(s);
+    for i in 0..count {
+        let sx = r.x + pad + i as f32 * (seg_w + gap);
+        let fill =
+            lights::preview_led(effect, i, count, t_ms, st.rgb(), st.brightness, st.speed, st.direction, progress)
+                .unwrap_or(inset);
+        ui.push(Step::Box { r: Rect::new(sx, r.y + pad, seg_w, seg_h), radius: 2.0, fill, ring: None });
+    }
+}
+
+fn effect_row_button(ui: &mut Ui<Action>, s: &State, st: LightState, right: f32, cy: f32) {
+    let action = ui_act(Act::RgbPicker(true));
+    let style = TextStyle::new(15.0, CONTROL);
+    let label = st.effect_label();
+    let strip_w = 88.0;
+    let w = 8.0 + strip_w + 12.0 + ui.measure(label, &style) + 10.0 + 18.0 + 10.0;
+    let b = Rect::new(right - w, cy - 21.0, w, 42.0);
+    let t = ui.theme;
+    let fill = if ui.is_pressed(&action) { t.hover_2 } else { t.inset };
+    let (line_strong, ink, ink_3) = (t.line_strong, t.ink, t.ink_3);
+    ui.push(Step::Box { r: b, radius: 10.0, fill, ring: Some(crate::ui::step::Ring::outset(line_strong, 1.0)) });
+    draw_led_strip(ui, s, Rect::new(b.x + 8.0, b.center_y() - 10.0, strip_w, 20.0), st.effect, st);
+    let x = b.x + 8.0 + strip_w + 12.0;
+    widgets::text(ui, x, b.center_y() - lh(15.0) / 2.0, lh(15.0), label, style, ink);
+    ui.push(Step::Icon {
+        icon: Icon::ChevronRight,
+        x: b.right() - 10.0 - 18.0,
+        y: b.center_y() - 9.0,
+        size: 18.0,
+        color: ink_3,
+    });
+    ui.hit(b, action);
+}
+
+fn draw_lights(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
+    let p = &s.printer;
+    let t = ui.theme;
+    let (ink, ink_2, ink_3) = (t.ink, t.ink_2, t.ink_3);
+    let has_case = lights::has_caselight(p);
+    let has_rgb = lights::has_rgb(p);
+
+    if !has_case && !has_rgb {
+        widgets::card(ui, CONTENT);
+        let msg = "Klipper reports no lights Valve Oil controls.";
+        let style = TextStyle::new(16.0, SEMIBOLD);
+        let w = ui.measure(msg, &style);
+        widgets::text(
+            ui,
+            CONTENT.center_x() - w / 2.0,
+            CONTENT.center_y() - lh(16.0) / 2.0,
+            lh(16.0),
+            msg,
+            style,
+            ink_3,
+        );
+        return;
+    }
+
+    if has_case {
+        let card = Rect::new(CONTENT.x, CONTENT.y, CONTENT.w, 112.0);
+        widgets::card(ui, card);
+        let on = lights::caselight_on(p);
+        let r = light_row(ui, Rect::new(card.x, card.y, card.w, 56.0), "Case light", true);
+        let b = Rect::new(r.right() - 96.0, r.center_y() - 20.0, 96.0, 40.0);
+        widgets::button(
+            ui,
+            b,
+            if on { ButtonKind::On } else { ButtonKind::Plain },
+            Label::new(if on { "On" } else { "Off" }, 15.0).icon(Icon::Lightbulb, 17.0),
+            ui_act(Act::CaselightToggle),
+            true,
+        );
+
+        let sleep_off = s.system.prefs.caselight_sleep;
+        let r = light_row(ui, Rect::new(card.x, card.y + 56.0, card.w, 56.0), "Turn off when screen sleeps", false);
+        let b = Rect::new(r.right() - 96.0, r.center_y() - 20.0, 96.0, 40.0);
+        widgets::button(
+            ui,
+            b,
+            if sleep_off { ButtonKind::On } else { ButtonKind::Plain },
+            Label::new(if sleep_off { "On" } else { "Off" }, 15.0),
+            ui_act(Act::CaselightSleep(!sleep_off)),
+            true,
+        );
+    }
+
+    if has_rgb {
+        let st = LightState::read(p);
+        let y = rgb_card_y(has_case);
+        let show_speed = st.effect.is_some_and(Effect::has_period);
+        let status_only = st.effect == Some(Effect::Status);
+        let rows_h = if status_only {
+            56.0 + 96.0
+        } else if show_speed {
+            56.0 * 4.0
+        } else {
+            56.0 * 3.0
+        };
+        let card = Rect::new(CONTENT.x, y, CONTENT.w, rows_h);
+        widgets::card(ui, card);
+
+        // Row 1: RGB power toggle + effect picker button.
+        let r = light_row(ui, Rect::new(card.x, card.y, card.w, 56.0), "RGB", true);
+        let power_w = 88.0;
+        let power = Rect::new(r.right() - power_w, r.center_y() - 21.0, power_w, 42.0);
+        widgets::button(
+            ui,
+            power,
+            if st.is_on() { ButtonKind::On } else { ButtonKind::Plain },
+            Label::new(if st.is_on() { "On" } else { "Off" }, 15.0),
+            ui_act(Act::RgbPower),
+            true,
+        );
+        effect_row_button(ui, s, st, power.x - 10.0, r.center_y());
+
+        if status_only {
+            let note_row = Rect::new(card.x, card.y + 56.0, card.w, 96.0);
+            ui.push(Step::Box {
+                r: Rect::new(note_row.x, note_row.y, note_row.w, 1.0),
+                radius: 0.0,
+                fill: t.line,
+                ring: None,
+            });
+            let note = "QIDI's own status light. It breathes while idle and fills with the print's progress. Another effect replaces it until you pick Printer status again.";
+            let style = TextStyle::new(14.0, 500);
+            let line_h = lh(14.0);
+            for (i, line) in widgets::wrap(ui, note, &style, note_row.w - 32.0, 3).into_iter().enumerate() {
+                widgets::text(
+                    ui,
+                    note_row.x + 16.0,
+                    note_row.y + 16.0 + i as f32 * line_h,
+                    line_h,
+                    &line,
+                    style,
+                    ink_2,
+                );
+            }
+            return;
+        }
+
+        // Row 2: Color swatches.
+        let r = light_row(ui, Rect::new(card.x, card.y + 56.0, card.w, 56.0), "Color", false);
+        let sw_size = 38.0;
+        let sw_gap = 8.0;
+        let total_w = lights::SWATCHES.len() as f32 * sw_size + (lights::SWATCHES.len() - 1) as f32 * sw_gap;
+        let mut x = r.right() - total_w;
+        let chosen_color = st.effect.is_some_and(Effect::takes_color);
+        for (i, hex) in lights::SWATCHES.iter().enumerate() {
+            let sw = Rect::new(x, r.center_y() - sw_size / 2.0, sw_size, sw_size);
+            let active = chosen_color && lights::hue_of(*hex) == st.rgb();
+            if active {
+                ui.push(Step::Box { r: sw.inset(-3.0), radius: 13.0, fill: ink, ring: None });
+                ui.push(Step::Box { r: sw.inset(-1.5), radius: 11.5, fill: t.surface, ring: None });
+            }
+            ui.push(Step::Box { r: sw, radius: 10.0, fill: Color::hex(*hex), ring: None });
+            if active {
+                ui.push(Step::Icon {
+                    icon: Icon::Check,
+                    x: sw.x + 10.0,
+                    y: sw.y + 10.0,
+                    size: 18.0,
+                    color: Color::hex(0x1b1407),
+                });
+            }
+            ui.hit(sw.inset(-3.0), ui_act(Act::RgbColor(i)));
+            x += sw_size + sw_gap;
+        }
+
+        // Row 3: Brightness slider.
+        let r = light_row(ui, Rect::new(card.x, card.y + 112.0, card.w, 56.0), "Brightness", false);
+        let v = view.rgb_brightness(p);
+        let track = rgb_brightness_track(has_case);
+        let target = Rect::new(track.x - THUMB / 2.0, r.y, track.w + THUMB, r.h);
+        slider::slider(ui, track, (v / 100.0) as f32, target, ui_act(Act::RgbBrightness));
+        let shown = if v > 0.0 { format!("{v:.0}%") } else { "Off".to_string() };
+        widgets::text_right(
+            ui,
+            r.right(),
+            r.center_y() - lh(18.0) / 2.0,
+            lh(18.0),
+            &shown,
+            TextStyle::new(18.0, BOLD),
+            if v > 0.0 { ink } else { ink_3 },
+        );
+
+        // Row 4: Speed (+ Reverse when the effect supports direction).
+        if show_speed {
+            let r = light_row(ui, Rect::new(card.x, card.y + 168.0, card.w, 56.0), "Speed", false);
+            let mut right = r.right();
+            if st.effect.is_some_and(Effect::has_direction) {
+                let rev_w = 96.0;
+                let rev = Rect::new(right - rev_w, r.center_y() - 20.0, rev_w, 40.0);
+                let reversed = st.direction == 0;
+                widgets::button(
+                    ui,
+                    rev,
+                    if reversed { ButtonKind::On } else { ButtonKind::Plain },
+                    Label::new("Reverse", 15.0),
+                    ui_act(Act::RgbReverse),
+                    true,
+                );
+                right = rev.x - 10.0;
+            }
+            let choices: Vec<Segment<Action>> = Speed::ALL
+                .into_iter()
+                .map(|sp| Segment {
+                    label: Label::new(sp.label(), 15.0),
+                    on: st.speed == sp,
+                    action: ui_act(Act::RgbSpeed(sp)),
+                    enabled: true,
+                })
+                .collect();
+            let sw = segments::width(ui, &choices, 16.0);
+            segments::segments(ui, right - sw, r.center_y() - 22.0, 38.0, 16.0, choices);
+        }
+    }
+}
+
+fn draw_light_picker(ui: &mut Ui<Action>, s: &State) {
+    let st = LightState::read(&s.printer);
+    let cols = 4usize;
+    let gap = 12.0;
+    let cw = (CONTENT.w - gap * (cols as f32 - 1.0)) / cols as f32;
+    let ch = 124.0;
+    let start_y = CONTENT.y + (CONTENT.h - (ch * 2.0 + gap)) / 2.0;
+    let t = ui.theme;
+    for (i, effect) in Effect::ALL.into_iter().enumerate() {
+        let col = (i % cols) as f32;
+        let row = (i / cols) as f32;
+        let r = Rect::new(CONTENT.x + col * (cw + gap), start_y + row * (ch + gap), cw, ch);
+        let action = ui_act(Act::RgbEffect(effect));
+        let chosen = st.effect == Some(effect);
+        let fill = if ui.is_pressed(&action) { t.hover_2 } else { t.surface };
+        let ring = if chosen {
+            crate::ui::step::Ring::inset(t.accent, 2.0)
+        } else {
+            crate::ui::step::Ring::inset(t.line_strong, 1.0)
+        };
+        ui.push(Step::Box { r, radius: 14.0, fill, ring: Some(ring) });
+        let strip = Rect::new(r.x + 12.0, r.y + 18.0, r.w - 24.0, 44.0);
+        draw_led_strip(ui, s, strip, Some(effect), st);
+        let label_y = r.bottom() - 16.0 - lh(16.0);
+        widgets::text(
+            ui,
+            r.x + 14.0,
+            label_y,
+            lh(16.0),
+            effect.label(),
+            TextStyle::new(16.0, SEMIBOLD),
+            if chosen { t.accent_ink } else { t.ink },
+        );
+        if chosen {
+            ui.push(Step::Icon {
+                icon: Icon::Check,
+                x: r.right() - 14.0 - 18.0,
+                y: label_y + (lh(16.0) - 18.0) / 2.0,
+                size: 18.0,
+                color: t.accent_ink,
+            });
+        }
+        ui.hit(r, action);
+    }
+}
+
 /// Control's view from a fixture's `view.control`: `{"tab": "heat", "step": 2, "keypad": {"heater": "...",
 /// "entry": "6"}}`, with `ask_cool_down`, `unhomed` ("Move without homing" on), and `ask_unhomed`.
 pub fn from_fixture(v: &Value) -> ControlView {
@@ -971,8 +1404,10 @@ pub fn from_fixture(v: &Value) -> ControlView {
         sub: match v["tab"].as_str() {
             Some("heat") => Sub::Heat,
             Some("fans") => Sub::Fans,
+            Some("lights") => Sub::Lights,
             _ => Sub::Move,
         },
+        light_picker: v["light_picker"].as_bool().unwrap_or(false),
         ..ControlView::default()
     };
     if let Some(step) = v["step"].as_u64() {
@@ -1244,5 +1679,53 @@ mod tests {
         assert!(release(&mut v, &s, now).is_empty());
         assert_eq!(v.fan_percent(&s.printer, 1, &control::fans(&s.printer)[1]), 41.0);
         assert!(act(&mut v, &s, Act::Fan(1), now).is_empty(), "a tap does nothing");
+    }
+
+    #[test]
+    fn lights_tab_drives_caselight_and_rgb_effects() {
+        let mut s = State::default();
+        s.printer.set_objects(&json!({"objects": ["output_pin caselight", "gcode_macro VO_LIGHT_EFFECT"]}));
+        s.printer.set_settings(&json!({"output_pin caselight": {"scale": 1.0}}));
+        s.printer.merge(&json!({
+            "output_pin caselight": {"value": 1.0},
+            "gcode_macro VO_LIGHT_EFFECT": {
+                "effect": "status",
+                "red": 255,
+                "green": 255,
+                "blue": 255,
+                "brightness": 100,
+                "speed": "normal",
+                "direction": 1
+            }
+        }));
+        let mut v = ControlView { sub: Sub::Lights, ..ControlView::default() };
+        let now = Instant::now();
+
+        assert_eq!(scripts(act(&mut v, &s, Act::CaselightToggle, now)), ["SET_PIN PIN=caselight VALUE=0"]);
+        assert_eq!(scripts(act(&mut v, &s, Act::RgbPower, now)), ["VO_LIGHT_EFFECT EFFECT=off"]);
+        assert!(act(&mut v, &s, Act::RgbPicker(true), now).is_empty());
+        assert!(v.light_picker);
+        assert_eq!(scripts(act(&mut v, &s, Act::RgbEffect(Effect::Rainbow), now)), ["VO_LIGHT_EFFECT EFFECT=rainbow"]);
+        assert!(!v.light_picker);
+
+        // Picking a color while on Printer status switches to Solid with the normalized hue.
+        assert_eq!(
+            scripts(act(&mut v, &s, Act::RgbColor(3), now)),
+            ["VO_LIGHT_EFFECT EFFECT=solid RED=255 GREEN=59 BLUE=48"]
+        );
+
+        // Dragging brightness sends one command on release; dragging to 0 turns the strip off.
+        let track = rgb_brightness_track(true);
+        assert!(drag(
+            &mut v,
+            &s,
+            &Act::RgbBrightness,
+            (track.x + track.w, track.y),
+            (track.x + track.w * 0.6, track.y)
+        ));
+        assert_eq!(scripts(release(&mut v, &s, now)), ["VO_LIGHT_EFFECT EFFECT=status BRIGHTNESS=60"]);
+        assert_eq!(v.rgb_brightness(&s.printer), 60.0);
+        assert_eq!(scripts(act(&mut v, &s, Act::RgbSpeed(Speed::Fast), now)), ["VO_LIGHT_EFFECT SPEED=fast"]);
+        assert_eq!(scripts(act(&mut v, &s, Act::RgbReverse, now)), ["VO_LIGHT_EFFECT DIRECTION=0"]);
     }
 }

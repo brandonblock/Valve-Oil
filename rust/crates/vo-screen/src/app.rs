@@ -46,6 +46,8 @@ const SAMPLE: Duration = Duration::from_secs(1);
 const WAIT_SHOWN: Duration = Duration::from_millis(3500);
 /// How often the printer's name, accent, and icon are read again, since Moonraker doesn't announce changes to them.
 const IDENTITY_EVERY: Duration = Duration::from_secs(60);
+/// Frame step for the RGB effect previews while Control → Lights is open.
+const LIGHT_PREVIEW_STEP: Duration = Duration::from_millis(75);
 
 pub enum Event {
     Moonraker(Incoming),
@@ -99,6 +101,8 @@ enum Req {
     System(system::MrReq),
     /// For the screensavers.
     Saver(saver::SaverReq),
+    /// Moonraker timelapse settings.
+    Timelapse,
 }
 
 /// Runs the VO screen on the touchscreen until it's stopped.
@@ -183,6 +187,8 @@ pub struct App {
     roots: HashMap<String, PathBuf>,
     /// When Settings' screensaver drawings are next made again, after new data for them.
     saver_previews_at: Option<Instant>,
+    /// Next animation tick for Control → Lights RGB effect previews.
+    light_preview_at: Option<Instant>,
     started: Instant,
     /// printer.objects.list is asked or answered on this connection.
     listing: bool,
@@ -227,6 +233,7 @@ impl App {
             loading: HashSet::new(),
             roots: HashMap::new(),
             saver_previews_at: None,
+            light_preview_at: None,
             started,
             listing: false,
             warmed: false,
@@ -307,8 +314,33 @@ impl App {
                 next_identity = now + IDENTITY_EVERY;
                 self.request_identity();
             }
+            if self.light_animating() {
+                if self.light_preview_at.is_none_or(|at| now >= at) {
+                    self.state.now = format::now();
+                    self.dirty = true;
+                    self.light_preview_at = Some(now + LIGHT_PREVIEW_STEP);
+                }
+            } else {
+                self.light_preview_at = None;
+            }
             self.system_tick(now);
         }
+    }
+
+    /// Whether Control → Lights is showing an animated RGB preview strip.
+    fn light_animating(&self) -> bool {
+        if self.view.standby
+            || self.view.tab != Tab::Control
+            || self.view.control.sub != control::Sub::Lights
+            || !crate::data::lights::has_rgb(&self.state.printer)
+        {
+            return false;
+        }
+        if self.view.control.light_picker {
+            return true;
+        }
+        let st = crate::data::lights::LightState::read(&self.state.printer);
+        st.effect.is_some_and(|e| e.has_period() || e == crate::data::lights::Effect::Status)
     }
 
     /// Draws a frame when something changed that shows at once, or when Klipper's status changed and its frame is
@@ -332,6 +364,7 @@ impl App {
             self.pace.due(),
             self.saver_due(),
             self.saver_previews_at,
+            self.light_preview_at,
         ]
         .into_iter()
         .flatten()
@@ -413,7 +446,7 @@ impl App {
         let started = Instant::now();
         let tabs = [Tab::Home, Tab::Files, Tab::Box, Tab::Control, Tab::Settings];
         let dialogs = [None, Some(Dialog::Estop), Some(Dialog::Cancel)];
-        let subs = [control::Sub::Move, control::Sub::Heat, control::Sub::Fans];
+        let subs = [control::Sub::Move, control::Sub::Heat, control::Sub::Fans, control::Sub::Lights];
         for (tab, sub) in tabs.into_iter().flat_map(|t| subs.map(move |s| (t, s))) {
             if tab != Tab::Control && sub != control::Sub::Move {
                 continue;
@@ -645,6 +678,9 @@ impl App {
             Action::Tune => self.open_tune(),
             Action::Temps => self.open_temps(),
             Action::Print(a) => self.print_act(a),
+            Action::Control(control::Act::CaselightSleep(enabled)) => {
+                self.settings_act(crate::screens::settings::Act::CaselightSleep(enabled));
+            }
             Action::Control(a) => {
                 for call in control::act(&mut self.view.control, &self.state, a, Instant::now()) {
                     if control::waits_for(&call) {
@@ -801,6 +837,11 @@ impl App {
                 if self.state.spoolman {
                     self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId);
                 }
+                if components.iter().any(|c| c == "timelapse") {
+                    self.request("machine.timelapse.get_settings", Value::Null, Req::Timelapse);
+                } else {
+                    self.state.timelapse_enabled = false;
+                }
                 if self.state.printer.klippy == Klippy::Ready && !self.listing {
                     self.klippy_ready();
                 }
@@ -851,6 +892,9 @@ impl App {
             Req::Screen => self.screen_prefs(Some(&v["value"])),
             Req::System(r) => self.system_reply(r, v),
             Req::Saver(r) => self.saver_reply(r, v),
+            Req::Timelapse => {
+                self.state.timelapse_enabled = v["enabled"].as_bool().unwrap_or(false);
+            }
             Req::Roots => {
                 for root in v.as_array().into_iter().flatten() {
                     if let (Some(name), Some(path)) = (root["name"].as_str(), root["path"].as_str()) {
@@ -979,6 +1023,7 @@ impl App {
             }
             "notify_filelist_changed" => self.files_changed(params),
             "notify_active_spool_set" => self.request("server.spoolman.get_spool_id", Value::Null, Req::SpoolId),
+            "notify_timelapse_event" => self.request("machine.timelapse.get_settings", Value::Null, Req::Timelapse),
             // Console lines, for a failed Box step's error; the next frame shows it.
             "notify_gcode_response" => {
                 if let Some(line) = params[0].as_str() {

@@ -123,8 +123,20 @@ pub fn screen_sleep(minutes: u32) -> Call {
     post_item("valve_oil_ui", "vo_screen.sleep_minutes", json!(minutes))
 }
 
+pub fn screen_sleep_during_print(enabled: bool) -> Call {
+    post_item("valve_oil_ui", "vo_screen.sleep_during_print", json!(enabled))
+}
+
 pub fn screensaver(saver: crate::data::system::Saver) -> Call {
     post_item("valve_oil_ui", "vo_screen.screensaver", json!(saver.id()))
+}
+
+pub fn caselight_sleep(enabled: bool) -> Call {
+    post_item("valve_oil_ui", "vo_screen.caselight_sleep", json!(enabled))
+}
+
+pub fn set_pin(pin: &str, value: f64) -> Call {
+    Call::gcode(format!("SET_PIN PIN={pin} VALUE={value}"))
 }
 
 #[cfg(test)]
