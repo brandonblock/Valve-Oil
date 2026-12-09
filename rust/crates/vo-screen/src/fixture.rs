@@ -32,6 +32,9 @@
 //! The Box tab's page goes in `view.box`: `{"selected": 1, "page": "edit", "slot": 1}` or
 //! `{"page": "heater", "box": 1, "temp": 45, "hours": 4}` (see `screens::qbox::view_from_json`).
 //!
+//! The probe Z offset notice shows from `status.vo_probe_offset_notice`, and `view.probe_notice` sets its
+//! acknowledgement (`"sending"`, or `{"error": "..."}` for a refusal).
+//!
 //! `view` may also hold Settings' `pane` (`screen`, `updates`, `network`, `about`), About's Time zone page
 //! (`time_zone`: `{"region": "America", "top": 32}`), an `edit` on the keyboard
 //! (`{"what": "name"}` or `{"what": "password", "ssid": "..."}`, with `text`, `show`, and `message`), an `ask`
@@ -143,9 +146,18 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     if settings.picker || (tab == Tab::Settings && settings.pane == crate::screens::settings::Pane::Screen) {
         let r = crate::ui::frame::Renderer::new();
         let look = crate::screens::Look::new(&s.identity);
-        s.saver.previews = crate::screens::settings::saver::previews(&s, &look, &r.fonts, &r.icons);
+        let previews = crate::screens::settings::saver::previews(&mut s, &look, &r.fonts, &r.icons);
+        s.saver.previews = previews;
     }
-    (s, View { tab, dialog, files, setup, print, qbox, control, preheat, settings, standby, toast })
+    // `view.probe_notice`: `"sending"` or `{"error": "..."}`, the probe Z offset notice's acknowledgement.
+    let probe_notice = match &v["view"]["probe_notice"] {
+        Value::String(s) if s == "sending" => crate::screens::probe_notice::Ack::Sending,
+        n => match n["error"].as_str() {
+            Some(e) => crate::screens::probe_notice::Ack::Failed(e.to_string()),
+            None => crate::screens::probe_notice::Ack::Idle,
+        },
+    };
+    (s, View { tab, dialog, files, setup, print, qbox, control, preheat, settings, standby, toast, probe_notice })
 }
 
 /// Files and the print setup: `files` holds the folder as `server.files.get_directory` answers (with its `path`)

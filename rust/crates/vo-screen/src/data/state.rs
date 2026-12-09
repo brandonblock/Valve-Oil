@@ -94,18 +94,38 @@ pub struct State {
 }
 
 impl State {
-    /// Takes Fluidd's `uiSettings` (`server.database.get_item` namespace `fluidd`, key `uiSettings`).
-    pub fn set_fluidd_settings(&mut self, v: &Value) {
+    /// Takes Fluidd's `uiSettings` (`server.database.get_item` namespace `fluidd`, key `uiSettings`); true when what the
+    /// screens show from it changed.
+    pub fn set_fluidd_settings(&mut self, v: &Value) -> bool {
         let general = &v["general"];
-        self.identity.name = general["instanceName"].as_str().unwrap_or("").to_string();
-        self.confirm_estop = general["confirmOnEstop"].as_bool().unwrap_or(false);
-        self.skip_unhomed_warning = general["forceMoveToggleWarning"].as_bool() == Some(false);
-        self.presets = super::control::Preset::list(&v["dashboard"]["tempPresets"]);
+        let name = general["instanceName"].as_str().unwrap_or("");
+        let confirm = general["confirmOnEstop"].as_bool().unwrap_or(false);
+        let skip = general["forceMoveToggleWarning"].as_bool() == Some(false);
+        let presets = super::control::Preset::list(&v["dashboard"]["tempPresets"]);
+        let changed = self.identity.name != name
+            || self.confirm_estop != confirm
+            || self.skip_unhomed_warning != skip
+            || self.presets != presets;
+        if self.identity.name != name {
+            self.identity.name = name.to_string();
+        }
+        self.confirm_estop = confirm;
+        self.skip_unhomed_warning = skip;
+        self.presets = presets;
+        changed
     }
 
     /// Takes VO UI's `identity` (namespace `valve_oil_ui`, key `identity`): `{color, icon}`.
-    pub fn set_identity(&mut self, v: &Value) {
-        self.identity.accent = v["color"].as_str().and_then(Color::parse);
-        self.identity.icon = v["icon"].as_str().filter(|s| s.len() <= crate::gfx::svg::MAX_BYTES).map(String::from);
+    /// True when either changed.
+    pub fn set_identity(&mut self, v: &Value) -> bool {
+        let accent = v["color"].as_str().and_then(Color::parse);
+        let icon = v["icon"].as_str().filter(|s| s.len() <= crate::gfx::svg::MAX_BYTES);
+        let changed = self.identity.accent != accent || self.identity.icon.as_deref() != icon;
+        self.identity.accent = accent;
+        // Compared before it's copied: the icon can be tens of kilobytes, asked for every minute.
+        if self.identity.icon.as_deref() != icon {
+            self.identity.icon = icon.map(String::from);
+        }
+        changed
     }
 }

@@ -482,7 +482,11 @@ class FlowPrinter:
     def _load_valve_oil(self, config, section):
         module = self._import_valve_oil(section)
         init = getattr(module, "load_config_prefix" if len(section.split()) > 1 else "load_config")
-        self.objects[section] = init(config.getsection(section))
+        self.objects[section] = obj = init(config.getsection(section))
+        if section == "vo_box_flow_recovery":
+            # It recognises QIDI's flow controller by the sha256 of its module file, which here is qidi.py's; the
+            # printer's is the build installer/package.yaml pins for its firmware.
+            obj._controller_build = lambda: self.qidi_builds.get("extras/multi_color_controller.so")
 
     def _import_valve_oil(self, section):
         # This printer's installed modules, imported from Klipper's extras package as Klipper imports them; one

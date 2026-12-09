@@ -7,6 +7,8 @@ import hashlib
 import io
 import json
 import os
+import random
+import re
 import shutil
 import subprocess
 import tarfile
@@ -14,6 +16,7 @@ import types
 import unittest
 import urllib.error
 import urllib.parse
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -87,6 +90,8 @@ from installer.tests.helpers import (
     with_moonraker_speedups,
     with_valve_oil_ui,
 )
+
+import yaml  # vendored, on the path once installer.runtime is imported
 
 
 # The Printer screen block in the Fluidd nginx site as each release that changed it wrote it, named for that release.
@@ -276,6 +281,10 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 self.assertIn(f"Nice={service_priority.NICE[operation]}\n", text)
                 if operation in service_priority.CPU_AFFINITY:
                     self.assertIn(f"CPUAffinity={service_priority.CPU_AFFINITY[operation]}\n", text)
+                # Only Klipper may lock its memory in RAM, and the out-of-memory killer picks another process first.
+                locked = operation == service_priority.KLIPPER_OPERATION
+                self.assertEqual("LimitMEMLOCK=infinity\n" in text, locked)
+                self.assertEqual("OOMScoreAdjust=-900\n" in text, locked)
             # QIDI's AI detection is turned off without a question, and algo_app isn't started to apply them.
             algo_app = system_root / "systemd/algo_app.service.json"
             self.assertEqual(json.loads(algo_app.read_text(encoding="utf-8"))["enabled"], "disabled")
@@ -1865,22 +1874,59 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             return {name: data for name, data in snapshot_tree(system_root).items()
                     if name in before or not name.startswith(("systemd/", "run/"))}
 
+        def backups():
+            return sorted(paths.printer_data_root.glob("vo-before-*.zip"))
+
+        def as_yaml(backup):
+            # The state as a release before 26.12.06.1 wrote it: YAML, with no JSON record beside it.
+            with zipfile.ZipFile(backup) as archive:
+                members = {info: archive.read(info) for info in archive.infolist()}
+            with zipfile.ZipFile(backup, "w", zipfile.ZIP_DEFLATED) as archive:
+                for info, data in members.items():
+                    if info.filename == "config/vo_state.yaml":
+                        data = yaml.safe_dump(json.loads(data), sort_keys=False).encode("utf-8")
+                    if info.filename != "config/vo_state.json":
+                        archive.writestr(info, data)
+
+        @contextlib.contextmanager
+        def parses():
+            # Each state document parsed as YAML, and each config backup opened for reading.
+            found = []
+            real_load, real_zip = yaml.safe_load, zipfile.ZipFile
+
+            def load(text):
+                found.append("yaml")
+                return real_load(text)
+
+            def open_zip(file, mode="r", *args, **kwargs):
+                if mode == "r" and Path(file).name.startswith("vo-before-"):
+                    found.append(Path(file).name)
+                return real_zip(file, mode, *args, **kwargs)
+
+            with mock.patch("installer.runtime.state_file.yaml.safe_load", side_effect=load), \
+                    mock.patch("zipfile.ZipFile", side_effect=open_zip):
+                yield found
+
         return types.SimpleNamespace(
             paths=paths, system_root=system_root, before=before, install=install, uninstall=uninstall,
             usb_update=usb_update, host=host, kept=paths.printer_data_root / system_optimizations.KEPT_LEDGER_FILE,
+            backups=backups, as_yaml=as_yaml, parses=parses, manifest=manifest, env=env, run=host_run,
         )
 
     def test_uninstall_after_a_usb_update_still_undoes_every_host_change(self):
         # Issue #437 and the Smart 5 back-to-stock run: a QIDI update from a USB drive, the touchscreen, or a firmware
         # zip deletes the installed state with the config folder but leaves most of Valve Oil's host changes, so the
         # install after it found them already made and uninstall left them, the boot animation among them.
-        for source in ("kept copy", "config backup", "config backup two installs back", "own names only"):
+        for source in ("kept copy", "config backup", "config backup in YAML", "config backup two installs back",
+                       "own names only"):
             with self.subTest(source):
                 printer = self._printer_for_usb_updates()
                 printer.install()
                 self.assertTrue(printer.kept.is_file())
                 if source.startswith("config backup"):
                     printer.install()  # an update, whose config backup holds the first install's state
+                if source == "config backup in YAML":
+                    printer.as_yaml(printer.backups()[-1])  # as releases before 26.12.06.1 wrote the state
                 if source != "kept copy":
                     printer.kept.unlink()  # installed by a release before the copy was kept
                 printer.usb_update()
@@ -1889,7 +1935,10 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                     # three backups, and only the oldest of them still holds the ledger before this install prunes it.
                     printer.install(earlier_release=True)
                     printer.install(earlier_release=True)
-                printer.install()
+                with printer.parses() as parsed:
+                    printer.install()
+                if source == "config backup in YAML":
+                    self.assertEqual([name for name in parsed if name == "yaml"], ["yaml"])
                 printer.uninstall()
                 self.assertFalse(printer.kept.exists())
                 after = printer.host()
@@ -1900,6 +1949,96 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                     self.assertNotIn("etc/systemd/system/vo-boot-animation.service", after)
                 else:
                     self.assertEqual(after, printer.before)
+
+    def test_an_update_parses_a_config_backup_only_if_it_may_hold_what_the_ledger_lost(self):
+        # A config backup's state from before 26.12.06.1 is YAML, which takes a printer seconds to parse. Every
+        # printer's ledger has lost something recovery looks for: a change with no outcome, which doesn't apply on that
+        # printer, or one found already made. A backup that can't hold either isn't parsed, and the ledger is the same
+        # as parsing every backup gives. An update whose ledger lost nothing doesn't open the backups.
+        printer = self._printer_for_usb_updates()
+        state_path = printer.paths.printer_data_root / "config/vo_state.json"
+        printer.install()
+        printer.install()  # its backup holds the first install's state
+        printer.as_yaml(printer.backups()[-1])
+        state = load_installed_state(state_path)
+        spec = printer.manifest.system_optimizations
+        self.assertTrue(system_optimizations._lost_operations(state.system_ledger, spec))
+
+        def recover():
+            return system_optimizations.recovered_system_ledger(
+                state.system_ledger, manifest=printer.manifest, paths=printer.paths, environ=printer.env,
+                run=printer.run)
+
+        with printer.parses() as parsed:
+            recovered = recover()
+        self.assertNotIn("yaml", parsed)
+        with printer.parses() as parsed, mock.patch.object(system_optimizations, "_may_hold", return_value=True):
+            self.assertEqual(recover(), recovered)
+        self.assertIn("yaml", parsed)
+        with printer.parses() as parsed:
+            printer.install()
+        self.assertNotIn("yaml", parsed)
+
+        state = load_installed_state(state_path)
+        nothing_lost = {**state.system_ledger, "outcomes": {
+            **state.system_ledger["outcomes"],
+            **{operation_id: {"status": "missing"}
+               for operation_id in system_optimizations._lost_operations(state.system_ledger, spec)}}}
+        write_installed_state(state_path, dataclasses.replace(state, system_ledger=nothing_lost))
+        with printer.parses() as parsed:
+            printer.install()
+        self.assertEqual(parsed, [])
+        self.assertEqual(len(printer.backups()), 3)
+        printer.uninstall()
+        self.assertEqual(printer.host(), printer.before)
+
+    def test_a_config_backup_that_may_hold_a_lost_change_is_always_parsed(self):
+        # Skipping a backup's state unparsed must never skip one that holds a preimage and an outcome for a lost
+        # change, however its JSON or YAML writes the keys: quoted, escaped, in flow style, or through an alias.
+        operations = ("apt_sources", "dns", "service_usbdevice.service", "cpu_performance")
+        rng = random.Random(587)
+
+        def escaped(name):
+            return "".join(rng.choice((char, "\\x%02x" % ord(char), "\\u%04X" % ord(char), "\\U%08x" % ord(char)))
+                           for char in name)
+
+        for _ in range(40):
+            held = {name: rng.choice(("both", "preimage", "outcome", "neither")) for name in operations}
+            preimage = {"path": "/etc/apt/sources.list", "exists": True, "sha256": "0" * 64}
+            ledger = {
+                "schema_version": 2,
+                "policy": {"system_optimizations": "enabled", "ai_detection": "keep_enabled"},
+                "restore_preimages": {name: dict(preimage) for name, kind in held.items() if kind in ("both", "preimage")},
+                "outcomes": {name: {"status": "applied", "desired": f"{name} on"}
+                             for name, kind in held.items() if kind in ("both", "outcome")},
+            }
+            document = {"schema_version": 1, "note": " ".join(operations), "system_ledger": ledger}
+            # One mapping as both the preimages and the outcomes, which YAML writes once and then as an alias.
+            shared = copy.deepcopy(document)
+            both = {name: {**preimage, "status": "applied"} for name, kind in held.items() if kind == "both"}
+            shared["system_ledger"].update(restore_preimages=both, outcomes=both)
+            texts = [
+                json.dumps(document, indent=2), json.dumps(document),
+                yaml.safe_dump(document, sort_keys=False), yaml.safe_dump(document, width=20),
+                yaml.safe_dump(document, default_flow_style=True), yaml.safe_dump(document, canonical=True),
+                yaml.safe_dump(document, default_style="'"), yaml.safe_dump(shared, sort_keys=False),
+            ]
+            # An explicit key, with a comment between it and its colon.
+            texts.append(re.sub(r"(?m)^(    )([A-Za-z0-9_.]+):$", r"\1? \2 # key\n\1:", texts[2]))
+            quoted = yaml.safe_dump(document, default_style='"', width=4096)
+            texts.append(re.sub(r'"([A-Za-z0-9_.]+)": ', lambda match: f'"{escaped(match.group(1))}": ', quoted))
+            texts.append(re.sub(r'"([A-Za-z0-9_.]+)": ', lambda match: f'"{escaped(match.group(1))}": ',
+                                json.dumps(document, indent=2)))
+            for text in texts:
+                parsed = yaml.safe_load(text)["system_ledger"]
+                for name in operations:
+                    holds = name in parsed["restore_preimages"] and name in parsed["outcomes"]
+                    if holds:
+                        self.assertTrue(system_optimizations._may_hold(text, frozenset({name})), (name, text))
+            block = yaml.safe_dump(document, sort_keys=False)
+            for name, kind in held.items():
+                if kind != "both":
+                    self.assertFalse(system_optimizations._may_hold(block, frozenset({name})), (name, block))
 
     def test_recovery_ignores_what_an_uninstall_already_undid(self):
         # The state in an uninstall's config backup describes host changes that uninstall then undid. Bluetooth the

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import time
@@ -10,6 +11,7 @@ from dataclasses import replace
 from . import earlier_names
 from .addons_cli import maybe_update_installed_addons
 from . import (boot_logo, boot_path, camera, errors, klipper_cfg, klipper_tree, messages, patches, printer_disruption,
+               probe_offset_reset,
                printer_time_zone, progress, safety, shaketune_takeover)
 from .auto_update import (
     LOCK_HELD_ENV,
@@ -113,7 +115,9 @@ from .state_file import (
 from .system_optimizations import (
     SystemOptimizationRecoveryError,
     discard_legacy_system_ledger_migration,
+    EarlierLedgers,
     earlier_system_ledgers,
+    install_may_recover,
     finalize_legacy_system_ledger_migration,
     load_carried_system_ledger,
     recovered_system_ledger,
@@ -324,8 +328,12 @@ def run_install(
     earlier_ledgers = None
     if not dry_run:
         progress.step(progress.BACKUP, reporter)
-        # Read before this backup prunes the oldest, which may be the last to hold what a QIDI update lost.
+        # Read before this backup prunes the oldest, which may be the last to hold what a QIDI update lost, and only by
+        # an install that may need them.
         earlier_ledgers = earlier_system_ledgers(paths)
+        if install_may_recover(prior_state.system_ledger if prior_state is not None else None,
+                               manifest=manifest, paths=paths, environ=env):
+            earlier_ledgers.read()
         existing_backups = list_installer_backups(
             paths.printer_data_root,
             install_label_prefix=manifest.backup.label_prefix,
@@ -512,7 +520,7 @@ def build_install_plan(
     return InstallPlan(
         backup_label=backup_label,
         file_changes=_build_install_file_changes(
-            paths=paths, manifest=manifest, patch_results=patch_results
+            paths=paths, manifest=manifest, patch_results=patch_results, detected_firmware=detected_firmware
         ),
         managed_tree_intent=managed_tree_intent,
         include_line_intents=include_line_intents,
@@ -542,7 +550,7 @@ def _execute_install(
     started_at,
     plan: InstallPlan,
     backup_zip_path,
-    earlier_ledgers: list[dict] | None = None,
+    earlier_ledgers: EarlierLedgers | None = None,
     input_stream,
     urlopen,
     environ: dict[str, str],
@@ -585,6 +593,7 @@ def _execute_install(
         touched_files.update(paths.printer_data_root / spec.file for spec in manifest.install.ensure_lines)
         touched_files.update(paths.printer_data_root / patch.file for patch in active_patches)
         touched_files.update(paths.printer_data_root / patch.file for patch in active_section_patches)
+        touched_files.update(change.path for change in config_changes)
         for touched in touched_files:
             journal.track_file(touched)
         journal.track_tree(paths.printer_data_root / manifest.managed_tree.destination)
@@ -670,6 +679,7 @@ def _execute_install(
         reporter.emit_install_counters(**_freeze_counters(install_counters))
 
         apply_file_change_plan(config_changes, journal=journal)
+        _report_probe_offset_reset(paths, config_changes, reporter)
         install_counters["patches"][0] = len(active_patches) + len(active_section_patches)
         install_counters["ensure_lines"][0] = len(manifest.install.ensure_lines)
         reporter.emit_install_counters(**_freeze_counters(install_counters))
@@ -976,7 +986,7 @@ def _collect_install_patch_results(
     return tuple(results)
 
 
-def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patch_results):
+def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patch_results, detected_firmware: str):
     file_plan = FileChangePlan()
     for result in patch_results:
         if result.classification != patches.INSTALL_APPLIED:
@@ -999,7 +1009,46 @@ def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patc
         new_text = ensure_line_after(text, ensure_line.line, ensure_line.after)
         if new_text != text:
             file_plan.replace_text(path, new_text)
+    _plan_probe_offset_reset(file_plan, paths=paths, manifest=manifest, detected_firmware=detected_firmware)
     return file_plan.changes()
+
+
+def _report_probe_offset_reset(paths: RuntimePaths, config_changes, reporter) -> None:
+    notice = probe_offset_reset.notice_path(paths.printer_data_root)
+    for change in config_changes:
+        if change.path != notice or change.desired is None:
+            continue
+        record = json.loads(change.desired)
+        if record.get("reset"):
+            # The nozzle sits (old - stock) higher than before: lower, so closer to the bed, when that's negative.
+            shift = record["from"] - record["to"]
+            reporter.line(messages.PROBE_OFFSET_RESET.format(
+                old=record["from"], stock=record["to"], shift=abs(shift),
+                direction="closer to" if shift < 0 else "farther from"))
+        else:
+            reporter.debug(event="install.probe_offset.checked")
+
+
+def _plan_probe_offset_reset(file_plan: FileChangePlan, *, paths: RuntimePaths, manifest: Manifest,
+                             detected_firmware: str) -> None:
+    """The probe Z offset back at QIDI's value, once per printer (probe_offset_reset.py)."""
+    root = paths.printer_data_root
+    if probe_offset_reset.checked(root):
+        return
+    printer = manifest.printer_for_firmware(detected_firmware)
+    if printer is None:
+        return
+    stock_cfg = paths.installer_root / printer.stock_snapshot(detected_firmware) / "config" / "printer.cfg"
+    try:
+        stock = probe_offset_reset.stock_offset(klipper_cfg.read_text(stock_cfg))
+    except OSError:
+        stock = None
+    if stock is None:
+        return
+    printer_cfg = root / "config" / "printer.cfg"
+    text, reset = probe_offset_reset.plan(file_plan.text(printer_cfg), stock)
+    file_plan.replace_text(printer_cfg, text)
+    file_plan.replace_text(probe_offset_reset.notice_path(root), probe_offset_reset.notice_text(reset))
 
 
 def _active_install_patches(manifest: Manifest, detected_firmware: str):

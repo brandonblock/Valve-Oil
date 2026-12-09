@@ -23,22 +23,23 @@ use crate::gfx::hash::FxHasher;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
 use crate::ui::frame::Ui;
-use crate::ui::step::Step;
+use crate::ui::step::{ShelfSpool, Step};
 use crate::ui::widgets::{self, lh, BOLD, REGULAR, SEMIBOLD};
 use std::hash::{Hash, Hasher};
 
 /// The accents Logo moves through, VO UI's palette.
 const PALETTE: [u32; 8] = [0xf0b158, 0xc94558, 0x30a6a6, 0x3f82cf, 0x8b5ec9, 0x3ea35f, 0xd161a2, 0x6f819b];
-/// Logo's speed in pixels a second, and its frames a second.
+/// Logo's speed in pixels a second, and how often its place steps. The VO screen draws standby once a second, with
+/// the charts' sample, so on the panel it moves a second's steps at a time.
 const LOGO_SPEED: f64 = 28.0;
 const LOGO_FPS: f64 = 10.0;
 /// How long the Gallery shows each print.
 const SLIDE: f64 = 20.0;
-/// Spools' hubs turn this many degrees a second, at this many frames a second.
+/// Spools' hubs turn this many degrees a second, in steps this many times a second (drawn once a second, as Logo).
 const HUB_TURN: f64 = 12.0;
 const SPOOL_FPS: f64 = 2.0;
-/// Rain's frames a second; each column's head moves down one line a frame. Lines 24 px apart keep each line's
-/// redraw from taking in its neighbours, so a frame redraws about a sixth of the screen.
+/// Rain's steps a second; each column's head moves down one line a step, and a frame, drawn once a second as Logo's,
+/// shows a second's steps. Lines 24 px apart keep each line's redraw from taking in its neighbours.
 const RAIN_FPS: f64 = 6.0;
 const RAIN_STEP: f32 = 24.0;
 /// How often Spools swap their rows and Stats its layout and the order of its numbers.
@@ -57,8 +58,9 @@ pub fn shown(s: &State) -> Saver {
     }
 }
 
+/// How many Boxes there are, without working out the whole Box, which [`shown`] would otherwise do every frame.
 fn box_count(s: &State) -> usize {
-    box_model::derive(s).base.box_count
+    crate::data::qbox::box_count(&s.printer)
 }
 
 /// A triangle wave from 0 up to 1 and back over `period` seconds.
@@ -84,7 +86,7 @@ fn spread(n: u64) -> u64 {
     x ^ (x >> 32)
 }
 
-/// How often the saver changes, when it changes more than once a minute.
+/// How often the saver's drawing steps, when it steps more than once a minute.
 pub fn interval(saver: Saver) -> Option<f64> {
     match saver {
         Saver::Logo => Some(1.0 / LOGO_FPS),
@@ -113,8 +115,12 @@ pub fn key(s: &State, look: &Look) -> u64 {
             s.saver.totals.map(|t| (t.jobs, t.print_time.to_bits(), t.filament.to_bits())).hash(&mut h);
             s.saver.week.map(|w| w.map(f64::to_bits)).hash(&mut h);
         }
-        // Each frame of these differs from the last.
-        Saver::Gallery | Saver::Spools | Saver::Rain => s.saver.pictures.len().hash(&mut h),
+        // Each frame of these differs from the last; the Gallery's also when a picture comes or goes.
+        Saver::Gallery | Saver::Spools | Saver::Rain => {
+            let mut ids: Vec<u64> = s.saver.pictures.values().map(|p| p.id).collect();
+            ids.sort_unstable();
+            ids.hash(&mut h)
+        }
     }
     h.finish()
 }
@@ -182,6 +188,18 @@ fn logo<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State, look: &Look) {
 }
 
 // ---- Gallery: recent finished prints one at a time, their picture on one side and what they were on the other ----
+
+/// The print the Gallery shows at `now`, if it has any.
+pub fn slide_at(s: &State, now: f64) -> Option<&GalleryItem> {
+    let items = &s.saver.gallery;
+    let slide = (now / SLIDE).floor() as u64;
+    items.get((slide % items.len().max(1) as u64) as usize)
+}
+
+/// The print the Gallery shows after the one it shows at `now`.
+pub fn next_slide(s: &State, now: f64) -> Option<&GalleryItem> {
+    slide_at(s, now + SLIDE)
+}
 
 fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     let items = &s.saver.gallery;
@@ -294,48 +312,21 @@ fn title(filename: &str) -> String {
 
 // ---- Spools: the Box's spools in their colors with each Box's air, their hubs turning ------------------------------
 
-/// A spool face-on: its flange, the filament wound on it, and a hub whose three holes turn with it.
+/// A spool face-on: its flange, the filament wound on it, and a hub whose three holes turn with it. All but the holes
+/// and the hub's centre are drawn once and kept ([`Step::ShelfSpool`]), since only the holes move between frames.
 fn shelf_spool<A: Clone + PartialEq>(ui: &mut Ui<A>, cx: f32, cy: f32, r: f32, slot: &Slot, loaded: bool, turn: f32) {
     let t = ui.theme;
-    if loaded {
-        ui.push(Step::Circle { cx, cy, r: r + 4.0, fill: None, stroke: Some((t.accent, 2.5, None)) });
-    }
-    ui.push(Step::Circle {
-        cx,
-        cy,
+    ui.push(Step::ShelfSpool(ShelfSpool {
+        cx: cx as i32,
+        cy: cy as i32,
         r,
-        fill: Some(Color::hex(0x15181d)),
-        stroke: Some((Color::hex(0x2a2f37), 1.5, None)),
-    });
-    match slot.color.filter(|_| slot.present) {
-        Some(c) => {
-            ui.push(Step::Circle { cx, cy, r: r * 0.84, fill: Some(c), stroke: None });
-            let light = (c.r as u32 + c.g as u32 + c.b as u32) > 3 * 0x99;
-            let ring = if light { Color::BLACK.with_alpha(0.13) } else { Color::WHITE.with_alpha(0.13) };
-            for k in [0.5, 0.58, 0.66, 0.74] {
-                ui.push(Step::Circle { cx, cy, r: r * k, fill: None, stroke: Some((ring.over(c), 1.0, None)) });
-            }
-        }
-        None if slot.present => {
-            ui.push(Step::Circle { cx, cy, r: r * 0.78, fill: None, stroke: Some((t.ink_3, 1.5, None)) });
-        }
-        None => {
-            ui.push(Step::Circle {
-                cx,
-                cy,
-                r: r * 0.78,
-                fill: None,
-                stroke: Some((Color::hex(0x3a4049), 1.5, Some((5.0, 6.0)))),
-            });
-        }
-    }
-    ui.push(Step::Circle {
-        cx,
-        cy,
-        r: r * 0.38,
-        fill: Some(Color::hex(0x20242b)),
-        stroke: Some((Color::hex(0x2f353e), 1.0, None)),
-    });
+        color: slot.color,
+        present: slot.present,
+        loaded,
+        accent: t.accent,
+        ink_3: t.ink_3,
+        background: Color::BLACK,
+    }));
     // Three holes round the hub that turn with it.
     for k in 0..3 {
         let a = (turn + k as f32 * 120.0).to_radians();

@@ -6,8 +6,10 @@ import importlib.util
 import json
 import random
 import sys
+import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from installer.tests.helpers import REPO_ROOT
@@ -1033,3 +1035,40 @@ class StepUnderrunTest(unittest.TestCase):
         self.health.block_watcher = types.SimpleNamespace(history=collections.deque([(490., 0.3), (499.9, 2.4)]))
         self.assertEqual(self.health.recent_events(495., 501.), ([(499.9, 2.4)], [(500., 0.5, ("X",))]))
         self.assertEqual(self.health.recent_events(501., 510.), ([], []))
+
+
+class MemoryLockTest(unittest.TestCase):
+    def setUp(self) -> None:
+        klipper_health._memory_lock.clear()
+        self.addCleanup(klipper_health._memory_lock.clear)
+        self.calls = []
+
+    def proc(self) -> str:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        folder = Path(directory.name)
+        (folder / "smaps_rollup").write_text("Rss: 57000 kB\nLocked:  52100 kB\n")
+        (folder / "status").write_text("VmLck:\t588232 kB\nVmRSS:\t57280 kB\n")
+        return str(folder)
+
+    def test_locks_current_and_future_memory_on_fault_once_per_process(self) -> None:
+        proc = self.proc()
+        with self.assertLogs(level="INFO") as logs:
+            klipper_health.lock_memory(self.calls.append, proc)
+            # A RESTART loads the module's config again in the same process.
+            klipper_health.lock_memory(self.calls.append, proc)
+        self.assertEqual(self.calls, [klipper_health.MCL_CURRENT | klipper_health.MCL_FUTURE
+                                      | klipper_health.MCL_ONFAULT])
+        self.assertEqual(len(logs.output), 2)
+        self.assertIn("memory locked in RAM, 52100 kB of 57280 kB resident", logs.output[0])
+
+    def test_a_failed_lock_is_logged_and_klipper_carries_on(self) -> None:
+        def refuse(flags):
+            self.calls.append(flags)
+            raise OSError(12, "Cannot allocate memory")
+        with self.assertLogs(level="INFO") as logs:
+            klipper_health.lock_memory(refuse, self.proc())
+            klipper_health.lock_memory(refuse, self.proc())
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("memory not locked ([Errno 12] Cannot allocate memory, locked-memory limit", logs.output[0])
+        self.assertIn("Klipper runs unlocked", logs.output[1])

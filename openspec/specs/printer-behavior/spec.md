@@ -921,7 +921,21 @@ With a USB Box attached, when the toolhead filament sensor detects filament, the
 - **THEN** `last_load_slot` is unchanged and the vendor command runs as before
 - **AND** the Box cards offer no external spool Unload while a Box is attached
 
-### Requirement: Print start uses external spool filament found at the toolhead
+### Requirement: External spool load with a QIDI Box attached
+With a USB Box attached, `LOAD_FILAMENT_CONTROL SLOT=16` into an empty toolhead SHALL run the vendor's external-spool load. When `last_load_slot` names a Box slot while the toolhead and hub sensors read clear, outside a print and a running vendor flow, Valve Oil's configuration SHALL first save it as `slot16`. VO UI, the VO screen, and Fluidd SHALL offer the external spool's Load in that sensor state while no print is running or paused, with Use QIDI Box on or off.
+
+#### Scenario: The vendor still records a Box slot as loaded
+- **WHEN** the external spool loads in that state and `last_load_slot` names a Box slot
+- **THEN** `last_load_slot` becomes `slot16` before the vendor's load runs, no Box slot moves, and the load heats, waits for filament at the toolhead, and purges it at the chute
+
+#### Scenario: Waiting for the filament
+- **WHEN** the vendor's external-spool load is paused waiting for filament at the toolhead
+- **THEN** VO UI, the VO screen, and Fluidd show that it is waiting with a Stop button instead of a failed step, and the load carries on once the toolhead sensor detects filament
+
+#### Scenario: Other states
+- **WHEN** the toolhead sensor detects filament, the hub sensor detects filament or reports nothing, or a print is running or paused
+- **THEN** the Box cards offer no external spool Load
+
 With a USB Box attached and Use QIDI Box on, when print start finds filament at the toolhead filament sensor while the Box hub sensor reads clear, Valve Oil's configuration SHALL treat that filament as the external spool's. It SHALL do so before any Box motion, whatever the start tool's mapping. A print that uses one filament SHALL print it from the external spool, and a print that uses several SHALL pause and ask.
 
 #### Scenario: One filament prints from the external spool
@@ -942,6 +956,21 @@ With a USB Box attached and Use QIDI Box on, when print start finds filament at 
 #### Scenario: Filament through the hub or an empty toolhead
 - **WHEN** the hub sensor detects filament or reports nothing, the toolhead sensor detects nothing, Use QIDI Box is off, no Box is attached, or the Box adapter is not the USB adapter
 - **THEN** print start prepares filament as it did before
+
+### Requirement: QIDI Box slots load only with Use QIDI Box on
+Valve Oil's configuration SHALL refuse `LOAD_FILAMENT_CONTROL` of a Box slot, from any client, while Use QIDI Box is off, moving and heating nothing and saying in the console that Use QIDI Box is off and how to turn it on. The external spool's load, and every unload and eject, SHALL run as before.
+
+#### Scenario: A Box slot's load with Use QIDI Box off
+- **WHEN** `LOAD_FILAMENT_CONTROL SLOT=<n>` names a Box slot while saved `enable_box` is not 1
+- **THEN** the command fails with that message, no vendor Box flow starts, nothing moves, and no heater target changes
+
+#### Scenario: A slot loaded before Use QIDI Box was turned off
+- **WHEN** a Box slot's filament is at the toolhead and Use QIDI Box is off
+- **THEN** its unload and eject run as they do with Use QIDI Box on
+
+#### Scenario: Use QIDI Box on
+- **WHEN** a Box slot's load runs with saved `enable_box` 1
+- **THEN** the vendor load runs unchanged
 
 ### Requirement: QIDI Box tool change only during a print
 Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused. Otherwise it SHALL move nothing and the console SHALL say how to load a slot instead. During a print, a vendor tool-change step that raises an error instead of failing SHALL pause the tool-change flow on that step and pause the print, as a failed step does, unless Klipper has shut down.

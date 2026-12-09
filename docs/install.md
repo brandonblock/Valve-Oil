@@ -128,7 +128,7 @@ Uninstall keeps both. No reboot Valve Oil starts goes ahead while the printer wo
 
 ### Zram swap
 
-The Max 4 has 486 MB of memory and no swap. When memory runs out, Klipper stalls, and a stall during a print can end it with `MCU 'mcu' shutdown: Missed scheduling of next digital out event`, often right when a print is cancelled. Zram gives the printer 256 MB of compressed swap in memory, which stops those stalls.
+The Max 4 has 486 MB of memory and no swap. When memory runs out, Klipper stalls, and a stall during a print can end it with `MCU 'mcu' shutdown: Missed scheduling of next digital out event`, often right when a print is cancelled. Zram gives the printer 256 MB of compressed swap in memory, which stops those stalls. Klipper's own memory stays out of swap, as [Klipper freezing when memory runs low](fixes.md#klipper-freezing-when-memory-runs-low) explains.
 
 QIDI's kernel has no zram, so Valve Oil carries its own modules, built for the kernels of the Max 4, Plus 5, and Smart 5. After a QIDI update that changes the kernel, the printer runs without zram until a Valve Oil release supports it. To check that zram is on, run `cat /proc/swaps` over SSH and look for `/dev/zram0`.
 

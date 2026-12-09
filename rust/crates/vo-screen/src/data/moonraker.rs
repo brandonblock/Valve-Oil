@@ -40,29 +40,46 @@ pub struct Moonraker {
     connection: Mutex<Option<Connection>>,
     ids: AtomicU64,
     deliver: Deliver,
+    wanted: fn(&str) -> bool,
 }
 
-/// Passes Moonraker's notifications to the app, params always an array.
-struct Notifications(Deliver);
+/// Passes Moonraker's notifications the app takes to it, params always an array.
+struct Notifications {
+    deliver: Deliver,
+    wanted: fn(&str) -> bool,
+}
 
 impl Handler for Notifications {
     fn notification(&self, _connection: &Connection, method: &str, params: Option<Value>) {
+        if !(self.wanted)(method) {
+            return;
+        }
         let params = match params {
             Some(Value::Array(params)) => Value::Array(params),
             Some(other) => Value::Array(vec![other]),
             None => Value::Array(vec![]),
         };
-        (self.0)(Incoming::Notify { method: method.to_string(), params });
+        (self.deliver)(Incoming::Notify { method: method.to_string(), params });
     }
 }
 
 impl Moonraker {
     /// Starts connecting to the socket at `path`; `send` gets every message, wrapped by `wrap`.
     pub fn start<E: Send + 'static>(path: PathBuf, send: Sender<E>, wrap: fn(Incoming) -> E) -> Arc<Moonraker> {
+        Moonraker::start_for(path, send, wrap, |_| true)
+    }
+
+    /// [`Moonraker::start`], but notifications whose method `wanted` refuses are dropped on Moonraker's thread.
+    pub fn start_for<E: Send + 'static>(
+        path: PathBuf,
+        send: Sender<E>,
+        wrap: fn(Incoming) -> E,
+        wanted: fn(&str) -> bool,
+    ) -> Arc<Moonraker> {
         let deliver: Deliver = Arc::new(move |message| {
             let _ = send.send(wrap(message));
         });
-        let me = Arc::new(Moonraker { path, connection: Mutex::new(None), ids: AtomicU64::new(1), deliver });
+        let me = Arc::new(Moonraker { path, connection: Mutex::new(None), ids: AtomicU64::new(1), deliver, wanted });
         let reader = me.clone();
         thread::Builder::new()
             .name("moonraker".into())
@@ -94,7 +111,7 @@ impl Moonraker {
     }
 
     fn run(&self) {
-        let handler = Arc::new(Notifications(self.deliver.clone()));
+        let handler = Arc::new(Notifications { deliver: self.deliver.clone(), wanted: self.wanted });
         let mut attempt = 0;
         loop {
             if let Ok(connection) = Connection::connect(&self.path, handler.clone()) {

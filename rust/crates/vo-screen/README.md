@@ -69,9 +69,10 @@ the new screen doesn't run, which the other services' code and the start-up warm
 Home with a print's status stream (`bench/print_relay.py`, which passes Moonraker through and replaces Klipper's
 status with a print's once a second, as Klipper sends it, so nothing moves or heats), Files, Box, Settings, and
 standby. It stops the touchscreen app that runs, the installed VO screen or QIDI's, while it runs and starts it after.
-Copy `installer/system/vo_services/vo-services` and both files to a folder in `/tmp` on the printer and run
-`sh measure.sh <folder> [seconds] [screens]`. `TAPS` sets how many times it taps each way (10) and `GAP` the seconds
-between taps (1.5). With `VO_SCREEN_LOG` set, as the bench sets it, each tap's frame
+Copy `installer/system/vo_services/vo-services` and both files to a folder in `/tmp` on the printer (not `/dev/shm`,
+which can't run programs) and run `sh measure.sh <folder> [seconds] [screens]`. `TAPS` sets how many times it taps
+each way (10) and `GAP` the seconds between taps (1.5). `SAVER` runs it with that screensaver in place of the saved
+one, through the relay with Klipper's own status, so standby can be measured with each. With `VO_SCREEN_LOG` set, as the bench sets it, each tap's frame
 also gets a `tap-stages` line in the log: the time from the touch to the loop taking it up, handling it, waiting for
 the frame, building it, finding what changed, rasterizing, and copying to the panel, with the page faults and context
 switches the main thread took meanwhile.

@@ -4,12 +4,20 @@ import { readLocal } from '../../lib/browser'
 import { CameraView, useWebcams } from '../../screens/Home'
 import { motionCamera } from './camera-choice'
 
-/** `card` frames it as a card, as on Bed and Probe; Motion sets it in its own panel. */
-export function TuneCamera({ card }: { card?: boolean }) {
-  const cam = motionCamera(useWebcams(), readLocal('vo-home-cams'))
+/** The camera Tune shows, or none. */
+export function useTuneCamera() {
+  return motionCamera(useWebcams(), readLocal('vo-home-cams'))
+}
+
+/**
+ * `card` frames it as a card, as on Bed and Probe; Motion sets it in its own panel. `tall` lets it grow to nearly the
+ * screen's height instead of a third of it, where it has a column of its own on a wide screen.
+ */
+export function TuneCamera({ card, tall }: { card?: boolean; tall?: boolean }) {
+  const cam = useTuneCamera()
   if (!cam) return null
   const view = (
-    <div className="tune-cam">
+    <div className={`tune-cam ${tall ? 'tune-cam-tall' : ''}`}>
       <CameraView cam={cam} fit />
     </div>
   )

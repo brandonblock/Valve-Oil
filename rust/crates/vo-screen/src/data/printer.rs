@@ -93,9 +93,6 @@ pub struct Printer {
 const SUBSCRIBE: &[&str] = &[
     "webhooks",
     "print_stats",
-    "virtual_sdcard",
-    "display_status",
-    "gcode_move",
     "extruder",
     "heater_bed",
     "fan",
@@ -108,6 +105,7 @@ const SUBSCRIBE: &[&str] = &[
     "vo_box_runout_continue",
     "vo_box_rfid",
     "vo_box_heat",
+    crate::screens::probe_notice::OBJECT,
     "gcode_macro SET_PRINT_STATS_INFO",
 ];
 /// Object types subscribed in full: every object whose name starts with one of these.
@@ -115,6 +113,11 @@ const SUBSCRIBE_TYPES: &[&str] = &["heater_generic ", "fan_generic ", "box_stepp
 /// Objects subscribed to a few fields only, because their other fields change all the time.
 const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("motion_report", &["live_velocity", "live_extruder_velocity"]),
+    // The print's speed, flow, and Z offset, not the positions that change with every move.
+    ("gcode_move", &["speed_factor", "extrude_factor", "homing_origin"]),
+    // Whether a file prints and how far through it is, not the file position that changes with every line.
+    ("virtual_sdcard", &["is_active", "progress"]),
+    ("display_status", &["progress"]),
     ("exclude_object", &["objects", "excluded_objects"]),
     // The print start's question about the external spool, without the start's saved parameters.
     (crate::screens::print_flow::spool_choice::MACRO, &["pending"]),
@@ -173,13 +176,14 @@ impl Printer {
     /// Merges a status (`printer.objects.subscribe`'s `status`, or a `notify_status_update`'s first param), as
     /// [`vo_moonraker::status::merge_fields`] does: whole fields, but `multi_color_controller`'s changes merged in.
     pub fn merge(&mut self, status: &Value) {
-        let Some(objects) = status.as_object() else { return };
+        self.merge_owned(status.clone());
+    }
+
+    /// [`Printer::merge`] for a status the caller is done with: its fields are moved in rather than copied.
+    pub fn merge_owned(&mut self, status: Value) {
+        let Value::Object(objects) = status else { return };
         for (name, fields) in objects {
-            let Some(fields) = fields.as_object() else { continue };
-            let entry = self.status.entry(name.clone()).or_insert_with(|| Value::Object(Map::new()));
-            if let Some(target) = entry.as_object_mut() {
-                vo_moonraker::status::merge_fields(name, target, fields);
-            }
+            let Value::Object(fields) = fields else { continue };
             if name == "webhooks" {
                 if let Some(state) = fields.get("state").and_then(Value::as_str) {
                     self.klippy = Klippy::parse(state);
@@ -187,6 +191,10 @@ impl Printer {
                 if let Some(message) = fields.get("state_message").and_then(Value::as_str) {
                     self.klippy_message = message.to_string();
                 }
+            }
+            let entry = self.status.entry(name.clone()).or_insert_with(|| Value::Object(Map::new()));
+            if let Some(target) = entry.as_object_mut() {
+                vo_moonraker::status::merge_fields_owned(&name, target, fields);
             }
         }
     }
@@ -414,7 +422,7 @@ mod tests {
 
     fn max4() -> Printer {
         let mut p = Printer::default();
-        p.set_objects(&json!({"objects": ["webhooks", "heater_generic heater_box1", "extruder", "heater_bed", "heater_generic chamber", "fan_generic auxiliary_cooling_fan", "motion_report", "box_stepper slot0", "gcode_macro T0", "toolhead", "idle_timeout"]}));
+        p.set_objects(&json!({"objects": ["webhooks", "heater_generic heater_box1", "extruder", "heater_bed", "heater_generic chamber", "fan_generic auxiliary_cooling_fan", "motion_report", "gcode_move", "virtual_sdcard", "box_stepper slot0", "gcode_macro T0", "toolhead", "idle_timeout"]}));
         p
     }
 
@@ -436,6 +444,8 @@ mod tests {
         assert!(objects.contains_key("extruder") && objects.contains_key("heater_generic chamber"));
         assert!(objects.contains_key("box_stepper slot0") && objects.contains_key("fan_generic auxiliary_cooling_fan"));
         assert_eq!(objects["motion_report"], json!(["live_velocity", "live_extruder_velocity"]));
+        assert_eq!(objects["gcode_move"], json!(["speed_factor", "extrude_factor", "homing_origin"]));
+        assert_eq!(objects["virtual_sdcard"], json!(["is_active", "progress"]));
         assert!(!objects.contains_key("gcode_macro T0") && !objects.contains_key("toolhead"));
         assert!(!objects.contains_key("idle_timeout"));
         assert!(!objects.contains_key("print_stats"), "only objects the printer has");

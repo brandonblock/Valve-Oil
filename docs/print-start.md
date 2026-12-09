@@ -170,3 +170,9 @@ QIDI's `CLEAR_NOZZLE` heats the nozzle, purges at the chute, and wipes it. Run o
 Your Z offset, including adjustments made on the touchscreen during a print, is kept through the start's homing, leveling, and mesh. Cancelling a print during its start no longer wipes the saved offset to `0`. The console shows `Z offset not saved` instead.
 
 At the end of a print, finished or cancelled, the printer saves your Z offset with the adjustments made during the print from the touchscreen, Valve Oil UI, Fluidd, or the console. Adjustments the print file makes itself, such as `SET_GCODE_OFFSET Z_ADJUST=` in a filament profile's start G-code, aren't saved. They apply to that print only, and a cancelled print no longer adds them to the saved offset each time. A filament profile that takes its adjustment back in its end G-code works as before.
+
+### The probe's Z offset
+
+Set how high the nozzle prints only with the Z offset above, the print Z offset. The probe's own Z offset, `z_offset` in `printer.cfg`'s `[probe_air]`, is a factory value for the nozzle's load cell. `PROBE_CALIBRATE` and `SAVE_CONFIG` change it, and Valve Oil UI's Tune used to offer that.
+
+The first Valve Oil update with this change puts a probe Z offset that isn't QIDI's back to QIDI's value: -0.05 mm on the Max 4, -0.075 mm on the Plus 5, -0.11 mm on the Smart 5, and -0.07 mm on the Q2. That moves the nozzle on every print, so Valve Oil UI, the VO screen, and Fluidd show a dialog with the old and new values and how much to change the print Z offset to print as before. Prints won't start until you press **I understand** in one of them, or run `VO_PROBE_OFFSET_ACKNOWLEDGE` in the console. A printer whose probe offset was already QIDI's gets no dialog. If `SAVE_CONFIG` had moved QIDI's value to the bottom of `printer.cfg`, it moves back to `[probe_air]`. Later updates leave the probe offset alone.
