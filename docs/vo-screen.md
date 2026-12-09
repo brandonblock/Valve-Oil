@@ -62,7 +62,11 @@ If it keeps happening, [report it](troubleshooting.md#reporting-a-problem) with 
 
 ## Installing from a USB drive
 
-The [USB installer](install.md#install-from-a-usb-drive) starts from QIDI's **Firmware → Offline Update**, which only QIDI's app has. With the VO screen on the touchscreen, switch to QIDI's app in **Settings → Touchscreen** first, or [uninstall](install.md#uninstall). When the USB install ends, the touchscreen shows the app you chose.
+Plug in a drive with the [USB installer](install.md#install-from-a-usb-drive) on it, and **Settings → Updates** shows the drive's Valve Oil release beside the installed one. **Install from USB drive** opens the installer on the touchscreen. When the install ends, or you quit, the VO screen comes back.
+
+The VO screen starts a drive with the installed release or a newer one. An older release says so instead. A drive that says it mixes Valve Oil releases has an older `QD_Update` zip beside a newer download. Empty its `QD_Update` folder and extract the download again. The button doesn't show while a print is running or another update is under way, and the screen says why.
+
+QIDI's own firmware packages still install only from QIDI's **Firmware → Offline Update**. Switch to QIDI's app in **Settings → Screen** first.
 
 ## Uninstalling
 

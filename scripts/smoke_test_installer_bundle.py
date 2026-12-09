@@ -458,7 +458,8 @@ def check_usb_image(image: Path, bundle_archive: Path, *, stub_qidi: bool) -> No
             if len(own) != 1 or not re.fullmatch(rf"{re.escape(usb.zip_prefix(printer))}ValveOil_[^/]+\.zip",
                                                  Path(own[0]).name):
                 raise SystemExit(f"USB image does not hold exactly one {usb.zip_prefix(printer)} zip: {zips}")
-            check_usb_printer_zip(printer, Path(own[0]).name, drive.read(own[0]), bundle_sha256)
+            check_usb_printer_zip(printer, Path(own[0]).name, drive.read(own[0]), bundle_sha256,
+                                  manifest.package.version)
             target = printer.target_firmware
             data = drive.read(f"{usb.DRIVE_FOLDER}/{target.archive}")
             carried = data.startswith(usb.STUB_PREFIX) if stub_qidi else (
@@ -496,7 +497,7 @@ def check_usb_image(image: Path, bundle_archive: Path, *, stub_qidi: bool) -> No
             shutil.rmtree(workspace, ignore_errors=True)
 
 
-def check_usb_printer_zip(printer, zip_name: str, data: bytes, bundle_sha256: str) -> None:
+def check_usb_printer_zip(printer, zip_name: str, data: bytes, bundle_sha256: str, package_version: str) -> None:
     from scripts import usb_drive_image as usb
 
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -507,7 +508,8 @@ def check_usb_printer_zip(printer, zip_name: str, data: bytes, bundle_sha256: st
                 not re.fullmatch(rf"{usb.HANDOFF_PACKAGE}_[^_/]+_all\.deb", deb_file):
             raise SystemExit(f"{zip_name} firmware_manifest.json is not the {usb.SOC_VERSION} SOC manifest: {manifest}")
         folder = usb.HANDOFF_FOLDER
-        expected = {"firmware_manifest.json", deb_file, f"{folder}/printer", f"{folder}/zip", f"{folder}/launch.sh",
+        expected = {"firmware_manifest.json", deb_file, f"{folder}/printer", f"{folder}/zip", f"{folder}/version",
+                    f"{folder}/launch.sh",
                     f"{folder}/{ARCHIVE_NAME}.sha256", f"{folder}/update_screen.py", f"{folder}/starting.png"}
         # The starting screen launch.sh draws from QIDI's app restart until the installer draws its own.
         if archive.read(f"{folder}/update_screen.py") != usb.UPDATE_SCREEN.read_bytes():
@@ -529,6 +531,9 @@ def check_usb_printer_zip(printer, zip_name: str, data: bytes, bundle_sha256: st
         if archive.read(f"{folder}/printer").decode() != f"{printer.id}\n" or \
                 archive.read(f"{folder}/zip").decode() != f"{zip_name}\n":
             raise SystemExit(f"{zip_name} does not name its printer and itself")
+        # The release the VO screen's start compares with the installed one (installer/runtime/usb_start.py).
+        if archive.read(f"{folder}/version").decode() != f"{package_version}\n":
+            raise SystemExit(f"{zip_name} does not name the release it carries")
         if archive.read(f"{folder}/{ARCHIVE_NAME}.sha256").decode() != f"{bundle_sha256}  {ARCHIVE_NAME}\n":
             raise SystemExit(f"{zip_name} does not pin the bundle on the drive")
         if archive.read(f"{folder}/launch.sh") != (REPO_ROOT / "installer/usb/launch.sh").read_bytes():

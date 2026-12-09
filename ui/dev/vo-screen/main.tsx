@@ -28,6 +28,7 @@ import { HOME_BOX_FILES } from './home-box-files'
 import { SCREENSAVER } from './screensaver'
 import { TIME_ZONE } from './time-zone'
 import { EXTRUDE } from './extrude'
+import { USB_INSTALL } from './usb-install'
 import { ChoiceSheet, ColSpark, Keypad, PARTS, PrintCard } from './parts'
 
 const params = new URLSearchParams(location.search)
@@ -269,6 +270,7 @@ const SCREENS: Record<string, () => ReactNode> = {
   ...SCREENSAVER,
   ...TIME_ZONE,
   ...EXTRUDE,
+  ...USB_INSTALL,
 }
 
 function Index() {

@@ -39,6 +39,7 @@ pub enum Call {
     AutoUpdate,
     Uninstall,
     Screen,
+    UsbInstall,
     Wifi,
     WifiScan,
     WifiJoin,
@@ -100,6 +101,10 @@ pub struct Local {
     timelapse_inflight: bool,
     /// Whether a print was running at the previous tick, to refresh timelapse settings on print start.
     was_printing: bool,
+    /// Valve Oil's status was asked for once at start, to say why a USB installer this screen started didn't take the
+    /// touchscreen over (the launcher starts the VO screen again when it fails), and its answer came.
+    start_asked: bool,
+    start_answered: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +170,8 @@ impl Local {
             has_timelapse: false,
             timelapse_inflight: false,
             was_printing: false,
+            start_asked: false,
+            start_answered: false,
         }
     }
 }
@@ -194,6 +201,7 @@ pub fn answer(ask: &Ask, undo_os: bool) -> (Call, &'static str, Value) {
         Ask::UpdateNow => (Call::UpdateNow, "update-now", json!({})),
         Ask::Uninstall => (Call::Uninstall, "uninstall", json!({ "keep_system_optimizations": !undo_os })),
         Ask::Screen(app) => (Call::Screen, "screen", json!({ "use": app, "source": "screen" })),
+        Ask::UsbInstall(zip) => (Call::UsbInstall, "usb-install", json!({ "zip": zip })),
     }
 }
 
@@ -322,7 +330,12 @@ impl App {
             || klipper::shown(&self.state)
             || u.expect_update
             || u.running()
-            || u.uninstall_job.as_ref().is_some_and(|j| j.state == "running");
+            || u.uninstall_job.as_ref().is_some_and(|j| j.state == "running")
+            || u.usb_job.as_ref().is_some_and(|j| j.state == "running");
+        if !self.sys.start_asked && self.state.connected && !self.sys.status_busy {
+            self.sys.start_asked = true;
+            self.poll_status();
+        }
         if wanted && !self.sys.status_wanted {
             self.state.system.updates.fresh = false;
             self.poll_status();
@@ -781,6 +794,19 @@ impl App {
                 }
             }
             Act::UndoOs => local.undo_os = !local.undo_os,
+            Act::UsbInstall => {
+                let u = &self.state.system.updates;
+                let zip = u.status.as_ref().and_then(|st| st.usb_drive.as_ref()).map(|d| d.zip.clone());
+                if let Some(zip) = zip.filter(|_| !u.usb_disabled()) {
+                    local.ask = Some(Ask::UsbInstall(zip));
+                }
+            }
+            Act::CloseUsb => {
+                let now = crate::data::format::now();
+                let u = &mut self.state.system.updates;
+                u.usb_closed = u.usb(now).map(|j| j.id);
+                u.usb_job = None;
+            }
             Act::DismissResult(id) => self.state.system.updates.dismissed.push(id),
             Act::CloseUninstall => {
                 let u = &mut self.state.system.updates;
@@ -838,6 +864,7 @@ impl App {
                     Ask::UpdateNow => !u.update_now_disabled(),
                     Ask::Uninstall => !u.uninstall_disabled(),
                     Ask::Screen(_) => !u.screen_disabled(),
+                    Ask::UsbInstall(_) => !u.usb_disabled(),
                 };
                 if !allowed {
                     return;
@@ -845,6 +872,7 @@ impl App {
                 match &ask {
                     Ask::UpdateNow => u.update_now_pending = true,
                     Ask::Uninstall => u.uninstall_pending = true,
+                    Ask::UsbInstall(_) => u.usb_pending = true,
                     Ask::Screen(app) => {
                         u.screen_request = Some(app.clone());
                         u.screen_error.clear();
@@ -982,6 +1010,30 @@ impl App {
                             );
                             u.blocked_by.clear();
                         }
+                    }
+                }
+                self.poll_status();
+            }
+            Call::UsbInstall => {
+                let u = &mut self.state.system.updates;
+                u.usb_pending = false;
+                match r.result.as_ref().ok().filter(|a| ok(a)).and_then(|a| parse_job(&a.body["job"])) {
+                    Some(job) => {
+                        if let Some(st) = u.status.as_mut() {
+                            st.busy = st.busy || job.state == "running";
+                            st.job = Some(job.clone());
+                        }
+                        u.usb_job = Some(job);
+                    }
+                    None => {
+                        let (e, b) = refusal(&r.result);
+                        u.error = if b.is_empty() {
+                            format!("The USB installer couldn't start: {e}")
+                        } else {
+                            let reasons: Vec<String> = b.iter().map(|b| vo_status::sentence(&b.message)).collect();
+                            format!("The USB installer couldn't start. {}", reasons.join(" "))
+                        };
+                        u.blocked_by.clear();
                     }
                 }
                 self.poll_status();
@@ -1160,7 +1212,22 @@ impl App {
                             *mine = job.clone();
                         }
                     }
+                    if let (Some(mine), Some(job)) = (u.usb_job.as_mut(), st.job.as_ref()) {
+                        if job.id == mine.id {
+                            *mine = job.clone();
+                        }
+                    }
                     u.status = Some(st);
+                    // The first answer after start: a USB installer started from here that is still starting, or
+                    // didn't take the touchscreen over, shows on Settings → Updates.
+                    if !self.sys.start_answered {
+                        self.sys.start_answered = true;
+                        if let Some(job) = u.usb(now) {
+                            u.usb_job = Some(job);
+                            self.view.tab = crate::screens::Tab::Settings;
+                            self.view.settings.pane = Pane::Updates;
+                        }
+                    }
                     u.fresh = true;
                     u.unavailable = false;
                     u.failures = 0;
@@ -1238,6 +1305,82 @@ mod tests {
             answer(&Ask::Screen("qidi".into()), true),
             (Call::Screen, "screen", json!({"use": "qidi", "source": "screen"}))
         );
+        assert_eq!(
+            answer(&Ask::UsbInstall("QD_MAX4_ValveOil_26.12.11.1.zip".into()), true),
+            (Call::UsbInstall, "usb-install", json!({"zip": "QD_MAX4_ValveOil_26.12.11.1.zip"}))
+        );
+    }
+
+    /// `seconds` since the epoch as the status service writes times.
+    fn utc(seconds: f64) -> String {
+        let (days, rest) = ((seconds as i64).div_euclid(86_400), (seconds as i64).rem_euclid(86_400));
+        // Howard Hinnant's civil_from_days.
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = doy - (153 * mp + 2) / 5 + 1;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = yoe + era * 400 + i64::from(month <= 2);
+        format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest / 60 % 60, rest % 60)
+    }
+
+    #[test]
+    fn the_usb_installer_is_asked_for_once_then_started_and_its_refusal_said() {
+        let mut app = app("tests/fixtures/settings-updates-usb-newer.json");
+        app.settings_act(Act::UsbInstall);
+        assert_eq!(app.view.settings.ask, Some(Ask::UsbInstall("QD_MAX4_ValveOil_26.12.11.1.zip".into())));
+        app.settings_act(Act::Confirm);
+        assert!(app.state.system.updates.usb_pending && app.state.system.updates.usb_disabled());
+        let job = json!({"job": {"id": "usb-1", "kind": "usb_install", "state": "running", "started_at": null,
+                                 "finished_at": null, "log": [], "message": "", "run_id": null}});
+        app.status_reply(Reply { call: Call::UsbInstall, result: Ok(Answer { status: 202, body: job }) });
+        let u = &app.state.system.updates;
+        assert!(!u.usb_pending);
+        assert_eq!(u.usb(crate::data::format::now()).map(|j| j.state), Some("running".into()));
+
+        let mut app = app_with_usb_refused();
+        assert_eq!(
+            app.state.system.updates.error,
+            "The USB installer couldn't start. A print is running, paused, or starting."
+        );
+        app.settings_act(Act::CloseUsb);
+        assert!(app.state.system.updates.usb(crate::data::format::now()).is_none());
+    }
+
+    fn app_with_usb_refused() -> App {
+        let mut app = app("tests/fixtures/settings-updates-usb-newer.json");
+        app.settings_act(Act::UsbInstall);
+        app.settings_act(Act::Confirm);
+        let body = json!({"error": "The USB installer can't start: a print is running, paused, or starting.",
+                          "blocked_by": [{"code": "printing", "message": "a print is running, paused, or starting"}]});
+        app.status_reply(Reply { call: Call::UsbInstall, result: Ok(Answer { status: 409, body }) });
+        app
+    }
+
+    #[test]
+    fn a_usb_installer_that_failed_after_this_screen_stopped_shows_on_updates_when_it_starts_again() {
+        let now = crate::data::format::now();
+        for (finished, shown) in [(now - 60.0, true), (now - 3600.0, false)] {
+            let mut app = app("tests/fixtures/settings-updates-usb-newer.json");
+            app.view.tab = crate::screens::Tab::Home;
+            app.view.settings.pane = Pane::Screen;
+            let mut body: Value =
+                serde_json::from_str(include_str!("../../tests/fixtures/settings-updates-usb-newer.json")).unwrap();
+            body["vo_status"]["job"] = json!({"id": "usb-1", "kind": "usb_install", "state": "failed",
+                "started_at": utc(finished - 30.0), "finished_at": utc(finished), "log": [],
+                "message": "could not unpack the bundle", "run_id": null});
+            let body = body["vo_status"].clone();
+            app.status_reply(Reply { call: Call::Status, result: Ok(Answer { status: 200, body: body.clone() }) });
+            assert_eq!(app.view.tab == crate::screens::Tab::Settings, shown);
+            assert_eq!(app.state.system.updates.usb(now).is_some(), shown);
+            // Only the first answer after start opens Updates.
+            app.view.tab = crate::screens::Tab::Home;
+            app.status_reply(Reply { call: Call::Status, result: Ok(Answer { status: 200, body }) });
+            assert_eq!(app.view.tab, crate::screens::Tab::Home);
+        }
     }
 
     #[test]
