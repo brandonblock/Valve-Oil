@@ -54,7 +54,7 @@ Tags change nothing while no slot has a spool, so Spoolman works as it does with
 When the printer records a slot as loaded, that slot's spool becomes Spoolman's active spool. QIDI records the slot as soon as its filament reaches the Box hub, before the extruder draws it in, so the load's purge and everything printed until the next filament change are charged to that spool. Each print's history lists every spool it used.
 
 - **A slot without a spool** makes no spool active, so its filament isn't charged to another slot's spool. Give it a spool to start recording it.
-- **With no slot spools set,** the active spool is never changed, and Spoolman works as it does without this project.
+- **With no slot spools set,** the active spool is left alone, and Spoolman works as it does without this project. Clearing the last one, or `RESET=1`, makes no spool active first, so filament stops being charged to the spool that was cleared.
 - **A load that fails** before the filament reaches the extruder is still charged for the extruder's draw, about 30 mm, because Spoolman charges whatever the extruder moves.
 - **Fluidd's spool prompt at print start** asks for one spool and gives it to whichever slot is loaded at that moment, which may not be the first one the print uses. If you give each slot its spool, turn off **Show spool selection dialog on print start** in Fluidd's Spoolman settings.
 

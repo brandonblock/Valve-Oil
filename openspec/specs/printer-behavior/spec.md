@@ -1084,7 +1084,8 @@ Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for eac
 
 #### Scenario: No slot spools are assigned
 - **WHEN** no slot and no tag has a spool
-- **THEN** the active spool is never changed, and tag reads print nothing to the console
+- **THEN** the active spool is left alone, and tag reads print nothing to the console
+- **AND** clearing the last spool or tag, or `RESET=1`, clears the spool this feature made active, so extrusion stops being charged to a spool no slot has
 
 #### Scenario: Moonraker is unavailable
 - **WHEN** Moonraker is not connected or has no Spoolman section

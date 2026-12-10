@@ -5,7 +5,8 @@
 # in the saved variable vo_spoolman_spools, and makes the loaded slot's
 # spool the active one whenever the slot QIDI records as loaded changes.
 # A loaded slot without a spool makes no spool active, so its filament isn't
-# charged to another slot's spool. With no spools or tags saved, the active
+# charged to another slot's spool. Clearing the last spool or tag makes no
+# spool active too. After that, with no spools or tags saved, the active
 # spool is left alone, as without this module.
 #
 # Spool tags: vo_box_rfid reports each of QIDI's slot reads with the hash of
@@ -164,15 +165,22 @@ class Spoolman:
     def sync(self):
         variables = self.settled = self._variables()
         spools = self.spools()
-        if not spools and not self.tags()[0]:
-            self.synced = UNSET
-            return
-        slot = self.loaded_slot()
-        if slot is None:
-            return
-        spool = spools.get(slot)
-        if self.synced == (slot, spool):
-            return
+        empty = not spools and not self.tags()[0]
+        if empty:
+            # No spool or tag is left. From now on the active spool is left
+            # alone, as without this module, but the spool this module made
+            # active is cleared first: with no binding left, it would keep
+            # taking the extrusion.
+            if self.synced is UNSET:
+                return
+            slot, spool = self.synced[0], None
+        else:
+            slot = self.loaded_slot()
+            if slot is None:
+                return
+            spool = spools.get(slot)
+            if self.synced == (slot, spool):
+                return
         self.settled = None
         try:
             self.webhooks.call_remote_method(SET_ACTIVE_METHOD,
@@ -181,7 +189,7 @@ class Spoolman:
             # Moonraker isn't connected or has no [spoolman] section; try
             # again on the next check.
             return
-        self.synced = (slot, spool)
+        self.synced = UNSET if empty else (slot, spool)
         self.settled = variables
         logging.info("vo_spoolman: %s loaded, active spool %s",
                      slot_label(slot), spool)

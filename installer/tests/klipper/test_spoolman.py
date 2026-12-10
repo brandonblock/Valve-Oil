@@ -172,6 +172,22 @@ class SpoolmanTests(unittest.TestCase):
         self.read(1, THIRD)
         self.assertEqual(self.status(module), {"loaded_slot": "slot1", "spools": {}, "needs_spool": []})
 
+    def test_clearing_the_last_spool_clears_the_active_spool(self):
+        """A spool cleared from the loaded slot, as the last spool anywhere, stayed Moonraker's active spool, so
+        everything extruded afterwards kept charging it, and RESET left it active the same way. The cleared state
+        behaves as a fresh one afterwards: the active spool is left alone."""
+        self.module(vo_spoolman_spools={"slot1": 30})
+        self.slot(SPOOL=31)  # Fluidd's Change spool, which the Moonraker patch passes on for the loaded slot
+        self.assertEqual(self.printer.webhooks.active, 31)
+        self.slot(SLOT=1, SPOOL=0)
+        self.assertIsNone(self.printer.webhooks.active)
+        self.printer.webhooks.active = 12  # picked by hand afterwards, as on a printer without slot spools
+        self.tick()
+        self.assertEqual((self.printer.webhooks.active, self.printer.webhooks.calls), (12, 2))
+        self.slot(SPOOL=32)
+        self.slot(RESET=1)
+        self.assertIsNone(self.printer.webhooks.active)
+
     def test_moonraker_unavailable_retries_without_errors(self):
         self.module(vo_spoolman_spools={"slot1": 30})
         self.printer.webhooks.connected = False
