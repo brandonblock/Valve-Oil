@@ -30,6 +30,12 @@
 #   the printer is idle. Two reads that disagree with the steps between them
 #   by more than half a microstep turn the motor's correction off until the
 #   next home.
+# - The Max 4's QIDI closed-loop X/Y drivers have no such counter. Their angle
+#   comes from the raw encoder count and the position error at standstill
+#   (ClosedLoopAngle). It only changes where the driver re-seeds it from the
+#   encoder, at a motor disable, a home, RESET_MOTOR_POSITION_ERROR and a
+#   driver boot. So it is read once after each of those and never at idle, as
+#   each read is several frames on the drivers' shared bus.
 # - Homing and probing moves are muted. Acceleration, minimum cruise ratio,
 #   square corner velocity and input shaping are restored however a
 #   measurement ends.
@@ -131,6 +137,31 @@ WAVE_DEFAULT = {
 STEALTH_ONLY = ("sg4_angle_offset", "cur_p", "cur_i", "angle_p", "angle_i")
 NOT_COMPARED = ("dedge",)
 
+# The Max 4's QIDI closed-loop drivers, whose angle read is known only on
+# hardware 9.1 with firmware 03.01.10.15 (the version reply's 91 0a 00 0f), in
+# work mode 1 with step filter index 0. Their coil angle is 8 counts a step,
+# 1024 counts an electrical cycle, so 128 steps a cycle.
+CL_DRIVER = "qidi-closed-loop"
+CL_VERSION = bytes((0x91, 0x0a, 0x00, 0x0f))
+CL_WORK_MODE = 1
+CL_STEP_FILTER = 0
+CL_FILTER_HZ = (1500, 250, 50, 25)
+CL_PHASES = 128
+# The 0x47 settings dump's length, start byte to sum.
+CL_SETTINGS_LENGTH = 38
+# Replies come about 60 ms after a request, behind cl_interface's queue of one
+# request at a time with a 0.5 s timeout.
+CL_REPLY_SECONDS = 1.
+CL_QUERY_TRIES = 3
+# Encoder and position-error pairs an angle read tries before it fails.
+CL_READ_PAIRS = 5
+# How far a pair's angle may be from a step's, in counts.
+CL_GRID_SLACK = 1.5
+# The drivers' check at Klipper's start is retried while they don't answer,
+# as QIDI's start-up reboots them.
+DRIVER_CHECK_SECONDS = 5.
+DRIVER_CHECKS = 12
+
 WHY_TEXT = {
     "not calibrated": "it isn't calibrated",
     "setup changed": "its driver setup changed since calibration",
@@ -143,6 +174,14 @@ WHY_TEXT = {
 
 class SessionError(Exception):
     pass
+
+
+class DriverError(Exception):
+    """A closed-loop driver read that failed or a driver that is refused."""
+
+
+class DriverSilent(DriverError):
+    """A closed-loop driver that didn't answer, which may answer later."""
 
 
 # ------------------------------------------------------------ fingerprints
@@ -195,7 +234,9 @@ def _wrap(counts):
 
 class TmcAngle:
     """A motor's electrical angle from its Trinamic driver's microstep
-    counter. A Max 4 closed-loop source could offer the same calls later."""
+    counter."""
+    closed_loop = False
+
     def __init__(self, stepper, tmc, driver):
         self.stepper = stepper
         self.tmc = tmc
@@ -253,6 +294,211 @@ class TmcAngle:
         return fp
 
 
+def _hex(data):
+    return " ".join("%02x" % b for b in data)
+
+
+class ClosedLoopAngle:
+    """A motor's electrical angle from the Max 4's QIDI closed-loop driver,
+    asked through QIDI's cl_interface. At standstill the driver drives its
+    coils at (position error - 3.125 * raw encoder count) mod 1024, which is 8
+    times its step count mod 128. The position error is 51200 counts a turn,
+    the encoder 16384, and the encoder runs against the steps."""
+    closed_loop = True
+
+    def __init__(self, printer, stepper, axis, cl, closed):
+        self.printer = printer
+        self.reactor = printer.get_reactor()
+        self.stepper = stepper
+        self.axis = axis
+        self.cl = cl
+        self.closed = closed
+        self.addr = None
+        # The driver's part of the fingerprint, read when Klipper starts and
+        # kept until it next starts, since QIDI changes the drivers' settings
+        # only at its start-up and through its own commands.
+        self.settings = None
+        self.replies = None
+        self.busy = False
+        printer.register_event_handler("cl:" + axis, self._reply)
+
+    def name(self):
+        return self.stepper.get_name()
+
+    def has(self, name):
+        return False
+
+    def phases(self):
+        return CL_PHASES
+
+    def dir_sign(self):
+        return 1
+
+    # ------------------------------------------------------------ the bus
+    def _reply(self, data):
+        # cl_interface sends every reply from this driver, closed_loop's
+        # status polls included; only those to a request of this source's
+        # are kept.
+        if self.replies is not None:
+            self.replies.append(bytes(data))
+
+    def _valid(self, reply, func, length):
+        return (len(reply) >= 4 and reply[0] == 0xfb and reply[1] == self.addr
+                and reply[2] == func and sum(reply[:-1]) & 0xff == reply[-1]
+                and (length is None or len(reply) == length))
+
+    def _send(self, body):
+        frame = [0xfa, self.addr] + list(body)
+        frame.append(sum(frame) & 0xff)
+        upgrading = getattr(self.cl, "is_any_upgrading", None)
+        if callable(upgrading) and upgrading():
+            raise DriverError("a closed-loop driver upgrade is running")
+        self.cl.send_command(self.addr, bytes(frame))
+
+    def _query(self, body, length=None, tries=1):
+        """The driver's reply to FA addr BODY sum, matched by its function
+        code; raises DriverSilent when none comes."""
+        if self.addr is None:
+            raise DriverError("%s's closed-loop driver has no address"
+                              % (self.name(),))
+        func = body[0] if body[0] else body[1]
+        deadline = self.reactor.monotonic() + CL_REPLY_SECONDS * (tries + 1)
+        while self.busy:
+            # Another of this module's reads is on the bus; its replies would
+            # mix with this one's.
+            now = self.reactor.monotonic()
+            if now >= deadline:
+                raise DriverSilent("%s's closed-loop driver is busy"
+                                   % (self.name(),))
+            self.reactor.pause(now + .01)
+        self.busy = True
+        try:
+            for _ in range(tries):
+                self.replies = []
+                self._send(body)
+                end = self.reactor.monotonic() + CL_REPLY_SECONDS
+                while True:
+                    for reply in self.replies:
+                        if self._valid(reply, func, length):
+                            return reply
+                    now = self.reactor.monotonic()
+                    if now >= end:
+                        break
+                    self.reactor.pause(now + .01)
+        finally:
+            self.replies = None
+            self.busy = False
+        raise DriverSilent("%s's closed-loop driver didn't answer FA %s"
+                           % (self.name(), _hex([self.addr] + list(body))))
+
+    def _payload(self, body, tries=CL_QUERY_TRIES):
+        """A read's reply data, between the function code and the sum."""
+        return bytes(self._query(body, tries=tries)[3:-1])
+
+    def arm_encoder(self):
+        # QIDI's closed_loop compares every encoder reply with the one before
+        # and shuts Klipper down past 1000 counts unless coder_zero is set,
+        # which makes it take the next reply as a new start.
+        try:
+            self.closed.coder_zero = True
+            armed = self.closed.coder_zero is True
+        except Exception:
+            armed = False
+        if not armed:
+            raise DriverError("closed_loop %s's coder_zero can't be set, so"
+                              " its encoder isn't read" % (self.axis,))
+
+    # ------------------------------------------------------------ checks
+    def check(self):
+        """Check the driver is one whose angle read is known, and read its
+        part of the fingerprint. Raises DriverSilent when it doesn't answer
+        and DriverError when it is refused."""
+        addrs = getattr(self.cl, "name2addr", None)
+        addr = addrs.get(self.axis) if isinstance(addrs, dict) else None
+        if not isinstance(addr, int):
+            raise DriverError("QIDI's cl_interface has no %s driver."
+                              % (self.axis.upper(),))
+        self.addr = addr
+        name = self.name()
+        version = self._payload([0x40])
+        if CL_VERSION not in version:
+            raise DriverError(
+                "%s's closed-loop driver reports version %s. Phase correction"
+                " knows only hardware 9.1 with firmware 03.01.10.15 (%s)."
+                % (name, _hex(version), _hex(CL_VERSION)))
+        def value(data):
+            return str(data[0]) if len(data) == 1 else _hex(data)
+        mode = self._payload([0x00, 0x82])
+        if mode != bytes((CL_WORK_MODE,)):
+            raise DriverError(
+                "%s's closed-loop driver is in work mode %s. Phase correction"
+                " needs work mode %d." % (name, value(mode), CL_WORK_MODE))
+        step_filter = self._payload([0x00, 0x87])
+        if step_filter != bytes((CL_STEP_FILTER,)):
+            index = step_filter[0] if len(step_filter) == 1 else None
+            hz = (" (%d Hz)" % CL_FILTER_HZ[index]
+                  if index is not None and index < len(CL_FILTER_HZ) else "")
+            raise DriverError(
+                "%s's closed-loop driver's step filter is index %s%s. Phase"
+                " correction needs index %d (%d Hz)." % (
+                    name, value(step_filter), hz, CL_STEP_FILTER,
+                    CL_FILTER_HZ[CL_STEP_FILTER]))
+        # The driver doesn't answer 00 83 or 00 84 on the Max 4. Its 0x47
+        # settings dump holds the run current (mA) in its data's bytes 2-3
+        # and the microsteps in byte 4, as 05 dc and 20 for QIDI's 1500 and
+        # 32.
+        dump = bytes(self._query([0x47], length=CL_SETTINGS_LENGTH,
+                                 tries=CL_QUERY_TRIES)[3:-1])
+        self.settings = {
+            "firmware": _hex(version), "work_mode": mode[0],
+            "step_filter": step_filter[0],
+            "run_current": int.from_bytes(dump[2:4], "big"),
+            "microsteps": dump[4]}
+
+    def fingerprint(self):
+        fp = {"step_dist": round(self.stepper.get_step_dist(), 9),
+              "dir_inverted": bool(self.stepper.get_dir_inverted()[0]),
+              "phases": self.phases(), "driver": CL_DRIVER}
+        fp.update(self.settings or {})
+        return fp
+
+    # ------------------------------------------------------------ the angle
+    def _raw_read(self):
+        self.arm_encoder()
+        mcu_pos = self.stepper.get_mcu_position()
+        enc = self._query([0x31, 0x00], length=10)
+        err = self._query([0x39], length=8)
+        return (mcu_pos, int.from_bytes(enc[3:9], "big", signed=True),
+                int.from_bytes(err[3:7], "big", signed=True))
+
+    def read(self):
+        """(mcu_position, angle in counts of 1024) at standstill. A pair of
+        encoder and position-error reads counts when its two encoder reads
+        are equal and its angle is on a step; the angle two pairs agree on
+        is taken. Raises DriverError when none do."""
+        seen = {}
+        problem = "its reads didn't agree"
+        for _ in range(CL_READ_PAIRS):
+            mcu_pos, enc, err = self._raw_read()
+            mcu_pos2, enc2, _ = self._raw_read()
+            if enc != enc2 or mcu_pos != mcu_pos2:
+                problem = "its encoder moved between reads"
+                continue
+            theta = (err - 3.125 * enc) % 1024.
+            step = int(round(theta / 8.)) * 8
+            if abs(theta - step) > CL_GRID_SLACK:
+                problem = "its angle %.2f fell between steps" % (theta,)
+                continue
+            read = (mcu_pos, step % 1024)
+            seen[read] = seen.get(read, 0) + 1
+            if seen[read] >= 2:
+                logging.info("vo_phase_correction: %s's closed-loop angle %d"
+                             " at %d", self.name(), read[1], read[0])
+                return read
+            problem = "its reads didn't agree"
+        raise DriverError(problem)
+
+
 class Motor:
     """One corrected stepper: its angle reference, its filter and what was
     last pushed to it."""
@@ -262,6 +508,8 @@ class Motor:
         self.source = source
         self.ref = None          # (mcu_position, counter) the angle is from
         self.lost = False        # reads disagreed; off until the next home
+        # Why a closed-loop driver's last angle read failed, until one works.
+        self.angle_error = None
         # The ref is a home's read. On the Plus 5 a read taken where an
         # endstop stopped the motor is at times a microstep off the steps
         # sent, until the motor next moves; the first read after it moves
@@ -435,6 +683,12 @@ class PhaseCorrection:
         self.session = None
         self.stop_requested = False
         self.idle_timer = None
+        # The closed-loop drivers' check at Klipper's start.
+        self.check_timer = None
+        self.driver_checks = 0
+        self.recheck_drivers = False
+        # Closed-loop reads waiting for the G-code running now to end.
+        self.reads_queued = False
         self.run_state = {"phase": None, "progress": None, "message": ""}
         self.last_report = None
         self.last_error = None
@@ -452,6 +706,9 @@ class PhaseCorrection:
                                        self._homing_move_end)
         printer.register_event_handler("gcode:command_error",
                                        self._command_error)
+        printer.register_event_handler(
+            "vo_step_loss_monitor:position_error_reset",
+            self._position_error_reset)
         printer.lookup_object('webhooks').register_endpoint(
             "vo_phase_correction/stop", self._handle_stop)
         for name, handler, desc in (
@@ -497,6 +754,8 @@ class PhaseCorrection:
             for motor in self.motors:
                 why = self._why(motor)
                 motors[motor.name] = {"corrected": why is None, "why": why}
+                if motor.source.closed_loop:
+                    motors[motor.name]["angle_error"] = motor.angle_error
         progress = self.run_state["progress"]
         self.status = {
             "available": self.available,
@@ -509,6 +768,9 @@ class PhaseCorrection:
             "last_report": self.last_report,
             "last_error": self.last_error,
         }
+
+    def _closed_loop(self):
+        return any(m.source.closed_loop for m in self.motors)
 
     def _respond(self, text):
         try:
@@ -527,9 +789,26 @@ class PhaseCorrection:
             self.motors = []
             logging.info("vo_phase_correction: unavailable, %s", self.reason)
         else:
-            self.available = True
-            self.reason = None
+            # Closed-loop drivers are checked once Klipper is ready, when
+            # their bus is.
+            self.available = not self._closed_loop()
+            self.reason = (None if self.available else
+                           "The X/Y closed-loop drivers haven't been checked"
+                           " yet.")
         self._update_status()
+
+    def _closed_loop_source(self, name, stepper):
+        """The closed-loop angle source of a stepper QIDI's cl_interface
+        drives, or None."""
+        cl = self.printer.lookup_object("cl_interface", None)
+        if cl is None or not callable(getattr(cl, "send_command", None)) \
+                or not name.startswith("stepper_"):
+            return None
+        axis = name[len("stepper_"):]
+        closed = self.printer.lookup_object("closed_loop " + axis, None)
+        if closed is None:
+            return None
+        return ClosedLoopAngle(self.printer, stepper, axis, cl, closed)
 
     def _find_hardware(self):
         kin = self.toolhead.get_kinematics()
@@ -553,10 +832,12 @@ class PhaseCorrection:
                     source = TmcAngle(steppers[name], tmc, driver)
                 break
             if source is None:
+                source = self._closed_loop_source(name, steppers[name])
+            if source is None:
                 raise SessionError(
                     "%s's driver has no microstep counter Klipper can read;"
-                    " phase correction needs Trinamic drivers on X and Y."
-                    % (name,))
+                    " phase correction needs Trinamic drivers, or the Max 4's"
+                    " closed-loop drivers, on X and Y." % (name,))
             motors.append(Motor(name, steppers[name], source))
         if not all(hasattr(steppers[name], "set_position_filter")
                    and hasattr(steppers[name], "set_max_error")
@@ -610,8 +891,124 @@ class PhaseCorrection:
         self._load_profile()
         self.enabled = self._saved_choice()
         if self.available:
+            self._start_idle_timer()
+        elif self.motors and self._closed_loop():
+            self.check_timer = self.reactor.register_timer(
+                self._check_tick, self.reactor.NOW)
+        self._update_status()
+
+    def _start_idle_timer(self):
+        if self.idle_timer is None:
             self.idle_timer = self.reactor.register_timer(
                 self._idle_tick, self.reactor.monotonic() + IDLE_READ_SECONDS)
+
+    # ------------------------------------------------ closed-loop drivers
+    def _check_drivers(self):
+        """Check the closed-loop drivers and read their settings; makes phase
+        correction available when they pass. Returns whether to ask again,
+        as when a driver didn't answer."""
+        try:
+            for motor in self.motors:
+                if motor.source.closed_loop:
+                    motor.source.check()
+        except DriverSilent as e:
+            self.driver_checks += 1
+            again = self.driver_checks < DRIVER_CHECKS
+            self.recheck_drivers = not again
+            self.reason = ("%s, so phase correction can't check it.%s" % (
+                e, "" if again else " It is checked again at the next phase"
+                " correction command."))
+            logging.info("vo_phase_correction: %s", self.reason)
+            self._update_status()
+            return again
+        except DriverError as e:
+            self.recheck_drivers = False
+            self.reason = str(e)
+            logging.info("vo_phase_correction: unavailable, %s", self.reason)
+            self._update_status()
+            return False
+        except Exception as e:
+            # From a timer an error would stop Klipper.
+            logging.exception("vo_phase_correction: checking the drivers")
+            self.recheck_drivers = False
+            self.reason = ("The X/Y closed-loop drivers couldn't be checked"
+                           " (%s)." % (e,))
+            self._update_status()
+            return False
+        self.recheck_drivers = False
+        self.available = True
+        self.reason = None
+        for motor in self.motors:
+            if motor.source.closed_loop:
+                logging.info("vo_phase_correction: %s's closed-loop driver %s",
+                             motor.name, motor.source.settings)
+        self._start_idle_timer()
+        self._update_status()
+        # Klipper's start re-seeds the angle; motors already on are read once
+        # the G-code running now ends.
+        self._queue_closed_loop_reads()
+        return False
+
+    def _check_tick(self, eventtime):
+        if self._check_drivers():
+            return self.reactor.monotonic() + DRIVER_CHECK_SECONDS
+        return self.reactor.NEVER
+
+    def _powered(self, motor):
+        enable = self.printer.lookup_object('stepper_enable', None)
+        try:
+            return bool(enable.lookup_enable(motor.name).is_motor_enabled())
+        except Exception:
+            return False
+
+    def _needs_read(self, motor):
+        """Whether a closed-loop motor that would be corrected has no angle
+        since its driver last re-seeded it."""
+        return (motor.source.closed_loop and motor.ref is None
+                and self.enabled and motor.name in self.profile_tables
+                and self._powered(motor) and not self._diffs(motor))
+
+    def _queue_closed_loop_reads(self):
+        """Read the closed-loop motors that need it, and take off the filters
+        of those whose angle was lost, once the G-code running now ends."""
+        if self.reads_queued or not self.ready \
+                or not self._closed_loop():
+            return
+        self.reads_queued = True
+        self.reactor.register_callback(
+            lambda eventtime: self._closed_loop_reads())
+
+    def _closed_loop_reads(self):
+        # As _enable_read, but also in a print, which re-seeds the angle only
+        # where it homes, as at its start, and stands still there.
+        self.reads_queued = False
+        if not self.available:
+            return
+        with self.gcode.get_mutex():
+            if self.session is not None:
+                return
+            self.toolhead.wait_moves()
+            if self.settle_checked is not None:
+                self.settle_checked.clear()
+            for motor in self.motors:
+                if self._needs_read(motor):
+                    self._read(motor, home=False)
+            if not self.homing_moves \
+                    and not self._moving(self.reactor.monotonic()):
+                self._settle_quietly()
+
+    def _closed_loop_reseeded(self, motor):
+        """The driver re-seeded the motor's angle from its encoder."""
+        motor.ref = None
+        motor.angle_error = None
+        self._queue_closed_loop_reads()
+
+    def _position_error_reset(self):
+        # RESET_MOTOR_POSITION_ERROR (0x57) turns the drivers' current off
+        # briefly, which re-seeds their angles.
+        for motor in self.motors:
+            if motor.source.closed_loop:
+                self._closed_loop_reseeded(motor)
         self._update_status()
 
     def _saved_choice(self):
@@ -787,10 +1184,17 @@ class PhaseCorrection:
         the operator acts on."""
         for motor in self.motors:
             why = self._why(motor)
-            if why == motor.reported:
+            unreadable = why == "no angle" and motor.angle_error is not None
+            if (why, unreadable) == motor.reported:
                 continue
-            motor.reported = why
-            if why == "setup changed":
+            motor.reported = (why, unreadable)
+            if unreadable:
+                self._respond(
+                    "Phase correction is off for %s because its angle"
+                    " couldn't be read from its closed-loop driver (%s). It is"
+                    " read again at the next home or motor enable."
+                    % (motor.name, motor.angle_error))
+            elif why == "setup changed":
                 self._respond(
                     "Phase correction is off for %s because its driver setup"
                     " changed since calibration (%s). Recalibrate with"
@@ -830,6 +1234,8 @@ class PhaseCorrection:
         """Read the motor's counter at standstill. A home starts its angle
         afresh; any other read is checked against the steps since the last
         one. Returns the read's problem or None."""
+        if motor.source.closed_loop:
+            return self._read_closed_loop(motor)
         try:
             read = motor.source.read()
         except Exception as e:
@@ -874,11 +1280,41 @@ class PhaseCorrection:
             return "%s lost steps; home the printer" % (motor.name,)
         return None
 
+    def _read_closed_loop(self, motor):
+        """A closed-loop driver's angle replaces the last, as it only changes
+        where the driver re-seeds it. Nothing between reads is checked against
+        the steps."""
+        if not self._powered(motor):
+            # Off, the driver keeps re-seeding its angle; it is read once
+            # the motor is on.
+            motor.ref = None
+            return "%s's motor is off" % (motor.name,)
+        try:
+            read = motor.source.read()
+        except Exception as e:
+            logging.info("vo_phase_correction: reading %s's closed-loop angle"
+                         " failed: %s", motor.name, e)
+            motor.ref = None
+            motor.angle_error = str(e)
+            return ("%s's angle can't be read from its closed-loop driver (%s)"
+                    % (motor.name, e))
+        motor.ref = read
+        motor.angle_error = None
+        motor.lost = motor.unconfirmed = False
+        return None
+
     def _sync_mcu_position(self, stepper):
         # After a home. On a printer this comes from the endstop's home_wait,
         # before homing.py flushes step generation and before the other
         # motors of the move are synced, so only the counter is read here.
         # The filters change at homing:homing_move_end, after that flush.
+        for motor in self.motors:
+            if motor.stepper is stepper and motor.source.closed_loop:
+                # A closed-loop driver re-seeds its angle as it homes, and
+                # QIDI's homing switches its modes after this; it is read
+                # once the G-code that homes ends.
+                self._closed_loop_reseeded(motor)
+                return
         if not self.ready or not self.available or self.session is not None:
             return
         for motor in self.motors:
@@ -896,6 +1332,16 @@ class PhaseCorrection:
                 motor.ref = None
 
     def _motor_enable(self, motor, is_enable):
+        if motor.source.closed_loop:
+            # Off, the driver re-seeds its angle from its encoder, so the
+            # angle is lost at a disable and read after the enable. This can
+            # run during step generation, so the filter comes off and the
+            # read happens once the G-code running now ends.
+            if not is_enable:
+                motor.ref = None
+                motor.angle_error = None
+            self._queue_closed_loop_reads()
+            return
         if not is_enable or not self.ready or self.session is not None:
             return
         self.reactor.register_callback(
@@ -923,7 +1369,9 @@ class PhaseCorrection:
         enable = self.printer.lookup_object('stepper_enable', None)
         read = False
         for motor in self.motors:
-            if motor.lost or not self.enabled \
+            # A closed-loop angle can't change at idle, and each read is
+            # several frames on the drivers' bus.
+            if motor.lost or not self.enabled or motor.source.closed_loop \
                     or motor.name not in self.profile_tables:
                 continue
             try:
@@ -958,6 +1406,9 @@ class PhaseCorrection:
         if idle is not None and idle.get_status(eventtime).get(
                 'state') == 'Printing':
             return True
+        return self._moving(eventtime)
+
+    def _moving(self, eventtime):
         print_time, est_print_time, lookahead_empty = \
             self.toolhead.check_busy(eventtime)
         return not lookahead_empty or est_print_time < print_time
@@ -1016,6 +1467,9 @@ class PhaseCorrection:
 
     # ------------------------------------------------------------ commands
     def _require_available(self, gcmd):
+        if not self.available and self.recheck_drivers:
+            self.driver_checks = DRIVER_CHECKS - 1
+            self._check_drivers()
         if not self.available:
             raise gcmd.error(self.reason)
 
@@ -1050,6 +1504,10 @@ class PhaseCorrection:
                 lines.append("%s: not corrected, %s (%s); recalibrate" % (
                     motor.name, WHY_TEXT[why],
                     ", ".join(self._diffs(motor))))
+            elif why == "no angle" and motor.angle_error is not None:
+                lines.append("%s: not corrected, its angle couldn't be read"
+                             " from its closed-loop driver (%s)" % (
+                                 motor.name, motor.angle_error))
             else:
                 lines.append("%s: not corrected, %s" % (motor.name,
                                                        WHY_TEXT[why]))
@@ -1603,8 +2061,14 @@ class PhaseCorrection:
         session["limits"].set(accel)
         if not session["placed"]:
             # To the calibration height, then to the centre, which is inside
-            # the area, before any stroke.
+            # the area, before any stroke. From behind the area the toolhead
+            # first moves straight forward into it, so a printer whose rear
+            # windows narrow X keeps it inside the window it is in.
             toolhead.manual_move([None, None, session["z"]], Z_SPEED)
+            rear = session["box"][1][1]
+            if toolhead.get_position()[1] > rear:
+                toolhead.manual_move([None, rear, None], min(
+                    TRAVEL_SPEED, session["max_velocity"]))
             toolhead.manual_move(list(session["center"]) + [None],
                                  TRAVEL_SPEED)
             session["placed"] = True

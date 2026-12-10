@@ -322,6 +322,25 @@ class StepLossMonitorTest(unittest.TestCase):
         printer.reads({"x": -2, "y": 11}, 6)
         self.assertEqual((printer.gcode.scripts, printer.gcode.console), ([], []))
 
+    def test_a_position_error_reset_tells_phase_correction(self) -> None:
+        # QIDI's reset turns the drivers' current off briefly, which moves
+        # their coil angle; vo_phase_correction reads it again on this event.
+        printer = Printer()
+        resets = []
+        printer.register_event_handler(
+            "vo_step_loss_monitor:position_error_reset",
+            lambda: resets.append(printer.gcode.resets))
+        printer.gcode.commands["RESET_MOTOR_POSITION_ERROR"](None)
+        self.assertEqual(resets, [1])
+
+        def failing(gcmd):
+            raise CommandError("no reply")
+        printer.gcode.commands = {"RESET_MOTOR_POSITION_ERROR": failing}
+        printer.send_event("klippy:ready")
+        with self.assertRaises(CommandError):
+            printer.gcode.commands["RESET_MOTOR_POSITION_ERROR"](None)
+        self.assertEqual(len(resets), 2)
+
     def test_cutter_strike_offset_is_not_a_slip(self) -> None:
         # Issue #450: every strike left stepper_x 2 cycles off, with the
         # toolhead where Klipper had it.

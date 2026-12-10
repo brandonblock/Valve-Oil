@@ -154,11 +154,12 @@ class MacroContractTests(unittest.TestCase):
             self.assertTrue(low <= float(value) <= high, f"{axis} {value}")
 
     def test_phase_correction_area_stays_in_front_of_the_rear_limits(self):
-        # Phase correction's strokes and the travel between them stay inside its calibration area, and its first
-        # travel heads for the calibration centre from wherever the toolhead is. On the Plus 5 the area ends in front
-        # of the rear window behind Y320, and the centre's X is inside that window, so a travel from back there stays
-        # in it. The Max 4 and Smart 5 have no Trinamic X/Y drivers, so phase correction is unavailable and they set
-        # no area.
+        # Phase correction's strokes and the travel between them stay inside its calibration area. Its first travel
+        # moves straight forward into the area from behind it (test_phase_correction.py), keeping X inside whichever
+        # rear window the toolhead is in, then to the calibration centre inside the area. On the Plus 5 the area ends
+        # in front of the rear window behind Y320, on the Max 4 in front of those behind Y384 and Y399. The Smart 5's
+        # X/Y drivers have no angle phase correction can read, so it is unavailable there and the Smart 5 sets no
+        # area.
         for printer, limits in REAR_LIMITS.items():
             with self.subTest(printer=printer):
                 options = {}
@@ -172,7 +173,7 @@ class MacroContractTests(unittest.TestCase):
                             option = re.match(r"^(\w+)\s*[:=]\s*(.*?)\s*$", line.split("#")[0])
                             if option:
                                 options[option.group(1)] = option.group(2)
-                if printer != "plus5":
+                if printer == "smart5":
                     self.assertNotIn("calibration_area", options)
                     continue
                 x0, y0, x1, y1 = map(float, options["calibration_area"].split(","))
@@ -183,7 +184,6 @@ class MacroContractTests(unittest.TestCase):
                     self.assertTrue(travel_low < low and high < travel_high, axis)
                 for rear_y, x_low, x_high in limits:
                     self.assertTrue(y1 < rear_y or x_low <= x0 and x1 <= x_high, f"area {x0}-{x1} behind Y{rear_y}")
-                    self.assertTrue(x_low <= cx <= x_high, f"centre X{cx} behind Y{rear_y}")
 
     def test_rear_moves_stay_inside_the_rear_x_limits(self):
         for printer, limits in REAR_LIMITS.items():

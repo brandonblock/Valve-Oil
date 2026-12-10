@@ -10,4 +10,5 @@ REAR_LIMITS = {
     # Behind the Smart 5's bed its toolhead has to stay between X66 and X100 (operator).
     "smart5": ((180, 66, 100),),
 }
-TRAVEL = {"plus5": {"X": (-7, 326), "Y": (-5, 340)}, "smart5": {"X": (-2, 185), "Y": (-4, 200)}}
+TRAVEL = {"max4": {"X": (-2, 392), "Y": (-5, 410)}, "plus5": {"X": (-7, 326), "Y": (-5, 340)},
+          "smart5": {"X": (-2, 185), "Y": (-4, 200)}}
