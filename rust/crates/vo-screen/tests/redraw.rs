@@ -55,6 +55,8 @@ fn print_screens_redraw_exactly_and_little() {
         // The toolhead's crosshairs span the plate, so a move redraws most of it, once a second.
         ("objects", 140_000),
         ("runout", 30_000),
+        ("runout-external", 30_000),
+        ("runout-to-external", 30_000),
         ("finished", 50_000),
         ("temps-chart", 100_000),
         ("cancel-ask", 30_000),

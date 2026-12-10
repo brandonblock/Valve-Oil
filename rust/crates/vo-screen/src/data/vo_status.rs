@@ -101,6 +101,55 @@ pub struct Screen {
     pub switch: Allowed,
 }
 
+/// A USB drive with Valve Oil for this printer (`usb_drive`, vo-services status/usb_drive.rs), and whether
+/// POST api/usb-install would start its installer now.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct UsbDrive {
+    pub zip: String,
+    /// The drive's release, as its package names it.
+    pub release: String,
+    /// `newer`, `same`, or `older` than the installed release; None when either can't be read.
+    pub compared: Option<String>,
+    /// `ready`, `checking`, `busy`, `mixed`, or `older`.
+    pub state: String,
+    pub start: Allowed,
+}
+
+/// The service's `usb_drive`, or None without a drive (or from a service without it).
+pub fn parse_usb_drive(v: &Value) -> Option<UsbDrive> {
+    let zip = opt_text(&v["zip"])?;
+    let state = v["state"].as_str().filter(|s| ["ready", "checking", "busy", "mixed", "older"].contains(s))?;
+    let compared = v["compared"].as_str().filter(|c| ["newer", "same", "older"].contains(c)).map(String::from);
+    let blocked_by = blockers(&v["blocked_by"]);
+    Some(UsbDrive {
+        zip,
+        release: text(&v["release"]),
+        compared,
+        state: state.into(),
+        start: Allowed { allowed: v["allowed"] == Value::Bool(true) && blocked_by.is_empty(), blocked_by },
+    })
+}
+
+/// The printer's clock as the status service says it (`clock` in `GET api/status`, vo-services status/clock.rs).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clock {
+    pub twelve_hour: bool,
+    /// It follows the printer's time zone, rather than a clock someone picked.
+    pub follows_zone: bool,
+    /// The clock the time zone gives is 12-hour.
+    pub zone_twelve_hour: bool,
+}
+
+/// The service's `clock` block, or None when it isn't one.
+pub fn parse_clock(v: &Value) -> Option<Clock> {
+    let hours = |v: &Value| v.as_u64().filter(|h| *h == 12 || *h == 24).map(|h| h == 12);
+    Some(Clock {
+        twelve_hour: hours(&v["hours"])?,
+        follows_zone: v["follows_zone"].as_bool()?,
+        zone_twelve_hour: hours(&v["zone_hours"])?,
+    })
+}
+
 /// The update window's hours.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Window {
@@ -138,6 +187,8 @@ pub struct Status {
     pub update_now: Option<Allowed>,
     pub uninstall: Option<Allowed>,
     pub screen: Option<Screen>,
+    pub usb_drive: Option<UsbDrive>,
+    pub clock: Option<Clock>,
 }
 
 fn text(v: &Value) -> String {
@@ -197,7 +248,8 @@ fn parse_run(v: &Value) -> Option<Run> {
 pub fn parse_job(v: &Value) -> Option<Job> {
     let id = opt_text(&v["id"])?;
     let state = v["state"].as_str().filter(|s| ["running", "succeeded", "failed"].contains(s))?;
-    let kind = v["kind"].as_str().filter(|k| *k == "uninstall" || *k == "screen").unwrap_or("update_now");
+    let kind =
+        v["kind"].as_str().filter(|k| ["uninstall", "screen", "usb_install"].contains(k)).unwrap_or("update_now");
     Some(Job {
         id,
         kind: kind.into(),
@@ -312,6 +364,8 @@ pub fn parse(v: &Value) -> Option<Status> {
         update_now: allowed(&v["update_now"]),
         uninstall: allowed(&v["uninstall"]),
         screen: parse_screen(&v["screen"]),
+        usb_drive: parse_usb_drive(&v["usb_drive"]),
+        clock: parse_clock(&v["clock"]),
     })
 }
 
@@ -583,6 +637,53 @@ pub fn sentence(s: &str) -> String {
     out
 }
 
+/// Why the USB drive's installer can't start now, as the approved mockup words it; None while it can, or while the
+/// drive is still being checked (the card says so itself).
+pub fn usb_reason(st: &Status, d: &UsbDrive) -> Option<String> {
+    match d.state.as_str() {
+        "older" => {
+            return Some(match &st.release {
+                Some(installed) => format!("Older than the installed {installed}"),
+                None => "Older than the installed release".into(),
+            })
+        }
+        "mixed" => {
+            return Some(
+                "This drive mixes Valve Oil releases. Empty its QD_Update folder and extract the download again."
+                    .into(),
+            )
+        }
+        _ => {}
+    }
+    let shown: Vec<&Blocker> = d.start.blocked_by.iter().filter(|b| b.code != "usb_checking").collect();
+    if shown.is_empty() {
+        return None;
+    }
+    let texts: Vec<String> = shown
+        .iter()
+        .map(|b| match b.code.as_str() {
+            "printing" => "A print is running".to_string(),
+            "heaters_on" => "A heater is on".to_string(),
+            "run_in_progress" | "installer_busy" => "Another update is running".to_string(),
+            "check_running" => "Valve Oil is checking for updates".to_string(),
+            "usb_installer_running" => "The USB installer is already running".to_string(),
+            "firmware_update_pending" => {
+                "A QIDI firmware update hasn't finished. Finish it with Update now first".into()
+            }
+            "printer_state_unknown" => "Klipper hasn't said whether the printer is idle".to_string(),
+            "installer_missing" => "Valve Oil's installer is missing from the printer".to_string(),
+            _ => sentence(&b.message).trim_end_matches('.').to_string(),
+        })
+        .collect();
+    let mut seen = Vec::new();
+    for t in texts {
+        if !seen.contains(&t) {
+            seen.push(t);
+        }
+    }
+    Some(seen.join(". "))
+}
+
 /// Update now's and Check now's reasons in VO UI's words (`updates.blocked`).
 pub fn update_blocked_text(blocked_by: &[Blocker]) -> String {
     reasons(blocked_by, "Not available right now.", |b| {
@@ -716,6 +817,44 @@ pub fn result_title(u: &Update) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_usb_drive_reads_as_vo_ui_would_and_says_why_it_cant_start() {
+        assert_eq!(parse_usb_drive(&Value::Null), None);
+        let v = serde_json::json!({"zip": "QD_MAX4_ValveOil_26.12.11.1.zip", "release": "26.12.11.1",
+            "version": "26.12.11.1", "compared": "newer", "state": "ready", "allowed": true, "blocked_by": []});
+        let d = parse_usb_drive(&v).unwrap();
+        assert!(d.start.allowed && d.compared.as_deref() == Some("newer"));
+        let st = Status { release: Some("26.12.10.1".into()), ..Status::default() };
+        assert_eq!(usb_reason(&st, &d), None);
+        let older = UsbDrive { state: "older".into(), ..d.clone() };
+        assert_eq!(usb_reason(&st, &older).as_deref(), Some("Older than the installed 26.12.10.1"));
+        let blocked = |codes: &[&str]| UsbDrive {
+            state: "ready".into(),
+            start: Allowed {
+                allowed: false,
+                blocked_by: codes
+                    .iter()
+                    .map(|c| Blocker { code: c.to_string(), message: format!("{c} here") })
+                    .collect(),
+            },
+            ..d.clone()
+        };
+        assert_eq!(
+            usb_reason(&st, &blocked(&["printing", "heaters_on"])).as_deref(),
+            Some("A print is running. A heater is on")
+        );
+        assert_eq!(usb_reason(&st, &blocked(&["usb_checking"])), None);
+        assert_eq!(usb_reason(&st, &blocked(&["recovery_required"])).as_deref(), Some("Recovery_required here"));
+        // A refusal the service gives isn't hidden by an `allowed` that says otherwise.
+        let v = serde_json::json!({"zip": "z.zip", "state": "ready", "allowed": true,
+            "blocked_by": [{"code": "printing", "message": "a print"}]});
+        assert!(!parse_usb_drive(&v).unwrap().start.allowed);
+        assert_eq!(
+            parse_job(&serde_json::json!({"id": "a", "kind": "usb_install", "state": "failed"})).unwrap().kind,
+            "usb_install"
+        );
+    }
     use serde_json::json;
 
     fn status(extra: Value) -> Status {

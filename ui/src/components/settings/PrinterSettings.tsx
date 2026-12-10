@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
-import { Activity, Box, CircleHelp, Gauge, Play, RotateCcw, ShieldCheck } from 'lucide-react'
+import { Activity, Bell, Box, CircleHelp, Gauge, Play, RotateCcw, ShieldCheck } from 'lucide-react'
 import { Stepper, Toggle } from '../ui'
 import { attempt } from '../toast'
+import { gcode } from '../control/gcode'
 import { runGcode, usePrinter } from '../../state/printer'
 import { useBoxPresent } from '../../state/box'
-import { VO_SETTING_GROUPS, VO_SETTINGS, voDocUrl, voSettingCommand, voSettingValue, type VoSetting, type VoSettingContext, type VoSettingGroup } from '../../state/vo-settings'
+import { VO_SETTING_GROUPS, VO_SETTINGS, voDocUrl, voSettingCommand, voSettingValue, type VoChoice, type VoSetting, type VoSettingContext, type VoSettingGroup } from '../../state/vo-settings'
 import { Row, SettingsCard } from './common'
 import { t, type MessageKey } from '../../i18n'
 
@@ -16,6 +17,7 @@ const GROUP_ICONS: Record<VoSettingGroup, ReactNode> = {
   print: <Play size={14} />,
   motion: <ShieldCheck size={14} />,
   box: <Box size={14} />,
+  alerts: <Bell size={14} />,
   calibration: <Gauge size={14} />,
   diagnostics: <Activity size={14} />,
 }
@@ -88,12 +90,36 @@ function SettingRow({ setting, value, disabled, inactive }: { setting: VoSetting
     <Row title={title} sub={sub} wide className={className}>
       {setting.kind === 'number' ? (
         <Stepper label={name} value={value as number} onChange={save} step={setting.step} min={setting.min} max={setting.max} digits={setting.digits} unit={unitLabel(setting.unit)} disabled={disabled} />
+      ) : setting.kind === 'choice' ? (
+        <Choice setting={setting} value={value as string} disabled={disabled} onChange={save} label={name} />
       ) : (
         <MeshProfile value={value as string} disabled={disabled} onChange={save} label={name} />
       )}
     </Row>
   )
 }
+
+function Choice({ setting, value, disabled, onChange, label }: { setting: VoChoice; value: string; disabled: boolean; onChange: (v: string) => void; label: string }) {
+  const test = setting.test
+  return (
+    <div className="flex gap-2">
+      <select className="field min-w-0 flex-1" aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+        {setting.options.map((option) => (
+          <option key={option} value={option}>
+            {choiceLabel(setting, option)}
+          </option>
+        ))}
+      </select>
+      {test && (
+        <button type="button" className="btn btn-sm" disabled={disabled || value === 'off'} onClick={() => attempt(() => runGcode(gcode`${test} TUNE=${value}`))}>
+          <Play size={13} /> {t('settings.printer.play')}
+        </button>
+      )}
+    </div>
+  )
+}
+
+const choiceLabel = (setting: VoChoice, option: string) => t(`settings.printer.${setting.name}_${option}` as MessageKey)
 
 function MeshProfile({ value, disabled, onChange, label }: { value: string; disabled: boolean; onChange: (v: string) => void; label: string }) {
   const profiles = usePrinter((s) => Object.keys(s.status.bed_mesh?.profiles ?? {}))
@@ -113,6 +139,7 @@ function MeshProfile({ value, disabled, onChange, label }: { value: string; disa
 function shownDefault(setting: VoSetting) {
   if (setting.kind === 'switch') return t(setting.default ? 'settings.printer.on' : 'settings.printer.off')
   if (setting.kind === 'number') return `${setting.default.toFixed(setting.digits)} ${unitLabel(setting.unit)}`
+  if (setting.kind === 'choice') return choiceLabel(setting, setting.default)
   return t('settings.printer.mesh_fresh')
 }
 

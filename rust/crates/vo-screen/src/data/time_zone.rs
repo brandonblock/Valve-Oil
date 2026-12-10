@@ -76,6 +76,9 @@ pub struct TimeZone {
     pub error: String,
     /// The zone being set.
     pub setting: Option<String>,
+    /// The clock being picked (`zone`, `12`, or `24`), and the printer's refusal of the last pick.
+    pub clock_setting: Option<String>,
+    pub clock_error: String,
     /// Zones read for their clocks, kept while the screen runs.
     read: RefCell<HashMap<String, Option<Zone>>>,
 }
@@ -87,12 +90,12 @@ impl TimeZone {
     }
 
     /// The time at `epoch` in the zone `name`, as the clock shows it, or None when the printer doesn't know it.
-    pub fn clock(&self, name: &str, epoch: f64) -> Option<String> {
+    pub fn clock(&self, name: &str, epoch: f64, twelve: bool) -> Option<String> {
         let mut read = self.read.borrow_mut();
         let zone = read.entry(name.to_string()).or_insert_with(|| tz::zone(name)).as_ref()?;
         let time = epoch.floor() as i64;
         let (_, _, _, hour, minute, _) = tz::civil(time + zone.offset(time));
-        Some(format!("{hour}:{minute:02}"))
+        Some(super::format::hour_minute(hour, minute, twelve))
     }
 }
 

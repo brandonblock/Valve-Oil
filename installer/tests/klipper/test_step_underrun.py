@@ -129,6 +129,35 @@ class CatchUpTest(unittest.TestCase):
     def test_no_more_than_the_planned_moves(self) -> None:
         self.assertAlmostEqual(self.flush(0.65, planned=1.), 1. - 2 * motion_queuing.SDS_CHECK_TIME)
 
+    def generations(self, lead, planned=3.6):
+        """The step generation calls one flush makes: (flush time, generated to, partial), print times from 100."""
+        mq = LateStepGenerationTest.queuing(None, 100. + lead)
+        mq.need_step_gen_time = mq.need_flush_time = 100. + planned
+        mq.do_kick_flush_timer = False
+        calls = []
+
+        def gen_steps(ssm, flush_time, step_gen_time, clear_history_time, partial):
+            calls.append((round(flush_time - 100., 6), round(step_gen_time - 100., 6), partial))
+            return 0
+        mq.steppersyncmgr_gen_steps = gen_steps
+        mq._flush_handler(mq.reactor.now)
+        return calls
+
+    def test_the_first_part_is_sent_before_the_rest_is_generated(self) -> None:
+        # A catch-up, at a motion start (the last steps generated are behind the boards) or after a block, first
+        # generates the steps up to 0.7 s ahead. steppersyncmgr_gen_steps hands a call's steps to the serial queue
+        # before it returns, so they go out before the second call generates the rest of the 2.2 s.
+        first = motion_queuing.BGFLUSH_SG_FIRST_TIME
+        high = motion_queuing.BGFLUSH_SG_HIGH_TIME
+        flush_lag = motion_queuing.STEPCOMPRESS_FLUSH_TIME
+        for lead in (-0.5, 0., 0.25, 0.65):
+            self.assertEqual(self.generations(lead), [(round(first - flush_lag, 6), first, True),
+                                                      (round(high - flush_lag, 6), high, False)], lead)
+
+    def test_a_catch_up_that_starts_past_the_first_part_is_one_call(self) -> None:
+        self.assertEqual(self.generations(1.), [(2.15, 2.2, False)])
+        self.assertEqual(self.generations(0.5, planned=0.6), [(0.548, 0.598, False)])
+
 
 if __name__ == "__main__":
     unittest.main()

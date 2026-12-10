@@ -56,6 +56,18 @@ impl Client {
         answer(response)
     }
 
+    /// DELETE `path` (with its query) and read the answer as JSON.
+    pub fn delete_json(&self, path: &str, timeout: Duration) -> Result<Value, Error> {
+        let response = self
+            .agent
+            .delete(format!("{}{}", self.base, path))
+            .config()
+            .timeout_global(Some(timeout))
+            .build()
+            .call();
+        answer(response)
+    }
+
     /// POST `body` as JSON (as Python's `json.dumps` writes it) to `path`, or an empty body when there is none, and
     /// read the answer as JSON.
     pub fn post_json(&self, path: &str, body: Option<&Value>, timeout: Duration) -> Result<Value, Error> {

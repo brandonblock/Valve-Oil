@@ -17,6 +17,7 @@ Set with `SAVE_VARIABLE VARIABLE=<name> VALUE=<value>`. They survive restarts an
 | [`vo_staggered_start_heating_dwell_seconds`](print-start.md#staggered-heating) | `10` | Pause between staggered heating stages, in seconds. |
 | [`vo_pause_timeout_hours`](print-start.md#long-pauses) | `72` | Hours a print can sit paused before it's cancelled. |
 | [`vo_bed_mesh_fade_end`](print-start.md#bed-mesh-fade) | `10` | Height in mm by which the bed mesh fades out, from 1 mm. `0` applies the mesh at every height, as QIDI does. Values above `0` and below `5` count as `5`. Takes effect when Klipper next restarts. |
+| [`vo_motors_off_minutes`](print-start.md#motors-off-between-prints) | `5` | Minutes with nothing running, unless a print is running or paused, before the motors turn off: `5`, `10`, `30`, or `60`. `0` leaves them on until QIDI's 12-hour idle timeout. |
 | [`vo_box_link_monitor`](troubleshooting.md#box-link-monitor) | `0` | `1` records Box disconnect details to `vo_box_link.log`. |
 | [`vo_homing_guard`](fixes.md#xy-homing-grinding-into-the-frame) | `1` | `0` stops the guard that checks each X and Y touch is armed before it moves and ends one grinding into the frame. Max 4 only. |
 | [`vo_step_loss_monitor`](tools.md#xy-step-loss-monitor) | `1` | Pauses the print and warns when an X or Y motor slips, and cancels it during print start. `0` turns it off. Max 4 only. |
@@ -27,6 +28,8 @@ Set with `SAVE_VARIABLE VARIABLE=<name> VALUE=<value>`. They survive restarts an
 | [`vo_box_fan_threshold`](qidi-box.md#box-fans-on-a-warm-printer) | `35` | Box air temperature in °C, from `35` to `45`, above which USB QIDI Box circulation fans run. |
 | [`vo_box_fan_hysteresis`](qidi-box.md#box-fans-on-a-warm-printer) | `0.5` | How far in °C, from `0` to `2`, the Box air falls below `vo_box_fan_threshold` before the fans start their minute's run-on. |
 | [`vo_box_heater_pwm_cycle_time`](qidi-box.md#box-heater-switching-speed) | `0.1` | Seconds per on-off cycle of each USB QIDI Box heater, from `0.01` to `0.1`. Shorter can stop lights flickering. Takes effect when Klipper next restarts. |
+| [`vo_load_alert_tune`](qidi-box.md#load-alert) | `"knock"` | The tune the beeper plays while an external spool load waits for filament, and when a print pauses on its own: `knock`, `heartbeat`, `morse`, `clave`, `sonar`, `bounce`, or `off`. Quote it: `VALUE='"sonar"'`. |
+| [`vo_load_alert_light`](qidi-box.md#load-alert) | `1` | `0` stops the RGB light breathing amber while an external spool load waits for filament or a print has paused on its own. Max 4, Plus 5, and Smart 5. |
 
 ## Commands
 
@@ -40,10 +43,11 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`VO_BOX_MOTION`](qidi-box.md#load-and-unload-speed) | Shows or sets QIDI Box load and unload speeds, for all slots or one. |
 | [`VO_BOX_SLOT_JOG SLOT= DISTANCE=`](qidi-box.md#moving-a-slot-by-hand) | Moves a QIDI Box slot's filament in or out by a set distance. |
 | [`VO_BOX_HUMIDITY`](qidi-box.md#box-humidity) | Shows each QIDI Box's humidity and temperature, how long it has been at or above the warning level, and the humidity warning settings. |
+| [`VO_LOAD_ALERT_TEST [TUNE=] [PART=call\|answer\|both]`](qidi-box.md#load-alert) | Plays a load alert tune on the beeper: the part played while waiting, the part played when the filament goes in, or both. |
 | [`VO_BOX_RFID_REPORT SLOT= [SECONDS=]`](qidi-box.md#spools-that-dont-read) | Reads the spool tag in a QIDI Box slot into a report you can share. Needs the Valve Oil Box firmware. |
 | [`VO_BOX_RFID_WRITE SLOT= [FILAMENT=] [COLORS=] [NAME=0] [SECONDS=]`](qidi-box.md#writing-spool-tags) | Writes a filament to the spool tag in a QIDI Box slot, turning an empty slot's spool until the tag comes past. Needs the Valve Oil Box firmware. |
 | [`VO_BOX_RFID_TEST SLOT= ACTION=SCAN\|WRITE`](qidi-box.md#writing-spool-tags) | Diagnostic: lists the tags a QIDI Box reader sees, or writes one with every option. |
-| [`VO_RUNOUT_CONTINUE SLOT=`](qidi-box.md#when-a-slot-runs-out-during-a-print) | Continues a print paused because a QIDI Box slot ran out, loading the given slot for the rest of the print. |
+| [`VO_RUNOUT_CONTINUE SLOT=`](qidi-box.md#when-a-slot-runs-out-during-a-print) | Continues a print paused because a QIDI Box slot or the external spool ran out, from the given Box slot or the external spool (16), for the rest of the print. |
 | [`VO_CUT_FILAMENT`](qidi-box.md#cutting-the-filament) | Cuts the filament at the toolhead, at any nozzle temperature, homing X and Y first if needed. Not during a print. |
 | [`UNLOAD_FILAMENT_CONTROL SLOT= COLD=`, `EJECT_FILAMENT_CONTROL SLOT= COLD=`](qidi-box.md#unloading-and-ejecting-cold) | QIDI's Box unload and eject, and the external spool's unload, run without heating the nozzle between prints, the default; `COLD=0` heats as QIDI does. `COLD=1` is refused during a print. |
 | [`VO_LIGHT_EFFECT EFFECT= [RED= GREEN= BLUE=] [BRIGHTNESS=] [SPEED=] [DIRECTION=]`](valve-oil-ui.md#the-rgb-light) | Sets the RGB light's effect on the Max 4, Plus 5, and Smart 5: `solid`, `breathe`, `flow`, `rainbow`, `comet`, `spread`, or `flash`, or `status` for QIDI's status light, `off`, or `on` for the last effect. Colors are 0 to 255, brightness 0 to 100, speed `slow`, `normal`, or `fast`, and direction 0 or 1. What it leaves out stays as it was. |
@@ -92,9 +96,17 @@ See [Installing, updating, and uninstalling](install.md) for the dry run and the
 
 The printer's time zone is the one its clock, the VO screen, and the [update window](install.md#update-window) use. QIDI's firmware leaves every printer on UTC. The first install or update that finds the printer still on UTC sets its zone, from the zone saved with the update window when there is one, else from the printer's public internet address (`ipapi.co`, or `worldtimeapi.org` if that doesn't answer). If neither answers, the printer stays on UTC and the next install or update tries again. Once Valve Oil has set the zone, and on a printer already on another zone, installs and updates leave it alone.
 
-Change it in Valve Oil UI's **Settings → General**, which also offers your browser's zone, on the VO screen's **Settings → About**, or over SSH with `~/valve-oil/auto-update.sh --timezone America/Chicago`. The VO screen's clock follows within a minute. Valve Oil UI shows times in your browser's zone, wherever the printer is.
+Change it in Valve Oil UI's **Settings → General**, which also offers your browser's zone, on the VO screen's **Settings → About**, or over SSH with `~/valve-oil/auto-update.sh --timezone America/Chicago`. The VO screen's clock follows within a minute, and the [clock](#clock) follows the zone when nobody has picked one. Valve Oil UI shows times in your browser's zone, wherever the printer is.
 
 [Uninstall](install.md#uninstall) puts back the zone the printer had before Valve Oil first set it.
+
+## Clock
+
+The printer's clock, 12-hour or 24-hour, is shared by Valve Oil UI, the VO screen, and Fluidd, in every browser. It's Fluidd's own time format setting. Valve Oil sets it from the printer's [time zone](#time-zone) to the clock most people in that zone's country use, 12-hour in the US, Canada, Australia, and India, for example, and 24-hour in most of Europe. A printer on UTC stays on 24-hour. It keeps following the zone until you pick a clock.
+
+Pick **From time zone**, **12-hour**, or **24-hour** in Valve Oil UI's **Settings → General** or on the VO screen's **Settings → About**. A time format picked in Fluidd's own settings counts as a pick too. Valve Oil UI and the VO screen change within a minute, and an open Fluidd tab when it's reloaded.
+
+[Uninstall](install.md#uninstall) takes the clock off again when Valve Oil set it from the zone and nobody changed it since.
 
 ## Touchscreen
 
@@ -104,8 +116,10 @@ Valve Oil UI's **Settings → Touchscreen** and the VO screen's **Settings → S
 |---|---|
 | [Touchscreen app](vo-screen.md#switching) | Puts the [VO screen](vo-screen.md) or QIDI's app on the touchscreen. Not during a print. |
 | [Brightness](vo-screen.md#brightness-and-sleep) | The VO screen's brightness, from 50% to 100%. |
-| [Sleep when idle](vo-screen.md#brightness-and-sleep) | **Never**, **5**, **10** (the default), or **30** minutes without a touch before the VO screen shows its screensaver, between prints only. |
+| [Sleep when idle](vo-screen.md#brightness-and-sleep) | **Never**, **5**, **10** (the default), or **30** minutes without a touch before the VO screen shows its screensaver. |
+| [Sleep during prints](vo-screen.md#brightness-and-sleep) | Off by default. When on, the VO screen also sleeps while a print is running, and wakes if the print pauses. |
 | [Screensaver](vo-screen.md#brightness-and-sleep) | **Off**, **Clock** (the default), **Logo**, **Gallery**, **Spools**, **Stats**, or **Rain**. |
+| [Turn off case light on sleep](vo-screen.md#brightness-and-sleep) | On by default. Turns the case light off when the VO screen sleeps and back on when it wakes, except during a print with timelapse enabled. On the VO screen it's under **Control → Lights**. |
 
 Over SSH, an install chooses the app:
 

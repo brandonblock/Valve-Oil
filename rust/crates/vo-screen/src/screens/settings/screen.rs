@@ -53,18 +53,18 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
     } else {
         screen.filter(|sc| !sc.switch.allowed).map(|sc| screen_blocked_text(&sc.switch.blocked_by))
     };
-    let app_h = super::row_height(ui, c.w, note.as_deref(), 60.0);
-    let top = Rect::new(c.x, c.y, c.w, 60.0 + 61.0 + 61.0 + 1.0 + app_h);
+    let app_h = super::row_height(ui, c.w, note.as_deref(), 55.0);
+    let top = Rect::new(c.x, c.y, c.w, 52.0 + 52.0 + 52.0 + 54.0 + 1.0 + app_h);
     widgets::card(ui, top);
 
     // Brightness: 250 wide, 44 tall, 50 to 100 percent.
-    let r = row(ui, Rect::new(top.x, top.y, top.w, 60.0), "Brightness", None, true);
+    let r = row(ui, Rect::new(top.x, top.y, top.w, 52.0), "Brightness", None, true);
     let track = Rect::new(r.right() - 250.0, r.center_y() - 22.0, 250.0, 44.0);
     let target = slider::target(track);
     slider::slider(ui, track, fraction(s.system.prefs.brightness), target, Action::Settings(Act::Brightness));
 
     // Sleep when idle: Never, 5 m, 10 m, 30 m.
-    let r = row(ui, Rect::new(top.x, top.y + 60.0, top.w, 61.0), "Sleep when idle", None, false);
+    let r = row(ui, Rect::new(top.x, top.y + 52.0, top.w, 52.0), "Sleep when idle", None, false);
     let labels: Vec<String> =
         SLEEP_CHOICES.iter().map(|m| if *m == 0 { "Never".to_string() } else { format!("{m} m") }).collect();
     let widths: Vec<f32> = labels.iter().map(|l| 32.0 + ui.measure(l, &TextStyle::new(16.0, CONTROL))).collect();
@@ -77,12 +77,25 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
         x += w + 6.0;
     }
 
+    // Sleep during prints: lets the screen enter standby while printing.
+    let r = row(ui, Rect::new(top.x, top.y + 104.0, top.w, 52.0), "Sleep during prints", None, false);
+    let on = s.system.prefs.sleep_during_print;
+    let b = Rect::new(r.right() - 88.0, r.center_y() - 20.0, 88.0, 40.0);
+    widgets::button(
+        ui,
+        b,
+        if on { ButtonKind::On } else { ButtonKind::Plain },
+        Label::new(if on { "On" } else { "Off" }, 15.0),
+        Action::Settings(Act::SleepDuringPrint(!on)),
+        true,
+    );
+
     // Screensaver: the chosen one drawn small; the page of them opens from it.
-    let r = row(ui, Rect::new(top.x, top.y + 121.0, top.w, 61.0), "Screensaver", None, false);
+    let r = row(ui, Rect::new(top.x, top.y + 156.0, top.w, 54.0), "Screensaver", None, false);
     super::saver::row_button(ui, s, r.right(), r.center_y());
 
     // Touchscreen app: the VO screen or QIDI's app, through the status service's switch.
-    let r = row(ui, Rect::new(top.x, top.y + 182.0, top.w, app_h + 1.0), "Touchscreen app", note.as_deref(), false);
+    let r = row(ui, Rect::new(top.x, top.y + 210.0, top.w, app_h + 1.0), "Touchscreen app", note.as_deref(), false);
     let selected = screen.map_or("valve_oil", |sc| sc.selected.as_str());
     let off = u.screen_disabled() || screen.is_none_or(|sc| !sc.switch.allowed);
     let fallback = screen.is_some_and(|sc| sc.fallback);
@@ -100,9 +113,9 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
     segments::segments(ui, r.right() - w, r.center_y() - 25.0, 44.0, 16.0, choices);
 
     // The printer: its icon (set in VO UI) beside its name, and its accent.
-    let bottom = Rect::new(c.x, top.bottom() + 12.0, c.w, 60.0 + 61.0);
+    let bottom = Rect::new(c.x, top.bottom() + 10.0, c.w, 56.0 + 56.0);
     widgets::card(ui, bottom);
-    let r = row(ui, Rect::new(bottom.x, bottom.y, bottom.w, 60.0), "Printer name", None, true);
+    let r = row(ui, Rect::new(bottom.x, bottom.y, bottom.w, 56.0), "Printer name", None, true);
     let name = s.identity.title();
     let style = TextStyle::new(16.0, CONTROL);
     let w = (16.0 + ui.measure(name, &style).min(300.0) + 12.0 + 17.0 + 16.0).max(200.0);
@@ -118,7 +131,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look) {
         ui.push(Step::Image { image: mark.clone(), x: x as i32, y: y as i32, clip, radii: [0.0; 4], opacity: 1.0 });
     }
 
-    let r = row(ui, Rect::new(bottom.x, bottom.y + 60.0, bottom.w, 61.0), "Accent color", None, false);
+    let r = row(ui, Rect::new(bottom.x, bottom.y + 56.0, bottom.w, 56.0), "Accent color", None, false);
     let mut x = r.right() - (8.0 * 44.0 + 7.0 * 6.0);
     let accent = s.identity.accent;
     for (i, hex) in PALETTE.iter().enumerate() {

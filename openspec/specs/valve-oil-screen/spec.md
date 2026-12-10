@@ -7,7 +7,7 @@ The VO screen is Valve Oil's touchscreen app. This capability covers the operato
 ## Requirements
 
 ### Requirement: The VO screen's brightness and sleep are set from either UI
-VO UI and the VO screen SHALL each set the VO screen's brightness (50% to 100%), its standby time between prints (never, 5, 10, or 30 minutes), and its screensaver, kept on the printer, so a change made on either SHALL show on the other and SHALL hold across restarts, updates, and a reset of VO UI's preferences. A stored value out of range SHALL be used as the nearest allowed brightness, or as the clock.
+VO UI and the VO screen SHALL each set the VO screen's brightness (50% to 100%), its standby time (never, 5, 10, or 30 minutes), whether it may sleep during prints (default off), its screensaver, and whether sleeping turns off the case light (default on), kept on the printer, so a change made on either SHALL show on the other and SHALL hold across restarts, updates, and a reset of VO UI's preferences. A stored value out of range SHALL be used as the nearest allowed brightness, or as the clock.
 
 #### Scenario: Brightness set in VO UI
 - **WHEN** an operator changes the VO screen's brightness in VO UI
@@ -86,11 +86,19 @@ The VO screen SHALL read and control the printer only through what VO UI uses, S
 - **THEN** the printer gets the same commands as when the preset is applied from VO UI
 
 ### Requirement: System actions go through Valve Oil's status service
-The VO screen SHALL offer Valve Oil updates, update checks, uninstall, the touchscreen switch, and Wi-Fi only through the status-service actions VO UI uses, with the same refusals and progress. The VO screen SHALL run no system commands itself and SHALL NOT run as root.
+The VO screen SHALL offer Valve Oil updates, update checks, uninstall, the touchscreen switch, Wi-Fi, and the USB installer only through status-service actions, with VO UI's refusals and progress. The VO screen SHALL run no system commands itself and SHALL NOT run as root. Settings SHALL stop asking the status service for Valve Oil's status once the VO screen has gone its sleep time without a touch, whether it slept or a print kept it lit, and SHALL ask again at the next touch.
 
 #### Scenario: Update from the VO screen
 - **WHEN** an operator starts a Valve Oil update from the VO screen
 - **THEN** the update runs as it would from VO UI, and both show its progress and result
+
+#### Scenario: USB install from the VO screen
+- **WHEN** an operator starts the USB installer from the VO screen
+- **THEN** the status service starts it, and VO UI shows the install's progress and result as for an install started from QIDI's offline update
+
+#### Scenario: Settings left open through a print
+- **WHEN** Settings is left open during a print and nobody touches the VO screen for longer than its sleep time
+- **THEN** the VO screen stops asking the status service for Valve Oil's status until the next touch, which asks at once
 
 ### Requirement: Prints run from the touchscreen
 The VO screen SHALL list print files with their time and filaments, start a chosen file, and show a running print's progress, time left, and feeding slot. It SHALL pause, resume, and tune a print, and SHALL cancel one only after a deliberate confirmation. During a print start it SHALL show the start's stages by name with the current one marked, whichever UI started the print.
@@ -210,16 +218,24 @@ The VO screen SHALL show the printer's name, accent color, and icon as VO UI set
 - **WHEN** an operator sets the printer's icon in VO UI
 - **THEN** the VO screen shows that icon at the top of its rail and offers no control to change it
 
-### Requirement: Standby only between prints
-After the idle time the operator sets, the VO screen SHALL show the operator's screensaver, but only while no print is running, paused, or starting. Off SHALL turn the backlight off, and a screensaver with nothing to show SHALL show the clock. A touch SHALL wake the VO screen at the operator's brightness without acting on what was under the finger.
+### Requirement: Standby
+After the idle time the operator sets, while Klipper is ready and Moonraker is connected, the VO screen SHALL show the operator's screensaver between prints, and while a print runs when sleeping during prints is enabled. A paused print SHALL wake it. Off SHALL turn the backlight off, and a screensaver with nothing to show SHALL show the clock. A touch SHALL wake the VO screen at the operator's brightness without acting on what was under the finger.
 
 #### Scenario: Idle printer
 - **WHEN** no print is running, paused, or starting and nobody touches the screen for the set idle time
 - **THEN** the VO screen shows the operator's screensaver
 
-#### Scenario: Long print
-- **WHEN** a print runs longer than the set idle time without a touch
+#### Scenario: Long print with sleep disabled
+- **WHEN** sleeping during prints is off and a print runs longer than the set idle time without a touch
 - **THEN** the VO screen keeps showing the print
+
+#### Scenario: Long print with sleep enabled
+- **WHEN** sleeping during prints is on and a print runs longer than the set idle time without a touch
+- **THEN** the VO screen shows its screensaver
+
+#### Scenario: Paused print
+- **WHEN** sleeping during prints is on and a print pauses while the VO screen sleeps
+- **THEN** the VO screen wakes
 
 #### Scenario: Clock
 - **WHEN** the screensaver is Clock and the VO screen sleeps
@@ -236,6 +252,29 @@ After the idle time the operator sets, the VO screen SHALL show the operator's s
 #### Scenario: Nothing to show yet
 - **WHEN** the screensaver is Gallery on a printer with no finished print, or Spools on one without a Box
 - **THEN** the VO screen shows the clock
+
+### Requirement: Case light on sleep
+When case-light sleep is enabled and the case light is on, sleep SHALL turn `output_pin caselight` off with `SET_PIN`, not QIDI's `SMART_STATUS` or `ui:sleep` events, except during a print with timelapse enabled. A light sleep turned off SHALL come back on once Klipper is ready, even after a reconnect or a vo-services restart, when the VO screen wakes, a timelapse print starts, or case-light sleep is turned off. A light changed from elsewhere while the VO screen sleeps SHALL be left as set.
+
+#### Scenario: Sleeping turns the case light off
+- **WHEN** case-light sleep is on, the case light is on, and the VO screen sleeps between prints or during a print without timelapse
+- **THEN** Valve Oil turns `output_pin caselight` off
+
+#### Scenario: Long print with timelapse enabled
+- **WHEN** sleeping during prints is on, timelapse is enabled, and a print runs longer than the set idle time without a touch
+- **THEN** the VO screen shows its screensaver without turning `output_pin caselight` off
+
+#### Scenario: Waking restores only a light sleep turned off
+- **WHEN** the VO screen turned `output_pin caselight` off on sleep and a touch or a paused print wakes it
+- **THEN** the VO screen restores `output_pin caselight` to its configured scale, whereas a light that was already off before sleep stays off
+
+#### Scenario: Wake while Moonraker or Klipper is unavailable
+- **WHEN** the VO screen wakes because Moonraker disconnected or Klipper stopped, or vo-services restarts, after sleep turned the case light off
+- **THEN** the VO screen turns `output_pin caselight` back on once Moonraker is connected and Klipper is ready
+
+#### Scenario: Case light changed elsewhere while asleep
+- **WHEN** sleep turned the case light off and an operator turns it on, or on and off again, from VO UI while the VO screen sleeps
+- **THEN** waking leaves the case light as the operator set it
 
 ### Requirement: Setting a target on the touchscreen
 The VO screen's − and + SHALL step a heater's target through off, its lowest allowed target, every multiple of the step between, and its highest allowed target, and SHALL be disabled at off and at the highest target. The new target SHALL show on the panel at the tap, and a quick run of taps SHALL send one command. Touching the target SHALL open a keypad that accepts only the heater's allowed range or off.
@@ -270,5 +309,39 @@ Every screensaver but Off SHALL move or drift across the panel, so that no part 
 - **THEN** its column has moved across the screen a step each minute, reaching each side of the room it has, rather than staying in the middle
 
 #### Scenario: A moving screensaver
-- **WHEN** Logo or Rain shows
-- **THEN** only the parts that move are drawn again, a few times a second
+- **WHEN** Logo, Rain, or Spools shows
+- **THEN** only the parts that move are drawn again, once a second
+
+### Requirement: Lights on the touchscreen
+When the printer has `output_pin caselight` or `gcode_macro VO_LIGHT_EFFECT`, Control SHALL offer a Lights tab with live case-light control (`SET_PIN`), the case-light sleep toggle, and RGB effect controls (`VO_LIGHT_EFFECT`) matching VO UI's Light control—including an effect picker sub-page for Solid, Breathe, Flow, Rainbow, Comet, Spread, Flash, and Printer status.
+
+#### Scenario: Picking an RGB effect on the touchscreen
+- **WHEN** an operator opens Control → Lights, taps the RGB effect button, and selects Rainbow
+- **THEN** the VO screen sends `VO_LIGHT_EFFECT EFFECT=rainbow` and returns to the Lights tab showing Rainbow
+
+#### Scenario: Toggling case light and sleep behavior on the touchscreen
+- **WHEN** an operator toggles the case light or its sleep setting on Control → Lights
+- **THEN** the VO screen sends `SET_PIN PIN=caselight` for live control and saves `vo_screen.caselight_sleep` to Moonraker's database so VO UI reflects the same choice
+
+### Requirement: The VO screen starts the USB installer
+While the mounted USB drive holds a Valve Oil USB image for the printer, the VO screen's Settings → Updates SHALL show the drive's release beside the installed one and offer to start the USB installer from it, after a confirmation. It SHALL hide the offer while no such drive is in, and SHALL give the status service's reasons when the installer can't start, without stopping anything.
+
+#### Scenario: Drive with a newer release
+- **WHEN** a drive holding a newer Valve Oil release than the installed one is in an idle printer and the operator taps Install from USB drive and confirms
+- **THEN** the VO screen stops and the USB installer's screens take the touchscreen, as when it starts from QIDI's offline update
+
+#### Scenario: Drive with the installed release
+- **WHEN** the drive holds the installed release
+- **THEN** the offer is shown, and the installer offers Change settings, Install again, and Restore a backup, as it does from QIDI's offline update
+
+#### Scenario: Drive with an older release
+- **WHEN** the drive holds a release older than the installed one
+- **THEN** the VO screen shows the drive's release and says it is older than the installed one, and doesn't start the installer
+
+#### Scenario: Printer busy
+- **WHEN** a print is running, paused, or starting, a heater has a target, or an install, update, update check, QIDI firmware update, or board recovery is unfinished
+- **THEN** the installer doesn't start, the VO screen keeps running, and it shows each reason
+
+#### Scenario: No Valve Oil image on the drive
+- **WHEN** no drive is in, or the drive has no Valve Oil USB image for this printer
+- **THEN** Settings → Updates shows no USB install offer

@@ -26,9 +26,11 @@ Switching isn't possible while a print is running, paused, or starting, while Va
 
 ## Brightness and sleep
 
-Set the VO screen's brightness, from 50% to 100%, and **Sleep when idle** in Valve Oil UI's **Settings → Touchscreen** or on the VO screen's **Settings → Screen**. A change on either shows on the other. They don't change QIDI's app.
+Set the VO screen's brightness, from 50% to 100%, **Sleep when idle**, **Sleep during prints**, and **Turn off case light on sleep** in Valve Oil UI's **Settings → Touchscreen**. On the VO screen, the first three are on **Settings → Screen** and the case light one is on **Control → Lights**. A change on either shows on the other. They don't change QIDI's app.
 
-After the time chosen in **Sleep when idle** without a touch (10 minutes unless you change it), the VO screen shows its screensaver. It only does that between prints, never while a print is running, starting, or paused. A touch wakes it and does nothing else, so the touch that wakes it can't press a button. **Never** keeps it awake.
+After the time chosen in **Sleep when idle** without a touch (10 minutes unless you change it), the VO screen shows its screensaver. It only sleeps between prints unless **Sleep during prints** is on, and a paused print wakes it either way. A touch wakes it and does nothing else, so the touch that wakes it can't press a button. **Never** keeps it awake.
+
+When **Turn off case light on sleep** is on (the default), sleeping turns the case light off and waking turns it back on. During a print with timelapse enabled, the case light stays on so the frames aren't dark.
 
 Choose the screensaver under **Screensaver** in the same places:
 
@@ -50,7 +52,7 @@ Control's **Move** tab moves only homed axes, unless you turn on **No homing**, 
 
 ## Time zone
 
-The VO screen's clock is in the printer's [time zone](settings.md#time-zone). **Settings → About** shows it with the printer's time, and tapping it lists the zones by region, each with its time now. Tapping one sets the printer's zone, and the clock follows.
+The VO screen's clock is in the printer's [time zone](settings.md#time-zone). **Settings → About** shows it with the printer's time, and tapping it lists the zones by region, each with its time now. Tapping one sets the printer's zone, and the clock follows. Under it, **Clock** picks the printer's [clock](settings.md#clock), 12-hour or 24-hour, or the one the time zone gives, for the VO screen, Valve Oil UI, and Fluidd.
 
 ## If the VO screen keeps stopping
 
@@ -60,7 +62,11 @@ If it keeps happening, [report it](troubleshooting.md#reporting-a-problem) with 
 
 ## Installing from a USB drive
 
-The [USB installer](install.md#install-from-a-usb-drive) starts from QIDI's **Firmware → Offline Update**, which only QIDI's app has. With the VO screen on the touchscreen, switch to QIDI's app in **Settings → Touchscreen** first, or [uninstall](install.md#uninstall). When the USB install ends, the touchscreen shows the app you chose.
+Plug in a drive with the [USB installer](install.md#install-from-a-usb-drive) on it, and **Settings → Updates** shows the drive's Valve Oil release beside the installed one. **Install from USB drive** opens the installer on the touchscreen. When the install ends, or you quit, the VO screen comes back.
+
+The VO screen starts a drive with the installed release or a newer one. An older release says so instead. A drive that says it mixes Valve Oil releases has an older `QD_Update` zip beside a newer download. Empty its `QD_Update` folder and extract the download again. The button doesn't show while a print is running or another update is under way, and the screen says why.
+
+QIDI's own firmware packages still install only from QIDI's **Firmware → Offline Update**. Switch to QIDI's app in **Settings → Screen** first.
 
 ## Uninstalling
 

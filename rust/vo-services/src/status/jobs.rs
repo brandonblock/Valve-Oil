@@ -69,7 +69,7 @@ pub fn uuid4() -> String {
 
 /// `nice -n 19` and `ionice -c 3`, as far as the printer has them on its PATH, for a check that runs at the lowest
 /// CPU and disk priority.
-fn low_priority() -> Vec<String> {
+pub(super) fn low_priority() -> Vec<String> {
     let mut command = Vec::new();
     if on_path("nice") {
         command.extend(["nice", "-n", "19"].map(String::from));
@@ -212,6 +212,8 @@ pub enum Kind {
     Uninstall,
     /// The touchscreen switch (installer/runtime/screen_switch.py).
     Screen,
+    /// The USB installer started from the VO screen (installer/runtime/usb_start.py).
+    UsbInstall,
 }
 
 impl Kind {
@@ -219,6 +221,7 @@ impl Kind {
         match record.get("kind").and_then(Value::as_str) {
             Some("uninstall") => Kind::Uninstall,
             Some("screen") => Kind::Screen,
+            Some("usb_install") => Kind::UsbInstall,
             _ => Kind::UpdateNow,
         }
     }
@@ -228,6 +231,7 @@ impl Kind {
             Kind::UpdateNow => "update_now",
             Kind::Uninstall => "uninstall",
             Kind::Screen => "screen",
+            Kind::UsbInstall => "usb_install",
         }
     }
 
@@ -236,6 +240,7 @@ impl Kind {
             Kind::UpdateNow => "update now",
             Kind::Uninstall => "uninstall",
             Kind::Screen => "touchscreen switch",
+            Kind::UsbInstall => "USB installer",
         }
     }
 
@@ -244,6 +249,7 @@ impl Kind {
             Kind::UpdateNow => "The update stopped before it finished.",
             Kind::Uninstall => "The uninstall stopped before it finished.",
             Kind::Screen => "The touchscreen switch stopped before it finished.",
+            Kind::UsbInstall => "The USB installer stopped before it started.",
         }
     }
 }
@@ -257,6 +263,7 @@ pub fn job_command(kind: Kind, keep_system_optimizations: bool) -> Vec<String> {
     match kind {
         Kind::UpdateNow => command.extend(["update-now", "--plain"].map(String::from)),
         Kind::Screen => command.extend(["screen", "--plain"].map(String::from)),
+        Kind::UsbInstall => command.extend(["usb-start", "--plain"].map(String::from)),
         Kind::Uninstall => {
             command.extend(["uninstall", "--yes", "--plain"].map(String::from));
             command.push(
@@ -276,6 +283,14 @@ pub fn job_command(kind: Kind, keep_system_optimizations: bool) -> Vec<String> {
 pub fn screen_command(choice: &str, source: &str) -> Vec<String> {
     let mut command = job_command(Kind::Screen, false);
     command.extend(["--use", choice, "--source", source].map(String::from));
+    command
+}
+
+/// The installed bundle's start of the drive's USB installer from `zip` in the drive's QD_Update folder
+/// (installer/runtime/usb_start.py).
+pub fn usb_install_command(zip: &str) -> Vec<String> {
+    let mut command = job_command(Kind::UsbInstall, false);
+    command.extend(["--drive", super::usb_drive::DRIVE, "--zip", zip].map(String::from));
     command
 }
 
@@ -395,6 +410,7 @@ impl Jobs {
                     Kind::UpdateNow => "Update now",
                     Kind::Uninstall => "Uninstall",
                     Kind::Screen => "Touchscreen switch",
+                    Kind::UsbInstall => "The USB installer",
                 };
                 log(&format!("{name} failed to start: {error}"));
                 return Err(Refusal::request(500, "Valve Oil's installer could not be started."));

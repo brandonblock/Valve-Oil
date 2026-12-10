@@ -11,6 +11,7 @@
 //!   "settings": {"extruder": {"filament_diameter": 1.75}},
 //!   "identity": {"name": "", "model": "QIDI Max 4", "color": null, "icon": null},
 //!   "confirm_estop": false,
+//!   "twelve_hour": false,
 //!   "presets": [{"name": "PLA", "values": {"extruder": {"value": 220, "type": "heater", "active": true}}}],
 //!   "history": {"jobs": [{"filename": "a.gcode", "status": "completed", "end_time": 0, "metadata": {}}]},
 //!   "metadata": {"a.gcode": {"estimated_time": 9000, "thumbnails": []}},
@@ -83,6 +84,7 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     s.identity.model = id["model"].as_str().unwrap_or("").to_string();
     s.set_identity(id);
     s.confirm_estop = v["confirm_estop"].as_bool().unwrap_or(false);
+    s.twelve_hour = v["twelve_hour"].as_bool().unwrap_or(false);
     s.presets = crate::data::control::Preset::list(&v["presets"]);
     s.last_job = PastJob::from_history(&v["history"]);
     if let Some(meta) = v["metadata"].as_object() {

@@ -376,12 +376,18 @@ add_move(struct stepcompress *sc, uint64_t first_clock, struct step_move *move)
 
 // Convert previously scheduled steps into commands for the mcu
 static int
-queue_flush(struct stepcompress *sc, uint64_t move_clock)
+queue_flush_steps(struct stepcompress *sc, uint64_t move_clock, int partial)
 {
     if (sc->queue_pos >= sc->queue_next)
         return 0;
     while (sc->last_step_clock < move_clock) {
         struct step_move move = compress_bisect_add(sc);
+        if (partial && sc->queue_pos + move.count >= sc->queue_next)
+            // Valve Oil: this move runs to the last step queued, and the
+            // steps generated next may extend it, so leave it queued. A
+            // span flushed in parts is then grouped into the same moves as
+            // one flush of the whole span.
+            break;
         int ret = check_line(sc, move);
         if (ret)
             return ret;
@@ -396,6 +402,12 @@ queue_flush(struct stepcompress *sc, uint64_t move_clock)
     }
     calc_last_step_print_time(sc);
     return 0;
+}
+
+static int
+queue_flush(struct stepcompress *sc, uint64_t move_clock)
+{
+    return queue_flush_steps(sc, move_clock, 0);
 }
 
 // Generate a queue_step for a step far in the future from the last step
@@ -542,15 +554,29 @@ stepcompress_commit(struct stepcompress *sc)
 }
 
 // Flush pending steps
-int
-stepcompress_flush(struct stepcompress *sc, uint64_t move_clock)
+static int
+flush_steps(struct stepcompress *sc, uint64_t move_clock, int partial)
 {
     if (sc->next_step_clock && move_clock >= sc->next_step_clock) {
         int ret = queue_append(sc);
         if (ret)
             return ret;
     }
-    return queue_flush(sc, move_clock);
+    return queue_flush_steps(sc, move_clock, partial);
+}
+
+int
+stepcompress_flush(struct stepcompress *sc, uint64_t move_clock)
+{
+    return flush_steps(sc, move_clock, 0);
+}
+
+// Valve Oil: flush pending steps when more steps of the same span follow,
+// leaving queued a move that may continue into them
+int
+stepcompress_flush_partial(struct stepcompress *sc, uint64_t move_clock)
+{
+    return flush_steps(sc, move_clock, 1);
 }
 
 // Reset the internal state of the stepcompress object

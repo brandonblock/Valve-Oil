@@ -3,12 +3,15 @@
 # Copyright (C) 2016-2026  Kevin O'Connor <kevin@koconnor.net>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import os, select, math, time, logging, queue
+import os, select, math, time, logging, queue, heapq, operator, itertools
 import greenlet
 import chelper, util
 
 _NOW = 0.
 _NEVER = 9999999999999999.
+_heappush = heapq.heappush
+_heappop = heapq.heappop
+_waketime = operator.attrgetter('waketime')
 
 class ReactorError(Exception):
     pass
@@ -18,6 +21,16 @@ class ReactorTimer:
         self.callback = self.underlying_callback = callback
         self.waketime = waketime
         self.timer_is_running = False
+        # Valve Oil: the timer heap's bookkeeping (see _check_timers).
+        # seq is the registration order; gone is the timer pass that
+        # unregistered the timer, None while it is registered; pass_mark is
+        # the last pass that queued it to run; seen_waketime is the waketime
+        # pass seen_pass saw before the timer changed.
+        self.seq = 0
+        self.gone = 0
+        self.pass_mark = 0
+        self.seen_pass = 0
+        self.seen_waketime = _NEVER
 
 class ReactorCompletion:
     class sentinel: pass
@@ -64,6 +77,9 @@ class ReactorGreenlet(greenlet.greenlet):
     def __init__(self, run):
         greenlet.greenlet.__init__(self, run=run)
         self.timer = None
+        # Valve Oil: the next wake time the timer pass this greenlet left
+        # had found when its callback paused
+        self.next_timer = _NEVER
 
 class ReactorMutex:
     def __init__(self, reactor, is_locked):
@@ -112,6 +128,26 @@ class SelectReactor:
         # Timers
         self._timers = []
         self._next_timer = self.NEVER
+        # Valve Oil: due times in a heap of (waketime, seq, timer) entries.
+        # An entry is current while it matches its timer's waketime; others
+        # are skipped. _timers stays the list of registered timers.
+        self._timer_heap = []
+        self._timer_seq = 0
+        # The timer pass in progress: its number, the last timer registered
+        # when it started, and the seq of the timer it has reached (-1
+        # between passes)
+        self._pass_id = 0
+        self._pass_limit = 0
+        self._pass_pos = -1
+        # Its timers still to run (a heap of (seq, timer)), heap entries
+        # due but held for the next pass, and timers it unregistered;
+        # whether timers changed after the pass reached them, and the
+        # earliest of the waketimes the pass saw for those
+        self._pass_due = []
+        self._pass_later = []
+        self._pass_gone = []
+        self._pass_seen = False
+        self._pass_seen_min = self.NEVER
         # Idle notifier callback
         self._start_busy_time = 0.
         self._idle_callback = (lambda e, sbt: False)
@@ -137,46 +173,209 @@ class SelectReactor:
         self._recent_eventtime = 0.
         self._recent_callbacks = []
     # Timers
+    #
+    # Valve Oil: due times are kept in a heap, so a wake looks only at the
+    # timers that are due instead of checking all of them (about 70 on a
+    # QIDI printer). Everything a timer can see is as the list scan had it:
+    # - A pass runs the timers due at its eventtime in registration order,
+    #   whatever their due times. Each runs at most once a pass, and is
+    #   judged by its waketime when the pass reaches it, so a callback can
+    #   make a later-registered timer due, or not, within the pass.
+    # - Timers registered during a pass, and a timer due again after the
+    #   pass passed it, wait for the next pass. A timer unregistered during
+    #   a pass, before the pass reaches it, still runs if it is made due
+    #   again before then.
+    # - A timer callback that pauses ends its pass. The paused greenlet's
+    #   timer is registered last, so the new pass runs every other due
+    #   timer before it resumes (pause(NOW) yields to them).
+    # - _next_timer comes out the same, including the early wake the scan
+    #   left when a timer it had passed was moved later: _note_seen keeps
+    #   the waketime the scan would have seen.
     def update_timer(self, timer_handler, waketime):
         if timer_handler.timer_is_running:
             return
+        if timer_handler.seq < self._pass_pos:
+            self._note_seen(timer_handler)
         timer_handler.waketime = waketime
         self._next_timer = min(self._next_timer, waketime)
+        if waketime < _NEVER:
+            _heappush(self._timer_heap,
+                      (waketime, timer_handler.seq, timer_handler))
     def register_timer(self, callback, waketime=NEVER):
         timer_handler = ReactorTimer(callback, waketime)
+        seq = self._timer_seq = self._timer_seq + 1
+        timer_handler.seq = seq
+        timer_handler.gone = None
         timers = list(self._timers)
         timers.append(timer_handler)
         self._timers = timers
         self._next_timer = min(self._next_timer, waketime)
+        if waketime < _NEVER:
+            _heappush(self._timer_heap, (waketime, seq, timer_handler))
         return timer_handler
     def unregister_timer(self, timer_handler):
+        if timer_handler.seq < self._pass_pos:
+            self._note_seen(timer_handler)
         timer_handler.waketime = self.NEVER
         timers = list(self._timers)
         timers.pop(timers.index(timer_handler))
         self._timers = timers
+        timer_handler.gone = self._pass_id
+        if self._pass_pos >= 0 and timer_handler.seq <= self._pass_limit:
+            self._pass_gone.append(timer_handler)
+    def _note_seen(self, timer_handler):
+        # The pass in progress has passed this timer and it is changing:
+        # keep the waketime the pass saw, for the pass's next wake time.
+        gone = timer_handler.gone
+        pass_id = self._pass_id
+        if ((gone is None or gone == pass_id)
+                and timer_handler.seen_pass != pass_id):
+            timer_handler.seen_pass = pass_id
+            waketime = timer_handler.seen_waketime = timer_handler.waketime
+            self._pass_seen = True
+            if waketime < self._pass_seen_min:
+                self._pass_seen_min = waketime
+    def _end_pass(self):
+        # Return the pass's queued timers and held entries to the heap.
+        heap = self._timer_heap
+        never = self.NEVER
+        for seq, t in self._pass_due:
+            waketime = t.waketime
+            if waketime < never and t.gone is None:
+                _heappush(heap, (waketime, seq, t))
+        for entry in self._pass_later:
+            t = entry[2]
+            if t.waketime == entry[0] and t.gone is None:
+                _heappush(heap, entry)
+        self._pass_pos = -1
+        del self._pass_due[:]
+        del self._pass_later[:]
+        del self._pass_gone[:]
+    def _leave_pass(self, g):
+        # A timer callback on the dispatch greenlet is pausing, which ends
+        # its pass. Note the earliest waketime the pass saw before this
+        # timer, which the list scan folded in when the callback returned.
+        pos = self._pass_pos
+        pass_id = self._pass_id
+        timers = self._timers
+        # The registered timers before this one (the list is in
+        # registration order)
+        lo, hi = 0, len(timers)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if timers[mid].seq < pos:
+                lo = mid + 1
+            else:
+                hi = mid
+        if not self._pass_seen:
+            # Starting from NEVER, as the scan did
+            next_timer = min(itertools.chain((self.NEVER,),
+                                             map(_waketime, timers[:lo])))
+        else:
+            next_timer = self.NEVER
+            for t in timers[:lo]:
+                waketime = t.waketime
+                if t.seen_pass == pass_id:
+                    waketime = t.seen_waketime
+                if waketime < next_timer:
+                    next_timer = waketime
+        for t in self._pass_gone:
+            if t.seq < pos:
+                waketime = t.waketime
+                if t.seen_pass == pass_id:
+                    waketime = t.seen_waketime
+                if waketime < next_timer:
+                    next_timer = waketime
+        g.next_timer = next_timer
+        self._end_pass()
     def _check_timers(self, eventtime):
-        # Valve Oil: keep the next wake time in a local while scanning the
-        # timers (about 70 on a QIDI printer) instead of rewriting
-        # self._next_timer for each one. Callbacks may lower
-        # self._next_timer through update_timer(); fold the scan in last.
+        if self._pass_pos >= 0:
+            # A callback's exception ended the last pass
+            self._end_pass()
         never = self._next_timer = self.NEVER
+        heap = self._timer_heap
+        heappop = _heappop
+        heappush = _heappush
+        pass_id = self._pass_id = self._pass_id + 1
+        limit = self._pass_limit = self._timer_seq
+        due = self._pass_due
+        later = self._pass_later
+        self._pass_seen = False
+        self._pass_seen_min = never
+        pos = self._pass_pos = 0
         next_timer = never
         g_dispatch = self._g_dispatch
-        for t in self._timers:
-            waketime = t.waketime
-            if eventtime >= waketime:
-                t.waketime = never
-                t.timer_is_running = True
-                self._recent_callbacks.append(t.underlying_callback)
-                t.waketime = waketime = t.callback(eventtime)
-                t.timer_is_running = False
-                if g_dispatch is not self._g_dispatch:
-                    self._next_timer = min(self._next_timer, next_timer,
-                                           waketime)
-                    self._end_greenlet(g_dispatch)
-                    return
+        while 1:
+            # Queue the timers that are due, in registration order
+            while heap and heap[0][0] <= eventtime:
+                entry = heappop(heap)
+                t = entry[2]
+                if t.waketime != entry[0]:
+                    continue
+                seq = entry[1]
+                gone = t.gone
+                if (seq <= pos or seq > limit
+                        or (gone is not None and gone != pass_id)):
+                    # Passed already, or registered during this pass
+                    if gone is None:
+                        later.append(entry)
+                elif t.pass_mark != pass_id:
+                    t.pass_mark = pass_id
+                    heappush(due, (seq, t))
+            if not due:
+                break
+            pos, t = heappop(due)
+            self._pass_pos = pos
+            if not eventtime >= t.waketime:
+                continue
+            t.waketime = never
+            t.timer_is_running = True
+            self._recent_callbacks.append(t.underlying_callback)
+            waketime = t.callback(eventtime)
+            t.timer_is_running = False
+            if g_dispatch is not self._g_dispatch:
+                # The callback paused and has now returned, inside another
+                # greenlet's pass
+                if t.seq < self._pass_pos:
+                    self._note_seen(t)
+                t.waketime = waketime
+                if waketime < never and t.gone is None:
+                    heappush(heap, (waketime, t.seq, t))
+                self._next_timer = min(self._next_timer,
+                                       g_dispatch.next_timer, waketime)
+                self._end_greenlet(g_dispatch)
+                return
+            t.waketime = waketime
             if waketime < next_timer:
                 next_timer = waketime
+            if waketime < never and t.gone is None:
+                heappush(heap, (waketime, pos, t))
+        # The earliest waketime the list scan would have seen: the heap's
+        # first current entry, and waketimes changed after the pass
+        # reached their timers
+        self._pass_pos = -1
+        if later:
+            for entry in later:
+                t = entry[2]
+                if t.waketime == entry[0] and t.gone is None:
+                    heappush(heap, entry)
+            del later[:]
+        if self._pass_gone:
+            del self._pass_gone[:]
+        if self._pass_seen_min < next_timer:
+            next_timer = self._pass_seen_min
+        if len(heap) > 2 * len(self._timers) + 64:
+            heap[:] = [(t.waketime, t.seq, t) for t in self._timers
+                       if t.waketime < never]
+            heapq.heapify(heap)
+        while heap:
+            entry = heap[0]
+            t = entry[2]
+            if t.waketime == entry[0] and t.gone is None:
+                if entry[0] < next_timer:
+                    next_timer = entry[0]
+                break
+            heappop(heap)
         if next_timer < self._next_timer:
             self._next_timer = next_timer
     # Idle notifiers
@@ -245,6 +444,9 @@ class SelectReactor:
             # This greenlet has called pause() before and has a timer setup,
             # so switch to _check_timers (via g.timer.callback return)
             return self._g_dispatch.switch(waketime)
+        if self._pass_pos >= 0:
+            # Valve Oil: a timer callback is pausing
+            self._leave_pass(g)
         # Pausing the dispatch greenlet - setup timer to resume this greenlet
         g.timer = self.register_timer(g.switch, waketime)
         if self._recent_callbacks:

@@ -171,10 +171,10 @@ class Buttons:
 class Webhooks:
     def __init__(self, printer):
         self.printer = printer
-        self.endpoints = {}
+        self._endpoints = {}
 
     def register_endpoint(self, path, callback, *args, **kwargs):
-        self.endpoints[path] = callback
+        self._endpoints[path] = callback
 
     def get_status(self, eventtime):
         message, state = self.printer.get_state_message()

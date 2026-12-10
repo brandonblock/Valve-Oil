@@ -1,0 +1,117 @@
+{
+ "now": 1796589120.0,
+ "objects": [
+  "webhooks",
+  "print_stats",
+  "virtual_sdcard",
+  "extruder",
+  "heater_bed",
+  "heater_generic chamber"
+ ],
+ "identity": {
+  "name": "",
+  "model": "QIDI Max 4",
+  "color": "#f0b158",
+  "icon": null
+ },
+ "view": {
+  "tab": "settings",
+  "pane": "updates"
+ },
+ "status": {
+  "webhooks": {
+   "state": "ready",
+   "state_message": "Printer is ready"
+  },
+  "print_stats": {
+   "state": "standby",
+   "filename": ""
+  },
+  "virtual_sdcard": {
+   "is_active": false,
+   "progress": 0
+  },
+  "extruder": {
+   "temperature": 26.2,
+   "target": 0
+  },
+  "heater_bed": {
+   "temperature": 25.1,
+   "target": 0
+  },
+  "heater_generic chamber": {
+   "temperature": 24.3,
+   "target": 0
+  }
+ },
+ "vo_screen": {
+  "brightness": 85,
+  "sleep_minutes": 10
+ },
+ "vo_status": {
+  "schema": 1,
+  "release": {
+   "installed": "26.12.06.1",
+   "channel": "release",
+   "commit": "a1b2c3d"
+  },
+  "printer": {
+   "name": "QIDI Max 4",
+   "firmware": "01.01.07.02"
+  },
+  "auto_update": {
+   "enabled": true,
+   "experimental": false,
+   "window": {
+    "start": 2,
+    "end": 6
+   }
+  },
+  "check": {
+   "at": "2026-12-06T20:22:00Z",
+   "result": "ok",
+   "running": false
+  },
+  "check_now": {
+   "allowed": true,
+   "blocked_by": [],
+   "last": null
+  },
+  "pending": [],
+  "busy": false,
+  "printer_busy": true,
+  "update_now": {
+   "allowed": true,
+   "blocked_by": []
+  },
+  "uninstall": {
+   "allowed": true,
+   "blocked_by": []
+  },
+  "screen": {
+   "selected": "valve_oil",
+   "installed": true,
+   "running": "valve_oil",
+   "fallback": null,
+   "switch": {
+    "to": "qidi",
+    "allowed": true,
+    "blocked_by": []
+   }
+  },
+  "usb_drive": {
+   "zip": "QD_MAX4_ValveOil_26.12.11.1.zip",
+   "release": "26.12.11.1",
+   "version": "26.12.11.1",
+   "compared": "newer",
+   "state": "busy",
+   "allowed": false,
+   "blocked_by": [
+    {
+     "code": "printing",
+     "message": "a print is running, paused, or starting"
+    }
+   ]
+  }
+ }
+}

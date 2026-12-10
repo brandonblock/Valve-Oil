@@ -969,4 +969,13 @@ describe('touchscreen', () => {
     expect(voStatusView(status, now).update).toBeNull()
     expect(parseVoStatusJob({ job: job('failed') })?.kind).toBe('screen')
   })
+
+  it('takes the VO screen start of the USB installer for a busy printer but not an update', () => {
+    const usb = (state: string) => ({ ...job(state), id: 'usb-1', kind: 'usb_install' })
+    const status = parseVoStatus({ ...base, busy: true, job: usb('running') })!
+    expect(status.job?.kind).toBe('usb_install')
+    expect(status.busy).toBe(true)
+    expect(voStatusView(status, now).update).toBeNull()
+    expect(voStatusView(parseVoStatus({ ...base, job: usb('failed') })!, now).update).toBeNull()
+  })
 })

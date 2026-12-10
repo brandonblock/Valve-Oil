@@ -56,6 +56,7 @@ from . import service_priority
 from . import webcam_id
 from . import wifi_wait
 from . import zram_swap
+from . import sshd_limits
 from . import printer_disruption
 from . import boot_screen
 from . import login_banner
@@ -64,6 +65,7 @@ from . import vo_screen_service
 from . import box_config
 from . import qidi_agent
 from . import vo_services
+from . import host_file_versions
 from .auto_update import current_auto_update_checksum
 from .errors import InstallerError
 from .firmware import detect_firmware, detect_supported_firmware_best_effort
@@ -134,7 +136,7 @@ ZRAM_SWAP_UPDATE_PREIMAGE = {"path": zram_swap.DESTINATION, "exists": True, "pre
 # host change, because install makes them regardless of policy.
 OPTIONAL_OPERATIONS = frozenset({
     "dns", "apt_sources", "qidiclient_static_gifs", ROCKCHIP_ROOT_SYNC_OPERATION, ZRAM_SWAP_OPERATION, zram_swap.UNIT_OPERATION,
-    cpu_governor.OPERATION, adb_usb_only.OPERATION,
+    cpu_governor.OPERATION, adb_usb_only.OPERATION, sshd_limits.OPERATION,
 })
 # QIDI's bundle is patched only while nginx serves it; serving the package build retires these patches.
 FLUIDD_BUNDLE_OPERATIONS = (FLUIDD_BOX_OPERATION, FLUIDD_SERVICE_WORKER_OPERATION)
@@ -166,9 +168,12 @@ SERVICE_NAMES = {
     cpu_tuning.TUNING_UNIT: "QIDI's CPU tuning",
     cpu_tuning.IRQBALANCE_UNIT: "irqbalance",
     adb_usb_only.SERVICE: "ADB over USB",
+    sshd_limits.SERVICE: "SSH",
 }
 # Restarted only when already running: a restart that only applies a setting doesn't start a stopped service.
 TRY_RESTART_SERVICES = frozenset({adb_usb_only.SERVICE})
+# Reloaded instead: the service rereads its settings and keeps its open connections.
+RELOAD_SERVICES = frozenset({sshd_limits.SERVICE})
 STEP_LABELS = {
     ROCKCHIP_ROOT_SYNC_OPERATION: "Speeding up file writes on the printer's storage",
     "dns": "Updating DNS settings",
@@ -229,6 +234,9 @@ class _GuardedFilePatch:
     restarts_units: tuple[str, ...] = ()
     # A directory the package created for the file, removed with the file when it is empty.
     directory: str | None = None
+    # A command, run as root once the file is in place, that fails when the host can't use it: the file goes back as
+    # it was and the run goes on without it.
+    check: tuple[str, ...] = ()
 
     def patched(self, text: str | bytes, *, spec: SystemOptimizationsSpec, root: Path) -> str | bytes:
         return self.patched_with(text, **(self.patch_options(spec, root) if self.patch_options is not None else {}))
@@ -497,6 +505,20 @@ GUARDED_FILE_PATCHES = {
         skip_unrecognized=True,
         create_if_missing=True,
         restart_optional=True,
+    ),
+    # sshd -t checks the whole config with the file in place; the reload, of a running sshd, applies it.
+    sshd_limits.OPERATION: _GuardedFilePatch(
+        label="SSH connection limits",
+        file=lambda spec: sshd_limits.FILE,
+        patch=sshd_limits.patch_dropin,
+        restart_service=sshd_limits.SERVICE,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        restart_optional=True,
+        patch_options=lambda spec, root: {"included": sshd_limits.includes_dropins(_map_path(root, sshd_limits.SSHD_CONFIG))},
+        patch_variants=sshd_limits.PATCH_VARIANTS,
+        check=sshd_limits.CHECK,
     ),
     cpu_governor.OPERATION: _GuardedFilePatch(
         label="CPU governor settings",
@@ -833,6 +855,10 @@ class SystemOptimizationRecoveryError(SystemOptimizationError):
         self.ledger = ledger
 
 
+class _FileRejected(SystemOptimizationError):
+    """A guarded file's check failed with the file in place."""
+
+
 def maybe_apply_system_optimizations(
     *,
     paths: RuntimePaths,
@@ -1020,6 +1046,7 @@ def maybe_emit_system_dry_run(
         return
     prior_ledger = prior_state.system_ledger if prior_state is not None else None
     policy = _policy()
+    kept = _KeptRecords(paths)
     reporter.line("System optimizations dry-run:")
     for operation_id in _selected_operation_ids(manifest.system_optimizations, policy):
         if operation_id in FLUIDD_BUNDLE_OPERATIONS and _system_root_allowed(paths=paths, environ=environ):
@@ -1107,9 +1134,15 @@ def maybe_emit_system_dry_run(
             try:
                 if operation_id == qidiclient_firmware_popup.OPERATION and block_qidi_updates is None:
                     reporter.line(f"  - {operation_id}: QIDI's package updates stay blocked or allowed as they are now")
-                if _guarded_file_has_drift(operation_id, spec, root, prior.get("restore_preimages", {}), prior.get("outcomes", {})):
+                drift = _guarded_file_has_drift(operation_id, spec, root, prior.get("restore_preimages", {}),
+                                                prior.get("outcomes", {}))
+                if drift and _written_by_valve_oil(operation_id, spec=spec, root=root,
+                                                   preimage=prior["restore_preimages"][operation_id], kept=kept) is None:
                     reporter.line(f"  - would preserve modified {guarded.label}")
-                elif _dry_run_needs_apply(operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates):
+                    continue
+                if drift:
+                    reporter.line(f"  - would repair Valve Oil's record of {guarded.file(spec)}")
+                if _dry_run_needs_apply(operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates):
                     restart = {
                         "moonraker.service": " and restart Moonraker",
                         "klipper.service": " and restart Klipper",
@@ -1127,6 +1160,7 @@ def maybe_emit_system_dry_run(
                         cpu_tuning.TUNING_UNIT: " and pin the toolhead and USB interrupts",
                         cpu_tuning.IRQBALANCE_UNIT: " and restart irqbalance",
                         adb_usb_only.SERVICE: " and restart ADB if it's running",
+                        sshd_limits.SERVICE: " and reload SSH",
                     }.get(guarded.restart_service or "", "")
                     reporter.line(f"  - would apply {operation_id}{restart}")
                 else:
@@ -1790,6 +1824,80 @@ def _guarded_file_has_drift(operation_id: str, spec: SystemOptimizationsSpec, ro
     )
 
 
+class _KeptRecords:
+    """The host file hashes the ledger copy kept in printer_data records, read when first asked for. A restore by a
+    release before 26.12.06.1 put an earlier installed state back without it, so until the next install it still
+    records the files that are there, from whichever build wrote them."""
+
+    _STATUSES = frozenset({"applied", "already_current", "repaired"})
+
+    def __init__(self, paths: RuntimePaths) -> None:
+        self._paths = paths
+        self._ledger: dict[str, Any] | None = None
+
+    def hashes(self, operation_id: str, preimage: dict[str, Any]) -> frozenset[str]:
+        """What the kept ledger records Valve Oil wrote for operation_id over the same original as preimage."""
+        if self._ledger is None:
+            self._ledger = {}
+            with suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
+                ledger = json.loads((self._paths.printer_data_root / KEPT_LEDGER_FILE).read_text(encoding="utf-8"))
+                if isinstance(ledger.get("system_ledger"), dict):
+                    self._ledger = ledger["system_ledger"]
+        kept = (self._ledger.get("restore_preimages") or {}).get(operation_id)
+        outcome = (self._ledger.get("outcomes") or {}).get(operation_id)
+        if (not isinstance(kept, dict) or not isinstance(outcome, dict) or not _same_original(kept, preimage)
+                or outcome.get("status") not in self._STATUSES or outcome.get("source") == "recovered"):
+            # A recovered outcome records what was there when the ledger was rebuilt, which no build may have written.
+            return frozenset()
+        sha256 = _outcome_file_sha256(outcome)
+        return frozenset({sha256}) if isinstance(sha256, str) else frozenset()
+
+
+def _same_original(preimage: dict[str, Any], other: dict[str, Any]) -> bool:
+    return (preimage.get("path") == other.get("path") and preimage.get("exists") is other.get("exists")
+            and (not preimage.get("exists") or (preimage.get("type") == other.get("type") == "file"
+                                                and preimage.get("sha256") == other.get("sha256"))))
+
+
+def _written_by_valve_oil(operation_id: str, *, spec: SystemOptimizationsSpec, root: Path, preimage: Any,
+                          kept: _KeptRecords) -> str | None:
+    """The SHA-256 of the file of a host change whose record doesn't describe it when the file is, byte for byte, what
+    some Valve Oil build wrote there over the original the record's preimage holds, so it is still Valve Oil's. The
+    builds known are this build, in any form its options give the file, the releases and dev builds up to #610 for a
+    file the package creates (host_file_versions), and the build the kept ledger copy records (_KeptRecords). None for
+    anything else, which stays the operator's. A reviewed binary's ownership is decided by _binary_original instead."""
+    guarded = GUARDED_FILE_PATCHES.get(operation_id)
+    if guarded is None or guarded.binary is not None or guarded.removes or not isinstance(preimage, dict):
+        return None
+    target = _map_path(root, guarded.file(spec))
+    if _path_has_symlink_component(target, root=root) or not target.is_file():
+        return None
+    try:
+        live = _sha256_file(target)
+        original: bytes | None = b""
+        if preimage.get("exists"):
+            original = None
+            if preimage.get("type") == "file" and not _file_backup_lost(preimage):
+                original = Path(str(preimage["backup_path"])).read_bytes()
+        elif host_file_versions.created(operation_id, live):
+            return live
+    except (OSError, KeyError):
+        return None
+    if original is not None:
+        for options in guarded.patch_variants:
+            try:
+                content = guarded.encoded(guarded.patched_with(guarded.decoded(original), **options))
+            except (InstallerError, UnicodeDecodeError, ValueError, TypeError):
+                continue  # a form this build doesn't make from that original
+            if hashlib.sha256(content).hexdigest() == live:
+                return live
+    return live if live in kept.hashes(operation_id, preimage) else None
+
+
+def _repaired_message(guarded: _GuardedFilePatch, spec: SystemOptimizationsSpec) -> str:
+    return f"Valve Oil's record of {guarded.file(spec)} was out of date and was repaired."
+
+
 def _outcome_mount_options(outcome: dict[str, Any]) -> tuple[str, ...] | None:
     postflight = outcome.get("postflight")
     if not isinstance(postflight, dict):
@@ -2419,6 +2527,7 @@ def apply_system_optimizations(
     binary_superseded: list[dict[str, Any]] = []
     # The Rockchip journal stays until the installed state commits its transaction.
     rockchip_journal: dict[str, Any] | None = None
+    kept = _KeptRecords(paths)
     try:
         # Until the loop ends, a file checked again before anything was written is not read again. Each change to the
         # host starts with the host journal, which drops what was kept; before it an operation writes only to new
@@ -2427,6 +2536,9 @@ def apply_system_optimizations(
         for operation_id in selected_ids:
             started_at = _now()
             guarded = GUARDED_FILE_PATCHES.get(operation_id)
+            # The SHA-256 of a file whose record is another Valve Oil build's, taken back as Valve Oil's below. Its
+            # record is repaired by the action this run records for it, whether or not the file then changes.
+            repairing: str | None = None
             if operation_id in FLUIDD_BUNDLE_OPERATIONS and _fluidd_build_served(spec, root):
                 if operation_id in restore_preimages:
                     # Retirement is outside rollback, so the changes before it must restart cleanly first.
@@ -2496,10 +2608,13 @@ def apply_system_optimizations(
                     applied_any = True
                     continue
             if guarded is not None and _guarded_file_has_drift(operation_id, spec, root, restore_preimages, ledger.get("outcomes", {})):
-                if guarded.required:
-                    raise SystemOptimizationError(f"Required {guarded.label} was modified and was preserved.")
-                reporter.line(f"{guarded.label} was modified after install and was preserved.")
-                continue
+                repairing = _written_by_valve_oil(operation_id, spec=spec, root=root,
+                                                  preimage=restore_preimages[operation_id], kept=kept)
+                if repairing is None:
+                    if guarded.required:
+                        raise SystemOptimizationError(f"Required {guarded.label} was modified and was preserved.")
+                    reporter.line(f"{guarded.label} was modified after install and was preserved.")
+                    continue
             # What a file in a virtualenv needs before it is written: the virtualenv, and what the file imports.
             env_ready = {
                 moonraker_speedups.PATH_OPERATION: lambda: _moonraker_env_present(root) and _moonraker_speedups_current(spec, root),
@@ -3090,14 +3205,23 @@ def apply_system_optimizations(
                     continue
             elif not (probed_needs_apply if probed_needs_apply is not None else _operation_needs_apply(
                     operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates)):
-                if guarded is not None and operation_id in restore_preimages and not binary_adopted:
+                if guarded is not None and operation_id in restore_preimages and not binary_adopted and not repairing:
                     # A no-op must not adopt concurrent edits as a new owned file hash.
                     continue
-                status = "already_current"
+                status = "repaired" if repairing else "already_current"
                 if guarded is not None and not _map_path(root, guarded.file(spec)).exists():
                     status = "missing"
                     if guarded.missing_message:
                         reporter.line(guarded.missing_message)
+                postflight = (_postflight_operation(operation_id, paths=paths, spec=spec, root=root, run=run,
+                                                    block_qidi_updates=block_qidi_updates)
+                              if guarded is not None else "ok")
+                if repairing:
+                    if postflight.get("sha256") != repairing:
+                        # Changed since it was recognized: no longer known to be Valve Oil's.
+                        reporter.line(f"{guarded.label} was modified after install and was preserved.")
+                        continue
+                    reporter.line(_repaired_message(guarded, spec))
                 actions.append(
                     _action_record(
                         operation_id=operation_id,
@@ -3105,8 +3229,7 @@ def apply_system_optimizations(
                         started_at=started_at,
                         preimage=None,
                         desired=_desired(operation_id, spec),
-                        postflight=(_postflight_operation(operation_id, paths=paths, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates)
-                                    if guarded is not None else "ok"),
+                        postflight=postflight,
                         source=source,
                         reconciled=False,
                     )
@@ -3127,6 +3250,11 @@ def apply_system_optimizations(
                 )
                 if binary_original is not None:
                     binary_created.append(preimage)
+                if repairing and preimage.get("sha256") != repairing:
+                    # Changed since it was recognized: no longer known to be Valve Oil's.
+                    _discard_unreferenced_backups([preimage], restore_preimages, paths)
+                    reporter.line(f"{guarded.label} was modified after install and was preserved.")
+                    continue
             current_preimages[operation_id] = preimage
             _write_host_journal(
                 paths,
@@ -3136,17 +3264,42 @@ def apply_system_optimizations(
                 preimage=preimage,
                 preimages=current_preimages,
             )
-            _apply_operation(
-                operation_id,
-                paths=paths,
-                spec=spec,
-                root=root,
-                sudo_password=sudo_password,
-                run=run,
-                preimage=preimage,
-                restarts=restarts,
-                block_qidi_updates=block_qidi_updates,
-            )
+            try:
+                _apply_operation(
+                    operation_id,
+                    paths=paths,
+                    spec=spec,
+                    root=root,
+                    sudo_password=sudo_password,
+                    run=run,
+                    preimage=preimage,
+                    restarts=restarts,
+                    block_qidi_updates=block_qidi_updates,
+                )
+            except _FileRejected as exc:
+                # The host can't use the file, so it goes back as it was and the rest of the run goes ahead.
+                _restore_guarded_file_preimage(operation_id, preimage, paths=paths, root=root,
+                                               sudo_password=sudo_password, run=run, restarts=restarts)
+                del current_preimages[operation_id]
+                _settle_host_journal(paths, rockchip_journal)
+                _discard_unreferenced_backups([preimage], restore_preimages, paths)
+                reporter.line(exc.message)
+                if operation_id in restore_preimages:
+                    # The earlier release's file is back, and its outcome still describes it.
+                    continue
+                actions.append(
+                    _action_record(
+                        operation_id=operation_id,
+                        status="rejected",
+                        started_at=started_at,
+                        preimage=None,
+                        desired=_desired(operation_id, spec),
+                        postflight={"path": guarded.file(spec)},
+                        source=source,
+                        reconciled=False,
+                    )
+                )
+                continue
             postflight = _postflight_operation(
                 operation_id,
                 paths=paths,
@@ -3179,6 +3332,8 @@ def apply_system_optimizations(
             restore_preimages.setdefault(operation_id, preimage)
             _settle_host_journal(paths, rockchip_journal)
             applied_any = True
+            if repairing:
+                reporter.line(_repaired_message(guarded, spec))
         file_digest.end()
         restarts.flush()
         applied_any = _retire_services(
@@ -3523,6 +3678,13 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
             staged.unlink(missing_ok=True)
         else:
             run_sudo_ignore_failure(["rm", "-f", staged_path], run=run, password=sudo_password or "")
+    if guarded.check:
+        result = run_sudo(list(guarded.check), run=run, password=sudo_password or "", stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT)
+        if result.returncode != 0:
+            said = next((line.strip() for line in (result.stdout or "").splitlines() if line.strip()), "")
+            raise _FileRejected(f"`{' '.join(guarded.check)}` rejected the {guarded.label}"
+                                + (f" ({said})" if said else "") + f", so {path} was put back as it was.")
     if guarded.service_unit:
         # enable reads the unit file itself; each reload takes seconds on the printer, so one before the restarts
         # loads every new unit.
@@ -4230,7 +4392,8 @@ def _service_state_is_disabled(state: dict[str, Any]) -> bool:
 
 def _restart_service(service: str, *, paths: RuntimePaths, sudo_password: str | None, run, required: bool = False) -> None:
     # Klipper, Moonraker, and the touchscreen app are never restarted during a print (printer_disruption.py).
-    command = printer_disruption.systemctl(paths, "try-restart" if service in TRY_RESTART_SERVICES else "restart", service)
+    verb = "reload" if service in RELOAD_SERVICES else "try-restart" if service in TRY_RESTART_SERVICES else "restart"
+    command = printer_disruption.systemctl(paths, verb, service)
     if required:
         run_sudo_or_raise(command, messages.SYSTEM_OPTIMIZATIONS_FAILED, run=run, password=sudo_password or "")
     else:
@@ -4294,7 +4457,8 @@ class _ServiceRestarts:
             if service == KLIPPER_SERVICE and self._paths.restart_marker_path.exists():
                 continue
             if self._reporter is not None:
-                self._reporter.line(f"  Restarting {SERVICE_NAMES.get(service, service)}...")
+                action = "Reloading" if service in RELOAD_SERVICES else "Restarting"
+                self._reporter.line(f"  {action} {SERVICE_NAMES.get(service, service)}...")
             _restart_service(service, paths=self._paths, sudo_password=self._sudo_password, run=self._run,
                              required=pending[service])
             if service == MOONRAKER_SERVICE and not self._moonraker_answers() and pending[service]:
@@ -4871,7 +5035,7 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         remote_screen.NGINX_OPERATION,
     ]
     if enabled:
-        ids.extend(["dns", "apt_sources", "qidiclient_static_gifs", adb_usb_only.OPERATION])
+        ids.extend(["dns", "apt_sources", "qidiclient_static_gifs", adb_usb_only.OPERATION, sshd_limits.OPERATION])
         ids.extend(f"service_{service}" for service in spec.services.disable)
         # The unit goes after the modules it loads, so restoration stops it first.
         ids.extend([ZRAM_SWAP_OPERATION, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION])
@@ -4930,7 +5094,8 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         moonraker_fixes.PATH_OPERATION, klipper_jinja_cache.MODULE_OPERATION, klipper_jinja_cache.PATH_OPERATION,
         restart_on_exit.MOONRAKER_OPERATION, restart_on_exit.KLIPPER_OPERATION,
         webcam_id.OPERATION, wifi_wait.OPERATION, wifi_wait.RULE_OPERATION, *service_priority.SERVICES, *cpu_tuning.FILES, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION,
-        adb_usb_only.OPERATION, remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION, remote_screen.NGINX_OPERATION,
+        adb_usb_only.OPERATION, sshd_limits.OPERATION, remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION,
+        remote_screen.NGINX_OPERATION,
         addons_service.UNIT_OPERATION, addons_service.SERVER_OPERATION,
         status_service.UNIT_OPERATION, status_service.SERVER_OPERATION,
         ssh_console.SERVICE_OPERATION, ssh_console.SOCKET_OPERATION,
@@ -5433,6 +5598,7 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             zram_swap.UNIT_OPERATION,
             cpu_governor.OPERATION,
             adb_usb_only.OPERATION,
+            sshd_limits.OPERATION,
             FILAMENT_CONFIG_OPERATION,
             *STATIC_BUILDS,
             KLIPPER_TREE_OPERATION,

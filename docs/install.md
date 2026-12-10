@@ -35,21 +35,19 @@ It doesn't ask about the rest:
 
 ### Install from a USB drive
 
-The USB installer starts from QIDI's touchscreen app, so with the [VO screen](vo-screen.md#installing-from-a-usb-drive) on the touchscreen, switch to QIDI's app first.
-
 You can install from the touchscreen with a USB drive, without SSH or a computer at the printer:
 
 1. Download `valve-oil-usb-<version>.zip` from the [latest release](https://github.com/thelegendtubaguy/valve-oil/releases/latest).
 2. Extract it to the top folder of a FAT32 USB drive. The drive then has a `QD_Update` folder and a `valve-oil` folder. The same drive works on the Max 4, the Plus 5, and the Smart 5.
-3. Plug the drive into the printer. On the touchscreen, open **Firmware → Offline Update** and choose the Valve Oil package.
-4. QIDI's app installs the package and restarts. The touchscreen then shows Valve Oil's installer, which reads the printer's boards before it shows what it found. On the Smart 5 that takes about two minutes.
-5. Answer its questions, check the summary, and tap **Install**. Nothing changes before that tap. **Quit** on any screen before it gives the touchscreen back to QIDI's app.
+3. Plug the drive into the printer. With the [VO screen](vo-screen.md#installing-from-a-usb-drive) on the touchscreen, open **Settings → Updates** and tap **Install from USB drive**. With QIDI's app, open **Firmware → Offline Update** and choose the Valve Oil package, and QIDI's app installs the package and restarts.
+4. The touchscreen shows Valve Oil's installer, which reads the printer's boards before it shows what it found. On the Smart 5 that takes about two minutes.
+5. Answer its questions, check the summary, and tap **Install**. Nothing changes before that tap. **Quit** on any screen before it gives the touchscreen back to the app you chose.
 6. The install runs by itself. Keep the printer, and every QIDI Box, on.
 7. When it's done, take the drive out. The printer restarts by itself. Leaving the drive in is harmless.
 
 The installer saves its log on the drive as `valve-oil-install.log`, and on the printer in `~/printer_data/logs`. **Log** on any screen shows its last lines.
 
-QIDI's Offline Update empties QIDI's update folder, `/home/qidi/update`. The Valve Oil package puts QIDI's files back from the drive, whether you install or quit. When the drive has no copies for the printer's QIDI firmware, as an older drive may not, it uses the copy Valve Oil keeps on the printer, and the installer reads them from this project's mirror when there's no copy either. When none of those has them, the touchscreen says the folder was emptied and how to get QIDI's files back.
+QIDI's Offline Update empties QIDI's update folder, `/home/qidi/update`. Starting from the VO screen leaves it as it is. The Valve Oil package puts QIDI's files back from the drive, whether you install or quit. When the drive has no copies for the printer's QIDI firmware, as an older drive may not, it uses the copy Valve Oil keeps on the printer, and the installer reads them from this project's mirror when there's no copy either. When none of those has them, the touchscreen says the folder was emptied and how to get QIDI's files back.
 
 On an older QIDI firmware this release updates from, the [QIDI firmware update](#qidi-firmware-updates) runs first, from QIDI's package on the drive, with no network needed. That's why the download is about 600 MB.
 
@@ -107,6 +105,7 @@ Every install and update applies these. Each release is tested with them on. Uni
 - The printer's package sources pointed at Debian's official servers.
 - Unused services turned off: `xl2tpd`, `bluetooth`, and [QIDI's AI detection](settings.md#qidis-ai-detection), `algo_app`, on the Max 4, which runs it on the printer.
 - [ADB](#adb) taken off the network.
+- [Limits on SSH connections](#ssh-connection-limits) that haven't logged in yet, so a burst of them can't use up the printer's memory.
 - A fix for a broken QIDI boot service that left the printer's storage in slow synchronous mode.
 - Compressed swap in memory ([zram](#zram-swap)), so the printer doesn't run out of memory.
 - The CPU at full speed, so Klipper's short bursts of work don't start slowed down.
@@ -139,6 +138,14 @@ QIDI's system runs ADB (Android Debug Bridge) as `root`, with no password, on TC
 The installer takes ADB off the network. ADB over the USB-C port of the board inside the printer keeps working, as a way back onto a printer that has lost its network. Plug a cable from that port into a computer and run `adb shell`. A Mac's USB-C port may not see the board through a USB-C to USB-C cable. Use a USB-A port, or a USB-C to USB-A adapter.
 
 To check that ADB is off the network, run `sudo ss -tlnp | grep 5555` over SSH. It should print nothing.
+
+### SSH connection limits
+
+The printer lets at most 3 SSH connections wait to log in at once. It turns away half of the new connections while one is waiting and three quarters while two are, and drops a connection that hasn't logged in after 20 seconds. Each waiting connection holds several MB of the printer's memory, and a burst of them once stalled a Max 4's Klipper mid-print ([issue #594](https://github.com/thelegendtubaguy/valve-oil/issues/594)). Logged-in sessions don't count, so you can stay logged in from several places. A login with a key takes under a second, so one `ssh` or `scp` after another always gets in. Valve Oil UI's [SSH console](valve-oil-ui.md#ssh-console) isn't affected.
+
+Connections started at the same moment, such as a script's parallel `scp` commands, may be closed with `kex_exchange_identification: read: Connection reset by peer`. Run them one after another, retry, or share one connection with SSH's `ControlMaster` option.
+
+The limits are in `/etc/ssh/sshd_config.d/vo-limits.conf`. If you already have a file of that name, the installer keeps yours, and the printer runs without Valve Oil's limits. To see the limits in effect, run `sudo sshd -T | grep -E 'maxstartups|logingracetime'` over SSH.
 
 ### The `qidi` password
 

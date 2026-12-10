@@ -63,6 +63,8 @@ pub struct State {
     pub commands: Vec<String>,
     /// Fluidd's "Confirm emergency stop", shared with VO UI.
     pub confirm_estop: bool,
+    /// The printer's clock is 12-hour: Fluidd's time format is `hours12` (status/clock.rs in vo-services).
+    pub twelve_hour: bool,
     /// Fluidd's "Require confirm when activating FORCE_MOVE" turned off, shared with VO UI: "Move without homing"
     /// turns on without asking.
     pub skip_unhomed_warning: bool,
@@ -82,6 +84,8 @@ pub struct State {
     pub thumbs: HashMap<String, Thumb>,
     /// Moonraker has its Spoolman component.
     pub spoolman: bool,
+    /// Moonraker's timelapse is enabled in its settings, so a print keeps the case light on for its frames.
+    pub timelapse_enabled: bool,
     pub spool: Option<Spool>,
     /// The Files screen's folder, results, and thumbnails, and the print setup's file.
     pub files: super::files::Files,
@@ -102,7 +106,9 @@ impl State {
         let confirm = general["confirmOnEstop"].as_bool().unwrap_or(false);
         let skip = general["forceMoveToggleWarning"].as_bool() == Some(false);
         let presets = super::control::Preset::list(&v["dashboard"]["tempPresets"]);
+        let twelve = general["timeFormat"].as_str() == Some("hours12");
         let changed = self.identity.name != name
+            || self.twelve_hour != twelve
             || self.confirm_estop != confirm
             || self.skip_unhomed_warning != skip
             || self.presets != presets;
@@ -110,6 +116,7 @@ impl State {
             self.identity.name = name.to_string();
         }
         self.confirm_estop = confirm;
+        self.twelve_hour = twelve;
         self.skip_unhomed_warning = skip;
         self.presets = presets;
         changed

@@ -339,6 +339,12 @@ def main(argv: list[str] | None = None) -> int:
 
             def cli_main(*, argv, bundle_root):
                 return update_now_main(argv=argv[1:], bundle_root=bundle_root)
+        elif argv and argv[0] == "usb-start":
+            # The status service's USB install from the VO screen (installer/runtime/usb_start.py).
+            from installer.runtime.usb_start import main as usb_start_main
+
+            def cli_main(*, argv, bundle_root):
+                return usb_start_main(argv=argv[1:], bundle_root=bundle_root)
         elif argv and argv[0] == "thr-rescue":
             # vo-thr-firmware.service, after its THR tool step (installer/runtime/thr_firmware.py).
             from installer.runtime.thr_firmware import boot_main as thr_rescue_main

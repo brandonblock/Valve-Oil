@@ -6,7 +6,11 @@
 # root in a transient systemd unit:
 #   launch.sh launch <printer_data> <drive mount point> <bundle sha256> <qidi-client InvocationID at the hand-off>
 # It waits for QIDI's touchscreen app to restart after the package install, then stops the app and shows the starting
-# screen, so Valve Oil is on the touchscreen from then on. While Klipper starts, it removes the hand-off package's dpkg
+# screen, so Valve Oil is on the touchscreen from then on.
+#
+#   launch.sh start <printer_data> <drive mount point> <bundle sha256>
+# is the same run started from the VO screen (installer/runtime/usb_start.py stages the same files without QIDI's app):
+# no app restart to wait for and no hand-off package to remove. It stops whichever app is on the touchscreen. While Klipper starts, it removes the hand-off package's dpkg
 # record, gives the printer's user passwordless sudo for the unit's life, and unpacks the bundle the postinst copied into
 # the user's cache to ~/valve-oil as install-latest.sh does. Once Klipper is ready, it execs the installer's USB mode,
 # which drops root to the printer's user and takes the stopped app over (install_screen.held). A failure before that
@@ -156,8 +160,9 @@ fallback = ((4, screen.TEXT, "Starting the Valve Oil"), (4, screen.TEXT, "instal
 sys.exit(0 if screen.draw(screen.Image(Path(sys.argv[2]), fallback)) else 1)
 '
 
-# Stop the app the package install restarted and show the starting screen until the installer draws its own. Without
-# the screen's files, or when it can't be drawn, the app stays on, and the installer takes it over as before.
+# Stop the app the package install restarted, or with `start` whichever app is on the touchscreen, and show the
+# starting screen until the installer draws its own. Without the screen's files, or when it can't be drawn, the app
+# stays on, and the installer takes it over as before.
 show_starting_screen() {
   [ -f "$RUN_DIR/update_screen.py" ] && [ -f "$RUN_DIR/starting.png" ] \
     || { log "the hand-off has no starting screen; $TOUCHSCREEN stays on"; return 0; }
@@ -165,9 +170,10 @@ show_starting_screen() {
   mkdir -p "${stopped%/*}" && printf 'launch.sh\n' > "$stopped" && chown "$OWNER" "$stopped" \
     && printf '%s\n' "$stopped" > "$RUN_DIR/touchscreen" \
     || { rm -f "$stopped"; log "could not record the stopped app; $TOUCHSCREEN stays on"; return 0; }
-  if ! systemctl stop "$TOUCHSCREEN"; then
+  # shellcheck disable=SC2086 # one or two unit names
+  if ! systemctl stop $STOP_UNITS; then
     release_touchscreen
-    log "could not stop $TOUCHSCREEN; it stays on"
+    log "could not stop $STOP_UNITS; it stays on"
     return 0
   fi
   if "$SCREEN_PYTHON" -I -c "$DRAW_SCREEN" "$RUN_DIR" "$RUN_DIR/starting.png"; then
@@ -264,6 +270,8 @@ launch() {
   DRIVE=$2
   BUNDLE_SHA256=$3
   CLIENT=$4
+  # The app to stop for the starting screen: QIDI's, which the package install restarted, or for `start` whichever runs.
+  STOP_UNITS=${STOP_UNITS:-$TOUCHSCREEN}
   HOME_DIR=${PRINTER_DATA%/*}
   INSTALL_DIR=$HOME_DIR/$BUNDLE_NAME
   LOG=$PRINTER_DATA/logs/valve-oil-usb-handoff.log
@@ -279,10 +287,12 @@ launch() {
   OWNER="$3:$4"
   [ -n "$4" ] && [ "$3" != 0 ] || fail "could not find the user that owns $PRINTER_DATA"
 
-  wait_for_touchscreen
+  if [ "$MODE" = launch ]; then
+    wait_for_touchscreen
+  fi
   show_starting_screen
   wait_for_klipper
-  purge_handoff_package
+  [ "$MODE" = launch ] && purge_handoff_package
   grant_sudo
   unpack_bundle
   klipper_ready
@@ -295,13 +305,21 @@ launch() {
 case ${1:-} in
   launch)
     shift
+    MODE=launch
     launch "$@"
+    ;;
+  start)
+    shift
+    MODE=start
+    STOP_UNITS="vo-screen.service $TOUCHSCREEN"
+    launch "$1" "$2" "$3" ""
     ;;
   cleanup)
     cleanup
     ;;
   *)
-    echo "usage: $0 launch <printer_data> <drive> <bundle sha256> <qidi-client invocation> | cleanup" >&2
+    echo "usage: $0 launch <printer_data> <drive> <bundle sha256> <qidi-client invocation>" \
+      "| start <printer_data> <drive> <bundle sha256> | cleanup" >&2
     exit 2
     ;;
 esac

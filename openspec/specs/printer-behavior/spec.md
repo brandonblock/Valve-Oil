@@ -1329,12 +1329,27 @@ Valve Oil's configuration SHALL detect QIDI RS-485 Boxes, buffers, and racks wit
 - **THEN** nothing is recorded and the console asks for nothing, and a report written by `VO_RS_BOX_REPORT` lists them with the ids as salted hashes
 
 ### Requirement: RS-485 report keeps Klipper's main loop free
-Keeping the RS-485 report current SHALL hold Klipper's main loop only to read the printer's state. Hashing QIDI's modules, reading the kernel log, and writing the report SHALL happen outside it, and the hashes and kernel log SHALL be read again only when the modules or the USB serial devices change.
+Keeping the RS-485 report current, and writing it for `VO_RS_BOX_REPORT`, SHALL hold Klipper's main loop only to read the printer's state. Hashing QIDI's modules, reading the kernel log, and writing the report SHALL happen outside it, and the hashes and kernel log SHALL be read again only when the modules or the USB serial devices change.
 
 #### Scenario: Report rewritten while recording
 - **WHEN** RS-485 hardware is being recorded and the report is due
 - **THEN** Klipper's main loop reads the printer's state and moves on, and the report file is written without holding it
-- **AND** `VO_RS_BOX_REPORT`, and the report at shutdown, read the kernel log again and are written before they return
+
+#### Scenario: Report asked for
+- **WHEN** `VO_RS_BOX_REPORT` runs, while printing or not
+- **THEN** it reads the kernel log again and writes the report outside Klipper's main loop, and answers once the report is written
+- **AND** the report at shutdown reads the kernel log again and is written before Klipper goes on
+
+### Requirement: QIDI's config save without restart doesn't block Klipper
+QIDI's `SAVE_CONFIG_QD`, which QIDI's calibration macros and touchscreen use, SHALL write `printer.cfg` with QIDI's own checks, file contents, errors, and system-wide `sync`, without holding Klipper's main loop while it reads, parses, writes, and syncs. The command SHALL finish only once the file is written and on storage, and an error SHALL stop the command and the macro that ran it, as before.
+
+#### Scenario: QIDI calibration saves a value
+- **WHEN** a QIDI calibration macro runs `SAVE_CONFIG_QD` with a pending value
+- **THEN** Klipper's timers and heater checks keep running while it saves, and the next command runs once `printer.cfg` holds the value and is on storage
+
+#### Scenario: Save refused
+- **WHEN** `SAVE_CONFIG_QD` runs with a pending value that an included file also sets
+- **THEN** it stops with QIDI's error and `printer.cfg` is unchanged
 
 ### Requirement: QIDI RS-485 code stays off Klipper MCU ports
 Valve Oil's configuration SHALL keep QIDI's RS-485 code from opening a serial port that belongs to a Klipper MCU, and SHALL say in the console how to fix `[box485] serial_port`.
@@ -1848,7 +1863,7 @@ Klipper SHALL parse an extended command's parameters without Python's `shlex` wh
 - **THEN** it is parsed with `shlex` as before, including its errors
 
 ### Requirement: Blank script lines skipped
-Klipper SHALL skip blank lines from macros and scripts while the printer is ready, with the result its default handler gives them today. On QIDI's Klipper this SHALL apply only when the vendor function matches its original, listed as the upstream Klipper fixes are.
+Klipper SHALL skip blank lines from macros and scripts while the printer is ready, with the result its default handler gives them today. On QIDI's Klipper this SHALL apply only when the vendor function matches its original, listed as the upstream Klipper fixes are. Valve Oil's Klipper SHALL skip comment lines the same way, logging each at debug level as its default handler does.
 
 #### Scenario: Macro with blank lines
 - **WHEN** a macro renders blank lines between its commands while the printer is ready
@@ -1857,6 +1872,11 @@ Klipper SHALL skip blank lines from macros and scripts while the printer is read
 #### Scenario: Blank line while Klipper is not ready
 - **WHEN** a blank line arrives while the printer is not ready, or from a source that needs an acknowledgement
 - **THEN** it is handled as before
+
+#### Scenario: Comment lines in a print file
+- **WHEN** a print file or macro sends a line starting with `;` to Valve Oil's Klipper while the printer is ready
+- **THEN** the line produces no reply or error, as before, and is logged at debug level
+- **AND** from the console, which needs an acknowledgement, or while the printer is not ready, it is handled as before
 
 ### Requirement: Speed-only moves
 A `G1` or `G0` with `F` and no axis word SHALL set the G-code speed without queuing a move when the toolhead is where G-code last moved it. When something else has moved the toolhead since, when G-code's position has been read back from the move transforms since, or once a part of the print has been cancelled, it SHALL move as before. On QIDI's Klipper this SHALL apply only when the vendor `G1` handler matches its original.
@@ -2345,3 +2365,49 @@ Valve Oil SHALL report pending configuration changes when current saveable value
 - **WHEN** an operator removes a previously saved section
 - **THEN** its removal remains pending until it is absent from the persisted configuration
 - **AND** background saving supports removal of the final autosave section
+
+### Requirement: The print file shares the main loop
+On Valve Oil's Klipper, the print file's reader SHALL let Klipper's due timers and requests run once it has run lines for 25 ms since it last did, as well as at each read of the file, and the print SHALL make the same moves and steps at the same times.
+
+#### Scenario: Restart after a standstill
+- **WHEN** the toolhead primes its moves after an `M400`, a dwell, a heater wait or a tool change, and the reader runs lines without the toolhead pausing it
+- **THEN** heaters, MCU traffic and Moonraker requests run at least every 25 ms plus one line, instead of once per 8 KB of the file
+
+#### Scenario: Same print
+- **WHEN** a print file runs through Valve Oil's Klipper in batch mode
+- **THEN** every planned move and every step sent to the boards is the same as without the timed yield
+
+### Requirement: Motors off between prints
+Valve Oil configuration SHALL turn the motors off with `M84` once nothing has moved or run for the minutes `vo_motors_off_minutes` sets, unless a print is running or paused, and the console SHALL say so. It SHALL NOT change heaters, fans, or QIDI's idle timeout, and SHALL NOT move the bed first.
+
+#### Scenario: Idle after a move
+- **WHEN** a home, a manual move, or a calibration ends and nothing moves or runs for the set minutes with no print running or paused
+- **THEN** `M84` runs once and the console says the motors are off
+- **AND** heater targets and fan speeds are unchanged
+
+#### Scenario: Activity restarts the count
+- **WHEN** something moves or a command runs before the time is up
+- **THEN** the count starts again after it ends
+
+#### Scenario: A print in progress
+- **WHEN** a print is running or paused
+- **THEN** the motors stay on however long nothing moves
+
+#### Scenario: Something may still need the motors
+- **WHEN** the time is up while a command runs, a manual Z calibration is open, QIDI's Box code runs a flow or a tool change, or a Box slot motor is still turning
+- **THEN** the motors turn off only once that has ended
+
+#### Scenario: Motors already off
+- **WHEN** every motor is already off when the time is up
+- **THEN** nothing runs and the console says nothing
+
+### Requirement: Motors off setting
+The saved variable `vo_motors_off_minutes` SHALL be `0`, `5` (the default), `10`, `30`, or `60`, and any other value SHALL count as `5`. A change SHALL apply from the next move or command. Valve Oil UI and the VO screen SHALL show it in Settings → Printer as Never, 5, 10, 30, and 60 minutes.
+
+#### Scenario: Never
+- **WHEN** `vo_motors_off_minutes` is `0`
+- **THEN** the motors stay on until QIDI's idle timeout or the end of a print turns them off
+
+#### Scenario: A value the settings don't offer
+- **WHEN** `vo_motors_off_minutes` is `15`
+- **THEN** the motors turn off after 5 minutes, and Valve Oil UI and the VO screen show 5 minutes

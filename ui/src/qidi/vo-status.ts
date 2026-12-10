@@ -35,7 +35,7 @@ export type VoJobState = 'running' | 'succeeded' | 'failed'
 /** Which run an update result came from: Update now, the automatic update, or the installer run by hand. */
 export type VoRunKind = 'update_now' | 'automatic' | 'install' | 'other'
 /** What the status service ran for a browser: Update now, or Uninstall. */
-export type VoJobKind = 'update_now' | 'uninstall' | 'screen'
+export type VoJobKind = 'update_now' | 'uninstall' | 'screen' | 'usb_install'
 
 /**
  * Where the printer's time zone came from, while it's still the zone Valve Oil set: looked up from the printer's public
@@ -893,7 +893,7 @@ const parseJob = (value: unknown): VoStatusJob | null => {
 
   return {
     id: text(value.id),
-    kind: value.kind === 'uninstall' || value.kind === 'screen' ? value.kind : 'update_now',
+    kind: value.kind === 'uninstall' || value.kind === 'screen' || value.kind === 'usb_install' ? value.kind : 'update_now',
     state: value.state as VoJobState,
     started_at: optionalText(value.started_at),
     finished_at: optionalText(value.finished_at),
@@ -1014,8 +1014,9 @@ const canContinueRun = (run: VoStatusRun): boolean => run.state === 'failed' && 
  */
 const updateView = (status: VoStatus): VoUpdateView | null => {
   const { run } = status
-  // An uninstall isn't an update; it has a screen of its own. A touchscreen switch is shown where it was asked for.
-  const job = status.job?.kind === 'uninstall' || status.job?.kind === 'screen' ? null : status.job
+  // An uninstall isn't an update; it has a screen of its own. A touchscreen switch is shown where it was asked for, and
+  // so is the VO screen's start of the USB installer, whose install then shows as any install's progress does.
+  const job = status.job?.kind === 'update_now' ? status.job : null
   const jobStarted = time(job?.started_at ?? null)
   const jobFinished = time(job?.finished_at ?? null)
   const runStarted = time(run?.started_at ?? null)

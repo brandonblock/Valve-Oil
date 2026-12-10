@@ -43,6 +43,7 @@ struct syncemitter {
     int have_work;
     double bg_gen_steps_time;
     uint64_t bg_flush_clock, bg_clear_history_clock;
+    int bg_partial;
     int32_t bg_result;
 };
 
@@ -96,7 +97,10 @@ se_generate_steps(struct syncemitter *se)
     if (ret)
         return ret;
     // Flush steps
-    ret = stepcompress_flush(se->sc, flush_clock);
+    if (se->bg_partial)
+        ret = stepcompress_flush_partial(se->sc, flush_clock);
+    else
+        ret = stepcompress_flush(se->sc, flush_clock);
     if (ret)
         return ret;
     // Clear history
@@ -136,7 +140,8 @@ se_background_thread(void *data)
 // Signal background thread to start step generation
 static void
 se_start_gen_steps(struct syncemitter *se, double gen_steps_time
-                   , uint64_t flush_clock, uint64_t clear_history_clock)
+                   , uint64_t flush_clock, uint64_t clear_history_clock
+                   , int partial)
 {
     if (!se->sc || !se->sk)
         return;
@@ -146,6 +151,7 @@ se_start_gen_steps(struct syncemitter *se, double gen_steps_time
     se->bg_gen_steps_time = gen_steps_time;
     se->bg_flush_clock = flush_clock;
     se->bg_clear_history_clock = clear_history_clock;
+    se->bg_partial = partial;
     se->have_work = 1;
     pthread_mutex_unlock(&se->lock);
     pthread_cond_signal(&se->cond);
@@ -396,10 +402,14 @@ steppersyncmgr_alloc_steppersync(struct steppersyncmgr *ssm)
     return ss;
 }
 
-// Generate and flush steps
+// Generate and flush steps. Valve Oil: with 'partial', the next call
+// generates the rest of the same span, so each stepper leaves queued a move
+// that may continue into it, and splitting the span doesn't change how its
+// steps are grouped into moves.
 struct syncemitter * __visible
 steppersyncmgr_gen_steps(struct steppersyncmgr *ssm, double flush_time
-                         , double gen_steps_time, double clear_history_time)
+                         , double gen_steps_time, double clear_history_time
+                         , int partial)
 {
     struct steppersync *ss;
     // Prepare trapqs for step generation
@@ -419,7 +429,8 @@ steppersyncmgr_gen_steps(struct steppersyncmgr *ssm, double flush_time
         uint64_t clear_clock = clock_from_time(&ss->ce, clear_history_time);
         struct syncemitter *se;
         list_for_each_entry(se, &ss->se_list, ss_node) {
-            se_start_gen_steps(se, gen_steps_time, flush_clock, clear_clock);
+            se_start_gen_steps(se, gen_steps_time, flush_clock, clear_clock
+                               , partial);
         }
     }
     // Wait for step generation threads to complete

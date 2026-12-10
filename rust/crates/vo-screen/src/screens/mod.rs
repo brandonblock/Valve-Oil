@@ -222,7 +222,7 @@ pub fn status_line(s: &State) -> String {
 fn printing_line(s: &State, job: &Job, pct: f64) -> String {
     match job.state {
         JobState::Printing => match job.remaining(s.meta.get(&job.filename)) {
-            Some(left) => format!("Printing · {pct}% · done at {}", format::clock(s.now + left)),
+            Some(left) => format!("Printing · {pct}% · done at {}", format::clock(s.now + left, s.twelve_hour)),
             None => format!("Printing · {pct}%"),
         },
         _ => format!("Printing · {pct}%"),
@@ -248,6 +248,9 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
         Tab::Box => qbox::title(&view.qbox).map(|t| (t, Action::Box(qbox::BoxAction::Back))),
         Tab::Home if !printing => {
             view.preheat.as_ref().map(|_| ("Preheat".into(), Action::Preheat(preheat::Act::Back)))
+        }
+        Tab::Control if view.control.light_picker => {
+            Some(("RGB effect".into(), Action::Control(control::Act::RgbPicker(false))))
         }
         _ => None,
     };

@@ -52,10 +52,10 @@ export function zoneGroups(zones: string[], current: string): { region: string; 
   return [...[...groups].map(([region, names]) => ({ region, zones: names })), { region: 'UTC', zones: [isUtc(current) ? current : UTC_ZONE] }]
 }
 
-/** The time in `zone` at `now`, on a 24-hour clock: "14:32". Null when the browser doesn't know the zone. */
-export function zoneClock(zone: string, now: Date = new Date()): string | null {
+/** The time in `zone` at `now`, as `locale` writes it: "14:32" in en-GB. Null when the browser doesn't know the zone. */
+export function zoneClock(zone: string, locale: string, now: Date = new Date()): string | null {
   try {
-    return new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now)
+    return new Intl.DateTimeFormat(locale, { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(now)
   } catch {
     return null
   }

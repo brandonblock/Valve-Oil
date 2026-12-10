@@ -9,6 +9,8 @@ package, which QIDI's offline update then installs with dpkg; the hand-off packa
 installer/usb/postinst; and valve-oil-restore/, which the postinst reads and then removes:
 
     printer                  the printer's id in installer/package.yaml
+    version                  the Valve Oil release the drive carries, which the VO screen's start compares with the
+                             installed one (installer/runtime/usb_start.py)
     zip                      this zip's name, by which the postinst finds the drive in the mount table
     valve-oil.tar.gz.sha256  the bundle's SHA-256
     launch.sh                installer/usb/launch.sh, which the postinst starts as its own systemd unit
@@ -234,7 +236,8 @@ def starting_screen(printer, version: str) -> bytes:
 
 
 def printer_zip(*, printer_id: str, zip_name: str, deb: bytes, deb_file: str, bundle_sha256: str,
-                restore_sets: list[tuple[str, dict[str, bytes]]], starting_png: bytes | None = None) -> bytes:
+                restore_sets: list[tuple[str, dict[str, bytes]]], starting_png: bytes | None = None,
+                version: str | None = None) -> bytes:
     """One printer's zip: the 99.99.99.99 manifest, the hand-off package, and valve-oil-restore/ with each set and,
     given starting_png, the starting screen."""
     buffer = io.BytesIO()
@@ -243,6 +246,8 @@ def printer_zip(*, printer_id: str, zip_name: str, deb: bytes, deb_file: str, bu
         _write(archive, deb_file, deb, compress=zipfile.ZIP_STORED)
         _write(archive, f"{HANDOFF_FOLDER}/printer", f"{printer_id}\n".encode())
         _write(archive, f"{HANDOFF_FOLDER}/zip", f"{zip_name}\n".encode())
+        if version is not None:
+            _write(archive, f"{HANDOFF_FOLDER}/version", f"{version}\n".encode())
         _write(archive, f"{HANDOFF_FOLDER}/{ARCHIVE_NAME}.sha256", f"{bundle_sha256}  {ARCHIVE_NAME}\n".encode())
         _write(archive, f"{HANDOFF_FOLDER}/launch.sh", (USB_SOURCE / "launch.sh").read_bytes(), mode=0o755)
         if starting_png is not None:
@@ -280,7 +285,8 @@ def build_image(manifest, *, bundle_archive: Path, image: Path, label: str, cach
             _write(archive, f"{QD_UPDATE}/{zip_name}",
                    printer_zip(printer_id=printer.id, zip_name=zip_name, deb=deb, deb_file=deb_file,
                                bundle_sha256=bundle_sha256, restore_sets=sets,
-                               starting_png=starting_screen(printer, manifest.package.version)),
+                               starting_png=starting_screen(printer, manifest.package.version),
+                               version=manifest.package.version),
                    compress=zipfile.ZIP_STORED)
         info = zipfile.ZipInfo(BUNDLE_ON_DRIVE, date_time=ZIP_TIMESTAMP)
         info.external_attr = 0o100644 << 16

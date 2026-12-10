@@ -6,9 +6,10 @@
 
 use super::{App, Event, Req};
 use crate::data::commands;
+use crate::data::lights;
 use crate::data::printer::Klippy;
 use crate::data::status_service::{self, Answer};
-use crate::data::system::ScreenPrefs;
+use crate::data::system::{ScreenPrefs, Versions};
 use crate::data::time_zone;
 use crate::data::vo_status::{self, parse_job};
 use crate::data::wifi;
@@ -38,11 +39,13 @@ pub enum Call {
     AutoUpdate,
     Uninstall,
     Screen,
+    UsbInstall,
     Wifi,
     WifiScan,
     WifiJoin,
     TimeZone,
     SetTimeZone,
+    SetClock,
 }
 
 /// A status-service answer, from its thread.
@@ -84,6 +87,62 @@ pub struct Local {
     sliding: bool,
     /// The brightness the backlight was last set to.
     backlight: Option<f64>,
+    /// Standby case-light lifecycle: tracks sleep turn-off, external overrides, and pending restore retries.
+    caselight_sleep: CaselightSleep,
+    /// True while a `SET_PIN` restore command is in flight to Moonraker.
+    caselight_restore_inflight: bool,
+    /// Waiting for a fresh `machine.timelapse.get_settings` reply before deciding whether standby turns the light off.
+    caselight_sleep_pending: bool,
+    /// True once `configfile.settings` has been loaded for the current Klipper session.
+    settings_ready: bool,
+    /// Whether Moonraker reported the `timelapse` component on connect.
+    has_timelapse: bool,
+    /// True while `machine.timelapse.get_settings` is in flight.
+    timelapse_inflight: bool,
+    /// Whether a print was running at the previous tick, to refresh timelapse settings on print start.
+    was_printing: bool,
+    /// Valve Oil's status was asked for once at start, to say why a USB installer this screen started didn't take the
+    /// touchscreen over (the launcher starts the VO screen again when it fails), and its answer came.
+    start_asked: bool,
+    start_answered: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaselightSleep {
+    /// Standby did not turn the case light off (or it was already restored or changed externally).
+    Idle,
+    /// Standby sent `SET_PIN 0` and is waiting for Klipper to report `value <= 0`.
+    TurningOff,
+    /// Klipper confirmed `value <= 0` after standby turned the case light off.
+    Off,
+    /// Wake or startup requested restoring the light, waiting until Moonraker, Klipper, and settings are ready.
+    PendingRestore,
+}
+
+impl CaselightSleep {
+    fn is_slept(self) -> bool {
+        matches!(self, CaselightSleep::TurningOff | CaselightSleep::Off)
+    }
+
+    fn needs_restore(self) -> bool {
+        self != CaselightSleep::Idle
+    }
+
+    /// Updates sleep state from a live `output_pin caselight` status notification while asleep.
+    /// Returns `true` if an external change cancelled the pending wake restore.
+    fn on_status_while_asleep(&mut self, value: f64) -> bool {
+        match (*self, value > 0.0) {
+            (CaselightSleep::TurningOff, false) => {
+                *self = CaselightSleep::Off;
+                false
+            }
+            (CaselightSleep::Off, true) => {
+                *self = CaselightSleep::Idle;
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Local {
@@ -104,6 +163,15 @@ impl Local {
             held_standby: false,
             sliding: false,
             backlight: None,
+            caselight_sleep: CaselightSleep::Idle,
+            caselight_restore_inflight: false,
+            caselight_sleep_pending: false,
+            settings_ready: false,
+            has_timelapse: false,
+            timelapse_inflight: false,
+            was_printing: false,
+            start_asked: false,
+            start_answered: false,
         }
     }
 }
@@ -133,6 +201,7 @@ pub fn answer(ask: &Ask, undo_os: bool) -> (Call, &'static str, Value) {
         Ask::UpdateNow => (Call::UpdateNow, "update-now", json!({})),
         Ask::Uninstall => (Call::Uninstall, "uninstall", json!({ "keep_system_optimizations": !undo_os })),
         Ask::Screen(app) => (Call::Screen, "screen", json!({ "use": app, "source": "screen" })),
+        Ask::UsbInstall(zip) => (Call::UsbInstall, "usb-install", json!({ "zip": zip })),
     }
 }
 
@@ -189,10 +258,14 @@ impl App {
         }
     }
 
-    fn print_active(&self) -> bool {
+    fn print_paused(&self) -> bool {
+        self.state.printer.text("print_stats", "state") == "paused"
+    }
+
+    fn print_running(&self) -> bool {
         let p = &self.state.printer;
-        matches!(p.text("print_stats", "state"), "printing" | "paused")
-            || p.get("virtual_sdcard", "is_active").as_bool() == Some(true)
+        let state = p.text("print_stats", "state");
+        state == "printing" || (state != "paused" && p.get("virtual_sdcard", "is_active").as_bool() == Some(true))
     }
 
     fn visible_pane(&self) -> Option<Pane> {
@@ -257,7 +330,12 @@ impl App {
             || klipper::shown(&self.state)
             || u.expect_update
             || u.running()
-            || u.uninstall_job.as_ref().is_some_and(|j| j.state == "running");
+            || u.uninstall_job.as_ref().is_some_and(|j| j.state == "running")
+            || u.usb_job.as_ref().is_some_and(|j| j.state == "running");
+        if !self.sys.start_asked && self.state.connected && !self.sys.status_busy {
+            self.sys.start_asked = true;
+            self.poll_status();
+        }
         if wanted && !self.sys.status_wanted {
             self.state.system.updates.fresh = false;
             self.poll_status();
@@ -275,21 +353,43 @@ impl App {
             self.load_wifi();
         }
 
-        // Standby: after the sleep time without a touch, only between prints and while Klipper is ready.
-        // The probe Z offset notice wakes it too, and keeps it lit until it's acknowledged.
-        let busy = self.print_active()
-            || self.state.printer.klippy != Klippy::Ready
-            || !self.state.connected
-            || self.probe_notice_shown();
-        if busy {
+        // Standby: after the sleep time without a touch while Klipper is ready and Moonraker is connected, between
+        // prints unless `sleep_during_print` is on. A paused print wakes it, and so does the probe Z offset notice,
+        // which keeps it lit until it's acknowledged.
+        let print_paused = self.print_paused();
+        let print_running = self.print_running();
+        if print_running && !self.sys.was_printing {
+            self.refresh_timelapse();
+        }
+        self.sys.was_printing = print_running;
+
+        let can_sleep = can_enter_standby(
+            self.state.printer.klippy == Klippy::Ready,
+            self.state.connected,
+            print_paused,
+            print_running,
+            self.state.system.prefs.sleep_during_print,
+        ) && !self.probe_notice_shown();
+        if !can_sleep {
             self.sys.active_at = now;
         }
-        if self.view.standby && (busy || minutes == 0) && (!self.sys.held_standby || self.probe_notice_shown()) {
+        if self.view.standby && (!can_sleep || minutes == 0) && (!self.sys.held_standby || self.probe_notice_shown()) {
             self.view.standby = false;
+            self.sys.caselight_sleep_pending = false;
             self.sys.active_at = now;
             self.dirty = true;
+            self.wake_caselight();
             self.woke();
+        } else if self.view.standby
+            && print_running
+            && self.state.timelapse_enabled
+            && self.sys.caselight_sleep.is_slept()
+        {
+            // A timelapse print started while the screen was already asleep: restore the case light.
+            self.sys.caselight_sleep_pending = false;
+            self.wake_caselight();
         } else if !self.view.standby
+            && can_sleep
             && minutes > 0
             && now.duration_since(self.sys.active_at) >= Duration::from_secs(minutes as u64 * 60)
         {
@@ -302,6 +402,18 @@ impl App {
             self.pressed = None;
             self.sys.standby_key = None;
             self.dirty = true;
+            if print_running
+                && self.sys.has_timelapse
+                && self.state.system.prefs.caselight_sleep
+                && lights::has_caselight(&self.state.printer)
+                && lights::caselight_on(&self.state.printer)
+            {
+                // Re-read timelapse settings right before turning off the light during a print.
+                self.sys.caselight_sleep_pending = true;
+                self.refresh_timelapse();
+            } else {
+                self.sleep_caselight(print_running);
+            }
             self.saver_load();
             self.apply_backlight();
         }
@@ -315,7 +427,9 @@ impl App {
             self.sys.held_standby = false;
             if self.view.standby {
                 self.view.standby = false;
+                self.sys.caselight_sleep_pending = false;
                 self.dirty = true;
+                self.wake_caselight();
                 self.woke();
                 return true;
             }
@@ -388,6 +502,134 @@ impl App {
         }
     }
 
+    fn persist_caselight_slept(&mut self, slept: bool) {
+        if self.state.connected {
+            let call = commands::caselight_slept(slept);
+            self.request(call.method, call.params, Req::CaselightBg);
+        }
+    }
+
+    fn sleep_caselight(&mut self, print_running: bool) {
+        if self.sys.caselight_sleep != CaselightSleep::Idle {
+            return;
+        }
+        let has_light = lights::has_caselight(&self.state.printer);
+        let value = self.state.printer.num(lights::CASELIGHT_PIN, "value").unwrap_or(0.0);
+        if should_sleep_caselight(
+            self.state.system.prefs.caselight_sleep,
+            print_running,
+            self.state.timelapse_enabled,
+            has_light,
+            value,
+        ) {
+            self.sys.caselight_sleep = CaselightSleep::TurningOff;
+            let call = lights::set_caselight(0.0);
+            self.request(call.method, call.params, Req::CaselightBg);
+            self.persist_caselight_slept(true);
+        }
+    }
+
+    fn wake_caselight(&mut self) {
+        if !self.sys.caselight_sleep.needs_restore() {
+            return;
+        }
+        self.sys.caselight_sleep = CaselightSleep::PendingRestore;
+        self.try_restore_caselight();
+    }
+
+    fn try_restore_caselight(&mut self) {
+        if self.sys.caselight_sleep != CaselightSleep::PendingRestore
+            || self.sys.caselight_restore_inflight
+            || !self.state.connected
+            || self.state.printer.klippy != Klippy::Ready
+            || !self.sys.settings_ready
+        {
+            return;
+        }
+        if !lights::has_caselight(&self.state.printer) {
+            self.sys.caselight_sleep = CaselightSleep::Idle;
+            self.persist_caselight_slept(false);
+            return;
+        }
+        self.sys.caselight_restore_inflight = true;
+        let call = lights::set_caselight(lights::caselight_scale(&self.state.printer));
+        self.request(call.method, call.params, Req::CaselightRestore);
+    }
+
+    pub(super) fn caselight_restore_done(&mut self, ok: bool, error: Option<&str>) {
+        self.sys.caselight_restore_inflight = false;
+        if ok {
+            if self.sys.caselight_sleep == CaselightSleep::PendingRestore {
+                self.sys.caselight_sleep = CaselightSleep::Idle;
+                self.persist_caselight_slept(false);
+            }
+        } else if let Some(msg) = error {
+            self.note(format_args!("caselight restore failed: {msg}"));
+        }
+    }
+
+    pub(super) fn caselight_status_changed(&mut self, value: f64) {
+        if self.view.standby && self.sys.caselight_sleep.on_status_while_asleep(value) {
+            self.persist_caselight_slept(false);
+        }
+    }
+
+    pub(super) fn caselight_slept_loaded(&mut self, slept: bool) {
+        if slept && self.sys.caselight_sleep == CaselightSleep::Idle && !self.view.standby {
+            self.sys.caselight_sleep = CaselightSleep::PendingRestore;
+            self.try_restore_caselight();
+        }
+    }
+
+    pub(super) fn caselight_settings_ready(&mut self) {
+        self.sys.settings_ready = true;
+        self.try_restore_caselight();
+    }
+
+    pub(super) fn caselight_klippy_lost(&mut self) {
+        self.sys.settings_ready = false;
+    }
+
+    pub(super) fn caselight_disconnected(&mut self) {
+        self.sys.settings_ready = false;
+        self.sys.caselight_restore_inflight = false;
+        self.sys.timelapse_inflight = false;
+        self.sys.caselight_sleep_pending = false;
+    }
+
+    pub(super) fn timelapse_component(&mut self, present: bool) {
+        self.sys.has_timelapse = present;
+        if present {
+            self.refresh_timelapse();
+        } else {
+            self.state.timelapse_enabled = false;
+        }
+    }
+
+    fn refresh_timelapse(&mut self) {
+        if self.state.connected && self.sys.has_timelapse && !self.sys.timelapse_inflight {
+            self.sys.timelapse_inflight = true;
+            self.request("machine.timelapse.get_settings", Value::Null, Req::Timelapse);
+        }
+    }
+
+    pub(super) fn timelapse_reply(&mut self, v: Option<&Value>) {
+        self.sys.timelapse_inflight = false;
+        if let Some(v) = v {
+            self.state.timelapse_enabled = v["enabled"].as_bool().unwrap_or(false);
+        }
+        let print_running = self.print_running();
+        if std::mem::take(&mut self.sys.caselight_sleep_pending) && self.view.standby {
+            self.sleep_caselight(print_running);
+        } else if self.view.standby
+            && print_running
+            && self.state.timelapse_enabled
+            && self.sys.caselight_sleep.is_slept()
+        {
+            self.wake_caselight();
+        }
+    }
+
     pub(super) fn apply_backlight(&mut self) {
         let pct = self.backlight_target();
         if self.sys.backlight == Some(pct) {
@@ -407,6 +649,9 @@ impl App {
         let prefs = v.map(ScreenPrefs::from_value).unwrap_or_default();
         if prefs != self.state.system.prefs {
             self.state.system.prefs = prefs;
+            if !self.state.system.prefs.caselight_sleep && self.sys.caselight_sleep.is_slept() {
+                self.wake_caselight();
+            }
             self.dirty = true;
         }
         self.apply_backlight();
@@ -457,11 +702,32 @@ impl App {
                 tz.error.clear();
                 self.status_call(Call::SetTimeZone, "time-zone", Some(json!({ "zone": name })));
             }
+            Act::Clock(pick) => {
+                let tz = &mut self.state.system.time_zone;
+                if tz.clock_setting.is_some() {
+                    return;
+                }
+                tz.clock_setting = Some(pick.clone());
+                tz.clock_error.clear();
+                self.status_call(Call::SetClock, "clock", Some(json!({ "clock": pick })));
+            }
             Act::Brightness | Act::Stay => {}
             Act::Sleep(m) => {
                 self.state.system.prefs.sleep_minutes = m;
                 self.send(commands::screen_sleep(m));
             }
+            Act::SleepDuringPrint(enabled) => {
+                self.state.system.prefs.sleep_during_print = enabled;
+                self.send(commands::screen_sleep_during_print(enabled));
+            }
+            Act::CaselightSleep(enabled) => {
+                self.state.system.prefs.caselight_sleep = enabled;
+                if !enabled {
+                    self.wake_caselight();
+                }
+                self.send(commands::caselight_sleep(enabled));
+            }
+            Act::MotorsOff(m) => self.send(commands::motors_off_minutes(m)),
             Act::SaverPicker(open) => {
                 local.picker = open;
                 if open {
@@ -528,6 +794,19 @@ impl App {
                 }
             }
             Act::UndoOs => local.undo_os = !local.undo_os,
+            Act::UsbInstall => {
+                let u = &self.state.system.updates;
+                let zip = u.status.as_ref().and_then(|st| st.usb_drive.as_ref()).map(|d| d.zip.clone());
+                if let Some(zip) = zip.filter(|_| !u.usb_disabled()) {
+                    local.ask = Some(Ask::UsbInstall(zip));
+                }
+            }
+            Act::CloseUsb => {
+                let now = crate::data::format::now();
+                let u = &mut self.state.system.updates;
+                u.usb_closed = u.usb(now).map(|j| j.id);
+                u.usb_job = None;
+            }
             Act::DismissResult(id) => self.state.system.updates.dismissed.push(id),
             Act::CloseUninstall => {
                 let u = &mut self.state.system.updates;
@@ -585,6 +864,7 @@ impl App {
                     Ask::UpdateNow => !u.update_now_disabled(),
                     Ask::Uninstall => !u.uninstall_disabled(),
                     Ask::Screen(_) => !u.screen_disabled(),
+                    Ask::UsbInstall(_) => !u.usb_disabled(),
                 };
                 if !allowed {
                     return;
@@ -592,6 +872,7 @@ impl App {
                 match &ask {
                     Ask::UpdateNow => u.update_now_pending = true,
                     Ask::Uninstall => u.uninstall_pending = true,
+                    Ask::UsbInstall(_) => u.usb_pending = true,
                     Ask::Screen(app) => {
                         u.screen_request = Some(app.clone());
                         u.screen_error.clear();
@@ -733,6 +1014,30 @@ impl App {
                 }
                 self.poll_status();
             }
+            Call::UsbInstall => {
+                let u = &mut self.state.system.updates;
+                u.usb_pending = false;
+                match r.result.as_ref().ok().filter(|a| ok(a)).and_then(|a| parse_job(&a.body["job"])) {
+                    Some(job) => {
+                        if let Some(st) = u.status.as_mut() {
+                            st.busy = st.busy || job.state == "running";
+                            st.job = Some(job.clone());
+                        }
+                        u.usb_job = Some(job);
+                    }
+                    None => {
+                        let (e, b) = refusal(&r.result);
+                        u.error = if b.is_empty() {
+                            format!("The USB installer couldn't start: {e}")
+                        } else {
+                            let reasons: Vec<String> = b.iter().map(|b| vo_status::sentence(&b.message)).collect();
+                            format!("The USB installer couldn't start. {}", reasons.join(" "))
+                        };
+                        u.blocked_by.clear();
+                    }
+                }
+                self.poll_status();
+            }
             Call::Screen => {
                 let u = &mut self.state.system.updates;
                 u.screen_request = None;
@@ -814,6 +1119,22 @@ impl App {
                     crate::data::format::zone_changed();
                 }
             }
+            Call::SetClock => {
+                let tz = &mut self.state.system.time_zone;
+                tz.clock_setting = None;
+                match r.result.as_ref().ok().filter(|a| ok(a)).and_then(|a| vo_status::parse_clock(&a.body["clock"])) {
+                    Some(clock) => {
+                        self.state.twelve_hour = clock.twelve_hour;
+                        if let Some(st) = self.state.system.updates.status.as_mut() {
+                            st.clock = Some(clock);
+                        }
+                    }
+                    None => {
+                        let (e, _) = refusal(&r.result);
+                        tz.clock_error = e;
+                    }
+                }
+            }
             Call::WifiScan | Call::WifiJoin => {
                 let join = r.call == Call::WifiJoin;
                 let n = &mut self.state.system.network;
@@ -883,12 +1204,30 @@ impl App {
                         }
                     }
                     u.expect_update = st.busy;
+                    if let Some(clock) = st.clock {
+                        self.state.twelve_hour = clock.twelve_hour;
+                    }
                     if let (Some(mine), Some(job)) = (u.uninstall_job.as_mut(), st.job.as_ref()) {
                         if job.id == mine.id {
                             *mine = job.clone();
                         }
                     }
+                    if let (Some(mine), Some(job)) = (u.usb_job.as_mut(), st.job.as_ref()) {
+                        if job.id == mine.id {
+                            *mine = job.clone();
+                        }
+                    }
                     u.status = Some(st);
+                    // The first answer after start: a USB installer started from here that is still starting, or
+                    // didn't take the touchscreen over, shows on Settings → Updates.
+                    if !self.sys.start_answered {
+                        self.sys.start_answered = true;
+                        if let Some(job) = u.usb(now) {
+                            u.usb_job = Some(job);
+                            self.view.tab = crate::screens::Tab::Settings;
+                            self.view.settings.pane = Pane::Updates;
+                        }
+                    }
                     u.fresh = true;
                     u.unavailable = false;
                     u.failures = 0;
@@ -942,12 +1281,12 @@ impl App {
                     }
                 }
                 let versions = &mut self.state.system.versions;
-                versions.klipper = v["software_version"].as_str().map(String::from).or(versions.klipper.take());
+                versions.klipper = Versions::klipper(&v).or(versions.klipper.take());
                 versions.hostname = v["hostname"].as_str().map(String::from).or(versions.hostname.take());
             }
             MrReq::ServerInfo => {
                 let versions = &mut self.state.system.versions;
-                versions.moonraker = v["moonraker_version"].as_str().map(String::from).or(versions.moonraker.take());
+                versions.moonraker = Versions::moonraker(&v).or(versions.moonraker.take());
             }
         }
     }
@@ -966,6 +1305,82 @@ mod tests {
             answer(&Ask::Screen("qidi".into()), true),
             (Call::Screen, "screen", json!({"use": "qidi", "source": "screen"}))
         );
+        assert_eq!(
+            answer(&Ask::UsbInstall("QD_MAX4_ValveOil_26.12.11.1.zip".into()), true),
+            (Call::UsbInstall, "usb-install", json!({"zip": "QD_MAX4_ValveOil_26.12.11.1.zip"}))
+        );
+    }
+
+    /// `seconds` since the epoch as the status service writes times.
+    fn utc(seconds: f64) -> String {
+        let (days, rest) = ((seconds as i64).div_euclid(86_400), (seconds as i64).rem_euclid(86_400));
+        // Howard Hinnant's civil_from_days.
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = doy - (153 * mp + 2) / 5 + 1;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = yoe + era * 400 + i64::from(month <= 2);
+        format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest / 60 % 60, rest % 60)
+    }
+
+    #[test]
+    fn the_usb_installer_is_asked_for_once_then_started_and_its_refusal_said() {
+        let mut app = app("tests/fixtures/settings-updates-usb-newer.json");
+        app.settings_act(Act::UsbInstall);
+        assert_eq!(app.view.settings.ask, Some(Ask::UsbInstall("QD_MAX4_ValveOil_26.12.11.1.zip".into())));
+        app.settings_act(Act::Confirm);
+        assert!(app.state.system.updates.usb_pending && app.state.system.updates.usb_disabled());
+        let job = json!({"job": {"id": "usb-1", "kind": "usb_install", "state": "running", "started_at": null,
+                                 "finished_at": null, "log": [], "message": "", "run_id": null}});
+        app.status_reply(Reply { call: Call::UsbInstall, result: Ok(Answer { status: 202, body: job }) });
+        let u = &app.state.system.updates;
+        assert!(!u.usb_pending);
+        assert_eq!(u.usb(crate::data::format::now()).map(|j| j.state), Some("running".into()));
+
+        let mut app = app_with_usb_refused();
+        assert_eq!(
+            app.state.system.updates.error,
+            "The USB installer couldn't start. A print is running, paused, or starting."
+        );
+        app.settings_act(Act::CloseUsb);
+        assert!(app.state.system.updates.usb(crate::data::format::now()).is_none());
+    }
+
+    fn app_with_usb_refused() -> App {
+        let mut app = app("tests/fixtures/settings-updates-usb-newer.json");
+        app.settings_act(Act::UsbInstall);
+        app.settings_act(Act::Confirm);
+        let body = json!({"error": "The USB installer can't start: a print is running, paused, or starting.",
+                          "blocked_by": [{"code": "printing", "message": "a print is running, paused, or starting"}]});
+        app.status_reply(Reply { call: Call::UsbInstall, result: Ok(Answer { status: 409, body }) });
+        app
+    }
+
+    #[test]
+    fn a_usb_installer_that_failed_after_this_screen_stopped_shows_on_updates_when_it_starts_again() {
+        let now = crate::data::format::now();
+        for (finished, shown) in [(now - 60.0, true), (now - 3600.0, false)] {
+            let mut app = app("tests/fixtures/settings-updates-usb-newer.json");
+            app.view.tab = crate::screens::Tab::Home;
+            app.view.settings.pane = Pane::Screen;
+            let mut body: Value =
+                serde_json::from_str(include_str!("../../tests/fixtures/settings-updates-usb-newer.json")).unwrap();
+            body["vo_status"]["job"] = json!({"id": "usb-1", "kind": "usb_install", "state": "failed",
+                "started_at": utc(finished - 30.0), "finished_at": utc(finished), "log": [],
+                "message": "could not unpack the bundle", "run_id": null});
+            let body = body["vo_status"].clone();
+            app.status_reply(Reply { call: Call::Status, result: Ok(Answer { status: 200, body: body.clone() }) });
+            assert_eq!(app.view.tab == crate::screens::Tab::Settings, shown);
+            assert_eq!(app.state.system.updates.usb(now).is_some(), shown);
+            // Only the first answer after start opens Updates.
+            app.view.tab = crate::screens::Tab::Home;
+            app.status_reply(Reply { call: Call::Status, result: Ok(Answer { status: 200, body }) });
+            assert_eq!(app.view.tab, crate::screens::Tab::Home);
+        }
     }
 
     #[test]
@@ -980,11 +1395,229 @@ mod tests {
         assert_eq!(refusal(&Err("status service: refused".into())).0, "status service: refused");
     }
 
+    fn app(fixture: &str) -> App {
+        use crate::data::moonraker::Moonraker;
+        use crate::ui::frame::MemoryPanel;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mr = Moonraker::start(
+            std::path::PathBuf::from("/nonexistent/vo-screen-clock-test.sock"),
+            tx.clone(),
+            Event::Moonraker,
+        );
+        let mut app = App::new(Box::new(MemoryPanel::new(800, 480)), mr, tx, Instant::now());
+        let (state, view) = crate::fixture::load(std::path::Path::new(fixture)).unwrap();
+        app.state = state;
+        app.view = view;
+        app
+    }
+
+    #[test]
+    fn a_clock_pick_goes_to_the_status_service_and_its_answer_sets_the_clock() {
+        let mut app = app("tests/fixtures/settings-about-12-hour.json");
+        assert!(app.state.twelve_hour);
+        app.settings_act(Act::Clock("24".into()));
+        assert_eq!(app.state.system.time_zone.clock_setting.as_deref(), Some("24"));
+        // A second tap while the first is on its way does nothing.
+        app.settings_act(Act::Clock("12".into()));
+        assert_eq!(app.state.system.time_zone.clock_setting.as_deref(), Some("24"));
+        let body = json!({"clock": {"hours": 24, "follows_zone": false, "country": "US", "zone_hours": 12}});
+        app.status_reply(Reply { call: Call::SetClock, result: Ok(Answer { status: 200, body }) });
+        assert_eq!(app.state.system.time_zone.clock_setting, None);
+        assert!(!app.state.twelve_hour);
+        let clock = app.state.system.updates.status.as_ref().and_then(|st| st.clock).unwrap();
+        assert!(!clock.follows_zone && clock.zone_twelve_hour);
+        // A refusal is said under the row, and the clock stays.
+        app.settings_act(Act::Clock("zone".into()));
+        let body = json!({"error": "Moonraker didn't answer, so the clock wasn't changed."});
+        app.status_reply(Reply { call: Call::SetClock, result: Ok(Answer { status: 503, body }) });
+        assert_eq!(app.state.system.time_zone.clock_error, "Moonraker didn't answer, so the clock wasn't changed.");
+        assert!(!app.state.twelve_hour);
+    }
+
     #[test]
     fn warms_every_settings_tab_and_the_keyboard() {
         let views = warm_views();
         assert_eq!(views.len(), 5);
         assert!(views.iter().all(|v| v.tab == Tab::Settings));
         assert!(views.last().unwrap().settings.edit.is_some());
+    }
+}
+
+fn can_enter_standby(
+    klippy_ready: bool,
+    connected: bool,
+    print_paused: bool,
+    print_running: bool,
+    sleep_during_print: bool,
+) -> bool {
+    klippy_ready && connected && !print_paused && (!print_running || sleep_during_print)
+}
+
+fn should_sleep_caselight(
+    caselight_sleep: bool,
+    print_running: bool,
+    timelapse_enabled: bool,
+    has_caselight: bool,
+    caselight_value: f64,
+) -> bool {
+    caselight_sleep && has_caselight && caselight_value > 0.0 && !(print_running && timelapse_enabled)
+}
+
+#[cfg(test)]
+mod caselight_tests {
+    use super::{can_enter_standby, should_sleep_caselight, CaselightSleep};
+
+    #[test]
+    fn sleeps_caselight_when_idle_or_printing_without_timelapse() {
+        assert!(should_sleep_caselight(true, false, false, true, 1.0));
+        assert!(should_sleep_caselight(true, false, true, true, 1.0));
+        assert!(should_sleep_caselight(true, true, false, true, 1.0));
+    }
+
+    #[test]
+    fn keeps_caselight_for_timelapse_or_when_off_or_disabled() {
+        assert!(!should_sleep_caselight(true, true, true, true, 1.0));
+        assert!(!should_sleep_caselight(false, false, false, true, 1.0));
+        assert!(!should_sleep_caselight(true, false, false, false, 1.0));
+        assert!(!should_sleep_caselight(true, false, false, true, 0.0));
+    }
+
+    #[test]
+    fn paused_print_prevents_standby_even_when_sleep_during_print_is_on() {
+        assert!(can_enter_standby(true, true, false, false, false));
+        assert!(!can_enter_standby(true, true, false, true, false));
+        assert!(can_enter_standby(true, true, false, true, true));
+        assert!(!can_enter_standby(true, true, true, false, true));
+        assert!(!can_enter_standby(true, true, true, true, true));
+        assert!(!can_enter_standby(false, true, false, false, true));
+        assert!(!can_enter_standby(true, false, false, false, true));
+    }
+
+    #[test]
+    fn caselight_sleep_state_tracks_confirmation_and_external_override() {
+        let mut st = CaselightSleep::TurningOff;
+        // Touch before Klipper reports 0 still needs restore.
+        assert!(st.needs_restore());
+        // Klipper confirming our own SET_PIN 0 moves to Off without cancelling restore.
+        assert!(!st.on_status_while_asleep(0.0));
+        assert_eq!(st, CaselightSleep::Off);
+        assert!(st.needs_restore());
+        // Someone turning the light on from elsewhere while asleep cancels the restore.
+        assert!(st.on_status_while_asleep(1.0));
+        assert_eq!(st, CaselightSleep::Idle);
+        assert!(!st.needs_restore());
+        // Turning it back off from elsewhere leaves it Idle so waking doesn't turn it back on.
+        assert!(!st.on_status_while_asleep(0.0));
+        assert_eq!(st, CaselightSleep::Idle);
+    }
+}
+
+#[cfg(test)]
+mod caselight_app_tests {
+    use super::super::tests::app;
+    use super::*;
+    use crate::data::moonraker::Incoming;
+    use crate::panel::touch::Touch;
+    use serde_json::json;
+
+    fn count(app: &App, f: fn(&Req) -> bool) -> usize {
+        app.pending.values().filter(|r| f(r)).count()
+    }
+
+    fn restores(app: &App) -> usize {
+        count(app, |r| matches!(r, Req::CaselightRestore))
+    }
+
+    /// An idle printer with its case light on, settings read, asleep long enough to sleep at `now`.
+    fn lit(now: Instant) -> App {
+        let mut app = app();
+        app.state.connected = true;
+        app.state.printer.klippy = Klippy::Ready;
+        app.state.printer.objects.push(lights::CASELIGHT_PIN.into());
+        app.notify(
+            "notify_status_update",
+            json!([{"print_stats": {"state": "standby"}, lights::CASELIGHT_PIN: {"value": 1.0}}]),
+        );
+        app.reply(Req::Settings, json!({"status": {"configfile": {"settings": {}}}}));
+        app.view.standby = false;
+        app.sys.active_at = now - Duration::from_secs(11 * 60);
+        app
+    }
+
+    fn reply_restore(app: &mut App) {
+        let id = *app.pending.iter().find(|(_, r)| matches!(r, Req::CaselightRestore)).unwrap().0;
+        app.moonraker(Incoming::Reply { id, result: Ok(json!("ok")) });
+    }
+
+    #[test]
+    fn a_wake_while_moonraker_is_gone_restores_the_light_once_it_is_back() {
+        let now = Instant::now();
+        let mut app = lit(now);
+        app.system_tick(now);
+        assert!(app.view.standby);
+        assert_eq!(app.sys.caselight_sleep, CaselightSleep::TurningOff);
+        app.notify("notify_status_update", json!([{lights::CASELIGHT_PIN: {"value": 0.0}}]));
+        assert_eq!(app.sys.caselight_sleep, CaselightSleep::Off);
+
+        app.moonraker(Incoming::Disconnected);
+        app.system_tick(now);
+        assert!(!app.view.standby, "the drop wakes the screen");
+        assert_eq!(app.sys.caselight_sleep, CaselightSleep::PendingRestore, "kept until the restore is sent");
+        assert_eq!(restores(&app), 0);
+
+        app.moonraker(Incoming::Connected);
+        assert_eq!(restores(&app), 0, "not before Klipper's settings are read again");
+        app.reply(Req::Settings, json!({"status": {"configfile": {"settings": {}}}}));
+        assert_eq!(restores(&app), 1);
+        reply_restore(&mut app);
+        assert_eq!(app.sys.caselight_sleep, CaselightSleep::Idle);
+    }
+
+    #[test]
+    fn a_touch_before_klipper_reports_the_light_off_still_restores_it() {
+        let now = Instant::now();
+        let mut app = lit(now);
+        app.system_tick(now);
+        assert!(app.wake(&Touch::Down(10.0, 10.0), now));
+        assert_eq!(restores(&app), 1);
+    }
+
+    #[test]
+    fn a_light_changed_elsewhere_while_asleep_is_left_alone() {
+        let now = Instant::now();
+        let mut app = lit(now);
+        app.system_tick(now);
+        app.notify("notify_status_update", json!([{lights::CASELIGHT_PIN: {"value": 0.0}}]));
+        app.notify("notify_status_update", json!([{lights::CASELIGHT_PIN: {"value": 1.0}}]));
+        app.notify("notify_status_update", json!([{lights::CASELIGHT_PIN: {"value": 0.0}}]));
+        app.wake(&Touch::Down(10.0, 10.0), now);
+        assert_eq!(restores(&app), 0);
+    }
+
+    #[test]
+    fn a_restart_while_asleep_restores_the_light_from_the_saved_state() {
+        let mut app = app();
+        app.state.connected = true;
+        app.state.printer.klippy = Klippy::Ready;
+        app.state.printer.objects.push(lights::CASELIGHT_PIN.into());
+        app.view.standby = false;
+        app.reply(Req::CaselightSlept, json!({"value": true}));
+        assert_eq!(restores(&app), 0, "not before Klipper's settings are read");
+        app.reply(Req::Settings, json!({"status": {"configfile": {"settings": {}}}}));
+        assert_eq!(restores(&app), 1);
+    }
+
+    #[test]
+    fn a_paused_print_wakes_the_screen_with_sleep_during_prints_on() {
+        let now = Instant::now();
+        let mut app = lit(now);
+        app.state.system.prefs.sleep_during_print = true;
+        app.notify("notify_status_update", json!([{"print_stats": {"state": "printing"}}]));
+        app.system_tick(now);
+        assert!(app.view.standby);
+        app.notify("notify_status_update", json!([{"print_stats": {"state": "paused"}}]));
+        app.system_tick(now);
+        assert!(!app.view.standby);
+        assert_eq!(restores(&app), 1);
     }
 }

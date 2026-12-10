@@ -1,7 +1,9 @@
 //! Settings → Updates (mockup `SettingsUpdates`): Valve Oil's release and whether it's up to date, Check now and
 //! Update now (Continue for an interrupted firmware update) with the printer's reasons when they can't start,
 //! automatic and experimental updates, an install's steps while one runs, the last update's result, and Uninstall.
-//! Everything goes through the status service as VO UI's Updates screen does.
+//! Everything goes through the status service as VO UI's Updates screen does. With a USB drive holding Valve Oil in
+//! the printer, a card above Uninstall offers its installer (mockups `usb-*`, OpenSpec change
+//! `vo-screen-usb-install`), which VO UI doesn't, since the installer asks its questions on the touchscreen.
 
 use super::{para, row, Act};
 use crate::data::format;
@@ -22,13 +24,25 @@ const GAP: f32 = 12.0;
 const DONT_POWER_OFF: &str = "Don't turn the printer off until it finishes.";
 
 pub fn draw(ui: &mut Ui<Action>, s: &State) {
+    body(ui, s);
+    if let Some(job) = s.system.updates.usb(s.now) {
+        usb_sheet(ui, s, &job);
+    }
+}
+
+fn body(ui: &mut Ui<Action>, s: &State) {
     let u = &s.system.updates;
     if let Some(job) = u.uninstall() {
         uninstall_card(ui, &job);
         return;
     }
     let c = CONTENT;
-    let card = valve_oil_card(ui, s, u);
+    let drive = u.status.as_ref().and_then(|st| st.usb_drive.as_ref().map(|d| (st, d)));
+    // The reason under the drive's release takes two lines only where the page has room for them.
+    let usb_h = drive.map(|(st, d)| usb_height(ui, st, d, 2)).unwrap_or(0.0);
+    let usb_h = if usb_h > USB_ROOM { drive.map(|(st, d)| usb_height(ui, st, d, 1)).unwrap_or(0.0) } else { usb_h };
+    let usb_room = if usb_h > 0.0 { usb_h + GAP } else { 0.0 };
+    let card = valve_oil_card(ui, s, u, usb_room);
     let y = card.bottom() + GAP;
     let progress = u.status.as_ref().and_then(|st| st.progress.as_ref()).filter(|p| p.state == "running");
     let update = u.status.as_ref().and_then(|st| st.update()).filter(|up| up.state == "running");
@@ -42,8 +56,12 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
     }
     // The mockup's 68 px rows, or 60 when the first card has grown into their room.
     let button = Rect::new(c.x, c.bottom() - 52.0, c.w, 52.0);
-    let row_h = if y + 137.0 + GAP <= button.y { 68.0 } else { 60.0 };
+    let row_h = if y + 137.0 + GAP + usb_room <= button.y { 68.0 } else { 60.0 };
     let toggles = toggles_card(ui, Rect::new(c.x, y, c.w, row_h), u);
+    let above = match drive {
+        Some((st, d)) => usb_card(ui, Rect::new(c.x, toggles.bottom() + GAP, c.w, usb_h), st, d, u),
+        None => toggles,
+    };
 
     // Uninstall, at the bottom, with why it can't start now above it where there's room.
     let Some(offer) = u.status.as_ref().and_then(|st| st.uninstall.clone()) else { return };
@@ -52,7 +70,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
         let text = vo_status::uninstall_blocked_text(&offer.blocked_by);
         let style = TextStyle::new(13.0, 400);
         let lines = widgets::wrap(ui, &text, &style, c.w, 2);
-        let room = ((button.y - 8.0 - toggles.bottom() - 8.0) / lh(13.0)).floor().max(0.0) as usize;
+        let room = ((button.y - 8.0 - above.bottom() - 8.0) / lh(13.0)).floor().max(0.0) as usize;
         let n = lines.len().min(room);
         let top = button.y - 8.0 - n as f32 * lh(13.0);
         para(ui, c.x, top, c.w, &text, style, ink_3, n);
@@ -77,7 +95,7 @@ fn headline(ui: &Ui<Action>, u: &Updates, st: &Status) -> (&'static str, crate::
 }
 
 /// The first card: Valve Oil's release, whether it's up to date, and Check now and Update now.
-fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates) -> Rect {
+fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) -> Rect {
     let c = CONTENT;
     let t = ui.theme;
     let (ink, ink_2, ink_3, warn, bad, good) = (t.ink, t.ink_2, t.ink_3, t.warn, t.bad, t.good);
@@ -123,7 +141,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates) -> Rect {
     if let Some(up) = &result {
         let mut text = vo_status::result_title(up);
         if let Some(f) = up.finished_at {
-            text += &format!(" · {}", format::clock(f));
+            text += &format!(" · {}", format::clock(f, s.twelve_hour));
         }
         if !up.step_label.is_empty() {
             text += &format!(". It stopped at: {}.", up.step_label);
@@ -177,7 +195,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates) -> Rect {
     let head_h = lh(11.0) + lh(22.0) + lh(14.0);
     let note_style = TextStyle::new(13.0, 400);
     // Room left with the toggles card (rows 60 tall) and Uninstall under this card.
-    let budget = c.h - 32.0 - head_h - 6.0 - GAP - 121.0 - GAP - 52.0 - 8.0;
+    let budget = c.h - 32.0 - head_h - 6.0 - GAP - 121.0 - GAP - usb_room - 52.0 - 8.0;
     let mut note_lines: Vec<(Vec<String>, crate::gfx::color::Color, Option<String>)> = Vec::new();
     let mut used = 0.0;
     for (text, color, close) in &notes {
@@ -249,6 +267,154 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates) -> Rect {
         widgets::button(ui, b, ButtonKind::Plain, label, Action::Settings(Act::CheckNow), enabled);
     }
     r
+}
+
+const USB_BUTTON: &str = "Install from USB drive";
+const USB_CHECKING: &str = "Checking the drive…";
+/// The USB card's room on the page: under the first card at its smallest and the toggles' 60 px rows, above
+/// Uninstall.
+const USB_ROOM: f32 = CONTENT.h - 104.0 - GAP - 121.0 - GAP - GAP - 52.0;
+
+/// The USB card's height: its label, the release, and the reason under it when there's one.
+fn usb_height(ui: &Ui<Action>, st: &Status, d: &vo_status::UsbDrive, max_lines: usize) -> f32 {
+    let lines = vo_status::usb_reason(st, d)
+        .map(|r| widgets::wrap(ui, &r, &TextStyle::new(13.0, 400), usb_text_w(ui, d), max_lines).len())
+        .unwrap_or(0);
+    (24.0 + lh(11.0) + lh(19.0) + lines as f32 * lh(13.0)).max(if usb_offered(d) { 76.0 } else { 0.0 })
+}
+
+/// The installer can be started from the card: the drive is checked and nothing stands in the way.
+fn usb_offered(d: &vo_status::UsbDrive) -> bool {
+    d.state == "ready" && d.start.allowed
+}
+
+/// Room for the card's text: the card less its sides, the drive's icon, and the button or the checking line.
+fn usb_text_w(ui: &Ui<Action>, d: &vo_status::UsbDrive) -> f32 {
+    let right = if usb_offered(d) {
+        32.0 + ui.measure(USB_BUTTON, &TextStyle::new(15.0, widgets::CONTROL)) + 16.0
+    } else if d.state == "checking" {
+        18.0 + 8.0 + ui.measure(USB_CHECKING, &TextStyle::new(14.0, 400)) + 16.0
+    } else {
+        0.0
+    };
+    CONTENT.w - 32.0 - 22.0 - 16.0 - right
+}
+
+/// The USB drive's card (mockups `usb-newer` to `usb-checking`): the drive's release against the installed one, and
+/// Install from USB drive while it can start, or why it can't in its place.
+fn usb_card(ui: &mut Ui<Action>, r: Rect, st: &Status, d: &vo_status::UsbDrive, u: &Updates) -> Rect {
+    let t = ui.theme;
+    let (ink, ink_2, ink_3, accent_ink, warn) = (t.ink, t.ink_2, t.ink_3, t.accent_ink, t.warn);
+    widgets::card(ui, r);
+    let inner = r.inset_xy(16.0, 12.0);
+    ui.push(Step::Icon { icon: Icon::HardDrive, x: inner.x, y: r.center_y() - 11.0, size: 22.0, color: ink_2 });
+    let x = inner.x + 22.0 + 16.0;
+    let text_w = usb_text_w(ui, d);
+    let reason = vo_status::usb_reason(st, d);
+    let max_lines = if r.h >= usb_height(ui, st, d, 2) { 2 } else { 1 };
+    let reason_lines = reason
+        .as_ref()
+        .map(|r| widgets::wrap(ui, r, &TextStyle::new(13.0, 400), text_w, max_lines))
+        .unwrap_or_default();
+    let h = lh(11.0) + lh(19.0) + reason_lines.len() as f32 * lh(13.0);
+    let mut y = r.center_y() - h / 2.0;
+    widgets::section_label(ui, x, y, "USB drive");
+    y += lh(11.0);
+    let vw = widgets::text(ui, x, y, lh(19.0), &d.release, TextStyle::new(19.0, BOLD), ink);
+    let tag = match (d.state.as_str(), d.compared.as_deref()) {
+        ("older" | "mixed", _) => None,
+        (_, Some("newer")) => Some(("Newer", accent_ink)),
+        (_, Some("same")) => Some(("Installed", ink_3)),
+        _ => None,
+    };
+    if let Some((tag, color)) = tag {
+        let base = crate::gfx::text::baseline(y, lh(19.0), 19.0);
+        widgets::text_runs(ui, x + vw, base, &[(tag, TextStyle::new(14.0, SEMIBOLD), color, 8.0)]);
+    }
+    y += lh(19.0);
+    let reason_color = if matches!(d.state.as_str(), "older" | "mixed") { warn } else { ink_3 };
+    for l in &reason_lines {
+        widgets::text(ui, x, y, lh(13.0), l, TextStyle::new(13.0, 400), reason_color);
+        y += lh(13.0);
+    }
+    if usb_offered(d) {
+        let w = 32.0 + ui.measure(USB_BUTTON, &TextStyle::new(15.0, widgets::CONTROL));
+        let b = Rect::new(inner.right() - w, r.center_y() - 26.0, w, 52.0);
+        let kind = if d.compared.as_deref() == Some("newer") { ButtonKind::Primary } else { ButtonKind::Plain };
+        let label = Label::new(USB_BUTTON, 15.0);
+        widgets::button(ui, b, kind, label, Action::Settings(Act::UsbInstall), !u.usb_disabled());
+    } else if d.state == "checking" {
+        let style = TextStyle::new(14.0, 400);
+        let tw = ui.measure(USB_CHECKING, &style);
+        let tx = inner.right() - tw;
+        widgets::text(ui, tx, r.center_y() - lh(14.0) / 2.0, lh(14.0), USB_CHECKING, style, ink_2);
+        let icon =
+            Step::Icon { icon: Icon::LoaderCircle, x: tx - 26.0, y: r.center_y() - 9.0, size: 18.0, color: ink_2 };
+        ui.push(icon);
+    }
+    r
+}
+
+/// Over Updates while the USB installer starts, until the VO screen is stopped for it (mockup `usb-starting`), or
+/// when it didn't start, with why (`usb-failed`).
+fn usb_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
+    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    let t = ui.theme;
+    let (ink, ink_2, accent_ink, bad) = (t.ink, t.ink_2, t.accent_ink, t.bad);
+    widgets::dim(ui, screen);
+    ui.hit(screen, Action::Settings(Act::Stay));
+    let w = 460.0;
+    let body_style = TextStyle::new(15.0, 400);
+    if job.state == "failed" {
+        let text = if job.message.is_empty() {
+            "The USB installer stopped before it started.".to_string()
+        } else {
+            vo_status::sentence(&job.message)
+        };
+        let lines = widgets::wrap(ui, &text, &body_style, w - 40.0, 6);
+        let h = 20.0 + lh(20.0) + 12.0 + lines.len() as f32 * lh(15.0) + 20.0 + 56.0 + 20.0;
+        let r = screen.center(w, h);
+        widgets::card(ui, r);
+        let inner = r.inset(20.0);
+        ui.push(Step::Icon { icon: Icon::CircleX, x: inner.x, y: inner.y + 4.0, size: 22.0, color: bad });
+        let title = "The USB installer didn't start";
+        widgets::text_fit(
+            ui,
+            inner.x + 30.0,
+            inner.y,
+            lh(20.0),
+            title,
+            TextStyle::new(20.0, BOLD),
+            ink,
+            inner.w - 30.0,
+        );
+        let mut y = inner.y + lh(20.0) + 12.0;
+        for l in &lines {
+            widgets::text(ui, inner.x, y, lh(15.0), l, body_style, ink_2);
+            y += lh(15.0);
+        }
+        let b = Rect::new(inner.x, r.bottom() - 20.0 - 56.0, inner.w, 56.0);
+        widgets::button(ui, b, ButtonKind::Plain, Label::new("Close", 16.0), Action::Settings(Act::CloseUsb), true);
+        return;
+    }
+    let release = s.system.updates.status.as_ref().and_then(|st| st.usb_drive.as_ref()).map(|d| d.release.clone());
+    let line = match release.filter(|r| !r.is_empty()) {
+        Some(r) => format!("Copying Valve Oil {r} from the drive…"),
+        None => "Copying Valve Oil from the drive…".to_string(),
+    };
+    let h = 24.0 + 36.0 + 12.0 + lh(20.0) + 12.0 + lh(15.0) + 24.0;
+    let r = screen.center(w, h);
+    widgets::card(ui, r);
+    let inner = r.inset(24.0);
+    ui.push(Step::Icon { icon: Icon::LoaderCircle, x: r.center_x() - 18.0, y: inner.y, size: 36.0, color: accent_ink });
+    let mut y = inner.y + 36.0 + 12.0;
+    let title = "Starting the USB installer";
+    let style = TextStyle::new(20.0, BOLD);
+    let tw = ui.measure(title, &style).min(inner.w);
+    widgets::text_fit(ui, r.center_x() - tw / 2.0, y, lh(20.0), title, style, ink, inner.w);
+    y += lh(20.0) + 12.0;
+    let lw = ui.measure(&line, &body_style).min(inner.w);
+    widgets::text_fit(ui, r.center_x() - lw / 2.0, y, lh(15.0), &line, body_style, ink_2, inner.w);
 }
 
 /// Automatic and experimental updates.

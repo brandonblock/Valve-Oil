@@ -147,6 +147,18 @@ When a print stops on an error, such as a failed probe during print start, the h
 
 Cancelling from Fluidd or Valve Oil UI while print start meshes the bed ends the mesh within a few seconds. `CANCEL_PRINT` typed in the console still waits for the command running to finish.
 
+## A print that pauses on its own
+
+When a print pauses without you asking, the printer plays the [load alert](qidi-box.md#load-alert)'s tune on its beeper and breathes the RGB light amber, a second after the pause, again 20 seconds later, then every 45 seconds for 5 minutes. It stops when you resume or cancel. Valve Oil UI's Home and the VO screen's Printing screen say why the print paused and what to do:
+
+- The external spool ran out at the toolhead. Load it, then resume. With a Box attached you can also continue from a Box slot. See [When the external spool runs out](qidi-box.md#when-the-external-spool-runs-out).
+- A Box slot ran out. See [When a slot runs out during a print](qidi-box.md#when-a-slot-runs-out-during-a-print).
+- The Box couldn't reload after a slot ran out, or a Box step stopped, with the Box's error.
+- A motor slipped. **Resume** homes X and Y first.
+- The print file or a macro paused, such as a filament change at a layer.
+
+Your own pause stays quiet: **Pause** in Valve Oil UI, the VO screen, Fluidd, or QIDI's app, and `PAUSE`, `M601`, or `M25` typed alone in a console. A pause that QIDI's automatic reload takes over from by itself doesn't sound either. The tune and the light are the load alert's, so turning them off under **Alerts** in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) silences both.
+
 ## Long pauses
 
 A print left paused for 72 hours is cancelled, as Fluidd's **Cancel** does, and the console says why. Moving the toolhead during the pause starts the count again.
@@ -160,6 +172,12 @@ SAVE_VARIABLE VARIABLE=vo_pause_timeout_hours VALUE=24
 It applies from the next pause.
 
 When the printer has sat idle for 12 hours with no print paused, QIDI's idle timeout turns the heaters and the part fan off, and the console says so.
+
+## Motors off between prints
+
+Five minutes after the last move or command, the motors turn off unless a print is running or paused, and the console says so. This follows a home, a move, a calibration, or a Box load as well as a print. The bed stays where it is, as at the end of a print, and the mainboard fan, which runs while the Z motors are on, stops with them. Heaters and fans are left as they are. Home again before moving the toolhead.
+
+Choose 5, 10, 30, or 60 minutes, or **Never**, under **Motors off when idle** in Valve Oil UI's Settings → Printer or the VO screen's Settings → Printer. A change applies from the next move or command. **Never** leaves the motors on until QIDI's 12-hour idle timeout turns them off with the heaters.
 
 ## Cleaning the nozzle outside a print
 

@@ -1,11 +1,12 @@
 //! Settings (mockups `SettingsScreen`, `SettingsUpdates`, `SettingsNetwork`, `NameEdit`, and `WifiJoin`, approved
 //! 2026-12-06): tabs in the top bar for the screen and the printer's identity, Valve Oil's updates and uninstall, the
-//! network, and the time zone and versions, with the on-screen keyboard for the printer's name and a Wi-Fi password. Each does what VO
+//! network, Valve Oil's printer settings, and the time zone and versions, with the on-screen keyboard for the printer's name and a Wi-Fi password. Each does what VO
 //! UI's Settings, Updates, and Network do, through the same Moonraker calls and status-service actions.
 
 pub mod about;
 pub mod edit;
 pub mod network;
+pub mod printer;
 pub mod saver;
 pub mod screen;
 pub mod time_zone;
@@ -29,6 +30,7 @@ pub enum Pane {
     Screen,
     Updates,
     Network,
+    Printer,
     About,
 }
 
@@ -57,6 +59,8 @@ pub enum Ask {
     Uninstall,
     /// Put this app on the touchscreen (`valve_oil` or `qidi`).
     Screen(String),
+    /// Open the USB installer from the drive's package with this name in its QD_Update folder.
+    UsbInstall(String),
 }
 
 /// About's Time zone page: the region shown, the first place shown, and that row when a drag began.
@@ -87,6 +91,7 @@ impl Local {
         let pane = match v["pane"].as_str() {
             Some("updates") => Pane::Updates,
             Some("network") => Pane::Network,
+            Some("printer") => Pane::Printer,
             Some("about") => Pane::About,
             _ => Pane::Screen,
         };
@@ -106,6 +111,7 @@ impl Local {
         let ask = match v["ask"].as_str() {
             Some("update_now") => Some(Ask::UpdateNow),
             Some("uninstall") => Some(Ask::Uninstall),
+            Some("usb_install") => Some(Ask::UsbInstall(String::new())),
             Some(s) => s.strip_prefix("screen:").map(|app| Ask::Screen(app.to_string())),
             None => None,
         };
@@ -127,6 +133,10 @@ pub enum Act {
     /// The brightness slider; the app reads where along it from the touch.
     Brightness,
     Sleep(u32),
+    SleepDuringPrint(bool),
+    CaselightSleep(bool),
+    /// Motors off when idle, in minutes; 0 for never.
+    MotorsOff(u32),
     /// Open or close the screensaver page.
     SaverPicker(bool),
     /// Choose the screensaver.
@@ -142,6 +152,10 @@ pub enum Act {
     Experimental(bool),
     Uninstall,
     UndoOs,
+    /// Ask to open the USB installer from the drive.
+    UsbInstall,
+    /// Close a failed start of the USB installer.
+    CloseUsb,
     /// Close an update's result.
     DismissResult(String),
     /// Close a stopped uninstall.
@@ -164,6 +178,8 @@ pub enum Act {
     Region(String),
     /// Set the printer's zone.
     Zone(String),
+    /// Pick the printer's clock: `zone`, `12`, or `24`.
+    Clock(String),
     /// Leave the keyboard or the Time zone page.
     Back,
     /// The question's answer.
@@ -174,10 +190,11 @@ pub enum Act {
 }
 
 /// The tabs in the top bar, as the mockup's `Segments`.
-const PANES: [(Pane, Icon, &str); 4] = [
+const PANES: [(Pane, Icon, &str); 5] = [
     (Pane::Screen, Icon::Monitor, "Screen"),
     (Pane::Updates, Icon::RefreshCw, "Updates"),
     (Pane::Network, Icon::Wifi, "Network"),
+    (Pane::Printer, Icon::Printer, "Printer"),
     (Pane::About, Icon::Info, "About"),
 ];
 
@@ -211,6 +228,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, look: &Look, local: &Local, title: R
         Pane::Screen => screen::draw(ui, s, look),
         Pane::Updates => updates::draw(ui, s),
         Pane::Network => network::draw(ui, s, local),
+        Pane::Printer => printer::draw(ui, s),
         Pane::About => about::draw(ui, s),
     }
     if let Some(ask) = &local.ask {
@@ -272,6 +290,9 @@ pub fn para(
 fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     let u = &s.system.updates;
+    let mut act = Label::new("", 16.0);
+    let mut cancel_label = "Cancel";
+    let mut w = 600.0;
     let (title, body, strong, act_label, kind): (String, String, bool, &str, ButtonKind) = match ask {
         Ask::UpdateNow => {
             let st = u.status.clone().unwrap_or_default();
@@ -303,12 +324,24 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
             };
             (title.into(), body.into(), false, "Switch", ButtonKind::Primary)
         }
+        Ask::UsbInstall(_) => {
+            // The approved mockup's sheet (`usb-confirm`): narrower, Back, and the drive's icon on the action.
+            let release = u.status.as_ref().and_then(|st| st.usb_drive.as_ref()).map(|d| d.release.clone());
+            let body = format!(
+                "Valve Oil {} from the drive. Nothing changes until you tap Install.",
+                release.unwrap_or_default()
+            );
+            act = act.icon(Icon::HardDrive, 20.0);
+            cancel_label = "Back";
+            w = 460.0;
+            ("Open the USB installer?".into(), body, false, "Open installer", ButtonKind::Primary)
+        }
     };
+    let act = Label { text: act_label, ..act };
     widgets::dim(ui, screen);
     ui.hit(screen, Action::Settings(Act::Cancel));
     let t = ui.theme;
     let (ink, ink_3, warn, warn_tint) = (t.ink, t.ink_3, t.warn, t.warn_tint);
-    let w = 600.0;
     let inner_w = w - 40.0;
     let body_style = TextStyle::new(15.0, 400);
     let body_w = if strong { inner_w - 24.0 - 26.0 } else { inner_w };
@@ -366,7 +399,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
         ui,
         Rect::new(buttons.x, buttons.y, half, buttons.h),
         ButtonKind::Plain,
-        Label::new("Cancel", 16.0),
+        Label::new(cancel_label, 16.0),
         Action::Settings(Act::Cancel),
         true,
     );
@@ -374,7 +407,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
         ui,
         Rect::new(buttons.x + half + 12.0, buttons.y, half, buttons.h),
         kind,
-        Label::new(act_label, 16.0),
+        act,
         Action::Settings(Act::Confirm),
         true,
     );

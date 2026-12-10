@@ -209,7 +209,12 @@
   },
   "vo_box_runout_continue": {
    "runout": false,
+   "source": "",
+   "tool": -1,
    "runout_slot": -1,
+   "family": "",
+   "choices": [],
+   "suggested": -1,
    "continuing": -1,
    "error": ""
   },

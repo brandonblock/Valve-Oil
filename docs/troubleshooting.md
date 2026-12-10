@@ -147,6 +147,8 @@ cd ~/valve-oil && ./restore.sh --backup /home/qidi/printer_data/<backup-name>.zi
 
 Restore refuses while a print is running or paused, or a heater is on. It stops Klipper, puts the backup's files back, and starts Klipper again. It uses `sudo` with QIDI's default password, `qiditech`, and asks for yours if it has been changed.
 
+A backup made by an update holds the configuration of the release before it. Restore can't put that release's Klipper and programs back, so after restoring such a backup it installs the release the printer has over it, as an update would. Klipper then starts, with your settings from the backup.
+
 If restore completed and the recovery sentinel is still present, clear it with:
 
 ```bash
@@ -177,6 +179,12 @@ The `reset-reason mcu_boxN` lines give the most serious reset each Box has had s
 - `PowerOn`: nothing but power-on, or a power dip.
 - `Software`: Klipper restarted the Box with `FIRMWARE_RESTART`, and nothing more serious happened.
 - `IndependentWatchdog`: the Box's firmware stopped responding and its watchdog restarted it at least once.
+
+## The printer running low on memory
+
+The printers have 486 MB of memory. When something takes most of it, the system pushes everything else out to make room, and Klipper can stop for a few seconds. A print can then lose steps and shift its layers. Add-ons are the usual cause, since they run alongside Klipper and Moonraker.
+
+Valve Oil keeps `printer_data/logs/vo_memory.log` for this. It's in Fluidd's log list and the [support bundle](#reporting-a-problem). When the printer's available memory drops below 64 MB, or falls 60 MB within 5 seconds on its way there, the log records the time, memory and swap, and the processes holding the most memory and those that grew the most, with how much each grew. It also adds up the processes of each name, since a program can start many of them, as SSH does for each connection. A line follows once memory has recovered, with how low it went and for how long. Look for the process, or the name, that grew by a hundred megabytes or more in seconds. The biggest process isn't always the cause, since others' memory goes to swap to make room. If it's an add-on, update it or remove it. A burst of SSH connections comes from something on your network logging in over and over. Either way, [report it](#reporting-a-problem) with the support bundle if it keeps happening.
 
 ## Diagnostics
 
@@ -261,7 +269,7 @@ Open a [GitHub issue](https://github.com/thelegendtubaguy/valve-oil/issues/new/c
 
 The quickest way is **Open an issue** under **Report a problem**, in the **Valve Oil** section of Fluidd's Settings or on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen. It downloads a support bundle, `valve-oil-support-<printer>-<time>.zip`, then opens the bug report form with the printer details filled in. Drag the zip into the form's **Logs and files**. **Download support bundle** on Valve Oil UI's [Diagnostics](valve-oil-ui.md#diagnostics) tab downloads the same bundle on its own.
 
-The bundle holds the printer's logs, the kernel's messages about USB devices and drives, which show a USB drive, Box, or board dropping off the printer's USB, the output of the last update, add-on change, and QIDI firmware update, the newest install and uninstall logs, the USB installer's hand-off log, the last [Diagnostics](#diagnostics) report, and the printer details. Logs can show the printer's network addresses, so look through it before you attach it. It doesn't include what the installer printed over SSH, so paste that in yourself.
+The bundle holds the printer's logs, the kernel's messages about USB devices and drives, which show a USB drive, Box, or board dropping off the printer's USB, the output of the last update, add-on change, and QIDI firmware update, the newest install and uninstall logs, the USB installer's hand-off log, the [memory log](#the-printer-running-low-on-memory) with a list of what holds the printer's memory as the bundle is made, the last [Diagnostics](#diagnostics) report with when it ran and on which release, and the printer details. Logs can show the printer's network addresses, so look through it before you attach it. It doesn't include what the installer printed over SSH, so paste that in yourself.
 
 For a board Valve Oil doesn't support yet, use the link in the installer's output or in the board's printer warning instead. It opens the support form with the board's report filled in.
 

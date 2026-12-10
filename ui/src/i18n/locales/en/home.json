@@ -44,12 +44,46 @@
   },
   "runout": {
     "title": "{{slot}} ran out",
-    "hint": "Continue from another loaded slot, or load a new spool into {{slot}} and continue from it. Resume tries {{slot}} again.",
+    "title_external": "The external spool ran out",
+    "hint": "Continue from a {{family}} slot in any color, the external spool, or a new spool in {{slot}}. Resume tries {{slot}} again.",
+    "hint_any": "{{slot}}'s filament has no material set, so every loaded slot is offered. Resume tries {{slot}} again.",
+    "hint_external": "Continue from a {{family}} Box slot, or load the external spool and resume.",
+    "hint_external_any": "The external spool has no filament set, so every loaded Box slot is offered. Or load the external spool and resume.",
+    "hub_note": "A Box slot loads through the Box hub, so its tube has to reach the toolhead.",
     "continuing": "Loading {{slot}} and resuming the print…",
+    "continuing_external": "Heating the nozzle. Push the external spool's filament into the toolhead, and the print resumes once it's loaded.",
+    "external": "External spool",
+    "external_sub": "Push its filament in when the nozzle is hot",
     "same_filament": "Same filament",
     "refilled": "New spool",
     "unknown_filament": "Unknown filament",
-    "none_loaded": "No Box slot holds filament. Load a spool to continue."
+    "none_family": "No loaded slot holds {{family}}. Load a spool to continue.",
+    "none_loaded": "No Box slot holds filament. Load a spool to continue.",
+    "none_external": "No Box slot holds {{family}}. Load the external spool and resume.",
+    "none_external_any": "No Box slot holds filament. Load the external spool and resume."
+  },
+  "pause_reason": {
+    "external_runout": {
+      "title": "The external spool ran out",
+      "body": "Its filament ran out at the toolhead. Load the external spool, then resume."
+    },
+    "reload_failed": {
+      "title": "The Box couldn't reload",
+      "body": "A Box slot ran out and the automatic reload didn't load another slot. Load a spool, then resume."
+    },
+    "box_step": {
+      "title": "The QIDI Box stopped",
+      "body": "{{step}}. Fix it on the Box card, then resume.",
+      "raw": "Step {{step}}"
+    },
+    "step_loss": {
+      "title": "A motor slipped",
+      "body": "The toolhead may be off position. Resume homes X and Y first."
+    },
+    "paused_by_print": {
+      "title": "The print paused itself",
+      "body": "The print file or a macro paused it, as for a filament change. Resume when you're ready."
+    }
   },
   "spool_choice": {
     "title": "Filament is loaded from the external spool",

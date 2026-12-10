@@ -291,6 +291,49 @@ class UsbInstallTests(unittest.TestCase):
         name, fields = self.ui.screens[-1]
         self.assertEqual((name, fields["qr_url"]), ("board_not_supported", "https://example.invalid/issue"))
 
+    def test_a_start_from_the_vo_screen_leaves_qidis_update_folder_as_it_was(self):
+        # The VO screen's start (usb_start.py) ran no Offline Update: the hand-off status says so, and QIDI's system
+        # package file isn't copied from the drive. A start through QIDI's app still copies it.
+        from unittest import mock
+
+        from installer.runtime import qidi_package
+
+        for case, status in {"vo screen": {"result": usb_install.UNTOUCHED, "printer": "max4"},
+                             "offline update": {"result": "restored", "printer": "max4"}}.items():
+            with self.subTest(case), \
+                    mock.patch.object(usb_install.Session, "_handoff_status", return_value=status), \
+                    mock.patch.object(qidi_package, "restore_soc_package_from_drive",
+                                      return_value=qidi_package.SocRestore(qidi_package.ALREADY_PRESENT)) as soc:
+                session = self.session(["quit"])
+                before = session.paths.firmware_manifest_path.read_bytes()
+                self.assertEqual(session.untouched, case == "vo screen")
+                self.assertEqual(session.loop(), usb_install.QUIT)
+                self.assertEqual(self.ui.names()[-1], "found")
+                self.assertEqual(soc.call_count, 0 if case == "vo screen" else 1)
+                self.assertEqual(session.paths.firmware_manifest_path.read_bytes(), before)
+
+    def test_leaving_names_the_app_the_touchscreen_goes_back_to(self):
+        from unittest import mock
+
+        from installer.runtime import touchscreen
+
+        marker = temp_path("usb-marker") / "no-restore-set"
+        marker.write_text("", encoding="utf-8")
+        for unit, label in ((touchscreen.VO_SCREEN, "Back to the VO screen"),
+                            (touchscreen.QIDI_APP, "Back to QIDI's screen")):
+            for untouched in (True, False):
+                status = {"result": usb_install.UNTOUCHED if untouched else "no-set", "printer": "max4"}
+                with self.subTest(unit=unit, untouched=untouched), \
+                        mock.patch.object(touchscreen, "chosen_unit", return_value=unit), \
+                        mock.patch.object(usb_install.Session, "_handoff_status", return_value=status):
+                    session = self.session(["back_to_qidi"], markers=(marker,))
+                    self.assertEqual(session.loop(), usb_install.QUIT)
+                    name, fields = self.ui.screens[-1]
+                    self.assertEqual((name, fields["back_label"]), ("unsupported", label))
+                    # Only QIDI's Offline Update empties the folder; a VO screen start doesn't blame it.
+                    self.assertEqual("Offline Update" in fields["text"], not untouched)
+                    self.assertIn("update folder", fields["text"])
+
 
 if __name__ == "__main__":
     unittest.main()
