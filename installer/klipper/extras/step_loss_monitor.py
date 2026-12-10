@@ -70,6 +70,8 @@ UNDERRUN_READ_DELAY = 0.1
 # before the first read over the threshold.
 CONTEXT_WINDOW = 5.
 STRIKE_BEGIN_EVENT = "vo_cold_cut:strike_begin"
+# Sent after RESET_MOTOR_POSITION_ERROR, for vo_phase_correction.
+RESET_EVENT = "vo_step_loss_monitor:position_error_reset"
 STRIKE_END_EVENT = "vo_cold_cut:strike_end"
 # How long after a strike's last move ends before the motors are read again.
 STRIKE_SETTLE = 0.25
@@ -355,6 +357,9 @@ class StepLossMonitor:
             return original(gcmd)
         finally:
             self._clear_baseline()
+            # The reset turns the drivers' current off briefly, which moves
+            # the coil angle phase correction reads from them.
+            self.printer.send_event(RESET_EVENT)
 
     # -------------------------------------------------------------- polling
     def _tick(self, eventtime):
