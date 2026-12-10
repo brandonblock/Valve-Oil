@@ -19,7 +19,7 @@ import types
 import unittest
 from pathlib import Path
 
-from installer.tests.helpers import temp_path
+from installer.tests.helpers import REPO_ROOT, temp_path
 from installer.tests.klipper_fakes import CommandError, Reactor, load_extra
 
 phase_correction = load_extra("phase_correction")
@@ -221,6 +221,122 @@ class Driver:
         return None, 128
 
 
+CL_ADDRS = {"x": 1, "y": 3}
+CL_VERSION = bytes((0x91, 0x0a, 0x00, 0x0f))
+
+
+class ClosedLoop:
+    """QIDI's closed_loop x|y. Its encoder jump check compares each encoder reply with the one before and shuts Klipper
+    down past 1000 counts, unless coder_zero is set, which the next encoder reply clears."""
+
+    def __init__(self):
+        self.coder_zero = True
+
+
+class StuckClosedLoop:
+    """A closed_loop whose coder_zero can't be set."""
+
+    @property
+    def coder_zero(self):
+        return False
+
+    @coder_zero.setter
+    def coder_zero(self, value):
+        pass
+
+
+class ClDriver:
+    """A Max 4 QIDI closed-loop driver (hardware 9.1, firmware 03.01.10.15, work mode 1, step filter 1500 Hz) behind
+    cl_interface. At standstill its coil angle, (position error - 3.125 * raw encoder) mod 1024, is 8 counts a step
+    from where it last re-seeded from its encoder, at a motor enable, a home, a position-error reset and a boot."""
+
+    def __init__(self, printer, stepper, axis):
+        self.printer, self.stepper, self.axis, self.addr = printer, stepper, axis, CL_ADDRS[axis]
+        self.closed = ClosedLoop()
+        self.version, self.mode, self.filter = CL_VERSION, b"\x01", b"\x00"
+        self.current, self.microsteps = 1500, 32
+        self.seed = 37 if axis == "x" else 90
+        self.encoder = 51234 if axis == "x" else -8607
+        self.silent = set()
+        # Encoder reads that come back a count off.
+        self.flicker = 0
+        # Counts added to the position error, which put the angle between steps.
+        self.off_grid = 0
+        # Encoder replies sent while coder_zero was clear, which would have shut Klipper down.
+        self.jumps = 0
+
+    def angle(self, mcu_pos=None):
+        mcu_pos = self.stepper.get_mcu_position() if mcu_pos is None else mcu_pos
+        return 8 * (mcu_pos + self.seed) % 1024
+
+    def reseed(self):
+        self.seed = (self.seed + 29) % 128
+
+    def answer(self, frame):
+        func = frame[2] if frame[2] else frame[3]
+        if func in self.silent:
+            return None
+        if func == 0x31:
+            if self.closed.coder_zero is not True:
+                self.jumps += 1
+            self.closed.coder_zero = False
+            enc = self.encoder - 2 * self.stepper.get_mcu_position()
+            if self.flicker:
+                self.flicker -= 1
+                enc += self.flicker % 2
+            payload = enc.to_bytes(6, "big", signed=True)
+        elif func == 0x39:
+            enc = self.encoder - 2 * self.stepper.get_mcu_position()
+            err = int(round(self.angle() + 3.125 * enc)) + self.off_grid
+            payload = err.to_bytes(4, "big", signed=True)
+        elif func == 0x40:
+            payload = self.version
+        elif func in (0x82, 0x87):
+            payload = {0x82: self.mode, 0x87: self.filter}[func]
+        elif func == 0x47:
+            # The settings dump the Max 4's drivers sent, with this driver's address, run current and microsteps.
+            payload = (bytes((self.addr, 0xff)) + self.current.to_bytes(2, "big") + bytes((self.microsteps,))
+                       + bytes.fromhex("00 00 00 00 04 01 00 01 01 00 00 01 ff 00 00 00 3c 00 ff 00 00 20 00 01 02 02"
+                                       " bc 01 90"))
+        else:
+            raise AssertionError("an unexpected request %s" % frame.hex(" "))
+        reply = [0xfb, self.addr, func] + list(payload)
+        return bytes(reply + [sum(reply) & 0xff])
+
+
+class ClInterface:
+    """QIDI's cl_interface, which sends requests to the drivers by address and their replies as the cl:x and cl:y
+    events once the sender waits."""
+
+    def __init__(self, printer):
+        self.printer = printer
+        self.name2addr = dict(CL_ADDRS)
+        self.drivers = {}
+        self.sent, self.pending = [], []
+
+    def send_command(self, addr, msg, expects_response=True, timeout=.5):
+        msg = bytes(msg)
+        assert msg[0] == 0xfa and msg[1] == addr and msg[-1] == sum(msg[:-1]) & 0xff, msg.hex(" ")
+        self.sent.append(msg)
+        driver = self.drivers[addr]
+        reply = driver.answer(msg)
+        if reply is not None:
+            self.pending.append((driver.axis, reply))
+
+    def deliver(self):
+        pending, self.pending = self.pending, []
+        for axis, reply in pending:
+            self.printer.handlers["cl:" + axis](reply)
+
+    def frames(self, since=0):
+        return self.sent[since:]
+
+
+def cl_frame(addr, *body):
+    frame = [0xfa, addr] + list(body)
+    return bytes(frame + [sum(frame) & 0xff])
+
+
 # --------------------------------------------------------------------------------------------- the toolhead
 class ToolHead:
     """Print time advances with each move and dwell. Records each move with the acceleration it ran at and the
@@ -336,6 +452,8 @@ class TestReactor(Reactor):
     def _advance(self, waketime):
         self.now = max(self.now, waketime)
         self.printer.chip.deliver(self.printer.toolhead.print_time + .5)
+        if self.printer.cl is not None:
+            self.printer.cl.deliver()
 
 
 # ---------------------------------------------------------------------------------- vo-services phase-correction
@@ -468,18 +586,32 @@ class Config:
 class EnableLine:
     def __init__(self):
         self.callbacks = []
+        self.on = True
+        # A closed-loop driver, which re-seeds its angle while its motor is off.
+        self.driver = None
 
     def register_state_callback(self, callback):
         self.callbacks.append(callback)
 
     def is_motor_enabled(self):
-        return True
+        return self.on
+
+    def set(self, on, print_time=0.):
+        if on == self.on:
+            return
+        self.on = on
+        if on and self.driver is not None:
+            self.driver.reseed()
+        for callback in self.callbacks:
+            callback(print_time, on)
 
 
 class Printer:
-    def __init__(self, *, klipper="valve-oil", drivers=True, saved=None, options=None, profile_for=None):
+    def __init__(self, *, klipper="valve-oil", drivers=True, saved=None, options=None, profile_for=None,
+                 closed_loop=False, prepare=None):
         self.config_dir = temp_path("vo-phase-correction-")
         self.events = []
+        self.cl = None
         self.on_move = None
         self.mcu = Mcu()
         self.reactor = TestReactor(self)
@@ -516,9 +648,21 @@ class Printer:
             "resonance_tester": types.SimpleNamespace(accel_chip_names=[("xy", "lis2dw")],
                                                       probe_points=[(162., 162., 10.)]),
         }
-        if drivers:
+        if drivers and not closed_loop:
             for name, driver in self.drivers.items():
                 self.objects["tmc2240 " + name] = driver
+        self.cl_drivers = {}
+        if closed_loop:
+            # The Max 4, with QIDI closed-loop X/Y drivers.
+            self.cl = self.objects["cl_interface"] = ClInterface(self)
+            for stepper in (self.x, self.y):
+                axis = stepper.name[-1]
+                driver = self.cl_drivers[stepper.name] = ClDriver(self, stepper, axis)
+                self.cl.drivers[driver.addr] = driver
+                self.objects["closed_loop " + axis] = driver.closed
+                self.enable_lines[stepper.name].driver = driver
+        if prepare is not None:
+            prepare(self)
         if profile_for is not None:
             results = self.config_dir / "vo_phase_correction"
             results.mkdir()
@@ -531,6 +675,20 @@ class Printer:
         self.module._get_ffi = lambda: (FFI(), Lib(self))
         self.handlers["klippy:connect"]()
         self.handlers["klippy:ready"]()
+        self.settle()
+
+    def settle(self):
+        """Run the reactor's due timers and its callbacks, such as the reads queued until the G-code running now
+        ends."""
+        for _ in range(100):
+            due = [t for t in self.reactor.timers if t.waketime <= self.reactor.now]
+            if not due and not self.reactor.callbacks:
+                return
+            for timer in due:
+                timer.waketime = timer.callback(self.reactor.now)
+            while self.reactor.callbacks:
+                self.reactor.callbacks.pop(0)(self.reactor.now)
+        raise AssertionError("the reactor never settled")
 
     def fingerprints(self):
         return {s.name: phase_correction.TmcAngle(s, self.drivers[s.name], "tmc2240").fingerprint()
@@ -562,6 +720,7 @@ class Printer:
         return {"config_file": str(self.config_dir / "printer.cfg"), "software_version": "v0.14.0-valve-oil"}
 
     def register_event_handler(self, event, callback):
+        assert event not in self.handlers, event
         self.handlers[event] = callback
 
     def run(self, command, **params):
@@ -1027,6 +1186,253 @@ class PhaseCorrectionTest(unittest.TestCase):
         self.assertEqual(json.loads((results / "profile.json").read_text(encoding="utf-8")), previous)
         self.assertEqual((results / "profile.prev.json").read_text(encoding="utf-8"), current)
         self.assertEqual(printer.why()["stepper_x"], "not calibrated")
+
+
+# ------------------------------------------------------------------------- the Max 4's closed-loop drivers
+def cl_calibrated(printer, current=1500):
+    """A profile calibrated on the Max 4's closed-loop drivers as they are, but for its run current's reply data."""
+    return {s.name: {"step_dist": round(STEP_DIST, 9), "dir_inverted": s.inverted, "phases": 128,
+                     "driver": "qidi-closed-loop", "firmware": "91 0a 00 0f", "work_mode": 1, "step_filter": 0,
+                     "run_current": current, "microsteps": 32}
+            for s in (printer.x, printer.y)}
+
+
+def source(printer, name="stepper_x"):
+    return next(m for m in printer.module.motors if m.name == name).source
+
+
+class ClosedLoopTest(unittest.TestCase):
+    """The Max 4's QIDI closed-loop X/Y drivers. Their angle comes from the raw encoder and the position error at
+    standstill, read with QIDI's encoder jump check disarmed, and only where the driver re-seeds it. A read that left
+    the jump check armed would shut Klipper down, and a wrong angle shifts steps the wrong way."""
+
+    def assert_angle(self, printer, stepper):
+        """The stepper's filter at the angle its driver drives its coils at, rising with the steps."""
+        driver = printer.cl_drivers[stepper.name]
+        ps = stepper.filter
+        self.assertIsNotNone(ps)
+        mcu_pos = stepper.get_mcu_position()
+        self.assertTrue(same_angle(filter_angle(ps, mcu_pos * STEP_DIST), 2 * math.pi * driver.angle(mcu_pos) / 1024.))
+        self.assertAlmostEqual(ps.params[2], 2 * math.pi / PERIOD)
+
+    def assert_no_jumps(self, printer):
+        self.assertEqual([d.jumps for d in printer.cl_drivers.values()], [0, 0])
+
+    def test_angle_reads(self) -> None:
+        printer = Printer(closed_loop=True)
+        driver = printer.cl_drivers["stepper_x"]
+        src = source(printer)
+        mcu_pos = printer.x.get_mcu_position()
+        # Two pairs of encoder and position-error reads that agree.
+        sent = len(printer.cl.sent)
+        self.assertEqual(src.read(), (mcu_pos, driver.angle()))
+        self.assertEqual(printer.cl.frames(sent), [cl_frame(1, 0x31, 0), cl_frame(1, 0x39)] * 4)
+        # An encoder read that flickers costs its pair.
+        driver.flicker = 2
+        sent = len(printer.cl.sent)
+        self.assertEqual(src.read(), (mcu_pos, driver.angle()))
+        self.assertEqual(len(printer.cl.frames(sent)), 12)
+        # An angle between the steps the driver can take is never taken.
+        driver.off_grid = 4
+        sent = len(printer.cl.sent)
+        with self.assertRaisesRegex(phase_correction.DriverError, "fell between steps"):
+            src.read()
+        self.assertEqual(len(printer.cl.frames(sent)), 20)
+        driver.off_grid = 0
+        # No reply fails the read rather than guessing.
+        driver.silent = {0x39}
+        with self.assertRaisesRegex(phase_correction.DriverError,
+                                    "stepper_x's closed-loop driver didn't answer FA 01 39"):
+            src.read()
+        driver.silent = set()
+        self.assert_no_jumps(printer)
+        # Without coder_zero no encoder request goes out.
+        src.closed = StuckClosedLoop()
+        sent = len(printer.cl.sent)
+        with self.assertRaisesRegex(phase_correction.DriverError, "coder_zero can't be set"):
+            src.read()
+        self.assertEqual(printer.cl.frames(sent), [])
+
+    def test_max4_drivers_are_checked(self) -> None:
+        printer = Printer(closed_loop=True)
+        status = printer.status()
+        self.assertTrue(status["available"])
+        self.assertIsNone(status["reason"])
+        self.assertEqual(printer.why(), {"stepper_x": "not calibrated", "stepper_y": "not calibrated"})
+        for name in ("stepper_x", "stepper_y"):
+            self.assertEqual(source(printer, name).fingerprint(), cl_calibrated(printer)[name])
+        # Only the checks' reads, no encoder read.
+        self.assertEqual({f[2] if f[2] else f[3] for f in printer.cl.frames()}, {0x40, 0x82, 0x87, 0x47})
+        cases = [
+            ("other firmware", "version", bytes((0x91, 0x0a, 0x00, 0x19)),
+             "stepper_y's closed-loop driver reports version 91 0a 00 19. Phase correction knows only hardware 9.1"
+             " with firmware 03.01.10.15"),
+            ("other encoder direction", "version", bytes((0x81, 0x0a, 0x00, 0x0f)), "reports version 81 0a 00 0f"),
+            ("work mode", "mode", b"\x02", "stepper_y's closed-loop driver is in work mode 2. Phase correction needs"
+             " work mode 1."),
+            ("step filter", "filter", b"\x01", "stepper_y's closed-loop driver's step filter is index 1 (250 Hz). Phase"
+             " correction needs index 0 (1500 Hz)."),
+        ]
+        for label, attr, value, message in cases:
+            with self.subTest(label):
+                printer = Printer(closed_loop=True, profile_for=cl_calibrated, saved={"vo_phase_correction": 1},
+                                  prepare=lambda p: setattr(p.cl_drivers["stepper_y"], attr, value))
+                status = printer.status()
+                self.assertFalse(status["available"])
+                self.assertIn(message, status["reason"])
+                for command in ("CALIBRATE", "VERIFY", "ENABLE", "STATUS"):
+                    with self.assertRaises(CommandError) as raised:
+                        printer.run(command)
+                    self.assertIn(message, str(raised.exception))
+                self.assertFalse([f for f in printer.cl.frames() if f[2] == 0x31])
+                self.assertEqual(printer.toolhead.moves, [])
+        # cl_interface without QIDI's closed_loop for an axis is no closed-loop driver phase correction knows.
+        printer = Printer(closed_loop=True, prepare=lambda p: p.objects.pop("closed_loop y"))
+        self.assertIn("stepper_y's driver has no microstep counter", printer.status()["reason"])
+
+    def test_drivers_that_dont_answer_at_start_are_asked_again(self) -> None:
+        # QIDI's start-up reboots the drivers, which then don't answer for a few seconds.
+        printer = Printer(closed_loop=True, prepare=lambda p: p.cl_drivers["stepper_x"].silent.add(0x40))
+        status = printer.status()
+        self.assertFalse(status["available"])
+        self.assertIn("stepper_x's closed-loop driver didn't answer FA 01 40", status["reason"])
+        printer.cl_drivers["stepper_x"].silent.clear()
+        printer.reactor.now += 6.
+        printer.settle()
+        self.assertTrue(printer.status()["available"])
+        # A driver silent for every try is asked again by the next command.
+        printer = Printer(closed_loop=True, prepare=lambda p: p.cl_drivers["stepper_y"].silent.add(0x82))
+        for _ in range(phase_correction.DRIVER_CHECKS):
+            printer.reactor.now += 6.
+            printer.settle()
+        self.assertIn("checked again at the next phase correction command", printer.status()["reason"])
+        self.assertEqual(printer.reactor.timers[0].waketime, printer.reactor.NEVER)
+        with self.assertRaisesRegex(CommandError, "didn't answer FA 03 00 82"):
+            printer.run("STATUS")
+        printer.cl_drivers["stepper_y"].silent.clear()
+        printer.run("STATUS")
+        self.assertTrue(printer.status()["available"])
+
+    def test_changed_run_current_is_a_setup_change(self) -> None:
+        printer = Printer(closed_loop=True, profile_for=lambda p: cl_calibrated(p, current=1200),
+                          saved={"vo_phase_correction": 1})
+        self.assertEqual(printer.why(), {"stepper_x": "setup changed", "stepper_y": "setup changed"})
+        self.assertIsNone(printer.x.filter)
+        self.assertTrue(any("run_current 1200->1500" in line and "Recalibrate" in line for line in printer.console))
+        with self.assertRaisesRegex(CommandError, "setup changed since calibration"):
+            printer.run("VERIFY")
+
+    def test_reads_where_the_driver_reseeds_and_never_at_idle(self) -> None:
+        printer = Printer(closed_loop=True, profile_for=cl_calibrated, saved={"vo_phase_correction": 1})
+        # At Klipper's start the motors already on are read once the drivers pass their check.
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": None})
+        for stepper in (printer.x, printer.y):
+            self.assert_angle(printer, stepper)
+        # No reads at idle, moved or not; the angle follows the steps.
+        sent = len(printer.cl.sent)
+        for position in ([150., 140., 10., 0.], [171.3, 120.7, 10., 0.]):
+            printer.toolhead.position = position
+            for _ in range(5):
+                printer.tick()
+            for stepper in (printer.x, printer.y):
+                self.assert_angle(printer, stepper)
+        self.assertEqual(printer.cl.frames(sent), [])
+        # Off, a driver re-seeds, so the filter comes off at once and nothing is read while the motor is off.
+        printer.enable_lines["stepper_x"].set(False)
+        printer.settle()
+        self.assertEqual(printer.why(), {"stepper_x": "no angle", "stepper_y": None})
+        self.assertIsNone(printer.x.filter)
+        self.assertEqual(printer.cl.frames(sent), [])
+        # On again, at a new angle, it is read once the G-code running now ends.
+        printer.enable_lines["stepper_x"].set(True)
+        self.assertIsNone(printer.x.filter)
+        printer.settle()
+        self.assertEqual({f[1] for f in printer.cl.frames(sent)}, {1})
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": None})
+        self.assert_angle(printer, printer.x)
+        # A home re-seeds both; the filters come off at its end and the angles are read after it.
+        for driver in printer.cl_drivers.values():
+            driver.reseed()
+        printer.home()
+        self.assertEqual((printer.x.filter, printer.y.filter), (None, None))
+        printer.settle()
+        for stepper in (printer.x, printer.y):
+            self.assert_angle(printer, stepper)
+        # So does RESET_MOTOR_POSITION_ERROR, which step_loss_monitor wraps.
+        for driver in printer.cl_drivers.values():
+            driver.reseed()
+        printer.handlers["vo_step_loss_monitor:position_error_reset"]()
+        printer.settle()
+        for stepper in (printer.x, printer.y):
+            self.assert_angle(printer, stepper)
+        # ENABLE reads afresh.
+        printer.cl_drivers["stepper_y"].reseed()
+        printer.run("ENABLE")
+        self.assert_angle(printer, printer.y)
+        self.assert_no_jumps(printer)
+
+    def test_an_angle_that_cant_be_read_says_so(self) -> None:
+        printer = Printer(closed_loop=True, profile_for=cl_calibrated, saved={"vo_phase_correction": 1})
+        driver = printer.cl_drivers["stepper_y"]
+        driver.off_grid = 4
+        driver.reseed()
+        printer.home()
+        printer.settle()
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": "no angle"})
+        self.assertIn("fell between steps", printer.status()["motors"]["stepper_y"]["angle_error"])
+        self.assertIsNone(printer.y.filter)
+        self.assertTrue(any("stepper_y because its angle couldn't be read from its closed-loop driver" in line
+                            for line in printer.console))
+        with self.assertRaisesRegex(CommandError, "stepper_y's angle can't be read from its closed-loop driver"):
+            printer.run("CALIBRATE")
+        self.assertEqual(printer.toolhead.moves, [])
+        driver.off_grid = 0
+        printer.home()
+        printer.settle()
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": None})
+        self.assertIsNone(printer.status()["motors"]["stepper_y"]["angle_error"])
+
+    def test_max4_calibrates_only_the_second_and_fourth_harmonics(self) -> None:
+        # The closed-loop drivers' first harmonic changes with each driver boot and drifts as the printer warms, so the
+        # Max 4's printer_profile.cfg leaves it out. Its calibration then runs once, as a Trinamic printer's does, and
+        # its setup.json has the same keys.
+        options, section = {}, None
+        for line in (REPO_ROOT / "installer/klipper/printers/max4/printer_profile.cfg").read_text(
+                encoding="utf-8").splitlines():
+            if line.startswith("["):
+                section = line.strip()
+            elif section == "[vo_phase_correction]" and ":" in line and not line.startswith("#"):
+                name, value = line.split(":", 1)
+                options[name.strip()] = value.strip()
+        self.assertEqual(options["harmonics"], "2, 4")
+        printer = Printer(closed_loop=True, options={"harmonics": options["harmonics"]})
+        printer.plan = script(lambda s: stroke(s, 1), done)
+        printer.run("CALIBRATE")
+        setup = printer.setup
+        self.assertEqual(setup["harmonics"], [2, 4])
+        self.assertEqual([m["fingerprint"] for m in setup["motors"]],
+                         [cl_calibrated(printer)[name] for name in ("stepper_x", "stepper_y")])
+        self.assertEqual([a[0] for a in printer.analyses], ["start", "next"])
+        self.assertEqual(len(printer.session_dirs), 1)
+        # Only the drivers' checks and angle reads went to them.
+        self.assertEqual({f[2] if f[2] else f[3] for f in printer.cl.frames()}, {0x40, 0x82, 0x87, 0x47, 0x31, 0x39})
+        self.assertEqual(printer.why(), {"stepper_x": None, "stepper_y": None})
+        self.assert_no_jumps(printer)
+        trinamic = Printer()
+        trinamic.plan = script(lambda s: stroke(s, 1), done)
+        trinamic.run("CALIBRATE")
+        self.assertEqual(sorted(setup), sorted(trinamic.setup))
+        self.assertEqual(sorted(printer.status()), sorted(trinamic.status()))
+
+    def test_a_calibration_from_behind_the_area_moves_forward_first(self) -> None:
+        # The Max 4's rear windows narrow X behind Y384 and Y399, so the first travel from behind the area goes
+        # straight forward, keeping X, then to the centre.
+        printer = Printer()
+        printer.toolhead.position = [100., 330., 10., 0.]
+        printer.plan = script(lambda s: stroke(s, 1), done)
+        printer.run("CALIBRATE")
+        self.assertEqual([m.end[:2] for m in printer.toolhead.moves[:3]],
+                         [(100., 330.), (100., 310.), (162., 162.)])
 
 
 if __name__ == "__main__":
