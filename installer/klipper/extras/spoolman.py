@@ -267,11 +267,14 @@ class Spoolman:
     def cmd_VO_SPOOLMAN_SLOT(self, gcmd):
         spools = self.spools()
         if gcmd.get_int("RESET", 0, minval=0, maxval=1):
+            following = self.synced is not UNSET
             self._save({}, ({}, {}))
             self.sync()
+            cleared = following and self.synced is UNSET
             gcmd.respond_info("Spoolman: cleared every slot's spool and "
-                              "every tag's spool. The active spool no "
-                              "longer follows the loaded slot.")
+                              "every tag's spool. %sThe active spool no "
+                              "longer follows the loaded slot."
+                              % ("No spool is active. " if cleared else ""))
             return
         spool = gcmd.get_int("SPOOL", None, minval=0)
         if spool is None:

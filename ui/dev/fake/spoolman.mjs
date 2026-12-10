@@ -161,7 +161,12 @@ export function install(fake) {
     const status = moduleStatus()
     const prev = st().vo_spoolman
     if (!prev || JSON.stringify(prev) !== JSON.stringify(status)) set('vo_spoolman', status)
-    if (!enabled || !(Object.keys(slots).length || Object.keys(links).length) || status.loaded_slot == null) return (synced = null)
+    if (!enabled || status.loaded_slot == null) return (synced = null)
+    if (!Object.keys(slots).length && !Object.keys(links).length) {
+      // Clearing the last spool or tag makes no spool active; after that the active spool is left alone.
+      if (synced != null) setActive(null)
+      return (synced = null)
+    }
     const key = `${status.loaded_slot}:${slots[status.loaded_slot] ?? 0}`
     if (synced === key) return
     synced = key
@@ -191,10 +196,11 @@ export function install(fake) {
   fake.gcode(async (C, p) => {
     if (C === 'VO_SPOOLMAN_SLOT') {
       if (p.RESET === '1') {
+        const following = synced != null
         links = {}
         slotTags = {}
         save({})
-        pushConsole("// Spoolman: cleared every slot's spool and every tag's spool. The active spool no longer follows the loaded slot.")
+        pushConsole(`// Spoolman: cleared every slot's spool and every tag's spool. ${following ? 'No spool is active. ' : ''}The active spool no longer follows the loaded slot.`)
         return true
       }
       if (p.SPOOL == null) {

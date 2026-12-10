@@ -187,6 +187,9 @@ class SpoolmanTests(unittest.TestCase):
         self.slot(SPOOL=32)
         self.slot(RESET=1)
         self.assertIsNone(self.printer.webhooks.active)
+        self.assertIn("No spool is active.", Printer.console[-1])
+        self.slot(RESET=1)  # nothing was following the loaded slot, so nothing was cleared
+        self.assertNotIn("No spool is active.", Printer.console[-1])
 
     def test_moonraker_unavailable_retries_without_errors(self):
         self.module(vo_spoolman_spools={"slot1": 30})
