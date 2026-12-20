@@ -7,4 +7,5 @@
 - [x] 1.5 Ask in Valve Oil UI, with tests.
 - [x] 1.6 Ask on the VO screen, with tests.
 - [x] 1.7 Update the QIDI Box guide, the command list, and the changelog.
-- [ ] 1.8 Answer a blank tag on hardware and check the slot and the written tag.
+- [x] 1.8 Read the slot once more when a read ends with its tag's write unconfirmed, with tests.
+- [ ] 1.9 Answer a blank tag on hardware and check the slot and the written tag.

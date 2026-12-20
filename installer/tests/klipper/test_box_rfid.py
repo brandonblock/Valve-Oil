@@ -687,6 +687,71 @@ class BoxRfidTests(unittest.TestCase):
         self.assertEqual(variables[box_rfid.BLANK_TAGS], {})
         self.assertIn("Mine", gcmd.messages[0])
 
+    def missed_read_back(self, module, tag, *later):
+        """From now, slot 7's blank TAG comes past at 8 s, and the first write to it lands but the tag leaves before
+        the read-back. It comes past again during LATER, (from, to) in seconds from now."""
+        reader, start = module.readers["card_reader_4"], self.printer.reactor.now
+        write, missed = reader.write, []
+        self.tag_passes(tag, (8, 9))
+
+        def write_then_leave(ident, area):
+            result = write(ident, area)
+            if not missed:
+                missed.append(result)
+                elapsed = self.printer.reactor.now - start
+                self.tag_passes(tag, *[(a - elapsed, b - elapsed) for a, b in later])
+                return dict(result, verified=False, reason="the tag left the field before the read-back")
+            return result
+        reader.write = write_then_leave
+        return missed
+
+    def test_a_write_whose_read_back_missed_the_tag_is_read_as_it_next_comes_past_in_the_same_read(self):
+        tag = Tag("ntag", BLANK_NTAG)
+        module = self.ask(tag)
+        missed = self.missed_read_back(module, tag, (14, 16))
+        self.printer.commands["VO_BOX_RFID_BLANK_TAG"](Gcmd(SLOT=7, FILAMENT="QFX00", COLORS="ff0000"))
+        self.assertEqual(len(missed), 1)
+        self.assertEqual(len(self.printer.slot_reads), 1)
+        self.assertEqual(self.rfid.saved, [("slot7", box_rfid.qidi_block("QFX00", ["FF0000"]))])
+
+    def test_a_read_that_ends_before_a_written_tag_comes_past_again_is_followed_by_one_more(self):
+        """On the Plus 5 (2026-12-20) QIDI's read of 1B ended when its feed did, before the tag that was written as it
+        swept past came around again, and a second read took it. That second read now starts by itself, once."""
+        tag = Tag("ntag", BLANK_NTAG)
+        module = self.ask(tag)
+        missed = self.missed_read_back(module, tag, (40, 42))
+        self.printer.commands["VO_BOX_RFID_BLANK_TAG"](Gcmd(SLOT=7, FILAMENT="QFX00", COLORS="ff0000"))
+        self.printer.reactor.advance(1)
+        self.assertEqual(len(missed), 1)
+        self.assertEqual(len(self.printer.slot_reads), 2)
+        self.assertEqual(self.rfid.saved, [("slot7", box_rfid.qidi_block("QFX00", ["FF0000"]))])
+
+    def test_reads_after_a_write_stop_once_one_more_has_run(self):
+        tag = Tag("ntag", BLANK_NTAG)
+        module = self.ask(tag)
+        reader = module.readers["card_reader_4"]
+        reader.write = lambda ident, area: dict(written=False, verified=False, lost=True,
+                                                reason="the tag left the field")
+        self.tag_passes(tag, (0, 1e9))
+        self.printer.commands["VO_BOX_RFID_BLANK_TAG"](Gcmd(SLOT=7, FILAMENT="QFX00", COLORS="ff0000"))
+        self.printer.reactor.advance(200)
+        self.assertEqual(len(self.printer.slot_reads), 2)
+
+    def test_no_read_follows_a_write_once_a_print_starts(self):
+        tag = Tag("ntag", BLANK_NTAG)
+        module = self.ask(tag)
+        self.missed_read_back(module, tag, (40, 42))
+
+        read = self.printer.slot7.cmd_SLOT_RFID_READ
+
+        def print_starts(gcmd):
+            self.printer.print_stats = types.SimpleNamespace(get_status=lambda eventtime: {"state": "printing"})
+            return read(gcmd)
+        self.printer.slot7.cmd_SLOT_RFID_READ = print_starts
+        self.printer.commands["VO_BOX_RFID_BLANK_TAG"](Gcmd(SLOT=7, FILAMENT="QFX00", COLORS="ff0000"))
+        self.printer.reactor.advance(60)
+        self.assertEqual(len(self.printer.slot_reads), 1)
+
     def test_an_answer_that_cant_read_now_writes_the_tag_in_the_slots_next_read(self):
         """While a print runs, the slot is set and its read waits: the tag is written in the slot's next read, and
         only then. A read of another tag, or of another slot, writes nothing."""

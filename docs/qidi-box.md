@@ -360,7 +360,7 @@ Without `FILAMENT=` and `COLORS=` it writes the slot's saved filament and color.
 
 ### Blank tags
 
-When the Box reads a slot, on insert or at start-up, and a blank tag comes past the reader, Valve Oil UI and the VO screen ask which filament the spool is. Pick the filament and color, as for writing a tag, and the slot is set to it at once. The tag is written the next time it comes past the reader: right away, in a read of the slot that feeds its filament toward the hub, unless a print is running or the slot's filament is loaded, and otherwise in the slot's next read. After that the spool reads like any tagged spool.
+When the Box reads a slot, on insert or at start-up, and a blank tag comes past the reader, Valve Oil UI and the VO screen ask which filament the spool is. Pick the filament and color, as for writing a tag, and the slot is set to it at once. The tag is written the next time it comes past the reader: right away, in a read of the slot that feeds its filament toward the hub, unless a print is running or the slot's filament is loaded, and otherwise in the slot's next read. If that read ends before the written tag comes past again, Valve Oil reads the slot once more. After that the spool reads like any tagged spool.
 
 Each reader serves two slots, so a blank tag counts for the slot being read only when it moved while that slot's spool turned. A tag that stays at the reader is the other slot's spool and asks nothing. **Not now** asks again later, and **Don't ask for this spool** never asks about that tag again. Pulling the slot's filament out ends the question.
 

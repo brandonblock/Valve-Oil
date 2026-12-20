@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Blank spool tag question
-On a USB Box with the Valve Oil Box firmware, a slot read that QIDI accepts no tag from, of a slot with filament at its inlet, during which exactly one blank tag was away from the reader for the read's first or last three polls, SHALL list the slot in `vo_box_rfid` `blank_tags`. `VO_BOX_RFID_BLANK_TAG SLOT= FILAMENT= COLORS=` SHALL set the slot's filament and colors at once and write that tag when it next comes past in a read of the slot. `IGNORE=1` SHALL never ask about that tag again.
+On a USB Box with the Valve Oil Box firmware, a slot read that QIDI accepts no tag from, of a slot with filament at its inlet, during which exactly one blank tag was away from the reader for the read's first or last three polls, SHALL list the slot in `vo_box_rfid` `blank_tags`. `VO_BOX_RFID_BLANK_TAG SLOT= FILAMENT= COLORS=` SHALL set the slot's filament and colors at once and write that tag when it next comes past in a read of the slot, and SHALL start one more read when that read ends with the write unconfirmed. `IGNORE=1` SHALL never ask about that tag again.
 
 #### Scenario: Blank tag comes past
 - **WHEN** a blank tag comes past the reader while a slot with filament is read and QIDI accepts no tag

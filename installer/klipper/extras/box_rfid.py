@@ -86,6 +86,7 @@
 import hashlib
 import hmac
 import collections
+import contextlib
 import json
 import logging
 import os
@@ -126,6 +127,8 @@ BLANK_TAGS, IGNORED_BLANK_TAGS = "vo_box_blank_tags", "vo_box_ignored_blank_tags
 MAX_IGNORED_BLANK_TAGS = 64
 BLANK_MOVED_POLLS = 3
 BLANK_WATCH = 1.
+MAX_REREADS = 1
+REREAD_DELAY = 1.
 INIT_READ_POLL, INIT_READ_WAIT = 0.25, 60.
 ANYCUBIC_HEADER = b"\x7b\x00\x65\x00"
 ELEGOO_HEADER = b"\x36\xee\xee\xee"
@@ -1366,6 +1369,8 @@ class BoxRfid:
         self.job = {"run": 0, "running": False}
         # Blank tags by slot: {"tag": hash} until answered, then also "filament", "colors", and "name".
         self.blank_tags, self.ignored_blank_tags, self.blank_watch = {}, [], None
+        self.unconfirmed_writes = set()  # slots whose tag was written, or began to be, but not read back
+        self.rereads = {}  # slot: the reads started after a write that wasn't read back
         self.printer.register_event_handler("klippy:connect", self._guard_init_read)
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.lookup_object("gcode").register_command(
@@ -1494,6 +1499,7 @@ class BoxRfid:
                 session.update(start=None, uids=[], polls=[])
                 try:
                     self._note_blank_tag(slot, accepted, polls)
+                    self._reread_after_write(slot, accepted)
                 except Exception:
                     logging.exception("vo_box_rfid: slot %s's blank tag check failed", slot_label(slot))
                 uid, uid_hex = uids[-1] if accepted and len(uids) >= 2 and uids[-1][0] is not None \
@@ -1735,6 +1741,8 @@ class BoxRfid:
 
     def tag_written(self, slot, result):
         label = slot_label(slot)
+        if result.get("lost") or result.get("written") and not result.get("verified"):
+            self.unconfirmed_writes.add(slot)
         if result.get("lost"):
             logging.info("vo_box_rfid: slot %s's blank tag left the reader mid-write; written as it next comes past",
                          label)
@@ -1742,6 +1750,39 @@ class BoxRfid:
             logging.info("vo_box_rfid: slot %s's blank tag written and read back", label)
         else:
             logging.info("vo_box_rfid: slot %s's blank tag not written: %s", label, result.get("reason"))
+
+    def _reread_after_write(self, slot, accepted):
+        """After a read of SLOT that wrote its blank tag, or began to, without reading it back, start one more read
+        of the slot, when it may be read now. QIDI's read ends with its feed, which may be before the written tag
+        comes past again (Plus 5, 2026-12-20)."""
+        written = slot in self.unconfirmed_writes
+        self.unconfirmed_writes.discard(slot)
+        if accepted or slot not in self.blank_tags:
+            self.rereads.pop(slot, None)
+            return
+        if not written or self.rereads.get(slot, 0) >= MAX_REREADS:
+            return
+        self.rereads[slot] = self.rereads.get(slot, 0) + 1
+        started = []
+
+        def reread(eventtime):
+            if started:
+                return self.reactor.NEVER
+            started.append(eventtime)
+            gcode = self.printer.lookup_object("gcode")
+            mutex = gcode.get_mutex() if callable(getattr(gcode, "get_mutex", None)) else contextlib.nullcontext()
+            with mutex:
+                blocker = self._read_now_blocker(slot)
+                if blocker is not None or not self.blank_tags.get(slot, {}).get("filament"):
+                    logging.info("vo_box_rfid: slot %s's written tag isn't read again now: %s", slot_label(slot),
+                                 blocker or "its answer is gone")
+                    return self.reactor.NEVER
+                logging.info("vo_box_rfid: reading slot %s again for the tag just written", slot_label(slot))
+                getattr(self.printer.lookup_object("box_stepper slot%d" % (slot,)), SLOT_READ)("")
+            return self.reactor.NEVER
+        # vo-actor: once after a read that wrote a slot's blank tag without reading it back; refuses while a print
+        # runs or is paused, the slot's filament is loaded, or its inlet sees none, and takes the G-code lock.
+        self.reactor.register_timer(reread, self.reactor.monotonic() + REREAD_DELAY)
 
     def _read_now_blocker(self, slot):
         """Why SLOT's read can't start now, or None."""
@@ -1779,6 +1820,7 @@ class BoxRfid:
         self._save_variable("color_slot%d" % (slot,), colors)
         self.blank_tags[slot] = dict(entry, filament=filament_id, colors=colors, name=area.name)
         self._save_blank_tags()
+        self.rereads.pop(slot, None)
         blocker = self._read_now_blocker(slot)
         gcmd.respond_info("Slot %s is set to %s. Its spool tag is written the next time it comes past the reader%s." % (
             label, area.name, ", in a read of the slot QIDI starts now" if blocker is None else
