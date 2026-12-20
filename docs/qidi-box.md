@@ -321,6 +321,16 @@ With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the inst
 - With [Spoolman](spoolman.md#spools-with-tags), a tag also brings its spool to the slot.
 - The external spool's tag can be read on a [USB tag reader](usb-tag-reader.md).
 
+### Finding a spool's tag
+
+A slot reads a tag only while it passes the reader, and when you insert filament the spool turns only as far as the filament feeds. To find the tag of a spool that didn't read, take its filament out of the slot, leave the spool on the rollers, and run:
+
+```gcode
+VO_BOX_RFID_SCAN SLOT=6
+```
+
+Slots are numbered from 0, so 2C is slot 6. The Box turns the spool backward, up to a little over one full turn, stops when the tag comes past, and reads it as it would on insert. If no tag comes past, the tag is on the side away from the reader. Turn the spool over, or put a tag on that side. A blank tag stops the turn too, and [Writing spool tags](#writing-spool-tags) can write the slot's filament to it.
+
 <a id="anycubic-elegoo-and-bambu-lab-filaments"></a>
 
 ### Anycubic, Elegoo, Bambu Lab, and Creality filaments
