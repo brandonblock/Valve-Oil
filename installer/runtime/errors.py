@@ -122,6 +122,11 @@ class FreeSpaceError(InstallerError):
         super().__init__(messages.NOT_ENOUGH_FREE_SPACE)
 
 
+class NotEnoughMemoryError(InstallerError):
+    def __init__(self, *, free_mb: int, required_mb: int):
+        super().__init__(messages.NOT_ENOUGH_MEMORY.format(free=free_mb, required=required_mb))
+
+
 class InstalledPackageValidationError(InstallerError):
     def __init__(self):
         super().__init__(messages.COULD_NOT_VALIDATE_INSTALLED_PACKAGE_STATE)

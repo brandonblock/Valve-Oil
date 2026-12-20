@@ -185,12 +185,14 @@
       "ssh": "Started over SSH",
       "usb": "Started from a USB drive",
       "automatic": "Started by automatic updates",
+      "update_now": "Started from Update now",
       "firmware_update": "Continuing after the QIDI firmware update"
     },
     "origin_short": {
       "ssh": "over SSH",
       "usb": "from a USB drive",
       "automatic": "by automatic updates",
+      "update_now": "from Update now",
       "firmware_update": "after the QIDI firmware update"
     },
     "installer": "Valve Oil installer",
@@ -207,6 +209,7 @@
     "ran": "Ran {{time}}",
     "dont_turn_off": "Don't turn the printer off. Klipper and Moonraker restart during the install, so this page may lose contact for a moment.",
     "interrupted_body": "The installer stopped running partway, for example because its SSH session closed. Run the installer again to finish.",
+    "interrupted_finish": "The installer stopped running partway. Finish it with Update now or by running the Valve Oil installer.",
     "failed_body": "Its log says what went wrong and what state the printer was left in.",
     "view_log": "View log"
   },

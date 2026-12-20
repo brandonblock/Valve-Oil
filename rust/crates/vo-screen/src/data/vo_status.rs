@@ -254,7 +254,8 @@ fn parse_progress(v: &Value) -> Option<Progress> {
         v["state"].as_str().filter(|s| ["running", "succeeded", "failed", "interrupted", "handed_off"].contains(s))?;
     let steps: Vec<String> = v["steps"].as_array().into_iter().flatten().filter_map(opt_text).collect::<Vec<_>>();
     let index = v["index"].as_u64().map(|i| i as usize).filter(|i| *i <= steps.len()).unwrap_or(0);
-    let origin = v["origin"].as_str().filter(|o| ["ssh", "usb", "automatic", "firmware_update"].contains(o));
+    let origin =
+        v["origin"].as_str().filter(|o| ["ssh", "usb", "automatic", "update_now", "firmware_update"].contains(o));
     Some(Progress {
         state: state.into(),
         origin: origin.map(String::from),
@@ -1141,6 +1142,9 @@ pub fn origin_text(origin: Option<&str>, language: Language) -> &'static str {
         (Language::Hungarian, Some("automatic")) => "Automatikusan indult",
         (Language::English, Some("automatic")) => "Started by automatic updates",
         (Language::Russian, Some("automatic")) => "Запущено автоматическим обновлением",
+        (Language::Hungarian, Some("update_now")) => "A Frissítés most gombbal indítva",
+        (Language::English, Some("update_now")) => "Started from Update now",
+        (Language::Russian, Some("update_now")) => "Запущено кнопкой «Обновить сейчас»",
         (Language::Hungarian, Some("firmware_update")) => "Folytatás a QIDI firmware-frissítés után",
         (Language::English, Some("firmware_update")) => "Continuing after the QIDI firmware update",
         (Language::Russian, Some("firmware_update")) => "Продолжение после обновления прошивки QIDI",
@@ -1150,6 +1154,8 @@ pub fn origin_text(origin: Option<&str>, language: Language) -> &'static str {
         (Language::Japanese, Some("usb")) => "USB ドライブから開始",
         (Language::Chinese, Some("automatic")) => "由自动更新启动",
         (Language::Japanese, Some("automatic")) => "自動アップデートで開始",
+        (Language::Chinese, Some("update_now")) => "通过“立即更新”启动",
+        (Language::Japanese, Some("update_now")) => "「今すぐアップデート」から開始",
         (Language::Chinese, Some("firmware_update")) => "在 QIDI 固件更新后继续",
         (Language::Japanese, Some("firmware_update")) => "QIDI ファームウェアのアップデート後に続行",
         (Language::Hungarian, _) => "Valve Oil telepítő",

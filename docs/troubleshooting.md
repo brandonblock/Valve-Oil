@@ -30,6 +30,8 @@ Automatic updates and **Update now** don't install anything while Klipper isn't 
 
 **`sudo authentication through the mks account failed.`** on the Q2: the installer asked for the password of QIDI's `mks` account, through which it reaches root there, and the one entered was wrong. Run it again and enter the `mks` password. See [The `qidi` password](install.md#the-qidi-password).
 
+**`The printer has <N> MB of memory free, and an install needs 200 MB.`** or **`The printer ran out of memory, so the update stopped before it finished.`** Restart the printer, then run the installer or **Update now** again. The installer counts available memory and free swap, and doesn't start below 200 MB. See [The printer running low on memory](#the-printer-running-low-on-memory).
+
 **The install or uninstall was cut off** by a power cut or the printer restarting. Run the same command again. It finishes from wherever the stopped run got to. If an uninstall says `An earlier install stopped before it finished`, run the installer again first, then uninstall. If the next run says an earlier run left system changes it couldn't roll back, attach `~/printer_data/.vo_system_journal.json.set-aside-<time>` when you [report a problem](#reporting-a-problem).
 
 **`A QIDI firmware update is in progress or did not finish; run ./install.sh to follow or finish it before anything else`:** run `~/valve-oil/install.sh`. See [A QIDI firmware update stopped part way](#a-qidi-firmware-update-stopped-part-way).
@@ -198,6 +200,8 @@ The `reset-reason mcu_boxN` lines give the most serious reset each Box has had s
 The printers have 486 MB of memory. When something takes most of it, the system pushes everything else out to make room, and Klipper can stop for a few seconds. A print can then lose steps and shift its layers. Add-ons are the usual cause, since they run alongside Klipper and Moonraker.
 
 Valve Oil keeps `printer_data/logs/vo_memory.log` for this. It's in Fluidd's log list and the [support bundle](#reporting-a-problem). When the printer's available memory drops below 64 MB, or falls 60 MB within 5 seconds on its way there, the log records the time, memory and swap, and the processes holding the most memory and those that grew the most, with how much each grew. It also adds up the processes of each name, since a program can start many of them, as SSH does for each connection. A line follows once memory has recovered, with how low it went and for how long. Look for the process, or the name, that grew by a hundred megabytes or more in seconds. The biggest process isn't always the cause, since others' memory goes to swap to make room. If it's an add-on, update it or remove it. A burst of SSH connections comes from something on your network logging in over and over. Either way, [report it](#reporting-a-problem) with the support bundle if it keeps happening.
+
+Each snapshot also gives the memory the kernel holds and can't free, normally 25 to 30 MB. When that is in the hundreds, no program is to blame and only restarting the printer gives it back. Restart it, and [report it](#reporting-a-problem) with the support bundle, which holds the kernel's own report of what it held when it ran out.
 
 ## Diagnostics
 

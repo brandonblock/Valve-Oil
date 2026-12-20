@@ -185,12 +185,14 @@
       "ssh": "Iniciado por SSH",
       "usb": "Iniciado desde una memoria USB",
       "automatic": "Iniciado por las actualizaciones automáticas",
+      "update_now": "Iniciado desde Actualizar ahora",
       "firmware_update": "Continúa tras la actualización del firmware de QIDI"
     },
     "origin_short": {
       "ssh": "por SSH",
       "usb": "desde una memoria USB",
       "automatic": "por las actualizaciones automáticas",
+      "update_now": "desde Actualizar ahora",
       "firmware_update": "tras la actualización del firmware de QIDI"
     },
     "installer": "Instalador de Valve Oil",
@@ -207,6 +209,7 @@
     "ran": "Duró {{time}}",
     "dont_turn_off": "No apagues la impresora. Klipper y Moonraker se reinician durante la instalación, así que esta página puede perder el contacto un momento.",
     "interrupted_body": "El instalador dejó de ejecutarse a medias, por ejemplo porque se cerró su sesión SSH. Vuelve a ejecutar el instalador para terminar.",
+    "interrupted_finish": "El instalador dejó de ejecutarse a medias. Termina la instalación con Actualizar ahora o ejecutando el instalador de Valve Oil.",
     "failed_body": "Su registro dice qué salió mal y en qué estado quedó la impresora.",
     "view_log": "Ver registro"
   },
