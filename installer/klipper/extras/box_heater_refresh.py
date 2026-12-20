@@ -28,6 +28,19 @@
 # is STALE_TIME old, and the Box fans run on that temperature, so while the
 # heater is off its last reading stands for IDLE_READ_TIME longer.
 #
+# It also keeps each Box's heating plate below the point where Klipper shuts
+# the printer down. The heater runs on the AHT20's air temperature, while its
+# plate carries two NTC sensors that Klipper shuts down for at 130 C. At full
+# power the plate runs about 50 C above the air, so heating to 65 C takes it
+# near that limit, and a Box whose fan stalls or whose air sensor lags goes
+# past it, which stops any print. Once the hotter NTC reaches NTC_SOFT, the
+# heater's output is held to a share that falls to nothing at NTC_HARD, and
+# rises again as the plate cools; heating then takes longer instead of
+# stopping the printer. A Box heater held back so long that it stops gaining
+# temperature ends its heat with QIDI's QDE_005_001, as QIDI's verify_heater
+# does for a Box heater, which never shuts the printer down. While it holds a
+# heater back, and for HELD_WARNING_TIME after, a printer warning says so.
+#
 # The saved variable vo_box_heater_pwm_cycle_time sets how often each Box
 # heater switches on and off, as pwm_cycle_time does for the bed and chamber
 # heaters. QIDI's box_config builds the Box heaters from a fixed list of
@@ -42,7 +55,16 @@ import re
 REFRESH_TIME = 1.0
 # QIDI's MAX_HEAT_TIME, the limit the Box heaters ship with.
 BOX_HEAT_TIME = 5.0
-BOX_HEATER_NAME = re.compile(r"^heater_box\d+$")
+BOX_HEATER_NAME = re.compile(r"^heater_box(\d+)$")
+# The heating plate's NTC sensors for a Box, by Box number.
+NTC_SENSORS = ("temperature_sensor heater_temp_a_box%d",
+               "temperature_sensor heater_temp_b_box%d")
+# From NTC_SOFT the hotter NTC holds the heater's output back, to nothing at
+# NTC_HARD; Klipper shuts the printer down at the NTCs' 130 C limit.
+NTC_SOFT = 110.
+NTC_HARD = 120.
+# How long the printer warning stays after the last held-back output.
+HELD_WARNING_TIME = 60.
 CYCLE_TIME_VARIABLE = "vo_box_heater_pwm_cycle_time"
 # Faster switching only adds work for the Box MCU, which also runs the Box's
 # motors and link, so it is held to 100 cycles a second. QIDI's 0.1 s,
@@ -68,6 +90,8 @@ class BoxHeaterRefresh:
                                             self._set_cycle_time)
         self.printer.register_event_handler("klippy:connect", self._connect)
         self.printer.register_event_handler("klippy:ready", self._guard_sensors)
+        # Per Box number: (hottest NTC, time) of the last held-back output.
+        self.held = {}
 
     def _set_heat_time(self):
         # Runs before Klippy sends the MCUs their configuration, which carries
@@ -143,7 +167,8 @@ class BoxHeaterRefresh:
                 logging.warning("vo_box_heater_refresh: %s has an unexpected"
                                 " heater layout; refresh left unchanged", name)
                 continue
-            heater.set_pwm = self._wrap(heater, heater.set_pwm)
+            box = int(BOX_HEATER_NAME.match(name).group(1))
+            heater.set_pwm = self._wrap(heater, heater.set_pwm, box)
             logging.info("vo_box_heater_refresh: %s resends every %.1f s",
                          name, REFRESH_TIME)
 
@@ -180,8 +205,59 @@ class BoxHeaterRefresh:
             return reads.next_read(eventtime, waketime)
         return sample
 
-    def _wrap(self, heater, set_pwm):
+    def _hottest_ntc(self, box):
+        """The hotter of a Box's two plate NTCs, or None without them."""
+        temperatures = []
+        for name in NTC_SENSORS:
+            sensor = self.printer.lookup_object(name % (box,), None)
+            if sensor is None:
+                continue
+            try:
+                temperatures.append(
+                    float(sensor.get_status(None)["temperature"]))
+            except Exception:
+                continue
+        return max(temperatures) if temperatures else None
+
+    def _plate_limit(self, box):
+        """The most output the Box's heating plate allows now, from 0 to 1."""
+        hottest = self._hottest_ntc(box)
+        if hottest is None or hottest < NTC_SOFT:
+            return 1.
+        limit = max(0., min(1., (NTC_HARD - hottest) / (NTC_HARD - NTC_SOFT)))
+        if box not in self.held:
+            logging.info("vo_box_heater_refresh: heater_box%d held back: its"
+                         " plate reads %.1f C", box, hottest)
+        self.held[box] = (hottest, self.printer.get_reactor().monotonic())
+        return limit
+
+    def printer_warnings(self):
+        """A printer warning for each Box whose heater was held back for its
+        plate's temperature within HELD_WARNING_TIME."""
+        now = self.printer.get_reactor().monotonic()
+        warnings = []
+        for box, (hottest, when) in sorted(self.held.items()):
+            if now - when > HELD_WARNING_TIME:
+                del self.held[box]
+                logging.info("vo_box_heater_refresh: heater_box%d no longer"
+                             " held back", box)
+                continue
+            warnings.append({
+                "id": "box_heater_held_box%d" % box,
+                "level": "warning",
+                "title": "Box %d heats slowly to keep its heater cool." % box,
+                "message": "The Box's heating plate reached %d °C, close to"
+                           " the 130 °C at which the printer stops, so the"
+                           " Box heater runs at reduced power until it cools."
+                           " Check that the Box fan runs and nothing covers"
+                           " its vents." % (round(hottest),),
+            })
+        return warnings
+
+    def _wrap(self, heater, set_pwm, box):
         def refreshing_set_pwm(read_time, value):
+            if value > 0.:
+                value = min(value, self._plate_limit(box))
             previous = heater.next_pwm_time
             set_pwm(read_time, value)
             if heater.next_pwm_time != previous:

@@ -224,24 +224,46 @@ class BoxHeaterConfig:
         return choices["pid"]
 
 
+class Ntc:
+    """One of the Box heating plate's NTC sensors, a Klipper temperature_sensor, as far as Valve Oil reads it."""
+
+    def __init__(self, temperature=ROOM):
+        self.temperature = temperature
+
+    def get_status(self, eventtime):
+        return {"temperature": round(self.temperature, 2)}
+
+
 class BoxPrinter:
     """Klipper with one Box: Valve Oil's Klipper's heater on the Box's AHT20, its MCU pin, and air that the heater
-    warms and the room cools. Full power holds the air 60 C above the room."""
+    warms and the room cools. Full power holds the air 60 C above the room. With plate_gain, the heating plate's two
+    NTCs follow the air plus plate_gain times the output, the second a few degrees cooler; on the Box measured on
+    2026-12-19 the plate read about 48 C above the air at full power."""
 
-    def __init__(self, *, refresh=True):
+    PLATE_TIME = 60.
+
+    def __init__(self, *, refresh=True, plate_gain=None):
         self.reactor = Reactor()
         self.shutdown = False
         self.air = ROOM
         self.pin = BoxPin()
         self.handlers = {}
         self.objects = {"pins": self, "gcode": self, "toolhead": self}
+        self.plate_gain = plate_gain
+        self.ntcs = []
+        if plate_gain is not None:
+            self.ntcs = [Ntc(), Ntc()]
+            self.objects["temperature_sensor heater_temp_a_box1"] = self.ntcs[0]
+            self.objects["temperature_sensor heater_temp_b_box1"] = self.ntcs[1]
         self.sensor = Aht20(self)
         self.heater = klippy_heaters.Heater(BoxHeaterConfig(self), self.sensor)
         # Klipper's MCU stats each second let heaters heat while its main loop runs.
         self.heater.verify_mainthread_time = NEVER
         self.objects["heaters"] = Heaters({"heater_box1": self.heater})
+        self.refresh = None
         if refresh:
-            box_heater_refresh.load_config(Config(self))
+            self.refresh = box_heater_refresh.load_config(Config(self))
+            self.objects["vo_box_heater_refresh"] = self.refresh
             for event in ("klippy:mcu_identify", "klippy:connect", "klippy:ready"):
                 for callback in self.handlers.get(event, []):
                     callback()
@@ -288,6 +310,9 @@ class BoxPrinter:
             due = min([timer.waketime for timer in reactor.timers] + [reactor.now + STEP, end])
             power = self.pin.value_at(reactor.now + PRINT_OFFSET)
             self.air += (60. * power - (self.air - ROOM)) / 600. * (due - reactor.now)
+            for offset, ntc in zip((0., -3.), self.ntcs if self.plate_gain is not None else ()):
+                plate = self.air + self.plate_gain * power + offset
+                ntc.temperature += (plate - ntc.temperature) / self.PLATE_TIME * (due - reactor.now)
             reactor.now = due
 
     def reads_since(self, start):
@@ -415,6 +440,71 @@ class BoxSensorReadTests(unittest.TestCase):
         for (when, value), (later, _) in zip(printer.pin.sent, printer.pin.sent[1:]):
             if value:
                 self.assertLess(later - when, box_heater_refresh.BOX_HEAT_TIME)
+
+
+class BoxPlateLimitTests(unittest.TestCase):
+    """The Box heater runs on the air, and its plate's NTCs shut the printer down at 130 C. Heating to 65 C takes the
+    plate near that limit (2026-12-19: 92.7 C heating to 45 C, about 48 C above the air), so the plate's temperature
+    holds the heater back from 110 C, to nothing at 120 C."""
+
+    def heat(self, printer, target, seconds):
+        printer.heater.set_temp(target)
+        hottest = 0.
+        for _ in range(int(seconds)):
+            printer.run(1.)
+            hottest = max([hottest] + [ntc.temperature for ntc in printer.ntcs])
+        return hottest
+
+    def test_a_cool_plate_changes_nothing(self):
+        """Heating to 45 C with the measured plate never reaches 110 C, and the heater sends what it would without
+        the plate's sensors."""
+        sent = []
+        for gain in (None, 48.):
+            printer = BoxPrinter(plate_gain=gain)
+            printer.run(30.)
+            hottest = self.heat(printer, 45., 3600)
+            sent.append(printer.pin.sent)
+        self.assertLess(hottest, box_heater_refresh.NTC_SOFT)
+        self.assertEqual(sent[0], sent[1])
+        self.assertEqual(printer.objects["vo_box_heater_refresh"].printer_warnings(), [])
+
+    def test_the_hotter_ntc_holds_the_output_back(self):
+        """Full power below 110 C, half at 115 C, nothing from 120 C, and full again once the plate cools."""
+        printer = BoxPrinter(plate_gain=48.)
+        printer.plate_gain = None  # the plate holds the temperatures set here
+        printer.heater.set_temp(65.)
+        for plate, most in ((100., 1.), (115., .5), (120., 0.), (130., 0.), (105., 1.)):
+            with self.subTest(plate=plate):
+                printer.ntcs[0].temperature, printer.ntcs[1].temperature = plate - 20., plate
+                printer.run(3.)
+                self.assertAlmostEqual(printer.pin.value_at(printer.reactor.now + PRINT_OFFSET), most, places=6)
+
+    def test_a_held_heater_warns_until_a_minute_after(self):
+        printer = BoxPrinter(plate_gain=48.)
+        refresh = printer.refresh
+        printer.heater.set_temp(65.)
+        printer.ntcs[0].temperature = 115.
+        printer.plate_gain = None
+        printer.run(5.)
+        warnings = refresh.printer_warnings()
+        self.assertEqual([w["id"] for w in warnings], ["box_heater_held_box1"])
+        self.assertIn("115 °C", warnings[0]["message"])
+        printer.ntcs[0].temperature = 90.
+        printer.run(30.)
+        self.assertEqual(len(refresh.printer_warnings()), 1)
+        printer.run(40.)
+        self.assertEqual(refresh.printer_warnings(), [])
+
+    def test_a_hot_running_plate_stays_below_the_shutdown_limit(self):
+        """A Box whose plate runs 75 C above the air, as with its fan stalled, passes 130 C heating to 65 C without
+        the limit, and stays below 120 C with it."""
+        hottest = {}
+        for refresh in (False, True):
+            printer = BoxPrinter(refresh=refresh, plate_gain=75.)
+            printer.run(30.)
+            hottest[refresh] = self.heat(printer, 65., 7200)
+        self.assertGreater(hottest[False], 130.)
+        self.assertLess(hottest[True], box_heater_refresh.NTC_HARD)
 
 
 if __name__ == "__main__":

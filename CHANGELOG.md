@@ -1,5 +1,8 @@
 # Changelog
 
+## 26.12.19.1
+- A QIDI Box heating to a high temperature no longer risks stopping the printer. The Box heater warms the air, but its heating plate runs about 50 °C hotter at full power, and Klipper stops the printer, and any print, if the plate passes 130 °C. Heating to 45 °C took one Box's plate to 93 °C, and another's reached 102 °C on its way to 65 °C. Now the heater runs at reduced power once the plate reaches 110 °C, down to off at 120 °C, so the Box heats more slowly instead, and a printer warning says so. See [Box heater](docs/qidi-box.md#box-heater).
+
 ## 26.12.18.1
 - Valve Oil UI and the VO screen are now in Simplified Chinese too. Pick **简体中文** in Valve Oil UI's **Settings → General → Language** or the VO screen's **Settings → Screen → Language**.
 - On the QIDI Q2 and Q2C, a QIDI Box filament change no longer pauses with `QDE_004_013` (Detected wrapping filament) or stalls the new filament in the extruder soon after the print carries on. After the change, the Box stopped feeding the new slot. Valve Oil now ends the change as QIDI's own G-code does, so the Box feeds the new filament as the extruder takes it. Files already sliced with Valve Oil's G-code are fixed too, with nothing new to copy into the slicer.
