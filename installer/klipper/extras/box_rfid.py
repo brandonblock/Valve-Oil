@@ -1418,12 +1418,12 @@ class BoxRfid:
         state = getattr(self.printer.lookup_object("box_stepper slot%d" % (slot,), None), "r_endstop_state", None)
         return state if state in (0, 1) else None
 
-    def _note_read(self, slot, tag):
-        """A slot read that named TAG, or no tag with None: only a tagless read with filament at the inlet keeps
+    def _note_read(self, slot, tagged):
+        """A slot read that QIDI took a tag from when TAGGED: only a tagless read with filament at the inlet keeps
         the slot out of the next start-up read."""
         untagged = self._untagged()
         inlet = self._inlet(slot)
-        if tag is None and inlet == 0:
+        if not tagged and inlet == 0:
             untagged.add(slot)
             self.inlets_seen[slot] = inlet
         else:
@@ -1556,7 +1556,7 @@ class BoxRfid:
                 if accepted and uid is None:
                     logging.info("vo_box_rfid: slot %s's read wasn't confirmed by one tag", slot_label(slot))
                 try:
-                    self._note_read(slot, uid)
+                    self._note_read(slot, accepted)
                 except Exception:
                     logging.exception("vo_box_rfid: slot %s's read wasn't saved for the start-up read",
                                       slot_label(slot))

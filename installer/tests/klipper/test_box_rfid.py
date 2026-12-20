@@ -732,6 +732,21 @@ class BoxRfidTests(unittest.TestCase):
         self.printer.slot7.cmd_SLOT_RFID_READ("")
         self.assertEqual(self.untagged(), [])
 
+    def test_a_slot_whose_read_qidi_accepted_reads_at_every_start_though_two_tags_answered(self):
+        """On a Plus 5 (2026-12-20) QIDI took 1A's, 1B's and 1D's tags, but the last two polls of each read named
+        different tags, and the next start left the three slots out as untagged. A read QIDI accepts is a tagged
+        slot's, whichever tag answered last."""
+        self.start()
+        first, second = Tag("classic", **QIDI_SPOOL), Tag("classic", uid=bytes.fromhex("0badcafe"), **QIDI_SPOOL)
+        reactor = self.printer.reactor
+
+        class Alternating(Reader):  # each poll, 0.3 s apart, finds the other tag
+            tag = property(lambda reader: (first, second)[round(reactor.now / 0.3) % 2], lambda reader, tag: None)
+        self.reader.__class__ = Alternating
+        self.printer.slot7.cmd_SLOT_RFID_READ("")
+        self.assertEqual(self.rfid.saved[-1], ("slot7", QIDI_SPOOL["block4"]))
+        self.assertIn(self.untagged(), ([], None))
+
     def test_the_startup_read_leaves_out_nothing_without_qidis_startup_detection_or_filament(self):
         """With auto_init_detect off QIDI's start-up read reads nothing and Valve Oil says nothing; a left-out slot
         with no filament at its inlet isn't QIDI's to read."""

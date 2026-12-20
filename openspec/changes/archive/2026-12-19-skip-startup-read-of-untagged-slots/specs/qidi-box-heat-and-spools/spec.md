@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Start-up tag read leaves out untagged slots
-On a USB Box with the Valve Oil Box firmware, QIDI's start-up tag read SHALL leave out each slot whose last read found no tag while filament was at its inlet and whose inlet sensor hasn't changed since, with a console line naming the slots. A read of the slot that names a tag, or a change of its inlet sensor while Klipper runs, SHALL return it to the start-up read, and the slot's own read SHALL stay unchanged.
+On a USB Box with the Valve Oil Box firmware, QIDI's start-up tag read SHALL leave out each slot whose last read found no tag while filament was at its inlet and whose inlet sensor hasn't changed since, with a console line naming the slots. A read of the slot that QIDI takes a tag from, or a change of its inlet sensor while Klipper runs, SHALL return it to the start-up read, and the slot's own read SHALL stay unchanged.
 
 #### Scenario: Slot read no tag
 - **WHEN** Klipper starts and a slot whose last read found no tag still has its filament at the inlet
