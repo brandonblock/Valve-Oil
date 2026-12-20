@@ -9,9 +9,9 @@ Reading such a slot again finds nothing new unless its spool changed. QIDI's rea
 
 ## What Changes
 
-- Valve Oil saves, in `vo_box_untagged_slots`, each slot whose last read (at start, on insert, or from the slot's menu) found no tag while filament was at its inlet.
-- QIDI's start-up read leaves those slots out while their filament is still at the inlet, and the console names them.
-- A read that names a tag, or any change of the slot's inlet sensor while Klipper runs, puts the slot back in the start-up read.
+- Valve Oil counts, in `vo_box_tagless_reads`, each slot's reads in a row (at start, on insert, or from the slot's menu) that found no tag while filament was at its inlet. Two leave the slot out, so a tagged spool whose read missed once is read again.
+- QIDI's start-up read leaves those slots out while their filament is still at the inlet and their Box runs the Valve Oil Box firmware, and the console names them.
+- A read that names a tag, or any change of the slot's inlet sensor from Klipper ready on, puts the slot back in the start-up read.
 - Tagged slots read at every start as before, so a tagged spool swapped with the printer off is still found.
 
 Not part of this change: a full-turn tag scan, and spools swapped with the printer off in a slot that read no tag, which keep their saved filament until read from the slot.

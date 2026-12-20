@@ -7,3 +7,4 @@
 - [x] 1.5 Restart Klipper on hardware and confirm the left-out slots and the read's length.
 - [x] 1.6 Update the QIDI Box guide, the observations, and the changelog.
 - [x] 1.7 Count a read QIDI takes a tag from as tagged, though its last two polls named different tags, with a test.
+- [x] 1.8 Leave a slot out only after two tagless reads in a row and only on the Valve Oil Box firmware, and watch the inlets from Klipper ready.
