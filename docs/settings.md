@@ -63,6 +63,7 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`M300 [S<Hz>] [P<ms>]`](tools.md#beeper-songs) | Plays a note on the beeper, as Marlin's `M300` does. `S0` rests. |
 | [`VO_LOAD_ALERT_TEST [TUNE=] [PART=call\|answer\|both]`](qidi-box.md#load-alert) | Plays a load alert tune on the beeper: the part played while waiting, the part played when the filament goes in, or both. |
 | [`VO_BOX_RFID_REPORT SLOT= [SECONDS=]`](qidi-box.md#spools-that-dont-read) | Reads the spool tag in a QIDI Box slot into a report you can share. Needs the Valve Oil Box firmware. |
+| [`VO_BOX_RFID_SCAN SLOT=`](qidi-box.md#finding-a-spools-tag) | Turns the spool on an empty QIDI Box slot backward, up to one full turn, until its tag comes past, and reads it. Needs the Valve Oil Box firmware. |
 | [`VO_BOX_RFID_WRITE SLOT= [FILAMENT=] [COLORS=] [FORMAT=OPENSPOOL] [NAME=0] [SECONDS=]`](qidi-box.md#writing-spool-tags) | Writes a filament to the spool tag in a QIDI Box slot, in QIDI's layout or as OpenSpool, turning an empty slot's spool until the tag comes past. Needs the Valve Oil Box firmware. |
 | [`VO_BOX_RFID_TEST SLOT= ACTION=SCAN\|WRITE`](qidi-box.md#writing-spool-tags) | Diagnostic: lists the tags a QIDI Box reader sees, or writes one with every option. |
 | [`VO_BOX_BACKUPS SLOT= ORDER=`](qidi-box.md#choosing-backups) | Sets the backup order for a QIDI Box slot. `SLOT=0 ORDER=3,1` uses 1D then 1B for 1A. `ORDER=clear` removes the order. |

@@ -263,7 +263,8 @@ class Reactor:
         return self.now
 
     def pause(self, until):
-        self.now = until
+        """Klipper's reactor runs other timers while a command pauses."""
+        self.advance(max(0., until - self.now))
 
 
 class Gcmd:
@@ -713,6 +714,79 @@ class BoxRfidTests(unittest.TestCase):
         with self.assertRaises(CommandError):
             test(ACTION="WRITE", FILAMENT="QFA00", COLORS="0000FF", TAG="00000000", SECONDS=1)
         self.assertEqual(bytes(other.memory), BLANK_NTAG.ljust(180, b"\0"))
+
+    def pass_tag_at(self, tag, *ranges):
+        """TAG is at the reader while slot 7's spool has turned within any of RANGES (mm, inclusive)."""
+        turned = [0.]
+
+        def on_turn():
+            turned[0] += box_rfid.TURN_PIECE
+            self.reader.tag = tag if any(low <= turned[0] <= high for low, high in ranges) else None
+        self.printer.jog.on_turn = on_turn
+
+    def scan(self):
+        gcmd = Gcmd(SLOT=7)
+        self.printer.commands["VO_BOX_RFID_SCAN"](gcmd)
+        return gcmd
+
+    def test_a_scan_turns_an_empty_slots_spool_until_its_tag_comes_past_and_reads_it(self):
+        """QIDI's read on insert turns the spool only as far as the filament feeds, and slots whose tag stayed out
+        of that arc never read (a Plus 5's 1C and 1D, 2026-12-17 to 2026-12-19). A scan turns the spool on an empty
+        slot backward until its tag comes past, stops there, and lets QIDI's own read set the slot."""
+        spool = Tag("classic", **QIDI_SPOOL)
+        self.module()
+        self.pass_tag_at(spool, (300, 320))
+        gcmd = self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -300.)])
+        self.assertEqual(self.rfid.saved, [("slot7", QIDI_SPOOL["block4"])])
+        self.assertEqual(self.printer.events[-1][:2], (box_rfid.SLOT_READ_EVENT, 7))
+        self.assertTrue(self.printer.events[-1][2])
+        self.assertIn("reads as", gcmd.messages[-1])
+
+    def test_a_scan_that_finds_no_tag_in_a_full_turn_says_to_turn_the_spool_over(self):
+        self.module()
+        with self.assertRaises(CommandError) as raised:
+            self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -box_rfid.SCAN_TURN)])
+        self.assertIn("turn the spool over", str(raised.exception))
+        self.assertEqual(self.rfid.saved, [])
+
+    def test_a_tag_already_at_the_reader_counts_only_once_it_moves(self):
+        """A reader serves two slots, so a tag at it before the turn may be the other slot's spool, which doesn't
+        turn: it never stops the scan. This spool's own tag, at the reader when the turn starts, leaves and comes
+        back a turn later."""
+        neighbor = Tag("classic", uid=bytes.fromhex("0badcafe"), **QIDI_SPOOL)
+        self.module(neighbor)
+        self.printer.jog.on_turn = None
+        with self.assertRaises(CommandError):
+            self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -box_rfid.SCAN_TURN)])
+        self.assertEqual(self.rfid.saved, [])
+
+        own = Tag("classic", **QIDI_SPOOL)
+        self.module(own)
+        self.pass_tag_at(own, (0, 10), (500, 520))
+        self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -500.)])
+        self.assertEqual(self.rfid.saved, [("slot7", QIDI_SPOOL["block4"])])
+
+    def test_a_scan_of_a_blank_tag_points_to_writing_it(self):
+        """A blank tag, as a Plus 5's reader 1 found (block 4 all zeros), stops the turn but reads no filament."""
+        self.module()
+        self.pass_tag_at(Tag("ntag", BLANK_NTAG), (200, 230))
+        with self.assertRaises(CommandError) as raised:
+            self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -200.)])
+        self.assertIn("VO_BOX_RFID_WRITE SLOT=7", str(raised.exception))
+        self.assertEqual(self.rfid.saved, [])
+
+    def test_a_scan_never_turns_a_slot_with_filament(self):
+        self.module(Tag("classic", **QIDI_SPOOL))
+        self.printer.slot7.r_endstop_state = 0
+        with self.assertRaises(CommandError) as raised:
+            self.scan()
+        self.assertIn("has filament in it", str(raised.exception))
+        self.assertEqual((self.printer.jog.moves, self.rfid.saved), ([], []))
 
     def test_creality_tigertag_and_opentag3d_tags_set_their_filaments(self):
         # Creality: the key from the UID opens sector 1 (as key B here) and the record names Hyper PLA.

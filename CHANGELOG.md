@@ -1,5 +1,8 @@
 # Changelog
 
+## 26.12.19.1
+- `VO_BOX_RFID_SCAN SLOT=` finds the tag of a spool sitting in an empty QIDI Box slot: the Box turns the spool backward, up to a little over one full turn, stops when the tag comes past, and reads it as on insert. A tag that stays out of the short turn an insert gives was never read. With no tag in a full turn, the console says to turn the spool over. See [Finding a spool's tag](docs/qidi-box.md#finding-a-spools-tag).
+
 ## 26.12.18.1
 - Valve Oil UI and the VO screen are now in Simplified Chinese too. Pick **简体中文** in Valve Oil UI's **Settings → General → Language** or the VO screen's **Settings → Screen → Language**.
 - On the QIDI Q2 and Q2C, a QIDI Box filament change no longer pauses with `QDE_004_013` (Detected wrapping filament) or stalls the new filament in the extruder soon after the print carries on. After the change, the Box stopped feeding the new slot. Valve Oil now ends the change as QIDI's own G-code does, so the Box feeds the new filament as the extruder takes it. Files already sliced with Valve Oil's G-code are fixed too, with nothing new to copy into the slicer.
