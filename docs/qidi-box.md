@@ -316,6 +316,7 @@ With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the inst
 - Tags the Box can't read, such as OpenPrintTag, leave the slot's filament as it was.
 - A slot whose spool was read from its tag shows a gold chip in Valve Oil UI and on the VO screen. Hover it in Valve Oil UI to see the tag's format. The chip goes when the slot's filament comes out, or a read of the slot finds no tag it can use.
 - Each reader serves two slots, 1A with 1B and 1C with 1D. A spool may need a full turn before it reads.
+- At each Klipper start the Box reads every slot with filament. A slot whose last two reads found no tag is left out while its filament stays in, and the console names it. Pulling the filament out, or a read of the slot that finds a tag, puts it back. If you change that spool with the printer off, read the slot with **Read RFID**.
 - With [Spoolman](spoolman.md#spools-with-tags), a tag also brings its spool to the slot.
 - The external spool's tag can be read on a [USB tag reader](usb-tag-reader.md).
 

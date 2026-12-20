@@ -184,12 +184,14 @@
       "ssh": "SSH から開始",
       "usb": "USB ドライブから開始",
       "automatic": "自動アップデートで開始",
+      "update_now": "「今すぐアップデート」から開始",
       "firmware_update": "QIDI ファームウェアのアップデート後に続行"
     },
     "origin_short": {
       "ssh": "SSH 経由",
       "usb": "USB ドライブから",
       "automatic": "自動アップデートで",
+      "update_now": "「今すぐアップデート」から",
       "firmware_update": "QIDI ファームウェアのアップデート後"
     },
     "installer": "Valve Oil インストーラー",
@@ -206,6 +208,7 @@
     "ran": "実行 {{time}}",
     "dont_turn_off": "プリンターの電源を切らないでください。インストール中は Klipper と Moonraker が再起動するため、このページの接続が一時的に切れることがあります。",
     "interrupted_body": "SSH セッションが閉じられたなどの理由で、インストーラーが途中で止まりました。完了させるにはインストーラーをもう一度実行してください。",
+    "interrupted_finish": "インストーラーが途中で止まりました。「今すぐアップデート」を押すか、Valve Oil インストーラーを実行して完了させてください。",
     "failed_body": "ログに、何が問題だったか、プリンターがどの状態で残されたかが記録されています。",
     "view_log": "ログを表示"
   },

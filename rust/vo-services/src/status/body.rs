@@ -59,7 +59,7 @@ const BOARD_STATES: [&str; 6] = [
 ];
 const RUN_STATES: [&str; 4] = ["running", "succeeded", "failed", "interrupted"];
 const PROGRESS_STATES: [&str; 5] = ["running", "succeeded", "failed", "interrupted", "handed_off"];
-const PROGRESS_ORIGINS: [&str; 4] = ["ssh", "usb", "automatic", "firmware_update"];
+const PROGRESS_ORIGINS: [&str; 5] = ["ssh", "usb", "automatic", "update_now", "firmware_update"];
 const MAX_PROGRESS_STEPS: usize = 40;
 
 pub const INSTALLER_MISSING: &str = "Valve Oil's installer is not in /home/qidi/valve-oil";
