@@ -184,12 +184,14 @@
       "ssh": "通过 SSH 启动",
       "usb": "从 USB 驱动器启动",
       "automatic": "由自动更新启动",
+      "update_now": "通过“立即更新”启动",
       "firmware_update": "在 QIDI 固件更新后继续"
     },
     "origin_short": {
       "ssh": "通过 SSH",
       "usb": "从 USB 驱动器",
       "automatic": "由自动更新",
+      "update_now": "通过“立即更新”",
       "firmware_update": "在 QIDI 固件更新后"
     },
     "installer": "Valve Oil 安装程序",
@@ -206,6 +208,7 @@
     "ran": "运行于 {{time}}",
     "dont_turn_off": "请不要关闭打印机。安装期间 Klipper 和 Moonraker 会重启，因此此页面可能短暂失去联系。",
     "interrupted_body": "安装程序在中途停止运行，例如其 SSH 会话关闭。请重新运行安装程序以完成。",
+    "interrupted_finish": "安装程序在中途停止运行。请使用立即更新或运行 Valve Oil 安装程序来完成。",
     "failed_body": "其日志说明了出了什么问题以及打印机被留在什么状态。",
     "view_log": "查看日志"
   },

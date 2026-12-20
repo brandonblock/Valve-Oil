@@ -185,12 +185,14 @@
       "ssh": "SSH-ról indítva",
       "usb": "USB-ről indítva",
       "automatic": "Automatikusan indult",
+      "update_now": "A Frissítés most gombbal indítva",
       "firmware_update": "Folytatás a QIDI firmware-frissítés után"
     },
     "origin_short": {
       "ssh": "SSH-n keresztül",
       "usb": "USB-meghajtóról",
       "automatic": "automatikus frissítéssel",
+      "update_now": "a Frissítés most gombbal",
       "firmware_update": "a QIDI firmware frissítése után"
     },
     "installer": "Valve Oil telepítő",
@@ -207,6 +209,7 @@
     "ran": "Futási idő: {{time}}",
     "dont_turn_off": "Ne kapcsold ki a nyomtatót! A Klipper és a Moonraker telepítés közben újraindul, így a kapcsolat rövid időre megszakadhat.",
     "interrupted_body": "A telepítő idő előtt leállt, például az SSH-kapcsolat megszakadása miatt. Futtasd újra a befejezéshez.",
+    "interrupted_finish": "A telepítő idő előtt leállt. Befejezéshez válaszd a Frissítés most gombot vagy futtasd a Valve Oil telepítőjét.",
     "failed_body": "A naplóban megtalálod a hiba okát és a nyomtató állapotát.",
     "view_log": "Napló megtekintése"
   },

@@ -305,7 +305,7 @@ While an install or update holds the touchscreen, whether started from a USB dri
 - **THEN** no progress screen is drawn on it, and the install goes on
 
 ### Requirement: The browser shows install progress
-Every install, whether started from a USB drive, over SSH, or as an automatic update, SHALL publish its steps, its current step, how it was started, the versions it goes from and to, its log's name, and its result through the status service, so Valve Oil UI can follow it without having started it.
+Every install, whether started from a USB drive, over SSH, by Update now, or as an automatic update, SHALL publish its steps, its current step, how it was started, the versions it goes from and to, its log's name, and its result through the status service, so Valve Oil UI can follow it without having started it.
 
 #### Scenario: Install runs
 - **WHEN** an install is on a step
@@ -314,6 +314,8 @@ Every install, whether started from a USB drive, over SSH, or as an automatic up
 #### Scenario: Installer process ends partway
 - **WHEN** the installer's process ends, or the printer reboots, before the install finishes
 - **THEN** the status service reports the install as interrupted at the step it was on
+- **AND** Valve Oil UI gives a closed SSH session as a likely reason only for an install started over SSH
+- **AND** an update whose installer ended while the kernel's out-of-memory killer stopped a process reports that the printer ran out of memory and to restart it
 
 #### Scenario: Uninstall
 - **WHEN** the package is uninstalled
@@ -663,7 +665,7 @@ While a release, a firmware update, or a board flash is waiting, `vo_printer_war
 - **THEN** a dialog says the support bundle will be downloaded and must be attached to the issue, and offers its download
 - **AND** the issue can't be opened from the dialog until its download has been asked for and has finished, whether or not it succeeded
 - **AND** this project's bug report form then opens with the printer, its details, and the install channel filled in
-- **AND** the browser downloads a support bundle holding the newest part of `klippy.log` and `moonraker.log` and of their last rotated copies, the Box link log, the kernel's messages about USB devices, hubs, and drives and its warnings and errors since the printer started, what the board firmware tools printed and reported in their three newest runs, the printer's Klipper config files, the last print's record and its slicer settings, the printer's uptime, load, free disk space, and service states and restarts, the last Update now, add-on change, and QIDI firmware update logs, the USB hand-off's log, the newest install and uninstall logs, Valve Oil's status, and the printer details
+- **AND** the browser downloads a support bundle holding the newest part of `klippy.log` and `moonraker.log` and of their last rotated copies, the Box link log, the kernel's messages about USB devices, hubs, and drives and its warnings and errors since the printer started, each of its out-of-memory reports whole, what the board firmware tools printed and reported in their three newest runs, the printer's Klipper config files, the last print's record and its slicer settings, the printer's uptime, load, free disk space, and service states and restarts, the last Update now, add-on change, and QIDI firmware update logs, the USB hand-off's log, the newest install and uninstall logs, Valve Oil's status, and the printer details
 - **AND** the bundle is fetched under the same authorization as the section's data, one at a time, and changes nothing on the printer
 - **AND** the form's logs field says the bundle was downloaded to the browser's downloads folder and asks for it to be attached
 

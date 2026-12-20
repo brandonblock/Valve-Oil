@@ -84,7 +84,7 @@ export interface VoStatusPending {
 }
 
 export type VoProgressState = 'running' | 'succeeded' | 'failed' | 'interrupted' | 'handed_off'
-export type VoProgressOrigin = 'ssh' | 'usb' | 'automatic' | 'firmware_update'
+export type VoProgressOrigin = 'ssh' | 'usb' | 'automatic' | 'update_now' | 'firmware_update'
 
 /** An install's steps (installer/runtime/progress.py), however it was started. */
 export interface VoStatusProgress {
@@ -105,7 +105,7 @@ export interface VoStatusProgress {
 }
 
 const PROGRESS_STATES: VoProgressState[] = ['running', 'succeeded', 'failed', 'interrupted', 'handed_off']
-const PROGRESS_ORIGINS: VoProgressOrigin[] = ['ssh', 'usb', 'automatic', 'firmware_update']
+const PROGRESS_ORIGINS: VoProgressOrigin[] = ['ssh', 'usb', 'automatic', 'update_now', 'firmware_update']
 /** installer/runtime/run_log.py names a run's log valve-oil-<mode>-<YYYYmmdd-HHMMSS>[-<n>].log. */
 export const VO_RUN_LOG_NAME = /^valve-oil-[a-z-]+-\d{8}-\d{6}(-\d+)?\.log$/
 
