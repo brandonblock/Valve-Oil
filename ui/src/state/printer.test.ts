@@ -465,6 +465,11 @@ it('lists only the slim objects the printer has', async () => {
   })
 })
 
+it("keeps the Box's blank spool tag questions in a hidden tab, and not its tag jobs", async () => {
+  const { hiddenSubscription } = await load()
+  expect(hiddenSubscription(['vo_box_rfid'])).toEqual({ vo_box_rfid: ['blank_tags'] })
+})
+
 it('narrows again after a Klipper restart while the tab stays hidden', async () => {
   const { hide, HIDDEN_NARROW_MS } = await loadPrinting()
   hide()

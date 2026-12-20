@@ -1372,3 +1372,62 @@ fn the_usb_tag_reader_shows_on_the_external_spool_only_while_plugged_in() {
     v.qbox.selected = Some(1);
     assert_eq!(images(&s, &v), 0);
 }
+
+#[test]
+fn a_blank_tag_is_answered_from_the_filament_page_with_valve_oils_command() {
+    let (mut s, mut v) = load("box-blank-tag.json");
+    v.tab = Tab::Home;
+    act(&mut v, &mut s, BoxAction::BlankTag(0));
+    assert_eq!(v.tab, Tab::Box);
+    let (slot, blank, picked) = (edit(&v).slot, edit(&v).blank.clone(), edit(&v).picked.clone());
+    assert_eq!((slot, blank.as_deref()), (0, Some("a1b2c3d4")));
+    let b = model::derive(&s);
+    let saved = b.slot(0).unwrap();
+    assert_eq!((picked.filament.as_ref(), picked.color), (saved.filament_id.as_ref(), saved.color), "prefilled");
+    assert_eq!(title(&v.qbox, crate::data::i18n::Language::English).as_deref(), Some("Blank tag · Box 1 · 1A"));
+
+    // Set and write tag is the page's only action; Save, Read tag, and Write tag aren't offered.
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::BlankTagSet.into()));
+    for a in [BoxAction::Save, BoxAction::WriteTag, BoxAction::ReadTag(0)] {
+        assert!(!offered.contains(&a.clone().into()), "{a:?}");
+    }
+    assert!(act(&mut v, &mut s, BoxAction::Save).is_empty());
+
+    act(&mut v, &mut s, BoxAction::Step(Step::Color));
+    act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
+    let filament = edit(&v).picked.filament.clone().expect("a filament");
+    let effects = act(&mut v, &mut s, BoxAction::BlankTagSet);
+    assert_eq!(v.qbox.page, Page::Slots);
+    match &effects[..] {
+        [Effect::BlankTag(0, tag, call)] => {
+            assert_eq!(tag, "a1b2c3d4");
+            assert_eq!(
+                call.params["script"],
+                format!("VO_BOX_RFID_BLANK_TAG SLOT=0 FILAMENT={filament} COLORS=E5484D")
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_blank_tag_answered_elsewhere_or_already_answered_sends_nothing() {
+    // Already answered: the page doesn't open.
+    let (mut s, mut v) = load("box-blank-tag.json");
+    act(&mut v, &mut s, BoxAction::BlankTag(5));
+    assert_eq!(v.qbox.page, Page::Slots);
+    // Answered in VO UI while the page shows: Set goes back without sending.
+    let (mut s, mut v) = load("box-blank-tag-edit.json");
+    assert_eq!(edit(&v).blank.as_deref(), Some("a1b2c3d4"));
+    s.printer.merge(&json!({"vo_box_rfid": {"blank_tags": [
+        {"slot": 0, "label": "1A", "tag": "a1b2c3d4", "filament": "QFA00", "colors": ["FFFFFF"]}
+    ]}}));
+    assert!(act(&mut v, &mut s, BoxAction::BlankTagSet).is_empty());
+    assert_eq!(v.qbox.page, Page::Slots);
+    // Without the command, neither opens nor sends.
+    let (mut s, mut v) = load("box-blank-tag.json");
+    s.commands.retain(|c| c != "VO_BOX_RFID_BLANK_TAG");
+    act(&mut v, &mut s, BoxAction::BlankTag(0));
+    assert_eq!(v.qbox.page, Page::Slots);
+}

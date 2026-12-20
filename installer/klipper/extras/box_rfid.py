@@ -41,6 +41,19 @@
 # its tag comes past, polling the reader after each TURN_PIECE; with
 # filament in the slot the operator turns it by hand.
 #
+# A slot read that ends with no tag QIDI accepts, while a blank tag came past
+# the reader, asks which filament the spool is: get_status's blank_tags lists
+# the slot, and the Valve Oil UI and VO screen ask. A reader serves two slots,
+# and the other slot's spool doesn't turn during this one's read, so a blank
+# tag counts only when it was away from the reader for the read's first or
+# last BLANK_MOVED_POLLS polls, and only when it is the one such tag.
+# VO_BOX_RFID_BLANK_TAG SLOT= FILAMENT= COLORS= answers: the slot is set to
+# that filament at once, and the tag is written when it next comes past the
+# reader in a read of that slot, which the answer starts when the slot may be
+# read now. QIDI's read then takes the written block. IGNORE=1 never asks for
+# that tag again. Questions and answers are kept in BLANK_TAGS and dropped
+# when a read of the slot finds a tag QIDI accepts, or its filament leaves.
+#
 # VO_BOX_RFID_TEST is the hardware test tool behind it: it scans a reader for
 # every tag it selects, or writes with every option exposed. Both publish
 # their progress and result in this object's status under "job".
@@ -108,6 +121,11 @@ WRITE_SECONDS = 60.  # turning by hand
 WRITE_TIMEOUT = 10  # reader timer units for write frames; tags take up to 10 ms to program
 INIT_READ = "INIT_RFID_READ"
 SLOT_READ_EVENT = "vo_box_rfid:slot_read"
+SLOT_READ = "cmd_SLOT_RFID_READ"  # QIDI's box_stepper method that reads a slot's tag as filament feeds
+BLANK_TAGS, IGNORED_BLANK_TAGS = "vo_box_blank_tags", "vo_box_ignored_blank_tags"
+MAX_IGNORED_BLANK_TAGS = 64
+BLANK_MOVED_POLLS = 3
+BLANK_WATCH = 1.
 INIT_READ_POLL, INIT_READ_WAIT = 0.25, 60.
 ANYCUBIC_HEADER = b"\x7b\x00\x65\x00"
 ELEGOO_HEADER = b"\x36\xee\xee\xee"
@@ -732,8 +750,8 @@ class FilamentDatabase:
 # What read_tag found: the select status and ident; the tag type ("mifare_classic", "type2", or "sak_xx") and layout
 # (a decoded format, "qidi", "read_failed", "locked", "unknown", or "unsupported"); the decoded vendor tag, or a QIDI
 # block with its name field; the data a report keeps; and the page whose read failed.
-TagRead = collections.namedtuple("TagRead", "status ident tag layout decoded block name data page",
-                                 defaults=(None,) * 7)
+TagRead = collections.namedtuple("TagRead", "status ident tag layout decoded block name data page blank",
+                                 defaults=(None,) * 7 + (False,))
 
 
 class TagCard:
@@ -843,11 +861,11 @@ class TagCard:
             return TagRead(status, ident)
         sak = tag_sak(ident)
         if sak & 0x08:
-            block = None
+            block = blank = None
             if self._sector_login(ident, 4, QIDI_KEYS):
                 area = self._classic_blocks((4, 5, 6))
                 if area is not None:
-                    block = area[:16]
+                    block, blank = area[:16], not area.strip(b"\0")
                     if qidi_block_valid(block) and not text_block(block):
                         return TagRead(1, ident, "mifare_classic", "qidi", block=block,
                                        name=decode_name_field(area[16:48]))
@@ -875,7 +893,8 @@ class TagCard:
                                data={"blocks": {str(b): blocks[b].hex() for b in BAMBU_BLOCKS}})
             if block is None and blocks is None:
                 return TagRead(1, ident, "mifare_classic", "locked", data={})
-            return TagRead(1, ident, "mifare_classic", "unknown", data={"block_4": (block or blocks[4]).hex()})
+            return TagRead(1, ident, "mifare_classic", "unknown", data={"block_4": (block or blocks[4]).hex()},
+                           blank=bool(blank))
         if sak & 0x7F:
             return TagRead(1, ident, "sak_%02x" % (sak,), "unsupported", data={})
         memory, failed = self._type2_pages(4, TYPE2_PAGE_COUNT)
@@ -889,7 +908,7 @@ class TagCard:
             return TagRead(1, ident, "type2", decoded.layout, decoded, data=data)
         if qidi_block_valid(memory[:16]):
             return TagRead(1, ident, "type2", "qidi", block=memory[:16], name=decode_name_field(memory[16:48]))
-        return TagRead(1, ident, "type2", "unknown", data=data)
+        return TagRead(1, ident, "type2", "unknown", data=data, blank=type2_blank(memory))
 
 
 class TagReader(TagCard):
@@ -904,6 +923,7 @@ class TagReader(TagCard):
         # QIDI's polls so far, and the latest one's tag (None without one) as the hash of its UID and the UID as
         # hex, for BoxRfid's read sessions; kept out of the status.
         self.polls, self.uid, self.uid_hex = 0, None, None
+        self.blank = False  # the latest poll's tag is blank
 
     def _select(self):
         params = self.select.send([self.rfid.oid])
@@ -956,6 +976,7 @@ class TagReader(TagCard):
         with self.mutex:
             self.polls += 1
             self.uid = self.uid_hex = self.profile_block = None
+            self.blank = False
             try:
                 answer = self._read(oid)
                 if answer["status"] == 1 and any(answer["data"]):
@@ -998,9 +1019,34 @@ class TagReader(TagCard):
         if read.block is not None:
             self._record(tag=read.tag, layout="qidi", name=read.name)
             return {"oid": oid, "status": 1, "data": self.owner.named(read.block, read.name)}
-        self._record(tag=read.tag, layout=read.layout)
+        if read.blank:
+            self.blank = True
+            answer = self._write_waiting(oid, self.uid)
+            if answer is not None:
+                return answer
+        self._record(tag=read.tag, layout=read.layout, **({"blank": True} if read.blank else {}))
         self.owner.capture(self, ident, read.data, read.layout)
         return self._empty(1, oid)
+
+    def _write_waiting(self, oid, tag):
+        """Write the filament answered for blank TAG when this read is of its slot, and answer QIDI with the
+        written block. A tag that leaves mid-write answers no tag, so QIDI keeps polling and the write waits for its
+        next pass. None when nothing waits, or the write didn't take."""
+        slot = _stepper_slot(getattr(self.rfid, "stepper", None))
+        area = self.owner.waiting_write(slot, tag)
+        if area is None:
+            return None
+        status, ident = self._reselect()
+        if status != 1 or tag_id(ident) != tag:
+            return self._empty(0, oid)
+        result = self.write(ident, area)
+        self.owner.tag_written(slot, result)
+        if result.get("lost"):
+            return self._empty(0, oid)
+        if not (result["written"] and result["verified"]):
+            return None
+        self._record(tag="mifare_classic" if tag_sak(ident) & 0x08 else "type2", layout="qidi", name=area.name)
+        return {"oid": oid, "status": 1, "data": area.data[:16]}
 
     def _answer(self, oid, ident, tag, decoded, data):
         """QIDI v1 block for a decoded vendor tag's database entry."""
@@ -1273,6 +1319,17 @@ def slot_label(slot):
     return "%d%s" % (slot // 4 + 1, "ABCD"[slot % 4])
 
 
+def moved_blank_tag(polls, quiet=BLANK_MOVED_POLLS):
+    """The blank tag that came past the reader in a slot read's POLLS, (tag, blank) for each poll: one away from the
+    reader for the first or the last QUIET polls. The other slot's spool doesn't turn, so its tag is at the reader at
+    both ends or not at all. None without one such tag, or with two."""
+    if len(polls) < 2 * quiet:
+        return None
+    moved = {tag for tag, blank in polls if tag and blank and (
+        all(seen != tag for seen, _ in polls[:quiet]) or all(seen != tag for seen, _ in polls[-quiet:]))}
+    return moved.pop() if len(moved) == 1 else None
+
+
 def _stepper_slot(stepper):
     """The slot number of QIDI's box_stepper object (stepper_name 'slotN'), or None."""
     name = getattr(stepper, "stepper_name", None)
@@ -1307,6 +1364,8 @@ class BoxRfid:
         self.captured = set()
         self.last_report = None
         self.job = {"run": 0, "running": False}
+        # Blank tags by slot: {"tag": hash} until answered, then also "filament", "colors", and "name".
+        self.blank_tags, self.ignored_blank_tags, self.blank_watch = {}, [], None
         self.printer.register_event_handler("klippy:connect", self._guard_init_read)
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.lookup_object("gcode").register_command(
@@ -1315,6 +1374,9 @@ class BoxRfid:
         self.printer.lookup_object("gcode").register_command(
             "VO_BOX_RFID_WRITE", self.cmd_VO_BOX_RFID_WRITE,
             desc="Write a filament to the spool tag in a QIDI Box slot")
+        self.printer.lookup_object("gcode").register_command(
+            "VO_BOX_RFID_BLANK_TAG", self.cmd_VO_BOX_RFID_BLANK_TAG,
+            desc="Set a QIDI Box slot whose spool has a blank tag, and write the tag as it next comes past")
         self.printer.lookup_object("gcode").register_command(
             "VO_BOX_RFID_TEST", self.cmd_VO_BOX_RFID_TEST,
             desc="Test tool: scan a QIDI Box reader's tags, or write a filament to a tag")
@@ -1400,6 +1462,7 @@ class BoxRfid:
             self.readers[reader.name] = reader
             self._follow_reads(reader)
         logging.info("vo_box_rfid: tag reading on %s", sorted(self.readers) or "no reader (stock Box firmware)")
+        self._load_blank_tags()
 
     def _follow_reads(self, reader):
         """Wrap QIDI's poll timer for READER's slot reads (box_rfid.so, harness 2026-12-03): start_rfid_read(stepper)
@@ -1413,20 +1476,26 @@ class BoxRfid:
             logging.info("vo_box_rfid: %s's slot reads aren't followed; Spoolman spools won't follow its tags",
                          reader.name)
             return
-        session = {"start": None, "uids": []}
+        session = {"start": None, "uids": [], "polls": []}
 
         def follow(eventtime):
             start = getattr(rfid, "rfid_read_start_time", None)
             if start != session["start"]:
-                session.update(start=start, uids=[])
+                session.update(start=start, uids=[], polls=[])
             slot = _stepper_slot(getattr(rfid, "stepper", None))
             polls = reader.polls
             result = schedule(eventtime)
             if reader.polls != polls:
                 session["uids"].append((reader.uid, reader.uid_hex))
+                session["polls"].append((reader.uid, reader.blank))
             if getattr(rfid, "read_rfid_timer", None) is None and slot is not None:
                 uids, accepted = session["uids"], getattr(rfid, "had_get_value", False) is True
-                session.update(start=None, uids=[])
+                polls = session["polls"]
+                session.update(start=None, uids=[], polls=[])
+                try:
+                    self._note_blank_tag(slot, accepted, polls)
+                except Exception:
+                    logging.exception("vo_box_rfid: slot %s's blank tag check failed", slot_label(slot))
                 uid, uid_hex = uids[-1] if accepted and len(uids) >= 2 and uids[-1][0] is not None \
                     and uids[-1] == uids[-2] else (None, None)
                 if accepted and uid is None:
@@ -1580,6 +1649,143 @@ class BoxRfid:
         self._job(gcmd, "write", slot, label, reader, seconds=seconds, area=area,
                   turn=-WRITE_TURN if jog else 0., jog=jog)
 
+    def _saved_variables(self):
+        return getattr(self.printer.lookup_object("save_variables", None), "allVariables", None) or {}
+
+    def _save_variable(self, name, value):
+        save_vars = self.printer.lookup_object("save_variables", None)
+        if save_vars is None or self._saved_variables().get(name) == value:
+            return
+        gcode = self.printer.lookup_object("gcode")
+        save_vars.cmd_SAVE_VARIABLE(gcode.create_gcode_command(
+            "SAVE_VARIABLE", "SAVE_VARIABLE", {"VARIABLE": name, "VALUE": repr(value)}))
+
+    def _slot_inlet(self, slot):
+        """The slot's inlet sensor (QIDI's r_endstop_state: 0 with filament), or None without one."""
+        state = getattr(self.printer.lookup_object("box_stepper slot%d" % (slot,), None), "r_endstop_state", None)
+        return state if state in (0, 1) else None
+
+    def _load_blank_tags(self):
+        variables = self._saved_variables()
+        saved = variables.get(BLANK_TAGS)
+        if isinstance(saved, dict):
+            for key, entry in saved.items():
+                if str(key).isdigit() and 0 <= int(key) < 16 and isinstance(entry, dict) \
+                        and isinstance(entry.get("tag"), str):
+                    self.blank_tags[int(key)] = dict(entry)
+        ignored = variables.get(IGNORED_BLANK_TAGS)
+        if isinstance(ignored, list):
+            self.ignored_blank_tags = [tag for tag in ignored if isinstance(tag, str)][-MAX_IGNORED_BLANK_TAGS:]
+        self._watch_blank_tags()
+
+    def _save_blank_tags(self):
+        self._save_variable(BLANK_TAGS, {str(slot): entry for slot, entry in sorted(self.blank_tags.items())})
+        self._save_variable(IGNORED_BLANK_TAGS, list(self.ignored_blank_tags))
+        self._watch_blank_tags()
+
+    def _drop_blank_tag(self, slot, why):
+        if self.blank_tags.pop(slot, None) is not None:
+            logging.info("vo_box_rfid: slot %s's blank tag question dropped: %s", slot_label(slot), why)
+            self._save_blank_tags()
+
+    def _note_blank_tag(self, slot, accepted, polls):
+        """At the end of a read of SLOT: a tag QIDI accepted ends its blank tag question, and a blank tag that came
+        past while filament was at its inlet starts one."""
+        if accepted:
+            self._drop_blank_tag(slot, "a read found a tag")
+            return
+        tag = moved_blank_tag(polls)
+        if tag is None or tag in self.ignored_blank_tags or self._slot_inlet(slot) != 0:
+            return
+        entry = self.blank_tags.get(slot, {})
+        if entry.get("tag") == tag or entry.get("filament"):
+            return  # asked already, or answered: the answer stays with its tag
+        self.blank_tags[slot] = {"tag": tag}
+        logging.info("vo_box_rfid: slot %s's spool has a blank tag", slot_label(slot))
+        self._save_blank_tags()
+
+    def _watch_blank_tags(self):
+        if not self.blank_tags or self.blank_watch is not None:
+            return
+
+        def watch(eventtime):
+            for slot in list(self.blank_tags):
+                if self._slot_inlet(slot) == 1:
+                    self._drop_blank_tag(slot, "its filament left the slot")
+            if self.blank_tags:
+                return eventtime + BLANK_WATCH
+            self.blank_watch = None
+            return self.reactor.NEVER
+        # vo-actor: while a slot has a blank tag question or answer; drops it once the slot's inlet sensor shows its
+        # filament gone, checked every second.
+        self.blank_watch = self.reactor.register_timer(watch, self.reactor.monotonic() + BLANK_WATCH)
+
+    def waiting_write(self, slot, tag):
+        """What to write to blank TAG in a read of SLOT: the answered filament as TagData, or None."""
+        entry = self.blank_tags.get(slot) if slot is not None else None
+        if not entry or entry.get("tag") != tag or not entry.get("filament"):
+            return None
+        filament_id, colors = entry["filament"], entry.get("colors") or ["FFFFFF"]
+        name = self.database.name_for(filament_id) or entry.get("name")
+        try:
+            names = name_field(name) if name else bytes(32)
+        except ValueError:
+            names = bytes(32)
+        return TagData("qidi", qidi_block(filament_id, colors) + names, name)
+
+    def tag_written(self, slot, result):
+        label = slot_label(slot)
+        if result.get("lost"):
+            logging.info("vo_box_rfid: slot %s's blank tag left the reader mid-write; written as it next comes past",
+                         label)
+        elif result.get("written") and result.get("verified"):
+            logging.info("vo_box_rfid: slot %s's blank tag written and read back", label)
+        else:
+            logging.info("vo_box_rfid: slot %s's blank tag not written: %s", label, result.get("reason"))
+
+    def _read_now_blocker(self, slot):
+        """Why SLOT's read can't start now, or None."""
+        stats = self.printer.lookup_object("print_stats", None)
+        state = stats.get_status(self.reactor.monotonic()).get("state") if stats is not None else None
+        if state in ("printing", "paused"):
+            return "a print is running"
+        variables = self._saved_variables()
+        if "slot%d" % (slot,) in (variables.get("slot_sync"), variables.get("last_load_slot")):
+            return "its filament is loaded to the toolhead"
+        if self._slot_inlet(slot) != 0:
+            return "its inlet sensor sees no filament"
+        stepper = self.printer.lookup_object("box_stepper slot%d" % (slot,), None)
+        if not callable(getattr(stepper, SLOT_READ, None)):
+            return "QIDI's slot read isn't there"
+        return None
+
+    def cmd_VO_BOX_RFID_BLANK_TAG(self, gcmd):
+        slot = gcmd.get_int("SLOT", minval=0, maxval=15)
+        label = slot_label(slot)
+        entry = self.blank_tags.get(slot)
+        if entry is None:
+            raise gcmd.error("Slot %s has no blank spool tag waiting for its filament." % (label,))
+        if gcmd.get_int("IGNORE", 0, minval=0, maxval=1):
+            self.ignored_blank_tags = (self.ignored_blank_tags + [entry["tag"]])[-MAX_IGNORED_BLANK_TAGS:]
+            self.blank_tags.pop(slot)
+            self._save_blank_tags()
+            gcmd.respond_info("Slot %s's blank spool tag won't be asked about again. VO_BOX_RFID_WRITE SLOT=%d "
+                              "FILAMENT=<ID> writes it." % (label, slot))
+            return
+        area = self._tag_area(gcmd, gcmd.get("FILAMENT"), gcmd.get("COLORS").split(","), True)
+        block = area.data[:16]
+        filament_id, colors = block_id(block), block_colors(block)
+        self._save_variable("filament_slot%d" % (slot,), filament_id)
+        self._save_variable("color_slot%d" % (slot,), colors)
+        self.blank_tags[slot] = dict(entry, filament=filament_id, colors=colors, name=area.name)
+        self._save_blank_tags()
+        blocker = self._read_now_blocker(slot)
+        gcmd.respond_info("Slot %s is set to %s. Its spool tag is written the next time it comes past the reader%s." % (
+            label, area.name, ", in a read of the slot QIDI starts now" if blocker is None else
+            ", in the slot's next read (not now: %s)" % (blocker,)))
+        if blocker is None:
+            getattr(self.printer.lookup_object("box_stepper slot%d" % (slot,)), SLOT_READ)("")
+
     def cmd_VO_BOX_RFID_TEST(self, gcmd):
         action = gcmd.get("ACTION", "SCAN").upper()
         if action not in ("SCAN", "WRITE"):
@@ -1729,6 +1935,8 @@ class BoxRfid:
         return {"readers": {name: reader.last for name, reader in self.readers.items()},
                 "last_tag": {name: reader.last_tag for name, reader in self.readers.items()},
                 "last_report": self.last_report, "init_read": self.init_read,
+                "blank_tags": [dict(entry, slot=slot, label=slot_label(slot))
+                               for slot, entry in sorted(self.blank_tags.items())],
                 # _job_update replaces the job, and nothing changes a dict in
                 # it once it is in the job, so it is reported as it is.
                 "job": self.job}

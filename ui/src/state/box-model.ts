@@ -456,13 +456,52 @@ export function tagSets(format: TagFormat, written: string, result?: { reads_as?
   return result.reads_as ?? null
 }
 
+/**
+ * A QIDI Box spool whose blank tag Valve Oil asks about (vo_box_rfid's blank_tags): QIDI's read of the slot found no
+ * tag it accepts while a blank tag came past the reader. `tag` names the tag. A question is open until the operator
+ * answers it with a filament or asks never to be asked about that tag again.
+ */
+export type BlankTagQuestion = { slot: number; label: string; tag: string }
+
+/** The Box's blank tag questions not yet answered, in slot order. An answered one names its filament. */
+export function blankTagQuestions(rfid: unknown): BlankTagQuestion[] {
+  const entries = record(rfid).blank_tags
+  const out: BlankTagQuestion[] = []
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const { slot, label, tag, filament } = record(entry)
+    if (typeof filament === 'string' && filament) continue
+    if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot > 15 || typeof tag !== 'string' || !tag) continue
+    out.push({ slot, label: typeof label === 'string' && label ? label : qidiBoxSlotLabel(slot), tag })
+  }
+  return out.sort((a, b) => a.slot - b.slot)
+}
+
+/** A blank tag question's key among those put off for now: its slot and tag, so another spool in the slot asks again. */
+export const blankTagKey = (q: Pick<BlankTagQuestion, 'slot' | 'tag'>) => `${q.slot}:${q.tag}`
+
+/**
+ * The blank tag question to ask now: the first open one not put off in this browser session (`notNow`, by
+ * blankTagKey), once Klipper is ready and has VO_BOX_RFID_BLANK_TAG to answer it with. Null when there's none.
+ */
+export function blankTagQuestion(s: Pick<PrinterState, 'conn' | 'klippy' | 'commands' | 'status'>, notNow: readonly string[]): BlankTagQuestion | null {
+  if (s.conn !== 'open' || s.klippy !== 'ready' || !hasCommand(s.commands, 'VO_BOX_RFID_BLANK_TAG')) return null
+  return blankTagQuestions(s.status.vo_box_rfid).find((q) => !notNow.includes(blankTagKey(q))) ?? null
+}
+
+// A tag's colors as box_rfid.py's COLORS takes them: RRGGBB, upper case, comma separated.
+const tagColors = (colors: string[]) => colors.map((c) => c.replace('#', '').toUpperCase()).join(',')
+
 export const boxCommands = {
   load: (box: BoxState, slot: number) => (box.hasController ? gcode`LOAD_FILAMENT_CONTROL SLOT=${slot}` : gcode`E_LOAD slot=${slot}`),
   unload: (box: BoxState, slot: number) => (box.hasController ? gcode`UNLOAD_FILAMENT_CONTROL SLOT=${slot}${cold(box)}` : gcode`E_UNLOAD slot=${slot}`),
   eject: (box: BoxState, slot: number) => (box.spareSlots.includes(slot) ? gcode`VO_BOX_SLOT_EJECT SLOT=${slot}` : box.hasController ? gcode`EJECT_FILAMENT_CONTROL SLOT=${slot}${cold(box)}` : gcode`E_BOX slot=${slot}`),
   rfid: (box: BoxState, slot: number) => (box.hasController ? gcode`READ_RFID SLOT=${slot}` : gcode`RFID_READ SLOT=slot${slot}`),
   writeTag: (slot: number, filamentId: string, colors: string[], format: TagFormat = 'qidi') =>
-    gcode`VO_BOX_RFID_WRITE SLOT=${slot} FILAMENT=${filamentId} COLORS=${colors.map((c) => c.replace('#', '').toUpperCase()).join(',')}` + (format === 'openspool' ? ' FORMAT=OPENSPOOL' : ''),
+    gcode`VO_BOX_RFID_WRITE SLOT=${slot} FILAMENT=${filamentId} COLORS=${tagColors(colors)}` + (format === 'openspool' ? ' FORMAT=OPENSPOOL' : ''),
+  /** Answers a slot's blank tag question: sets the slot now, and writes the tag the next time it comes past the reader. */
+  blankTag: (slot: number, filamentId: string, colors: string[]) => gcode`VO_BOX_RFID_BLANK_TAG SLOT=${slot} FILAMENT=${filamentId} COLORS=${tagColors(colors)}`,
+  /** Never asks about the slot's blank tag again. */
+  ignoreBlankTag: (slot: number) => gcode`VO_BOX_RFID_BLANK_TAG SLOT=${slot} IGNORE=1`,
   cut: () => 'VO_CUT_FILAMENT',
   jog: (slot: number, mm: number) => gcode`VO_BOX_SLOT_JOG SLOT=${slot} DISTANCE=${mm}`,
   retry: () => 'FLOW_RETRY',

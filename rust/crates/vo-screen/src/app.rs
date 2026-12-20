@@ -7,6 +7,7 @@
 //! sample.
 
 mod bed_screws;
+mod blank_tag;
 mod dry;
 mod pace;
 mod power_loss;
@@ -137,6 +138,8 @@ enum Req {
     Saver(saver::SaverReq),
     /// The probe Z offset notice's "I understand".
     ProbeNotice,
+    /// A blank spool tag's answer, or `IGNORE=1`, for the slot and tag.
+    BlankTag(usize, String),
     /// The power-loss resume's recorded layer, for the newest job.
     RecordedLayer(String),
     /// The power-loss resume's Resume, for the job.
@@ -408,6 +411,7 @@ impl App {
             }
             self.print_tick(now);
             self.probe_notice_tick(now);
+            self.blank_tag_tick();
             if self.trim_at.is_some_and(|at| now >= at) {
                 // A screen left behind, or every screen drawn once: what it ran no longer needs to stay mapped.
                 self.trim_at = None;
@@ -774,6 +778,9 @@ impl App {
         if self.probe_notice_shown() {
             return self.probe_notice_gesture(g);
         }
+        if self.blank_tag_gesture(&g) {
+            return;
+        }
         let hit = |hits: &[(Rect, Action)], x: f32, y: f32| {
             hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, a)| a.clone())
         };
@@ -975,6 +982,7 @@ impl App {
             Action::Klipper(a) => self.klipper_act(a),
             Action::Settings(a) => self.settings_act(a),
             Action::ProbeNotice(a) => self.probe_notice_act(a),
+            Action::BlankTag(a) => self.blank_tag_act(a),
             Action::PowerLoss(a) => self.power_loss_act(a),
         }
         self.spool_page_left();
@@ -1072,6 +1080,7 @@ impl App {
                     self.send(commands::spool_sort(&order));
                     self.state.spool_sort = order;
                 }
+                Effect::BlankTag(slot, tag, call) => self.blank_tag_send(slot, tag, call),
             }
         }
     }
@@ -1506,6 +1515,7 @@ impl App {
             Req::Print(why) => self.print_reply(why, None),
             Req::Move => self.move_done(),
             Req::ProbeNotice => self.probe_notice_answered(None),
+            Req::BlankTag(slot, tag) => self.blank_tag_answered(slot, &tag, None),
             Req::RecordedLayer(job) => self.power_loss_layer(job, Some(&v)),
             Req::PowerLossResume(job) => self.power_loss_resumed(job, None),
             Req::PowerLossDiscard(job) => self.power_loss_discarded(job, Ok(&v)),
@@ -1632,6 +1642,7 @@ impl App {
                 self.note(format_args!("refused: {message}"));
                 self.probe_notice_answered(Some(message));
             }
+            Req::BlankTag(slot, tag) => self.blank_tag_answered(slot, &tag, Some(message)),
             Req::Print(why) => {
                 self.note(format_args!("refused: {message}"));
                 self.print_reply(why, Some(message));

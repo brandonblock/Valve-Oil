@@ -357,6 +357,13 @@
     "written_no_match_toast": "Se escribió la etiqueta de la bobina de {{slot}}, pero ningún filamento de la biblioteca coincide con ella.",
     "failed_toast": "No se escribió la etiqueta de la bobina de {{slot}}."
   },
+  "blank_tag": {
+    "title": "La bobina de {{slot}} tiene una etiqueta en blanco",
+    "intro": "¿Qué filamento es? La ranura se configura con él ahora, y la etiqueta se escribe la próxima vez que pase por el lector.",
+    "set": "Configurar y escribir etiqueta",
+    "not_now": "Ahora no",
+    "ignore": "No preguntar por esta bobina"
+  },
   "scene": {
     "sketch_ab": "Un boceto de un QIDI Box con la tapa abierta. El lector de la ranura {{slot}} está en el separador entre las ranuras A y B, y la etiqueta va en el lado de la bobina que mira hacia él.",
     "sketch_cd": "Un boceto de un QIDI Box con la tapa abierta. El lector de la ranura {{slot}} está en el separador entre las ranuras C y D, y la etiqueta va en el lado de la bobina que mira hacia él.",

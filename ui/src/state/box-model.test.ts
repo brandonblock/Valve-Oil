@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PrinterState } from './printer'
 import { QIDI_BOX_EXTERNAL_SLOT } from '../qidi/qidi-box'
 import { misreadGcodeNumber } from '../components/control/gcode'
-import { boxCommands, boxHeaterMax, boxSwitch, deriveBox, externalIdle, heatLeft, runoutText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus, tagFormat, tagSets, type BoxState, type Lists, type SlotActions } from './box-model'
+import { blankTagKey, blankTagQuestion, blankTagQuestions, boxCommands, boxHeaterMax, boxSwitch, deriveBox, externalIdle, heatLeft, runoutText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus, tagFormat, tagSets, type BoxState, type Lists, type SlotActions } from './box-model'
 
 type Status = PrinterState['status']
 
@@ -159,6 +159,13 @@ describe('Box tag, jog, tool, setting, and heater commands', () => {
     expect(boxCommands.writeTag(3, 'QF001', ['#ff8800'], 'qidi')).toBe('VO_BOX_RFID_WRITE SLOT=3 FILAMENT=QF001 COLORS=FF8800')
     expect(boxCommands.writeTag(3, 'QF001', ['#ff8800', '#00aa00'], 'openspool')).toBe('VO_BOX_RFID_WRITE SLOT=3 FILAMENT=QF001 COLORS=FF8800,00AA00 FORMAT=OPENSPOOL')
     expect(boxCommands.writeTag(SLOT_2A, 'QF012', ['#FFFFFF', '#00aa00', '#0000FF', '#101010'])).toBe('VO_BOX_RFID_WRITE SLOT=4 FILAMENT=QF012 COLORS=FFFFFF,00AA00,0000FF,101010')
+  })
+
+  it("answers a slot's blank tag question with the filament ID and each color as bare upper-case hex, or ignores it", () => {
+    expect(boxCommands.blankTag(SLOT_2A, 'QFA00', ['#ff8800'])).toBe('VO_BOX_RFID_BLANK_TAG SLOT=4 FILAMENT=QFA00 COLORS=FF8800')
+    expect(boxCommands.blankTag(15, 'QF012', ['#FFFFFF', '00aa00', '#0000FF', '#101010'])).toBe('VO_BOX_RFID_BLANK_TAG SLOT=15 FILAMENT=QF012 COLORS=FFFFFF,00AA00,0000FF,101010')
+    expect(boxCommands.ignoreBlankTag(0)).toBe('VO_BOX_RFID_BLANK_TAG SLOT=0 IGNORE=1')
+    expect(misreadGcodeNumber(boxCommands.blankTag(SLOT_2A, 'QFA00', ['#ff8800']))).toBeNull()
   })
 
   it('jogs a slot toward the toolhead with a positive distance and back with a negative one', () => {
@@ -780,5 +787,51 @@ describe('what a Box slot runout does', () => {
 
   it('follows Pause, the default, until Klipper reports a mode it knows', () => {
     for (const mode of [undefined, '', 'reload']) expect(box({ status: status(mode) }).runoutMode).toBe('pause')
+  })
+})
+
+describe('blank spool tag questions', () => {
+  const ANSWER = ['VO_BOX_RFID_BLANK_TAG']
+  // What Klipper reports: 2A's question is open, 1B's answered, and 1C's open.
+  const BLANK_TAGS = [
+    { slot: 1, label: '1B', tag: 'b1', filament: 'QFA00', colors: ['FFFFFF'], name: 'QIDI PLA Rapido' },
+    { slot: SLOT_2A, label: '2A', tag: 'a2' },
+    { slot: 2, label: '1C', tag: 'c1' },
+  ]
+  const printer = ({ blankTags = BLANK_TAGS as unknown, commands = ANSWER, klippy = 'ready' as PrinterState['klippy'], conn = 'open' as PrinterState['conn'] } = {}) => ({
+    conn,
+    klippy,
+    commands,
+    status: { vo_box_rfid: { blank_tags: blankTags, job: { run: 0, running: false } } } as Status,
+  })
+
+  it('asks only about unanswered tags, in slot order', () => {
+    expect(blankTagQuestions({ blank_tags: BLANK_TAGS })).toEqual([
+      { slot: 2, label: '1C', tag: 'c1' },
+      { slot: SLOT_2A, label: '2A', tag: 'a2' },
+    ])
+    expect(blankTagQuestion(printer(), [])).toEqual({ slot: 2, label: '1C', tag: 'c1' })
+  })
+
+  it('leaves out entries it cannot ask about, and names a slot Klipper sent without a label', () => {
+    expect(blankTagQuestions(undefined)).toEqual([])
+    expect(blankTagQuestions({ blank_tags: 'none' })).toEqual([])
+    expect(blankTagQuestions({ blank_tags: [null, { slot: 16, tag: 'x' }, { slot: 1.5, tag: 'x' }, { slot: 3 }, { slot: 3, tag: '' }, { slot: 5, tag: 'e' }] })).toEqual([{ slot: 5, label: '2B', tag: 'e' }])
+  })
+
+  it('asks the next question once one is put off for now, and none once all are', () => {
+    expect(blankTagQuestion(printer(), [blankTagKey({ slot: 2, tag: 'c1' })])).toEqual({ slot: SLOT_2A, label: '2A', tag: 'a2' })
+    expect(blankTagQuestion(printer(), ['2:c1', '4:a2'])).toBeNull()
+  })
+
+  it('asks again about a slot put off for now when another blank tag comes in it', () => {
+    expect(blankTagQuestion(printer({ blankTags: [{ slot: 2, label: '1C', tag: 'c9' }] }), ['2:c1'])).toEqual({ slot: 2, label: '1C', tag: 'c9' })
+  })
+
+  it('asks nothing without VO_BOX_RFID_BLANK_TAG to answer with, or until Klipper is ready and connected', () => {
+    expect(blankTagQuestion(printer({ commands: ['VO_BOX_RFID_WRITE'] }), [])).toBeNull()
+    expect(blankTagQuestion(printer({ klippy: 'startup' }), [])).toBeNull()
+    expect(blankTagQuestion(printer({ conn: 'connecting' }), [])).toBeNull()
+    expect(blankTagQuestion(printer({ blankTags: [BLANK_TAGS[0]] }), [])).toBeNull()
   })
 })

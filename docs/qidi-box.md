@@ -358,6 +358,19 @@ VO_BOX_RFID_WRITE SLOT=2 FORMAT=OPENSPOOL
 
 Without `FILAMENT=` and `COLORS=` it writes the slot's saved filament and color. `FORMAT=OPENSPOOL` writes an OpenSpool tag instead of QIDI's layout. `NAME=0` leaves the name off, and `SECONDS=` (5 to 300, default 60) sets how long it waits when you turn the spool by hand. `VO_BOX_RFID_TEST SLOT= ACTION=SCAN` lists every tag a slot's reader sees, for diagnosing.
 
+### Blank tags
+
+When the Box reads a slot, on insert or at start-up, and a blank tag comes past the reader, Valve Oil UI and the VO screen ask which filament the spool is. Pick the filament and color, as for writing a tag, and the slot is set to it at once. The tag is written the next time it comes past the reader: right away, in a read of the slot that feeds its filament toward the hub, unless a print is running or the slot's filament is loaded, and otherwise in the slot's next read. After that the spool reads like any tagged spool.
+
+Each reader serves two slots, so a blank tag counts for the slot being read only when it moved while that slot's spool turned. A tag that stays at the reader is the other slot's spool and asks nothing. **Not now** asks again later, and **Don't ask for this spool** never asks about that tag again. Pulling the slot's filament out ends the question.
+
+The command behind it, for macros:
+
+```gcode
+VO_BOX_RFID_BLANK_TAG SLOT=0 FILAMENT=QFA00 COLORS=E5484D
+VO_BOX_RFID_BLANK_TAG SLOT=0 IGNORE=1
+```
+
 ### Spools that don't read
 
 When the Box reads a tag it doesn't recognize, Klipper saves it as `vo_rfid_<reason>_<reader>_<time>.json` in its log folder (Fluidd: **Logs**). To read a tag on purpose, put the spool in a slot without feeding its filament and run:
