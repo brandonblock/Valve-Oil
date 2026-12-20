@@ -218,14 +218,16 @@ class MoonrakerSpoolmanTests(unittest.TestCase):
             moonraker_spoolman.patch_spoolman(partial)
 
     def test_an_install_written_by_a_recent_release_upgrades_to_this_generation(self):
-        """Release 26.12.17.2 wrote a lookup without card_uids, and releases back to 26.12.14.1 wrote one that
-        also refused slot 16; the lookup region each release installs, carried verbatim from its shipped file
-        over the stock source with the earlier patches applied, is recognized and upgraded, not refused."""
+        """The merged reader PR wrote a lookup that let a failed spool-list check pass, release 26.12.17.2 wrote
+        one without card_uids, and releases back to 26.12.14.1 wrote one that also refused slot 16; the lookup
+        region each installs, carried verbatim over the stock source with the earlier patches applied, is
+        recognized and upgraded, not refused."""
         installed = STOCK
         for stock_lines, change in (moonraker_spoolman.EARLIER_BLOCKS
                                     + ((moonraker_spoolman.REMOTE_STOCK, moonraker_spoolman.SCAN_REMOTE),)):
             installed = installed.replace("\n".join(stock_lines) + "\n", "\n".join(change) + "\n", 1)
-        for fixture in ("moonraker_spoolman_26_12_17_2_lookup", "moonraker_spoolman_pre_26_12_17_2_lookup"):
+        for fixture in ("moonraker_spoolman_merged_lookup", "moonraker_spoolman_26_12_17_2_lookup",
+                        "moonraker_spoolman_pre_26_12_17_2_lookup"):
             with self.subTest(fixture=fixture):
                 as_installed = installed.replace(
                     "\n".join(moonraker_spoolman.FIND_STOCK) + "\n",

@@ -386,6 +386,25 @@ _LOOKUP_CARD_UIDS = _SCANS_LF[_SCANS_LF.index("    async def _vo_extra(self, uid
                              _SCANS_LF.index("    @staticmethod\n    def _vo_id(row):")]
 _SCAN_CARD_UIDS = _SCANS_LF[_SCANS_LF.index('            for spool in await api("spool"):')
                            :_SCANS_LF.index("            if link is None and weight is None:")]
+# The lookup the merged reader PR installed asks _vo_extra for the list and lets its failures pass; this
+# generation reshaped both call sites, so each is swapped back to recognize it.
+_MERGED_SCAN_CALL = '''            spool = await self._vo_extra(uid)
+            if spool:
+                return spool, ""
+'''
+_MERGED_EXTRA_BODY = '''        try:
+            response = await self.http_client.get(
+                f"{self.spoolman_url}/v1/spool", connect_timeout=1., request_timeout=3., enable_cache=False
+            )
+            rows = [] if response is None or response.has_error() else response.json()
+        except Exception:
+            rows = []
+'''
+_THIS_EXTRA_BODY = '''        response = await self.http_client.get(
+            f"{self.spoolman_url}/v1/spool", connect_timeout=1., request_timeout=3., enable_cache=False
+        )
+        rows = [] if response.has_error() else response.json()
+'''
 # Patched by releases before 26.12.06.1, which had no tag lookup.
 EARLIER_BLOCKS = (
     (IMPORT_STOCK, IMPORT_PATCHED),
@@ -418,10 +437,14 @@ def patch_spoolman(text: str) -> str:
     # Normalize a current install to the previous version for the same exact checks.
     scans = newline.join(SCAN_PATCHED) + newline
     remote = newline.join(SCAN_REMOTE) + newline
-    # The scan generations earlier releases installed, each this one with the card_uids lookup taken out:
-    # 26.12.17.2's own still accepts slot 16, and 26.12.14.1 through 26.12.17.1 reject it. Recognizing both lets
-    # an install written by any of those releases upgrade instead of being refused.
+    # The scan generations earlier releases installed: the merged reader PR's own, then 26.12.17.2's, which
+    # still accepts slot 16, then 26.12.14.1 through 26.12.17.1's, which rejects it. Recognizing all three lets
+    # an install written by any of them upgrade instead of being refused.
     scans_lf = "\n".join(SCAN_PATCHED) + "\n"
+    scans_merged_lf = (
+        scans_lf.replace(_SCAN_CARD_UIDS, _MERGED_SCAN_CALL, 1)
+        .replace(_THIS_EXTRA_BODY, _MERGED_EXTRA_BODY, 1)
+    )
     scans_17_2_lf = (
         scans_lf.replace(_LOOKUP_CARD_UIDS, "", 1)
         .replace("        return await self._vo_extra(uid)\n", "        return 0\n", 1)
@@ -439,6 +462,7 @@ def patch_spoolman(text: str) -> str:
     )
     earlier_scans = (
         (scans, remote),
+        (scans_merged_lf[:-1].replace("\n", newline) + newline, remote),
         (scans_17_2_lf[:-1].replace("\n", newline) + newline, remote),
         (scans_pre_17_2_lf[:-1].replace("\n", newline) + newline, remote),
     )
