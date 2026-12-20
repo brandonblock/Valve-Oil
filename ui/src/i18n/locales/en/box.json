@@ -80,7 +80,6 @@
       "slightly_high": "Slightly high humidity",
       "high": "High humidity"
     },
-    "from_tag": "Read from the spool's RFID tag",
     "turning": "Turning its spool",
     "empty_title": "{{slot}} · Empty",
     "runout_group": "Backup group {{group}}",
@@ -89,6 +88,9 @@
     "heating_temp_left": "Heating {{temp}} °C · {{time}}",
     "heater_heating_title": "Heating: change or turn off",
     "heater_off_title": "Heat the Box"
+  },
+  "slot_tag": {
+    "read": "Set from the spool’s tag ({{format}})"
   },
   "settings": {
     "enable_box": "Use QIDI Box",

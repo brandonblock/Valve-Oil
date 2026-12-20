@@ -80,7 +80,6 @@
       "slightly_high": "湿度：やや高い",
       "high": "湿度：高い"
     },
-    "from_tag": "スプールの RFID タグから読み取り",
     "turning": "スプールを回転中",
     "empty_title": "{{slot}} · 空",
     "runout_group": "バックアップグループ {{group}}",
@@ -89,6 +88,9 @@
     "heating_temp_left": "加熱中 {{temp}} °C · {{time}}",
     "heater_heating_title": "加熱中：変更またはオフ",
     "heater_off_title": "Box を加熱"
+  },
+  "slot_tag": {
+    "read": "スプールのタグから設定（{{format}}）"
   },
   "settings": {
     "enable_box": "QIDI Box を使用",

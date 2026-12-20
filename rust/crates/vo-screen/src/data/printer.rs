@@ -153,8 +153,9 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     (crate::screens::print_flow::spool_choice::MACRO, &["pending"]),
     // The Box's slots' filament (flattened in `box`), its task, and its warnings, not the controller's settings.
     ("multi_color_controller", &["box", "task", "extra", "operation", "box_warning_info"]),
-    // The tag write under way and the blank spool tags to ask about, not each reader's last poll.
-    ("vo_box_rfid", &["job", "blank_tags"]),
+    // The tag write under way, the slots read from a tag, and the blank spool tags to ask about, not each reader's
+    // last poll.
+    ("vo_box_rfid", &["job", "slot_tags", "blank_tags"]),
     ("vo_load_alert", &["pause"]),
     // Tune's notice while quiet hours slow the print, not whether they're active between prints.
     (crate::screens::print_flow::tune::QUIET_HOURS, &["slowing", "speed"]),
@@ -774,7 +775,7 @@ mod tests {
         assert!(sub["objects"]["multi_color_controller"].as_array().unwrap().contains(&json!("box")));
         assert_eq!(sub["objects"]["box_extras"], json!(["box_button_state", "b_endstop_state", "is_tool_change"]));
         assert_eq!(sub["objects"]["fan"], json!(["speed"]));
-        assert_eq!(sub["objects"]["vo_box_rfid"], json!(["job", "blank_tags"]));
+        assert_eq!(sub["objects"]["vo_box_rfid"], json!(["job", "slot_tags", "blank_tags"]));
         p.set_objects(&json!({"objects": ["vo_box_spare_slots"]}));
         assert_eq!(p.subscription()["objects"]["vo_box_spare_slots"], json!(["print_slots", "moving"]));
     }

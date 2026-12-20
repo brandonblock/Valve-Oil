@@ -74,6 +74,8 @@ export type BoxState = {
   canWriteTag: boolean
   /** Slots whose filament the Box set from the spool's RFID tag. */
   fromTag: Record<number, boolean>
+  /** The format of the NFC tag each slot's spool was read from (vo_box_rfid's slot_tags), keyed by slot with filament. */
+  slotTags: Record<number, SlotTagFormat>
   /** Tool names (T0…) mapped to each slot. */
   toolsBySlot: Record<number, string[]>
   /** QIDI defines T0–T15 whatever Boxes are connected, so tool buttons follow the Box instead. */
@@ -186,6 +188,9 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     const info = qidiBoxSlotFilament(st, slot.index)
     if (slot.present && Number(info?.info_from_rfid) === 1) fromTag[slot.index] = true
   }
+  const tagged = slotTags(st.vo_box_rfid)
+  const presentTags: Record<number, SlotTagFormat> = {}
+  for (const slot of slots) if (slot.present && tagged[slot.index]) presentTags[slot.index] = tagged[slot.index]
   return {
     boxCount,
     hasController,
@@ -222,6 +227,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     canCut: hasCommand(commands, 'VO_CUT_FILAMENT'),
     canWriteTag: hasCommand(commands, 'VO_BOX_RFID_WRITE') && hasController && !!lists.database?.length,
     fromTag,
+    slotTags: presentTags,
     toolsBySlot,
     managesTools: variables.box_count != null || hasController,
     // T_MANAGER does nothing while the Box is off.
@@ -454,6 +460,51 @@ export function tagFormat(value: unknown): TagFormat {
 export function tagSets(format: TagFormat, written: string, result?: { reads_as?: string | null } | null): string | null {
   if (format !== 'openspool' || !result) return written
   return result.reads_as ?? null
+}
+
+/**
+ * The format of the NFC tag a Box slot's spool was read from, as vo_box_rfid's slot_tags names it. A QIDI tag that also
+ * carries a filament name (`qidi+name`) is QIDI's, and a format this list doesn't know is a generic NFC tag (`nfc`).
+ */
+export type SlotTagFormat = 'qidi' | 'openspool' | 'bambu' | 'creality' | 'anycubic' | 'elegoo' | 'tigertag' | 'opentag3d' | 'nfc'
+
+// Each format's name, the same in every language.
+const SLOT_TAG_NAMES: Record<Exclude<SlotTagFormat, 'nfc'>, string> = {
+  qidi: 'QIDI',
+  openspool: 'OpenSpool',
+  bambu: 'Bambu Lab',
+  creality: 'Creality',
+  anycubic: 'Anycubic',
+  elegoo: 'Elegoo',
+  tigertag: 'TigerTag',
+  opentag3d: 'OpenTag3D',
+}
+
+/** A slot_tags value as a format, or null when it names none. */
+export function slotTagFormat(layout: unknown): SlotTagFormat | null {
+  if (typeof layout !== 'string' || !layout) return null
+  if (layout === 'qidi+name') return 'qidi'
+  return Object.hasOwn(SLOT_TAG_NAMES, layout) ? (layout as SlotTagFormat) : 'nfc'
+}
+
+/** The format of each slot's tag in vo_box_rfid's slot_tags (`"slot<N>"`, N from 0 to 15), keyed by slot. */
+export function slotTags(rfid: unknown): Record<number, SlotTagFormat> {
+  const out: Record<number, SlotTagFormat> = {}
+  for (const [key, layout] of Object.entries(record(record(rfid).slot_tags))) {
+    const slot = /^slot(\d{1,2})$/.exec(key)
+    const format = slotTagFormat(layout)
+    if (slot && Number(slot[1]) < 16 && format) out[Number(slot[1])] = format
+  }
+  return out
+}
+
+/** A tag format's name, or null for a generic NFC tag. */
+export const slotTagName = (format: SlotTagFormat): string | null => (format === 'nfc' ? null : SLOT_TAG_NAMES[format])
+
+/** What a slot's tag mark says: that its filament was set from the spool's tag, and the tag's format when it has one. */
+export function slotTagLabel(format: SlotTagFormat): string {
+  const name = slotTagName(format)
+  return name ? t('box.slot_tag.read', { format: name }) : t('box.slot.from_tag')
 }
 
 /**
