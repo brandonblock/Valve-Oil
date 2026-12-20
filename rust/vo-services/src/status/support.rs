@@ -467,22 +467,31 @@ fn usb_lines(records: &str, booted: f64) -> String {
 
 /// The kernel's warnings and errors, and its messages about memory and serial ports at any level, as [`usb_lines`]
 /// gives them: the out-of-memory killer, a serial port such as the THR's losing bytes, storage errors, and crashes.
+/// Each of the out-of-memory killer's reports is kept whole, from the line saying who invoked it to the one naming
+/// what it killed: its table of processes, and its biggest slab caches when the kernel holds more than the programs
+/// do. #837's bundle had neither, so it couldn't say what held 250 MB.
 fn warning_lines(records: &str, booted: f64) -> String {
+    let mut in_report = false;
     kernel_lines(
         records,
         booted,
-        "Kernel warnings and errors, and messages about memory and serial ports, since the printer started.",
+        "Kernel warnings and errors, messages about memory and serial ports, and the out-of-memory killer's reports, \
+         since the printer started.",
         |level, message| {
             let lower = message.to_ascii_lowercase();
-            level <= 4
+            in_report |= lower.contains("invoked oom-killer");
+            let keep = in_report
+                || level <= 4
                 || ["out of memory", "oom", "killed process", "ttys", "overrun"]
                     .iter()
-                    .any(|word| lower.contains(word))
+                    .any(|word| lower.contains(word));
+            in_report &= !lower.contains("killed process");
+            keep
         },
     )
 }
 
-fn kernel_lines(records: &str, booted: f64, title: &str, keep: impl Fn(u32, &str) -> bool) -> String {
+fn kernel_lines(records: &str, booted: f64, title: &str, mut keep: impl FnMut(u32, &str) -> bool) -> String {
     let mut lines = vec![format!(
         "{title} Times are UTC, from the kernel's seconds since it started."
     )];
@@ -652,16 +661,26 @@ mod tests {
             6,812,28162856029,-;usb 2-1.3: USB disconnect, device number 15\n\
             4,813,28162900000,-;EXT4-fs warning (device mmcblk0p6): ext4_dx_add_entry: Directory index full!\n\
             6,814,28163000000,-;ttyS4: 1 input overrun(s)\n\
-            3,815,28163000500,-;Out of memory: Killed process 1015 (python3) total-vm:150000kB\n\
-            6,816,28163044339,-;mmc1: new HS200 MMC card at address 0001\n";
+            4,815,28163000100,-;python invoked oom-killer: gfp_mask=0x1100cca(GFP_HIGHUSER_MOVABLE), order=0\n\
+            6,816,28163000200,-;Unreclaimable slab info:\n\
+            6,817,28163000300,-;kmalloc-128           251456KB     251456KB\n\
+            6,818,28163000400,-;[   1015]  1001  1015    37500        0    32768    26000             0 python3\n\
+            3,819,28163000500,-;Out of memory: Killed process 1015 (python3) total-vm:150000kB\n\
+            6,820,28163044339,-;mmc1: new HS200 MMC card at address 0001\n";
         let booted = 1_796_625_749.0;
         assert_eq!(
             warning_lines(records, booted),
-            "Kernel warnings and errors, and messages about memory and serial ports, since the printer started. \
-             Times are UTC, from the kernel's seconds since it started.\n\
+            "Kernel warnings and errors, messages about memory and serial ports, and the out-of-memory killer's \
+             reports, since the printer started. Times are UTC, from the kernel's seconds since it started.\n\
              2026-12-07T14:31:51Z [28162.900000] EXT4-fs warning (device mmcblk0p6): ext4_dx_add_entry: Directory index \
              full!\n\
              2026-12-07T14:31:52Z [28163.000000] ttyS4: 1 input overrun(s)\n\
+             2026-12-07T14:31:52Z [28163.000100] python invoked oom-killer: gfp_mask=0x1100cca(GFP_HIGHUSER_MOVABLE), \
+             order=0\n\
+             2026-12-07T14:31:52Z [28163.000200] Unreclaimable slab info:\n\
+             2026-12-07T14:31:52Z [28163.000300] kmalloc-128           251456KB     251456KB\n\
+             2026-12-07T14:31:52Z [28163.000400] [   1015]  1001  1015    37500        0    32768    26000             0 \
+             python3\n\
              2026-12-07T14:31:52Z [28163.000500] Out of memory: Killed process 1015 (python3) total-vm:150000kB\n"
         );
     }

@@ -5,6 +5,7 @@ import io
 import json
 import os
 import subprocess
+import time
 import unittest
 from unittest import mock
 
@@ -111,6 +112,55 @@ class UpdateNowRunTests(unittest.TestCase):
                     urlopen=mock.Mock(), run=lambda *_args, **_kwargs: subprocess.CompletedProcess([], 1), environ={},
                 )
         self.assertEqual((paths.bundle_root / "identity").read_text(encoding="utf-8"), "previous")
+
+    def test_an_installer_the_kernel_stopped_for_memory_says_so(self) -> None:
+        """#837: the kernel's out-of-memory killer stopped the installer an update ran, which left nothing to say why,
+        and the update reported only "Latest installer failed." Its install's progress also said automatic updates
+        started it."""
+        from installer.runtime import auto_update, host_memory, messages
+        from installer.runtime.cli import _progress_origin, resolve_runtime_paths
+
+        root = temp_path("vo-oom-update-")
+        kmsg = root / "kmsg"
+        kmsg.write_text("6,1,0,-;Booting Linux on physical CPU 0x0000000000\n", encoding="utf-8")
+
+        installs = []
+
+        def killed(*_args, **kwargs):
+            installs.append(kwargs["env"])
+            with kmsg.open("a", encoding="utf-8") as log:
+                log.write(f"3,2,{int(time.monotonic() * 1e6)},-;Out of memory: Killed process 2023882 (python3) "
+                          "total-vm:237724kB, anon-rss:0kB\n")
+            return subprocess.CompletedProcess([], 137)
+
+        def failed(*_args, **_kwargs):
+            return subprocess.CompletedProcess([], 1)
+
+        # The failure without a kill first, while the kernel's log holds only the boot.
+        for run, message in ((failed, messages.AUTO_UPDATE_INSTALLER_FAILED), (killed, messages.AUTO_UPDATE_OUT_OF_MEMORY)):
+            with self.subTest(message=message):
+                paths = resolve_runtime_paths(bundle_root=root / run.__name__ / "valve-oil",
+                                              environ={"VO_PRINTER_DATA_ROOT": str(root / run.__name__)})
+                paths.bundle_root.mkdir(parents=True)
+                stage = root / run.__name__ / "stage"
+                staged = stage / "extract" / paths.bundle_root.name
+                staged.mkdir(parents=True)
+                (staged / "install.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+                (stage / "bundle.tar.gz").write_bytes(b"downloaded archive")
+                with mock.patch.object(auto_update, "_new_stage", return_value=stage), \
+                        mock.patch.object(auto_update, "_download_archive"), \
+                        mock.patch.object(auto_update, "_verify_archive_checksum"), \
+                        mock.patch.object(auto_update, "_extract_validated_archive"), \
+                        mock.patch.object(host_memory, "KMSG", kmsg), \
+                        mock.patch("installer.runtime.qidi_package.exchange_paths", return_value=False):
+                    with self.assertRaises(auto_update.AutoUpdateError) as stopped:
+                        auto_update.run_latest_installer(
+                            paths=paths, archive_url="https://example.invalid/bundle.tar.gz", expected_checksum="a" * 64,
+                            urlopen=mock.Mock(), run=run, environ={auto_update.KIND_ENV: "update_now"},
+                        )
+                self.assertEqual(stopped.exception.message, message)
+        # The install Update now ran says Update now started it, not automatic updates.
+        self.assertEqual(_progress_origin(installs[0]), progress.ORIGIN_UPDATE_NOW)
 
     def test_update_now_uses_the_persisted_experimental_feed(self) -> None:
         from installer.runtime import auto_update, update_now

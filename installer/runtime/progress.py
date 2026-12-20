@@ -14,6 +14,7 @@ from dataclasses import dataclass
 ORIGIN_SSH = "ssh"
 ORIGIN_USB = "usb"
 ORIGIN_AUTOMATIC = "automatic"
+ORIGIN_UPDATE_NOW = "update_now"
 ORIGIN_FIRMWARE_UPDATE = "firmware_update"
 
 # Step names shared by the runs, so the touchscreen, the terminal, and the log name them the same way.

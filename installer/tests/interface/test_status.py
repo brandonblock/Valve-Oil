@@ -514,6 +514,9 @@ class Status(StatusCase):
                                                               "origin": "web", "log": "../../config/printer.cfg"})
         stale = self.status()["progress"]
         self.assertEqual((stale["state"], stale["log"], stale["index"], stale["origin"]), ("interrupted", None, 0, None))
+        # #837: an install Update now started says so, not that automatic updates started it.
+        self.write_json(f"{PRINTER_DATA}/.vo_progress.json", {**progress, "origin": "update_now"})
+        self.assertEqual(self.status()["progress"]["origin"], "update_now")
         for state in ("succeeded", "handed_off"):
             self.write_json(f"{PRINTER_DATA}/.vo_progress.json", {**progress, "state": state})
             self.assertEqual(self.status()["progress"]["state"], state)
