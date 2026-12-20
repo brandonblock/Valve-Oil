@@ -236,11 +236,13 @@ class Ntc:
 
 class BoxPrinter:
     """Klipper with one Box: Valve Oil's Klipper's heater on the Box's AHT20, its MCU pin, and air that the heater
-    warms and the room cools. Full power holds the air 60 C above the room. With plate_gain, the heating plate's two
-    NTCs follow the air plus plate_gain times the output, the second a few degrees cooler; on the Box measured on
-    2026-12-19 the plate read about 48 C above the air at full power."""
+    warms and the room cools. Full power holds the air 60 C above the room. With plate_gain, the heating plate
+    settles at the air plus plate_gain times the output, and its two NTCs follow the plate, the second a few degrees
+    cooler, so they keep rising for a while after the output drops. On the Box measured on 2026-12-19 the plate read
+    about 48 C above the air at full power."""
 
     PLATE_TIME = 60.
+    NTC_TIME = 30.
 
     def __init__(self, *, refresh=True, plate_gain=None):
         self.reactor = Reactor()
@@ -251,6 +253,7 @@ class BoxPrinter:
         self.objects = {"pins": self, "gcode": self, "toolhead": self}
         self.plate_gain = plate_gain
         self.ntcs = []
+        self.plate = ROOM
         if plate_gain is not None:
             self.ntcs = [Ntc(), Ntc()]
             self.objects["temperature_sensor heater_temp_a_box1"] = self.ntcs[0]
@@ -310,9 +313,11 @@ class BoxPrinter:
             due = min([timer.waketime for timer in reactor.timers] + [reactor.now + STEP, end])
             power = self.pin.value_at(reactor.now + PRINT_OFFSET)
             self.air += (60. * power - (self.air - ROOM)) / 600. * (due - reactor.now)
-            for offset, ntc in zip((0., -3.), self.ntcs if self.plate_gain is not None else ()):
-                plate = self.air + self.plate_gain * power + offset
-                ntc.temperature += (plate - ntc.temperature) / self.PLATE_TIME * (due - reactor.now)
+            if self.plate_gain is not None:
+                settled = self.air + self.plate_gain * power
+                self.plate += (settled - self.plate) / self.PLATE_TIME * (due - reactor.now)
+                for offset, ntc in zip((0., -3.), self.ntcs):
+                    ntc.temperature += (self.plate + offset - ntc.temperature) / self.NTC_TIME * (due - reactor.now)
             reactor.now = due
 
     def reads_since(self, start):
@@ -469,11 +474,11 @@ class BoxPlateLimitTests(unittest.TestCase):
         self.assertEqual(printer.objects["vo_box_heater_refresh"].printer_warnings(), [])
 
     def test_the_hotter_ntc_holds_the_output_back(self):
-        """Full power below 110 C, half at 115 C, nothing from 120 C, and full again once the plate cools."""
+        """Full power up to 110 C, half at 115 C, nothing from 120 C, and full again once the plate cools."""
         printer = BoxPrinter(plate_gain=48.)
         printer.plate_gain = None  # the plate holds the temperatures set here
         printer.heater.set_temp(65.)
-        for plate, most in ((100., 1.), (115., .5), (120., 0.), (130., 0.), (105., 1.)):
+        for plate, most in ((100., 1.), (110., 1.), (115., .5), (120., 0.), (130., 0.), (105., 1.)):
             with self.subTest(plate=plate):
                 printer.ntcs[0].temperature, printer.ntcs[1].temperature = plate - 20., plate
                 printer.run(3.)
@@ -483,8 +488,11 @@ class BoxPlateLimitTests(unittest.TestCase):
         printer = BoxPrinter(plate_gain=48.)
         refresh = printer.refresh
         printer.heater.set_temp(65.)
-        printer.ntcs[0].temperature = 115.
+        printer.ntcs[0].temperature = box_heater_refresh.NTC_SOFT
         printer.plate_gain = None
+        printer.run(5.)
+        self.assertEqual(refresh.printer_warnings(), [])
+        printer.ntcs[0].temperature = 115.
         printer.run(5.)
         warnings = refresh.printer_warnings()
         self.assertEqual([w["id"] for w in warnings], ["box_heater_held_box1"])

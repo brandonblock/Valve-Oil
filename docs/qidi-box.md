@@ -66,7 +66,7 @@ T4 not run: QIDI's tool change runs only during a print. To load a slot, use Loa
 
 Box heater targets go up to 65 °C, the Box's advertised maximum. A higher target from the console, a macro, or a print file heats to 65 °C, and the console says so.
 
-The heater warms the Box air, while its heating plate runs much hotter: about 50 °C above the air at full power. The plate has two temperature sensors, and Klipper stops the printer, and any print, if either passes 130 °C. Once the hotter one reaches 110 °C, the Box heater runs at reduced power, down to off at 120 °C, and comes back up as the plate cools. The Box then takes longer to heat, and a printer warning says so. If the plate stays that hot until the air stops warming, QIDI's own check ends the heat with `QDE_005_001`, which doesn't stop a print. A plate that gets this hot usually means the Box fan has stopped or something covers its vents.
+The heater's plate runs much hotter than the Box air, and Klipper stops the printer, and any print, if the plate passes 130 °C. Above 110 °C the heater runs at reduced power until the plate cools, so the Box takes longer to heat, and a printer warning says so. This can happen heating to 65 °C. If it happens at a lower temperature, check that the Box fan runs and nothing covers its vents.
 
 ### Drying
 

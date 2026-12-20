@@ -33,7 +33,7 @@
 # plate carries two NTC sensors that Klipper shuts down for at 130 C. At full
 # power the plate runs about 50 C above the air, so heating to 65 C takes it
 # near that limit, and a Box whose fan stalls or whose air sensor lags goes
-# past it, which stops any print. Once the hotter NTC reaches NTC_SOFT, the
+# past it, which stops any print. Once the hotter NTC passes NTC_SOFT, the
 # heater's output is held to a share that falls to nothing at NTC_HARD, and
 # rises again as the plate cools; heating then takes longer instead of
 # stopping the printer. A Box heater held back so long that it stops gaining
@@ -59,7 +59,7 @@ BOX_HEATER_NAME = re.compile(r"^heater_box(\d+)$")
 # The heating plate's NTC sensors for a Box, by Box number.
 NTC_SENSORS = ("temperature_sensor heater_temp_a_box%d",
                "temperature_sensor heater_temp_b_box%d")
-# From NTC_SOFT the hotter NTC holds the heater's output back, to nothing at
+# Above NTC_SOFT the hotter NTC holds the heater's output back, to nothing at
 # NTC_HARD; Klipper shuts the printer down at the NTCs' 130 C limit.
 NTC_SOFT = 110.
 NTC_HARD = 120.
@@ -222,7 +222,7 @@ class BoxHeaterRefresh:
     def _plate_limit(self, box):
         """The most output the Box's heating plate allows now, from 0 to 1."""
         hottest = self._hottest_ntc(box)
-        if hottest is None or hottest < NTC_SOFT:
+        if hottest is None or hottest <= NTC_SOFT:
             return 1.
         limit = max(0., min(1., (NTC_HARD - hottest) / (NTC_HARD - NTC_SOFT)))
         if box not in self.held:
@@ -245,12 +245,14 @@ class BoxHeaterRefresh:
             warnings.append({
                 "id": "box_heater_held_box%d" % box,
                 "level": "warning",
-                "title": "Box %d heats slowly to keep its heater cool." % box,
-                "message": "The Box's heating plate reached %d °C, close to"
-                           " the 130 °C at which the printer stops, so the"
-                           " Box heater runs at reduced power until it cools."
-                           " Check that the Box fan runs and nothing covers"
-                           " its vents." % (round(hottest),),
+                "title": "Box %d heats at reduced power to keep its heating"
+                         " plate cool." % box,
+                "message": "Its heating plate reached %d °C, and the printer"
+                           " stops at 130 °C, so the Box takes longer to heat."
+                           " This can happen heating to 65 °C. If it happens"
+                           " at a lower temperature, check that the Box fan"
+                           " runs and nothing covers its vents."
+                           % (round(hottest),),
             })
         return warnings
 
