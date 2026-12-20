@@ -149,6 +149,8 @@ HOOKS = {
     "macro_status": {"status": ("multi_color_controller.box.b_endstop_state",)},
     "box_heater_refresh": {
         "methods": ("aht20_f.AHT20_F._sample_aht20_f",),
+        "status": ("temperature_sensor heater_temp_a_box1.temperature",
+                   "temperature_sensor heater_temp_b_box1.temperature"),
         "unproven": ("sample_timer",),
     },
     "box_link_monitor": {

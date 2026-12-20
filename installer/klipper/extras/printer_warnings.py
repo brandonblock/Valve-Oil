@@ -378,6 +378,11 @@ class PrinterWarnings:
         warnings = getattr(monitor, "printer_warnings", None)
         return warnings() if callable(warnings) else []
 
+    def _box_heater_held(self):
+        refresh = self.printer.lookup_object("vo_box_heater_refresh", None)
+        warnings = getattr(refresh, "printer_warnings", None)
+        return warnings() if callable(warnings) else []
+
     def _klipper(self, eventtime):
         status = self.printer.lookup_object("vo_klipper", None)
         problem = status.problem(eventtime) if status is not None else None
@@ -705,6 +710,7 @@ class PrinterWarnings:
                         + self.settled_warnings
                         + self._unknown_filament(eventtime)
                         + self._box_humidity()
+                        + self._box_heater_held()
                         + self._pending_work(eventtime))
         except Exception:
             if not self.failed:

@@ -263,7 +263,8 @@ class Reactor:
         return self.now
 
     def pause(self, until):
-        self.now = until
+        """Klipper's reactor runs other timers while a command pauses."""
+        self.advance(max(0., until - self.now))
 
 
 class Gcmd:
@@ -288,9 +289,13 @@ class Gcmd:
 
 
 class Controller:
-    """QIDI's multi_color_controller before its klippy:ready callback has run."""
+    """QIDI's multi_color_controller before its klippy:ready callback has run. Its start-up read goes through
+    BoxAdapterV1.rfid_init_read to box_extras' rfid_init_read_box1 (harness, 2026-12-19): with auto_init_detect on,
+    each slot whose inlet sensor shows filament (r_endstop_state 0) runs its box_stepper's cmd_SLOT_RFID_READ(''),
+    looked up on the slot's object, and the read stops at the first that returns a false value."""
 
     def __init__(self, printer):
+        self.printer = printer
         self.save_vars = self.box_adapter = None
         self.init_reads = 0
         printer.commands["INIT_RFID_READ"] = self.cmd_READ_RFID_INIT
@@ -301,6 +306,39 @@ class Controller:
     def cmd_READ_RFID_INIT(self, gcmd):
         self.save_vars.allVariables, self.box_adapter.box_count  # raises until ready, as QIDI's does
         self.init_reads += 1
+        if self.printer.save_variables.allVariables.get("auto_init_detect", 0) == 0:
+            return
+        for slot in range(16):
+            stepper = self.printer.lookup_object("box_stepper slot%d" % (slot,), None)
+            if stepper is not None and stepper.r_endstop_state == 0 and not stepper.cmd_SLOT_RFID_READ(""):
+                return
+
+
+class Slot:
+    """QIDI's box_stepper for a slot: its inlet sensor (r_endstop_state, 0 with filament) and its slot read, which
+    feeds the slot toward the hub while its reader polls (harness, material-metadata.md)."""
+
+    def __init__(self, printer, name):
+        self.printer, self.stepper_name, self.reactor, self.r_endstop_state = printer, name, printer.reactor, 1
+
+    def cmd_SLOT_RFID_READ(self, gcmd):
+        self.printer.slot_reads.append(self.stepper_name)
+        self.printer.rfid.start_rfid_read(self)
+        self.reactor.advance(31)
+        return True
+
+
+class SaveVariables:
+    """Klipper's save_variables: QIDI's SAVE_VARIABLE replaces allVariables on every save."""
+
+    def __init__(self, variables):
+        self.allVariables, self.saves = variables, []
+
+    def cmd_SAVE_VARIABLE(self, gcmd):
+        import ast
+        name, value = gcmd.get("VARIABLE"), ast.literal_eval(gcmd.get("VALUE"))
+        self.saves.append((name, value))
+        self.allVariables = {**self.allVariables, name: value}
 
 
 class Printer:
@@ -310,9 +348,9 @@ class Printer:
         self.command_error = CommandError
         self.controller = Controller(self)
         # Slot 7's spool sits on the rollers with no filament fed, unless a test feeds it.
-        self.save_variables = types.SimpleNamespace(allVariables={"slot7": 0, "filament_slot7": "QFA90",
-                                                                  "color_slot7": ["228332"]})
-        self.slot7 = types.SimpleNamespace(r_endstop_state=1, stepper_name="slot7", reactor=self.reactor)
+        self.save_variables = SaveVariables({"slot7": 0, "filament_slot7": "QFA90", "color_slot7": ["228332"]})
+        self.slot6, self.slot7 = Slot(self, "slot6"), Slot(self, "slot7")
+        self.slot_reads = []
         self.jog = Jog(self)
         self.events = []
         self.library = None
@@ -337,8 +375,11 @@ class Printer:
 
     def lookup_object(self, name, default=None):
         return {"gcode": self, "multi_color_controller": self.controller, "save_variables": self.save_variables,
-                "box_stepper slot7": self.slot7, "vo_box_slot_jog": self.jog,
+                "box_stepper slot6": self.slot6, "box_stepper slot7": self.slot7, "vo_box_slot_jog": self.jog,
                 "vo_filament_library": self.library}.get(name, default)
+
+    def create_gcode_command(self, command, commandline, params):
+        return Gcmd(**params)
 
     def register_command(self, name, handler, desc=None):
         previous = self.commands.pop(name, None)
@@ -610,6 +651,162 @@ class BoxRfidTests(unittest.TestCase):
         self.printer.commands["INIT_RFID_READ"](Gcmd())
         self.assertEqual(self.printer.controller.init_reads, 2)
 
+    def start(self, tag=None, variables=None, inlet=0, firmware="02.03.01.21-valve-oil.1"):
+        """A Klipper start with slot 7's filament at its inlet, carrying VARIABLES over, to QIDI's start-up read's
+        end."""
+        self.module(tag, firmware)
+        self.printer.save_variables.allVariables = dict(variables or {}, auto_init_detect=1)
+        self.printer.slot7.r_endstop_state = inlet
+        self.printer.controller.ready()
+        gcmd = Gcmd()
+        self.printer.commands["INIT_RFID_READ"](gcmd)
+        return gcmd
+
+    def tagless_reads(self):
+        return self.printer.save_variables.allVariables.get(box_rfid.TAGLESS_READS) or {}
+
+    def restart(self, **kwargs):
+        return self.start(variables=self.printer.save_variables.allVariables, **kwargs)
+
+    def test_a_slot_that_read_no_tag_twice_is_left_out_of_the_startup_read_until_its_filament_changes(self):
+        """QIDI's start-up read fed every loaded slot to the hub and back at each Klipper start, for 130 s on a Plus 5
+        whose four spools read no usable tag (2026-12-17 to 2026-12-19, the same result every start). A slot whose
+        last two reads found no tag and whose filament hasn't left is left out, and the console says so; QIDI's read
+        of the other slots runs, and the slot's own read is unchanged afterwards."""
+        gcmd = self.start()
+        self.assertEqual(self.printer.slot_reads, ["slot7"])
+        self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, None, None, None))
+        self.assertEqual(self.tagless_reads(), {7: 1})
+        self.assertFalse(any("leaves out" in message for message in gcmd.messages), gcmd.messages)
+
+        # One tagless read could be a tag that didn't come past the reader, so the next start reads the slot again.
+        gcmd = self.restart()
+        self.assertEqual(self.printer.slot_reads, ["slot7"])
+        self.assertEqual(self.tagless_reads(), {7: 2})
+        self.assertFalse(any("leaves out" in message for message in gcmd.messages), gcmd.messages)
+
+        gcmd = self.restart()
+        self.assertEqual(self.printer.controller.init_reads, 1)
+        self.assertEqual(self.printer.slot_reads, [])
+        self.assertTrue(any("leaves out 2D." in message for message in gcmd.messages), gcmd.messages)
+        self.assertNotIn("cmd_SLOT_RFID_READ", vars(self.printer.slot7))
+        self.printer.slot7.cmd_SLOT_RFID_READ("")  # READ_RFID from the slot's menu still reads it
+        self.assertEqual(self.printer.slot_reads, ["slot7"])
+        self.assertEqual(self.tagless_reads(), {7: 2})
+
+        # The spool comes out: the next start reads the slot again.
+        self.printer.slot7.r_endstop_state = 1
+        self.printer.reactor.advance(2)
+        self.assertEqual(self.tagless_reads(), {})
+        self.restart()
+        self.assertEqual(self.printer.slot_reads, ["slot7"])
+
+    def test_a_new_spool_in_a_slot_that_read_no_tag_is_read_at_the_next_start(self):
+        """Any change of the slot's inlet sensor while Klipper runs, a spool pulled and another pushed in seconds
+        later, puts the slot back in the start-up read."""
+        self.start(variables={box_rfid.TAGLESS_READS: {7: 1}})
+        self.assertEqual(self.tagless_reads(), {7: 2})
+        self.printer.reactor.advance(5)
+        self.printer.slot7.r_endstop_state = 1
+        self.printer.reactor.advance(10)
+        self.printer.slot7.r_endstop_state = 0
+        self.printer.reactor.advance(2)
+        self.assertEqual(self.tagless_reads(), {})
+        self.restart()
+        self.assertEqual(self.printer.slot_reads, ["slot7"])
+
+    def test_a_spool_changed_before_the_startup_read_is_read_at_the_next_start(self):
+        """INIT_RFID_READ runs 5 s after Klipper is ready, and up to 60 s later while QIDI's Box controller isn't
+        ready. A spool swapped in that time is seen from klippy:ready on."""
+        self.module()
+        self.printer.save_variables.allVariables = {"auto_init_detect": 1, box_rfid.TAGLESS_READS: {7: 2}}
+        self.printer.slot7.r_endstop_state = 0
+        self.printer.reactor.advance(1)
+        self.printer.slot7.r_endstop_state = 1
+        self.printer.reactor.advance(1)
+        self.printer.slot7.r_endstop_state = 0
+        self.printer.reactor.advance(1)
+        self.printer.controller.ready()
+        self.printer.commands["INIT_RFID_READ"](Gcmd())
+        self.assertEqual(self.printer.slot_reads, ["slot7"])
+
+    def test_a_spool_change_is_kept_until_it_is_saved(self):
+        """A change of the inlet that couldn't be saved is saved at the next check."""
+        self.start(variables={box_rfid.TAGLESS_READS: {7: 2}})
+        self.printer.reactor.advance(1)
+        save = self.printer.save_variables.cmd_SAVE_VARIABLE
+
+        def failing(gcmd):
+            raise OSError("disk full")
+        self.printer.save_variables.cmd_SAVE_VARIABLE = failing
+        self.printer.slot7.r_endstop_state = 1
+        with self.assertLogs(level="ERROR"):
+            self.printer.reactor.advance(2)
+        self.printer.save_variables.cmd_SAVE_VARIABLE = save
+        self.printer.reactor.advance(2)
+        self.assertEqual(self.tagless_reads(), {})
+
+    def test_a_left_out_slot_doesnt_stop_the_startup_read_of_the_slots_after_it(self):
+        """QIDI's start-up read stops at the first slot read that returns a false value (harness, 2026-12-19). On a
+        Plus 5 whose 1A was left out, QIDI read none of 1B to 1D. A left-out slot lets the read go on to the next."""
+        self.module()
+        self.printer.save_variables.allVariables = {"auto_init_detect": 1, box_rfid.TAGLESS_READS: {6: 2}}
+        self.printer.slot6.r_endstop_state = self.printer.slot7.r_endstop_state = 0
+        self.reader.tag = Tag("classic", **QIDI_SPOOL)
+        self.printer.controller.ready()
+        self.printer.commands["INIT_RFID_READ"](Gcmd())
+        self.assertEqual(self.printer.slot_reads, ["slot7"])
+        self.assertEqual(self.rfid.saved, [("slot7", QIDI_SPOOL["block4"])])
+
+    def test_tagged_slots_read_at_every_start(self):
+        """A slot whose read named a tag reads at every start, as QIDI's does, so a tagged spool swapped with the
+        printer off is still found; a later read that names a tag puts a left-out slot back too."""
+        self.start(Tag("classic", **QIDI_SPOOL), variables={box_rfid.TAGLESS_READS: {7: 1}})
+        self.assertEqual(self.printer.slot_reads, ["slot7"])
+        self.assertEqual(self.tagless_reads(), {})
+        self.start(Tag("classic", **QIDI_SPOOL), variables=self.printer.save_variables.allVariables)
+        self.assertEqual(self.printer.slot_reads, ["slot7"])
+
+        self.start(variables={box_rfid.TAGLESS_READS: {7: 2}})
+        self.assertEqual(self.printer.slot_reads, [])
+        self.reader.tag = Tag("classic", **QIDI_SPOOL)
+        self.printer.slot7.cmd_SLOT_RFID_READ("")
+        self.assertEqual(self.tagless_reads(), {})
+
+    def test_a_slot_whose_read_qidi_accepted_reads_at_every_start_though_two_tags_answered(self):
+        """On a Plus 5 (2026-12-20) QIDI took 1A's, 1B's and 1D's tags, but the last two polls of each read named
+        different tags, and the next start left the three slots out as untagged. A read QIDI accepts is a tagged
+        slot's, whichever tag answered last."""
+        self.start(variables={box_rfid.TAGLESS_READS: {7: 1}})
+        first, second = Tag("classic", **QIDI_SPOOL), Tag("classic", uid=bytes.fromhex("0badcafe"), **QIDI_SPOOL)
+        reactor = self.printer.reactor
+
+        class Alternating(Reader):  # each poll, 0.3 s apart, finds the other tag
+            tag = property(lambda reader: (first, second)[round(reactor.now / 0.3) % 2], lambda reader, tag: None)
+        self.reader.__class__ = Alternating
+        self.printer.slot7.cmd_SLOT_RFID_READ("")
+        self.assertEqual(self.rfid.saved[-1], ("slot7", QIDI_SPOOL["block4"]))
+        self.assertEqual(self.tagless_reads(), {})
+
+    def test_the_startup_read_leaves_out_nothing_without_qidis_startup_detection_filament_or_valve_oil_firmware(self):
+        """With auto_init_detect off QIDI's start-up read reads nothing and Valve Oil says nothing; a left-out slot
+        with no filament at its inlet isn't QIDI's to read. On a Box back on QIDI's firmware Valve Oil doesn't follow
+        the slot's reads, so it doesn't leave the slot out."""
+        self.module()
+        self.printer.save_variables.allVariables = {box_rfid.TAGLESS_READS: {7: 2}}
+        self.printer.slot7.r_endstop_state = 0
+        self.printer.controller.ready()
+        gcmd = Gcmd()
+        self.printer.commands["INIT_RFID_READ"](gcmd)
+        self.assertEqual(self.printer.slot_reads, [])
+        self.assertFalse(any("leaves out" in message for message in gcmd.messages), gcmd.messages)
+        gcmd = self.start(variables={box_rfid.TAGLESS_READS: {7: 2}}, inlet=1)
+        self.assertEqual(self.printer.slot_reads, [])
+        self.assertFalse(any("leaves out" in message for message in gcmd.messages), gcmd.messages)
+        gcmd = self.start(variables={box_rfid.TAGLESS_READS: {7: 2}}, firmware="02.03.01.21")
+        self.assertEqual(self.printer.slot_reads, ["slot7"])
+        self.assertFalse(any("leaves out" in message for message in gcmd.messages), gcmd.messages)
+
     def test_report_command_saves_the_whole_tag_without_its_uid(self):
         self.module(Tag("ntag", ANYCUBIC))
         gcmd = Gcmd(SLOT=7)
@@ -713,6 +910,109 @@ class BoxRfidTests(unittest.TestCase):
         with self.assertRaises(CommandError):
             test(ACTION="WRITE", FILAMENT="QFA00", COLORS="0000FF", TAG="00000000", SECONDS=1)
         self.assertEqual(bytes(other.memory), BLANK_NTAG.ljust(180, b"\0"))
+
+    def pass_tag_at(self, tag, *ranges):
+        """TAG is at the reader while slot 7's spool has turned within any of RANGES (mm, inclusive)."""
+        turned = [0.]
+
+        def on_turn():
+            turned[0] += box_rfid.TURN_PIECE
+            self.reader.tag = tag if any(low <= turned[0] <= high for low, high in ranges) else None
+        self.printer.jog.on_turn = on_turn
+
+    def scan(self):
+        gcmd = Gcmd(SLOT=7)
+        self.printer.commands["VO_BOX_RFID_SCAN"](gcmd)
+        return gcmd
+
+    def test_a_scan_turns_an_empty_slots_spool_until_its_tag_comes_past_and_reads_it(self):
+        """QIDI's read on insert turns the spool only as far as the filament feeds, and slots whose tag stayed out
+        of that arc never read (a Plus 5's 1C and 1D, 2026-12-17 to 2026-12-19). A scan turns the spool on an empty
+        slot backward until its tag comes past, stops there, and lets QIDI's own read set the slot."""
+        spool = Tag("classic", **QIDI_SPOOL)
+        self.module()
+        self.pass_tag_at(spool, (300, 320))
+        gcmd = self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -300.)])
+        self.assertEqual(self.rfid.saved, [("slot7", QIDI_SPOOL["block4"])])
+        self.assertEqual(self.printer.events[-1][:2], (box_rfid.SLOT_READ_EVENT, 7))
+        self.assertTrue(self.printer.events[-1][2])
+        self.assertIn("reads as", gcmd.messages[-1])
+
+    def test_a_scan_that_finds_no_tag_in_a_full_turn_says_to_turn_the_spool_over(self):
+        self.module()
+        with self.assertRaises(CommandError) as raised:
+            self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -box_rfid.SCAN_TURN)])
+        self.assertIn("Turn the spool over", str(raised.exception))
+        self.assertEqual(self.rfid.saved, [])
+
+    def test_a_tag_already_at_the_reader_counts_only_once_it_moves(self):
+        """A reader serves two slots, so a tag at it before the turn may be the other slot's spool, which doesn't
+        turn: it never stops the scan. This spool's own tag, at the reader when the turn starts, leaves and comes
+        back a turn later."""
+        neighbor = Tag("classic", uid=bytes.fromhex("0badcafe"), **QIDI_SPOOL)
+        self.module(neighbor)
+        self.printer.jog.on_turn = None
+        with self.assertRaises(CommandError):
+            self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -box_rfid.SCAN_TURN)])
+        self.assertEqual(self.rfid.saved, [])
+
+        own = Tag("classic", **QIDI_SPOOL)
+        self.module(own)
+        self.pass_tag_at(own, (0, 10), (500, 520))
+        self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -500.)])
+        self.assertEqual(self.rfid.saved, [("slot7", QIDI_SPOOL["block4"])])
+
+    def test_a_tag_at_the_edge_of_the_reader_never_stops_the_scan(self):
+        """The other slot's tag at the edge of the reader's field can drop out for a few polls. It counts only once
+        it has been gone longer than the spool's own tag takes to come round again, so the scan doesn't stop for it
+        and sets nothing from it."""
+        neighbor = Tag("classic", uid=bytes.fromhex("0badcafe"), **QIDI_SPOOL)
+        self.module(neighbor)
+        self.pass_tag_at(neighbor, (0, 100), (160, box_rfid.SCAN_TURN))
+        with self.assertRaises(CommandError):
+            self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -box_rfid.SCAN_TURN)])
+        self.assertEqual(self.rfid.saved, [])
+
+    def test_a_scan_stops_turning_for_a_read_qidi_starts_and_leaves_it_alone(self):
+        """Filament put in the reader's other slot starts QIDI's read there while the spool turns. The turn stops,
+        and the scan neither cancels that read nor starts its own."""
+        self.module()
+        turned = [0.]
+
+        def on_turn():
+            turned[0] += box_rfid.TURN_PIECE
+            if turned[0] == 100:
+                self.rfid.start_rfid_read(self.printer.slot6)
+        self.printer.jog.on_turn = on_turn
+        with self.assertRaises(CommandError) as raised:
+            self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -100.)])
+        self.assertIn("QIDI started reading slot 2C's tag, so slot 2D's spool stopped turning", str(raised.exception))
+        self.assertIs(self.rfid.stepper, self.printer.slot6)
+        self.assertIsNotNone(self.rfid.read_rfid_timer)
+
+    def test_a_scan_of_a_blank_tag_points_to_writing_it(self):
+        """A blank tag, as a Plus 5's reader 1 found (block 4 all zeros), stops the turn but reads no filament."""
+        self.module()
+        self.pass_tag_at(Tag("ntag", BLANK_NTAG), (200, 230))
+        with self.assertRaises(CommandError) as raised:
+            self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -200.)])
+        self.assertIn("VO_BOX_RFID_WRITE SLOT=7", str(raised.exception))
+        self.assertEqual(self.rfid.saved, [])
+
+    def test_a_scan_never_turns_a_slot_with_filament(self):
+        self.module(Tag("classic", **QIDI_SPOOL))
+        self.printer.slot7.r_endstop_state = 0
+        with self.assertRaises(CommandError) as raised:
+            self.scan()
+        self.assertIn("has filament in it", str(raised.exception))
+        self.assertEqual((self.printer.jog.moves, self.rfid.saved), ([], []))
 
     def test_creality_tigertag_and_opentag3d_tags_set_their_filaments(self):
         # Creality: the key from the UID opens sector 1 (as key B here) and the record names Hyper PLA.
