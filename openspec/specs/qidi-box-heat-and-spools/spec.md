@@ -132,12 +132,23 @@ When Moonraker is connected to Spoolman, Valve Oil UI SHALL show current spool d
 - **THEN** it remains visible on its slot but cannot be picked as a new assignment until restored
 
 ### Requirement: Spoolman spools follow the loaded QIDI Box slot
-Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for each QIDI Box slot and the external spool, SHALL keep each spool in at most one slot, and SHALL make the loaded slot's spool Moonraker's active spool whenever the slot recorded as loaded changes.
+Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for each QIDI Box slot and the external spool, SHALL keep each spool in at most one slot, and SHALL make the loaded slot's spool Moonraker's active spool whenever the slot recorded as loaded changes. A Box slot QIDI records going from holding filament to empty SHALL lose its spool. The external spool has no inlet sensor and SHALL keep its spool.
 
 #### Scenario: A slot is loaded
 - **WHEN** at least one slot or tag has a spool and the slot recorded as loaded changes
 - **THEN** that slot's spool becomes the active spool, or no spool is active when that slot has none
 - **AND** the external spool's spool applies when no Box slot is loaded or the Box is disabled
+
+#### Scenario: A spool is taken out of a Box slot
+- **WHEN** at least one slot or tag has a spool and QIDI records a Box slot that isn't loaded going from holding filament to empty, by an eject or with the spool pulled out, including while Klipper was stopped
+- **THEN** the slot loses its spool and the tag last read in it, the console names the spool it lost, and the slot isn't listed as needing a spool
+- **AND** the spool stays its tag's, so the same spool put back gives the slot its spool again
+- **AND** a spool given to an empty slot stays when it goes in, and a tag with no spool read in the slot then becomes that spool's
+
+#### Scenario: The loaded slot runs out
+- **WHEN** QIDI records the loaded Box slot empty, as when it runs out during a print
+- **THEN** the slot keeps its spool, through a pause and a Klipper restart, so the filament already fed is charged to it
+- **AND** it loses its spool once it is recorded holding filament again or stops being the loaded slot, unless it read a tag or was given a spool after it ran out
 
 #### Scenario: No slot spools are assigned
 - **WHEN** no slot and no tag has a spool
@@ -167,7 +178,7 @@ On USB Boxes running the Valve Oil Box firmware, and for the external spool read
 - **AND** an answer that arrives after the slot read again, the tag was read in another slot, or the operator gave the slot a spool changes nothing
 
 #### Scenario: A spool with a new tag replaces a slot's spool
-- **WHEN** QIDI's read of a slot accepts a tag, or the USB tag reader applies one to the external spool, that has no spool and Spoolman links to none, while any slot or tag has one and no new spool is registered
+- **WHEN** QIDI's read of a slot accepts a tag, or the USB tag reader applies one to the external spool, that has no spool and Spoolman links to none, while any slot or tag has one and no new spool is registered, other than the first read after a spool given to the empty slot goes in
 - **THEN** the slot's spool is cleared so the spool it held is not charged, the console says how to choose one, and Valve Oil UI lists the slot as needing a spool until one is given
 - **AND** while Spoolman is asked, for at most 15 seconds, the console message and the listing wait for its answer
 
@@ -177,7 +188,7 @@ On USB Boxes running the Valve Oil Box firmware, and for the external spool read
 
 #### Scenario: A read finds no tag
 - **WHEN** QIDI's read of a slot ends without accepting a tag, or its two confirming reads came from different tags, or the USB tag reader's tag is taken away
-- **THEN** no slot's spool changes
+- **THEN** the read changes no slot's spool
 
 #### Scenario: A new spool in an empty inventory
 - **WHEN** automatic creation is enabled and Spoolman confirms the tag is unlinked, the Box or the USB tag reader identifies the filament and the starting weight is known
