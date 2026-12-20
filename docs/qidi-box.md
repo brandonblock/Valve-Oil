@@ -66,6 +66,8 @@ T4 not run: QIDI's tool change runs only during a print. To load a slot, use Loa
 
 Box heater targets go up to 65 °C, the Box's advertised maximum. A higher target from the console, a macro, or a print file heats to 65 °C, and the console says so.
 
+The heater's plate runs much hotter than the Box air, and Klipper stops the printer, and any print, if the plate passes 130 °C. Above 110 °C the heater runs at reduced power until the plate cools, so the Box takes longer to heat, and a printer warning says so. This can happen heating to 65 °C. If it happens at a lower temperature, check that the Box fan runs and nothing covers its vents.
+
 ### Drying
 
 Drying is Box heat that turns off after a time. Open the Box heater from the Box card in Valve Oil UI or the VO screen's Box tab, set the temperature, and pick how long under **Turn off after**. While it heats you can change the temperature, change the time, or clear it so the heat stays on. Every screen shows the time left, Fluidd's Box card included.
