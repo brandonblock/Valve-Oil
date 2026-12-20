@@ -41,6 +41,19 @@
 # its tag comes past, polling the reader after each TURN_PIECE; with
 # filament in the slot the operator turns it by hand.
 #
+# VO_BOX_RFID_SCAN finds and reads the tag of a spool on an empty slot's
+# rollers: the spool turns backward up to SCAN_TURN, a little over one full
+# turn, until a tag comes past, and QIDI's own slot read then reads it where
+# it stopped, so the slot is set as when filament is inserted. QIDI's read on
+# insert turns the spool only as far as the filament feeds, and reads no tag
+# that stays out of that arc. A tag already at the reader when the turn starts
+# may be the other slot's, since a reader serves two, so it counts only once
+# it has left the reader for SCAN_PARKED_POLLS polls in a row. A spool's own
+# tag is gone for most of each turn, and the other slot's spool doesn't turn,
+# so a long gap keeps a tag at the edge of the reader's field from counting.
+# The turn stops if QIDI starts a read on the reader, such as for filament
+# put in the other slot, and the scan then leaves that read alone.
+#
 # VO_BOX_RFID_TEST is the hardware test tool behind it: it scans a reader for
 # every tag it selects, or writes with every option exposed. Both publish
 # their progress and result in this object's status under "job".
@@ -122,6 +135,10 @@ WRITE_AREA = 48  # QIDI block and name field: MIFARE blocks 4-6, NTAG pages 4-15
 NTAG_CFG0 = {45: 0x29, 135: 0x83, 231: 0xE3}  # NTAG213/215/216 CFG0 page (AUTH0 is its byte 3)
 TEST_INTERVAL = 0.2
 TURN_PIECE, TURN_SPEED, MAX_TURN = 10., 20., 2000.
+SCAN_TURN = 700.  # mm: one spool turn took 450 to 650 mm of backward slot motion (2026-11-16)
+SCAN_PARKED_POLLS = 20  # polls (200 mm) a tag at the reader when a scan starts must be gone for before it counts;
+# a tag passes in 10 to 30 mm of each 450 to 650 mm turn (2026-11-16)
+QIDI_READ_WAIT, QIDI_READ_POLL = 32., 0.3  # s: QIDI's slot read polls every 0.3 s for up to 30 s
 WRITE_TURN = 800.  # a little over one turn of a full spool (450-650 mm on a Plus 5)
 WRITE_SECONDS = 60.  # turning by hand
 WRITE_TIMEOUT = 10  # reader timer units for write frames; tags take up to 10 ms to program
@@ -1346,6 +1363,9 @@ class BoxRfid:
             "VO_BOX_RFID_WRITE", self.cmd_VO_BOX_RFID_WRITE,
             desc="Write a filament to the spool tag in a QIDI Box slot")
         self.printer.lookup_object("gcode").register_command(
+            "VO_BOX_RFID_SCAN", self.cmd_VO_BOX_RFID_SCAN,
+            desc="Turn the spool on an empty QIDI Box slot until its tag comes past, and read it")
+        self.printer.lookup_object("gcode").register_command(
             "VO_BOX_RFID_TEST", self.cmd_VO_BOX_RFID_TEST,
             desc="Test tool: scan a QIDI Box reader's tags, or write a filament to a tag")
 
@@ -1800,6 +1820,75 @@ class BoxRfid:
                 left.add(slot)
             self.watched_inlets[slot] = inlet
         return left
+
+    def cmd_VO_BOX_RFID_SCAN(self, gcmd):
+        slot = gcmd.get_int("SLOT", minval=0, maxval=15)
+        label = slot_label(slot)
+        reader = self._slot_reader(gcmd, slot, label)
+        stepper = self.printer.lookup_object("box_stepper slot%d" % (slot,), None)
+        if stepper is None or not callable(getattr(reader.rfid, "start_rfid_read", None)):
+            raise gcmd.error("QIDI's slot read isn't there, so slot %s's tag can't be read." % (label,))
+        jog = self._turner(gcmd, slot, label)
+        gcmd.respond_info("Turning slot %s's spool backward, up to a little over one full turn, until its tag "
+                          "comes past the reader." % (label,))
+        found = self._turn_to_tag(jog, slot, reader)
+        if getattr(reader.rfid, "read_rfid_timer", None) is not None:
+            reading = _stepper_slot(getattr(reader.rfid, "stepper", None))
+            raise gcmd.error("QIDI started reading slot %s's tag, so slot %s's spool stopped turning. Scan it again "
+                             "when that read finishes." % (label if reading is None else slot_label(reading), label))
+        if not found:
+            raise gcmd.error("No tag came past slot %s's reader in a full turn of the spool. The reader sees only "
+                             "the side of the spool facing it. Turn the spool over, or put a tag on that side."
+                             % (label,))
+        if not self._qidi_read(reader.rfid, stepper):
+            raise gcmd.error("Slot %s's spool tag came past the reader, but the Box can't read a filament from it. "
+                             "If it's a blank tag, VO_BOX_RFID_WRITE SLOT=%d FILAMENT=<ID> writes one to it." % (
+                                 label, slot))
+        variables = getattr(self.printer.lookup_object("save_variables", None), "allVariables", None) or {}
+        filament = variables.get("filament_slot%d" % (slot,))
+        gcmd.respond_info("Slot %s's spool tag reads as %s." % (
+            label, self.database.name_for(filament) or filament if filament else "a filament"))
+
+    def _select_tag(self, reader):
+        """The tag at READER now, or None."""
+        with reader.mutex:
+            status, ident = reader._select()
+        if status == 2:
+            raise self.printer.command_error("Reader %s is not responding." % (reader.name,))
+        return tag_id(ident) if status == 1 else None
+
+    def _turn_to_tag(self, jog, slot, reader):
+        """Turn SLOT's spool backward up to SCAN_TURN, polling READER after each TURN_PIECE, and stop once a tag
+        comes past or QIDI starts a read on READER. A tag at the reader before the turn counts only after
+        SCAN_PARKED_POLLS polls without it. True when the turn stopped at a tag."""
+        parked = {}
+        first = self._select_tag(reader)
+        if first is not None:
+            parked[first] = 0
+        found = []
+
+        def tag_came_past():
+            if getattr(reader.rfid, "read_rfid_timer", None) is not None:
+                return True  # QIDI's read for a slot on this reader: stop turning and leave it alone
+            tag = self._select_tag(reader)
+            for other in list(parked):
+                parked[other] = 0 if other == tag else parked[other] + 1
+                if parked[other] >= SCAN_PARKED_POLLS:
+                    del parked[other]
+            if tag is not None and tag not in parked:
+                found.append(tag)
+            return bool(found)
+        jog.move(slot, -SCAN_TURN, TURN_SPEED, until=tag_came_past, piece=TURN_PIECE)
+        return bool(found)
+
+    def _qidi_read(self, rfid, stepper):
+        """QIDI's own read of the tag at the reader for STEPPER's slot (start_rfid_read, as on insert), to its end.
+        True when it accepted a filament, which it saved for the slot."""
+        rfid.start_rfid_read(stepper)
+        deadline = self.reactor.monotonic() + QIDI_READ_WAIT
+        while getattr(rfid, "read_rfid_timer", None) is not None and self.reactor.monotonic() < deadline:
+            self.reactor.pause(self.reactor.monotonic() + QIDI_READ_POLL)
+        return getattr(rfid, "had_get_value", False) is True
 
     def cmd_VO_BOX_RFID_TEST(self, gcmd):
         action = gcmd.get("ACTION", "SCAN").upper()
