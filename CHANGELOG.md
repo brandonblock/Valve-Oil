@@ -14,6 +14,7 @@
 - An install started with **Update now** now says so in Valve Oil UI and on the VO screen. It said automatic updates started it. An install that stopped partway mentions a closed SSH session only when it was started over SSH.
 - `vo_memory.log` now gives the memory the kernel holds and can't free, and the support bundle keeps the kernel's whole report when it runs out of memory, with the processes and the kernel's memory it lists. See [The printer running low on memory](docs/troubleshooting.md#the-printer-running-low-on-memory).
 - Valve Oil UI and the VO screen are now in Japanese too. Pick **日本語** in Valve Oil UI's **Settings → General → Language** or the VO screen's **Settings → Screen → Language**. The VO screen draws Japanese with the M PLUS 1 typeface.
+- A QIDI Box slot whose spool tag didn't read the last two times is now left out of the start-up tag read while its filament stays in, so Klipper is ready about 30 seconds sooner for each one. The read fed every loaded slot to the hub and back at each start, finding nothing new. Tagged spools still read at every start. Pulling the filament out, or a **Read RFID** of the slot that finds a tag, puts the slot back. See [Spool tags](docs/qidi-box.md#spool-tags).
 
 ## 26.12.18.1
 - Valve Oil UI and the VO screen are now in Simplified Chinese too. Pick **简体中文** in Valve Oil UI's **Settings → General → Language** or the VO screen's **Settings → Screen → Language**.
