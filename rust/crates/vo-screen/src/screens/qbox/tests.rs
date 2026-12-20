@@ -1431,3 +1431,36 @@ fn a_blank_tag_answered_elsewhere_or_already_answered_sends_nothing() {
     act(&mut v, &mut s, BoxAction::BlankTag(0));
     assert_eq!(v.qbox.page, Page::Slots);
 }
+
+/// Slot 1A saved as a two-color spool, its first color the one QIDI shows. Moonraker sends save_variables'
+/// variables whole.
+fn multicolor(s: &mut State) {
+    let mut variables = s.printer.get("save_variables", "variables").clone();
+    variables["color_slot0"] = json!(["33373D", "00AA00"]);
+    s.printer.merge(&json!({"save_variables": {"variables": variables}}));
+}
+
+#[test]
+fn a_blank_tag_answer_keeps_a_multicolor_spools_colors_until_another_is_picked() {
+    let (mut s, mut v) = load("box-blank-tag.json");
+    multicolor(&mut s);
+    act(&mut v, &mut s, BoxAction::BlankTag(0));
+    let filament = edit(&v).picked.filament.clone().expect("a filament");
+    match &act(&mut v, &mut s, BoxAction::BlankTagSet)[..] {
+        [Effect::BlankTag(0, _, call)] => assert_eq!(
+            call.params["script"],
+            format!("VO_BOX_RFID_BLANK_TAG SLOT=0 FILAMENT={filament} COLORS=33373D,00AA00")
+        ),
+        other => panic!("{other:?}"),
+    }
+
+    let (mut s, mut v) = load("box-blank-tag.json");
+    multicolor(&mut s);
+    act(&mut v, &mut s, BoxAction::BlankTag(0));
+    act(&mut v, &mut s, BoxAction::Step(Step::Color));
+    act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
+    match &act(&mut v, &mut s, BoxAction::BlankTagSet)[..] {
+        [Effect::BlankTag(0, _, call)] => assert!(call.params["script"].as_str().unwrap().ends_with(" COLORS=E5484D")),
+        other => panic!("{other:?}"),
+    }
+}

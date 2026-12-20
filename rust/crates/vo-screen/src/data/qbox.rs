@@ -80,10 +80,22 @@ pub fn slot_number(value: &Value) -> Option<usize> {
 
 /// `normalizeQidiColor`.
 pub fn color(value: &Value) -> Option<Color> {
-    let v = match value {
-        Value::Array(a) => a.first()?,
-        v => v,
-    };
+    match value {
+        Value::Array(a) => hex_color(a.first()?),
+        v => hex_color(v),
+    }
+}
+
+/// Every color of a saved `color_slotN` (a list on a multicolor spool), up to the four a tag holds
+/// (`savedTagColors`). Empty when none is a color.
+pub fn colors(value: &Value) -> Vec<Color> {
+    match value {
+        Value::Array(a) => a.iter().filter_map(hex_color).take(4).collect(),
+        v => hex_color(v).into_iter().collect(),
+    }
+}
+
+fn hex_color(v: &Value) -> Option<Color> {
     let s = v.as_str()?.trim();
     let hex = s.strip_prefix('#').unwrap_or(s);
     if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {

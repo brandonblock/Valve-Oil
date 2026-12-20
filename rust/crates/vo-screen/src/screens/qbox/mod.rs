@@ -478,13 +478,16 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
             let Page::Edit(e) = &v.page else { return Vec::new() };
             let (slot, Some(tag)) = (e.slot, e.blank.clone()) else { return Vec::new() };
             let (Some(filament), Some(color)) = (e.picked.filament.clone(), e.picked.color) else { return Vec::new() };
-            if !b.can_answer_blank_tag || !slot_of(slot).is_some_and(|sl| model::edit_free(&b, &sl)) {
+            let Some(sl) = slot_of(slot).filter(|sl| b.can_answer_blank_tag && model::edit_free(&b, sl)) else {
                 return Vec::new();
-            }
+            };
+            // A multicolor spool's saved colors, while the picked color is still its first, as VO UI starts from.
+            let saved = qbox::colors(s.printer.variable(&format!("color_slot{slot}")));
+            let colors = if sl.color == Some(color) && saved.first() == Some(&color) { saved } else { vec![color] };
             // Back to the slots, as Save goes; a question answered elsewhere meanwhile sends nothing.
             v.page = Page::Slots;
             if model::blank_tags(&s.printer).iter().any(|t| t.slot == slot && t.tag == tag && t.open()) {
-                let call = Call::gcode(cmd::blank_tag(slot, &filament, &[color]));
+                let call = Call::gcode(cmd::blank_tag(slot, &filament, &colors));
                 return vec![Effect::BlankTag(slot, tag, call)];
             }
         }

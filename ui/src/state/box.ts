@@ -7,7 +7,7 @@ import { useTicking } from '../lib/browser'
 import { ensureFilamentLists, filamentLists } from './filament-library'
 import { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel, type QidiBoxSlot } from '../qidi/qidi-box'
 import { qidiBoxTask } from '../qidi/qidi-box-task'
-import { blankTagQuestion, deriveBox, heatLeft, TAG_FORMAT_KEY, tagFormat, type BlankTagQuestion, type BoxClimate, type BoxState, type Lists } from './box-model'
+import { blankTagQuestion, blankTagQuestions, deriveBox, heatLeft, TAG_FORMAT_KEY, tagFormat, type BlankTagQuestion, type BoxClimate, type BoxState, type Lists } from './box-model'
 import { useCheckedItem } from './database'
 import { record } from '../lib/json'
 
@@ -88,8 +88,9 @@ export function blankTagNotNow(key: string) {
   }
 }
 
-/** The blank spool tag question to ask now, or null. */
+/** The blank spool tag question to ask now, or null. The Box is derived only while Klipper has a question open. */
 export function useBlankTagQuestion(): BlankTagQuestion | null {
   const notNow = useStore(blankTagsNotNow, (keys) => keys, Object.is)
-  return usePrinter((s) => blankTagQuestion(s, notNow))
+  const lists = useStore(filamentLists, (l) => l, Object.is)
+  return usePrinter((s) => (blankTagQuestions(s.status.vo_box_rfid).length ? blankTagQuestion(s, notNow, sharedBox(s, lists)) : null))
 }

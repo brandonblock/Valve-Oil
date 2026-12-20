@@ -1,6 +1,6 @@
 //! A Box slot's spool has a blank tag (`vo_box_rfid.blank_tags`): a card over the content asks which filament the
 //! spool is, one slot at a time. Choose filament opens the Box tab's filament page for the slot, its saved filament
-//! and color picked, where Set and write tag answers with `VO_BOX_RFID_BLANK_TAG`: the slot is set at once, and the
+//! and color picked, where Set and write tag answers with `VO_BOX_RFID_BLANK_TAG`: the slot is set to it now, and the
 //! tag is written the next time it comes past the reader. Not now puts the question off until the screen restarts,
 //! and Don't ask for this spool sends `IGNORE=1`. The rail and the top bar stay in reach, Stop included.
 
@@ -20,7 +20,7 @@ use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD};
 /// What the card covers: everything but the rail and the top bar.
 pub const AREA: Rect = Rect::new(RAIL, BAR, 800.0 - RAIL, 480.0 - BAR);
 pub const BODY: &str =
-    "Which filament is it? The slot is set at once, and the tag is written the next time it comes past the reader.";
+    "Which filament is it? The slot is set to it now, and the tag is written the next time it comes past the reader.";
 pub const CHOOSE: &str = "Choose filament";
 pub const LATER: &str = "Not now";
 pub const IGNORE: &str = "Don't ask for this spool";
@@ -95,11 +95,11 @@ pub fn shown(s: &State, view: &View) -> Option<BlankTag> {
 /// The card's title.
 pub fn title(label: &str, language: Language) -> String {
     match language {
-        Language::English => format!("The spool in {label} has a blank tag"),
-        Language::Russian => format!("У катушки в слоте {label} пустая метка"),
-        Language::Hungarian => format!("A(z) {label} tekercsének címkéje üres"),
+        Language::English => format!("{label}’s spool has a blank tag"),
+        Language::Russian => format!("На катушке {label} пустая метка"),
+        Language::Hungarian => format!("Üres tekercscímke · {label}"),
         Language::Chinese => format!("{label} 的料盘标签是空白的"),
-        Language::Japanese => format!("{label} のスプールのタグは空です"),
+        Language::Japanese => format!("{label}のスプールのタグは空です"),
     }
 }
 
@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn titles_name_the_slot() {
-        assert_eq!(title("2B", Language::English), "The spool in 2B has a blank tag");
+        assert_eq!(title("2B", Language::English), "2B’s spool has a blank tag");
         for language in [Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
             assert!(title("2B", language).contains("2B"), "{language:?}");
         }

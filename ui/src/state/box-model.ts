@@ -481,11 +481,16 @@ export const blankTagKey = (q: Pick<BlankTagQuestion, 'slot' | 'tag'>) => `${q.s
 
 /**
  * The blank tag question to ask now: the first open one not put off in this browser session (`notNow`, by
- * blankTagKey), once Klipper is ready and has VO_BOX_RFID_BLANK_TAG to answer it with. Null when there's none.
+ * blankTagKey), once Klipper is ready and has VO_BOX_RFID_BLANK_TAG to answer it with, on a slot whose filament can be
+ * set now, as the VO screen asks: with the Box free, or a spare slot while printing. Null when there's none.
  */
-export function blankTagQuestion(s: Pick<PrinterState, 'conn' | 'klippy' | 'commands' | 'status'>, notNow: readonly string[]): BlankTagQuestion | null {
-  if (s.conn !== 'open' || s.klippy !== 'ready' || !hasCommand(s.commands, 'VO_BOX_RFID_BLANK_TAG')) return null
-  return blankTagQuestions(s.status.vo_box_rfid).find((q) => !notNow.includes(blankTagKey(q))) ?? null
+export function blankTagQuestion(
+  s: Pick<PrinterState, 'conn' | 'klippy' | 'commands' | 'status'>,
+  notNow: readonly string[],
+  box: Pick<BoxState, 'busy' | 'spareSlots' | 'hasController'>,
+): BlankTagQuestion | null {
+  if (s.conn !== 'open' || s.klippy !== 'ready' || !hasCommand(s.commands, 'VO_BOX_RFID_BLANK_TAG') || !box.hasController) return null
+  return blankTagQuestions(s.status.vo_box_rfid).find((q) => !notNow.includes(blankTagKey(q)) && (!box.busy || box.spareSlots.includes(q.slot))) ?? null
 }
 
 // A tag's colors as box_rfid.py's COLORS takes them: RRGGBB, upper case, comma separated.

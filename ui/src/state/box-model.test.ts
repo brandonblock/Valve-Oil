@@ -792,6 +792,8 @@ describe('what a Box slot runout does', () => {
 
 describe('blank spool tag questions', () => {
   const ANSWER = ['VO_BOX_RFID_BLANK_TAG']
+  // The Box with no print, task, or button step running.
+  const FREE = { busy: false, spareSlots: [] as number[], hasController: true }
   // What Klipper reports: 2A's question is open, 1B's answered, and 1C's open.
   const BLANK_TAGS = [
     { slot: 1, label: '1B', tag: 'b1', filament: 'QFA00', colors: ['FFFFFF'], name: 'QIDI PLA Rapido' },
@@ -810,7 +812,7 @@ describe('blank spool tag questions', () => {
       { slot: 2, label: '1C', tag: 'c1' },
       { slot: SLOT_2A, label: '2A', tag: 'a2' },
     ])
-    expect(blankTagQuestion(printer(), [])).toEqual({ slot: 2, label: '1C', tag: 'c1' })
+    expect(blankTagQuestion(printer(), [], FREE)).toEqual({ slot: 2, label: '1C', tag: 'c1' })
   })
 
   it('leaves out entries it cannot ask about, and names a slot Klipper sent without a label', () => {
@@ -820,18 +822,24 @@ describe('blank spool tag questions', () => {
   })
 
   it('asks the next question once one is put off for now, and none once all are', () => {
-    expect(blankTagQuestion(printer(), [blankTagKey({ slot: 2, tag: 'c1' })])).toEqual({ slot: SLOT_2A, label: '2A', tag: 'a2' })
-    expect(blankTagQuestion(printer(), ['2:c1', '4:a2'])).toBeNull()
+    expect(blankTagQuestion(printer(), [blankTagKey({ slot: 2, tag: 'c1' })], FREE)).toEqual({ slot: SLOT_2A, label: '2A', tag: 'a2' })
+    expect(blankTagQuestion(printer(), ['2:c1', '4:a2'], FREE)).toBeNull()
   })
 
   it('asks again about a slot put off for now when another blank tag comes in it', () => {
-    expect(blankTagQuestion(printer({ blankTags: [{ slot: 2, label: '1C', tag: 'c9' }] }), ['2:c1'])).toEqual({ slot: 2, label: '1C', tag: 'c9' })
+    expect(blankTagQuestion(printer({ blankTags: [{ slot: 2, label: '1C', tag: 'c9' }] }), ['2:c1'], FREE)).toEqual({ slot: 2, label: '1C', tag: 'c9' })
+  })
+
+  it('asks while the Box is busy only about a spare slot, whose filament can be set while printing, and never without a Box controller', () => {
+    expect(blankTagQuestion(printer(), [], { ...FREE, busy: true })).toBeNull()
+    expect(blankTagQuestion(printer(), [], { ...FREE, busy: true, spareSlots: [SLOT_2A] })).toEqual({ slot: SLOT_2A, label: '2A', tag: 'a2' })
+    expect(blankTagQuestion(printer(), [], { ...FREE, hasController: false })).toBeNull()
   })
 
   it('asks nothing without VO_BOX_RFID_BLANK_TAG to answer with, or until Klipper is ready and connected', () => {
-    expect(blankTagQuestion(printer({ commands: ['VO_BOX_RFID_WRITE'] }), [])).toBeNull()
-    expect(blankTagQuestion(printer({ klippy: 'startup' }), [])).toBeNull()
-    expect(blankTagQuestion(printer({ conn: 'connecting' }), [])).toBeNull()
-    expect(blankTagQuestion(printer({ blankTags: [BLANK_TAGS[0]] }), [])).toBeNull()
+    expect(blankTagQuestion(printer({ commands: ['VO_BOX_RFID_WRITE'] }), [], FREE)).toBeNull()
+    expect(blankTagQuestion(printer({ klippy: 'startup' }), [], FREE)).toBeNull()
+    expect(blankTagQuestion(printer({ conn: 'connecting' }), [], FREE)).toBeNull()
+    expect(blankTagQuestion(printer({ blankTags: [BLANK_TAGS[0]] }), [], FREE)).toBeNull()
   })
 })
