@@ -31,6 +31,8 @@ Then restart Moonraker from Fluidd's power menu. The **Spoolman** card appears o
 
 A spool is in one slot at a time. Giving it to a slot takes it off the slot it was in.
 
+Taking a spool out of a Box slot, by ejecting it or pulling it out, clears the slot's spool, so the spool you put in next isn't charged to it. The console says, for example, `Spoolman: 1A is empty, so it no longer has spool 29.` A tagged spool put back brings its spool back. A spool you give an empty slot before putting it in stays, and its tag becomes that spool's if it has none yet. When the loaded slot runs out during a print, it keeps its spool until you put a new spool in, load another slot, or unload it, so the filament still feeding is charged to the spool it came from. The external spool keeps its spool, since the printer can't tell when it's taken off.
+
 Giving a slot its spool in Valve Oil UI or on the VO screen also sets the slot's filament and color on the Box card from the spool's filament in Spoolman. The slot gets the [filament library](qidi-box.md#the-filament-library)'s filament of the spool's material, and the spool's vendor and name choose between several. When the library has no filament of that material, such as `PLA+` where the library calls it `PLA`, the slot keeps its filament, so [set it](qidi-box.md#setting-a-slots-filament) on the Box card. A slot a print uses keeps its filament until the print ends.
 
 | Command | What it does |
@@ -51,13 +53,13 @@ After weighing a spool, you can correct how much filament Spoolman has left on i
 
 With a USB Box on the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the installer puts on every USB Box, a spool's tag brings its Spoolman spool with it. So does the external spool's tag on a [USB tag reader](usb-tag-reader.md). The tag can be QIDI's or any other the Box [reads](qidi-box.md#spool-tags). Each tag has its own serial number, so two spools of the same filament are told apart.
 
-- **By default**, link the tag to its spool in Spoolman, or give the slot its spool after the Box has read the tag, in any of the ways above. From then on that tag is that spool's.
+- **By default**, link the tag to its spool in Spoolman, or give the slot its spool in any of the ways above, before putting the spool in or after the Box has read its tag. From then on that tag is that spool's.
 - **A tag that has its spool** brings it to whichever slot you insert the spool in, and the console says, for example, `Spoolman: 2A is spool 63, from its tag.` The spool leaves the slot it was in before.
 - **A tag linked in Spoolman** brings the spool Spoolman links it to, even when Valve Oil had the tag down as another spool's. This needs Spoolman 0.27 or later. Add the tag to the spool under **Tags** in Spoolman, with the serial number (UID) a phone or reader shows for it.
 - **A tag with no spool yet** clears the slot's spool, so the spool that was in the slot isn't charged for the new one. The console says so, and Valve Oil UI's Spoolman card and the VO screen's Box tab list the slot as **New spool**. Tap it to choose its spool, or tap **Without tracking** to print from it without a spool until it reads another tag. Until you do, the slot has no spool and its filament isn't charged.
-- **A spool without a tag**, or one whose tag the Box doesn't read, keeps the spool you gave the slot. Give the slot its new spool yourself when you change it.
+- **A spool without a tag**, or one whose tag the Box doesn't read, keeps the spool you gave the slot until it's taken out. Give the slot its new spool yourself when you put the new one in.
 
-With Spoolman 0.27 or later, the first confirmed read sends the tag's serial number to the connected Spoolman and puts the reader under **Tag readers**. Slots A and B share one reader, C and D another, and the USB tag reader is the external spool's. A reader test or writing a tag doesn't count. The Box reads a tag when you insert filament, or with **Read RFID** on the touchscreen. Boxes on QIDI's firmware and RS-485 Boxes don't pass on which tag they read, so their slots keep the spool you give them.
+With Spoolman 0.27 or later, the first confirmed read sends the tag's serial number to the connected Spoolman and puts the reader under **Tag readers**. Slots A and B share one reader, C and D another, and the USB tag reader is the external spool's. A reader test or writing a tag doesn't count. The Box reads a tag when you insert filament, or with **Read RFID** on the touchscreen. Boxes on QIDI's firmware and RS-485 Boxes don't pass on which tag they read, so their slots keep the spool you give them until it's taken out.
 
 ### Adding new spools from tags
 

@@ -7,6 +7,7 @@ pub enum Language {
     Russian,
     Hungarian,
     Chinese,
+    Japanese,
 }
 
 impl Language {
@@ -15,6 +16,7 @@ impl Language {
             Language::English => english,
             Language::Hungarian => hungarian(english),
             Language::Chinese => super::i18n_zh::chinese(english),
+            Language::Japanese => super::i18n_ja::japanese(english),
             Language::Russian => russian,
         }
     }
@@ -24,6 +26,7 @@ impl Language {
             Language::English => "en",
             Language::Hungarian => "hu",
             Language::Chinese => "zh",
+            Language::Japanese => "ja",
             Language::Russian => "ru",
         }
     }
@@ -34,6 +37,7 @@ impl Language {
             Language::English => "English",
             Language::Hungarian => "Magyar",
             Language::Chinese => "简体中文",
+            Language::Japanese => "日本語",
             Language::Russian => "Русский",
         }
     }
@@ -42,6 +46,7 @@ impl Language {
         match value.as_str() {
             Some("hu") => Language::Hungarian,
             Some("zh") => Language::Chinese,
+            Some("ja") => Language::Japanese,
             Some("ru") => Language::Russian,
             _ => Language::English,
         }
@@ -74,6 +79,9 @@ pub fn text(language: Language, source: &str) -> &str {
     }
     if language == Language::Chinese {
         return super::i18n_zh::chinese(source);
+    }
+    if language == Language::Japanese {
+        return super::i18n_ja::japanese(source);
     }
     if language != Language::Russian {
         return source;
@@ -150,6 +158,24 @@ pub fn text(language: Language, source: &str) -> &str {
         "Run full bed mesh?" => "Снять полную сетку стола?",
         "Run input shaper and phase correction first." => "Сначала откалибруйте компенсацию колебаний и фазовую коррекцию.",
         "Run input shaper first." => "Сначала откалибруйте компенсацию колебаний.",
+        "Chopper tuning" => "Настройка чоппера",
+        "Not tuned" => "Не настроено",
+        "Tuning the motors…" => "Настройка моторов…",
+        "Tune again" => "Настроить заново",
+        "Run chopper tuning" => "Настроить чоппер",
+        "Run chopper tuning?" => "Настроить чоппер?",
+        "The printer homes, then moves the toolhead fast and loud across the bed, one motor at a time. Clear the bed first. If it saves new settings, calibrate phase correction again after." => "Принтер выполнит базирование и будет быстро и шумно двигать головку над столом, по одному мотору. Сначала уберите всё со стола. Если она сохранит новые настройки, затем снова откалибруйте фазовую коррекцию.",
+        "Optional" => "Необязательно",
+        "Chopper tuning changed the motor settings, so calibrate phase correction again." => "Настройка чоппера изменила настройки моторов, поэтому снова откалибруйте фазовую коррекцию.",
+        "Runs each X and Y motor across a range of speeds, then tries the driver's chopper settings at its loudest speed and saves settings only when they measure quieter. Takes up to about 25 minutes a motor." => "Прогоняет каждый мотор X и Y на разных скоростях, затем пробует настройки чоппера драйвера на самой громкой скорости и сохраняет их, только если они тише. Занимает до 25 минут на мотор.",
+        "Analyzing" => "Анализ",
+        "Measuring" => "Измерение",
+        "Measuring at rest" => "Измерение в покое",
+        "Speed scan" => "Проход по скоростям",
+        "Searching" => "Поиск",
+        "Re-measuring" => "Повторное измерение",
+        "Final rounds" => "Финальные раунды",
+        "Verifying" => "Проверка",
         "Shakes the toolhead along X and then Y, measures how the printer resonates, and saves the input shaper that cancels it. Takes about 5 minutes." => "Встряхивает головку по X, затем по Y, измеряет резонансы принтера и сохраняет компенсацию, которая их гасит. Занимает около 5 минут.",
         "Start a print and watch the first layer. If it's too high or too low, adjust Z offset in Print → Tune while it prints. The printer keeps the new offset when the print ends." => "Запустите печать и следите за первым слоем. Если он слишком высоко или низко, поправьте смещение Z в «Печать → Настройка» во время печати. Принтер сохранит новое смещение по окончании печати.",
         "Takes a full bed mesh and saves it as a bed profile named \"default\". Takes about 7 minutes." => "Снимает сетку всего стола и сохраняет её как профиль стола «default». Занимает около 7 минут.",
@@ -903,6 +929,24 @@ fn hungarian(source: &str) -> &str {
         "Run full bed mesh?" => "Felmérjük a teljes asztalt?",
         "Run input shaper and phase correction first." => "Előbb kalibráld a rezgéskompenzációt és a fáziskorrekciót.",
         "Run input shaper first." => "Előbb mérd meg a rezonanciát.",
+        "Chopper tuning" => "Chopper-hangolás",
+        "Not tuned" => "Nincs hangolva",
+        "Tuning the motors…" => "Motorok hangolása…",
+        "Tune again" => "Újrahangolás",
+        "Run chopper tuning" => "Chopper hangolása",
+        "Run chopper tuning?" => "Hangolod a choppert?",
+        "The printer homes, then moves the toolhead fast and loud across the bed, one motor at a time. Clear the bed first. If it saves new settings, calibrate phase correction again after." => "Előbb ürítsd le az asztalt. Nullázás után a fej motoronként gyorsan és hangosan mozog az asztal felett. Ha új beállításokat ment, utána kalibráld újra a fáziskorrekciót.",
+        "Optional" => "Opcionális",
+        "Chopper tuning changed the motor settings, so calibrate phase correction again." => "A chopper-hangolás megváltoztatta a motorok beállításait, ezért kalibráld újra a fáziskorrekciót.",
+        "Runs each X and Y motor across a range of speeds, then tries the driver's chopper settings at its loudest speed and saves settings only when they measure quieter. Takes up to about 25 minutes a motor." => "Az X és Y motorokat több sebességgel járatja, majd a leghangosabb sebességen chopper-beállításokat próbál, és csak a csendesebbnek mértet menti. Motoronként legfeljebb kb. 25 perc.",
+        "Analyzing" => "Elemzés",
+        "Measuring" => "Mérés",
+        "Measuring at rest" => "Mérés nyugalomban",
+        "Speed scan" => "Sebességpásztázás",
+        "Searching" => "Keresés",
+        "Re-measuring" => "Újramérés",
+        "Final rounds" => "Utolsó körök",
+        "Verifying" => "Ellenőrzés",
         "Shakes the toolhead along X and then Y, measures how the printer resonates, and saves the input shaper that cancels it. Takes about 5 minutes." => "A gép X, majd Y irányban rezgeti a fejet, méri a rezonanciát és menti a kompenzációt. Kb. 5 perc.",
         "Start a print and watch the first layer. If it's too high or too low, adjust Z offset in Print → Tune while it prints. The printer keeps the new offset when the print ends." => "Indíts nyomtatást, és figyeld az első réteget. Ha túl magas vagy alacsony, állítsd a Z-eltolást a Nyomtatás → Finomhangolás menüben. A gép megőrzi az új értéket.",
         "Takes a full bed mesh and saves it as a bed profile named \"default\". Takes about 7 minutes." => "Felméri a teljes asztalt, és „default” néven menti a térképet. Kb. 7 perc.",
@@ -1605,6 +1649,17 @@ mod tests {
         assert_eq!(text(lang, "Wait for the printer to finish the last command."), "请等待打印机完成上一条命令。");
         assert_eq!(text(lang, "打印机_42.gcode"), "打印机_42.gcode");
         assert_eq!(text(Language::Russian, "Workshop"), "Workshop");
+    }
+
+    #[test]
+    fn japanese_roundtrip_and_external_names() {
+        let lang = Language::from_value(&serde_json::json!("ja"));
+        assert_eq!(lang.id(), "ja");
+        assert_eq!(lang.name(), "日本語");
+        assert_eq!(text(lang, "Settings"), "設定");
+        assert_eq!(text(lang, "Case light"), "ケースライト");
+        assert_eq!(text(lang, "Cool down"), "クールダウン");
+        assert_eq!(text(lang, "プリンター_42.gcode"), "プリンター_42.gcode");
     }
 
     #[test]
