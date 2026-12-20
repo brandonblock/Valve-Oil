@@ -36,13 +36,16 @@ export function mcuChartValues(last: unknown): Record<string, number> {
   return out
 }
 
+type CpuTime = { cputime: number; eventtime: number }
+
 /**
  * Klipper's values for one sample: system load, Klipper's process CPU as a percent of a core since the last sample
- * (cputime is seconds of CPU), and the main thread and timer count when Valve Oil reports them.
+ * (cputime is seconds of CPU, over Klipper's own clock), and the main thread and timer count when Valve Oil reports
+ * them. No new CPU time since the last sample leaves a gap.
  */
-export function klipperChartValues(stats: { sysload?: number; cputime?: number } | undefined, lastCputime: number | null, seconds: number, health?: Status[string]): Record<string, number> {
+export function klipperChartValues(stats: { sysload?: number } | undefined, last: CpuTime | null, cpu: CpuTime | null, health?: Status[string]): Record<string, number> {
   const out: Record<string, number> = { ...klipperHealthChartValues(health) }
   if (typeof stats?.sysload === 'number') out.load = round2(stats.sysload)
-  if (typeof stats?.cputime === 'number' && lastCputime != null && seconds > 0) out.cputime_change = round2(Math.max(0, ((stats.cputime - lastCputime) / seconds) * 100))
+  if (last && cpu && cpu.eventtime > last.eventtime) out.cputime_change = round2(Math.max(0, ((cpu.cputime - last.cputime) / (cpu.eventtime - last.eventtime)) * 100))
   return out
 }

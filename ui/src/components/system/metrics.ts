@@ -1,5 +1,5 @@
 import { createStore, useStore } from '../../lib/store'
-import { printer, type HostStats, type Status } from '../../state/printer'
+import { klipperCpuTime, printer, type HostStats, type Status } from '../../state/printer'
 import { onPageShown, pageHidden } from '../visibility'
 import { createBuffer, klipperChartValues, mcuChartValues, pushSample, round2, type SeriesBuffer } from './chart-data'
 
@@ -35,7 +35,7 @@ export function setTotalMemory(kb: number | undefined) {
   if (kb) totalMemoryKb = kb
 }
 
-let lastCpu: { cputime: number; at: number } | null = null
+let lastCpu: ReturnType<typeof klipperCpuTime> = null
 function sample() {
   const s = printer.get()
   if (s.conn !== 'open') return
@@ -43,10 +43,9 @@ function sample() {
   const host = hostValues(s.host, s.status.system_stats)
   if (Object.keys(host).length) pushSample(buffers.host, now, host, SYSTEM_RETENTION)
   if (s.klippy === 'ready') {
-    const stats = s.status.system_stats
-    const seconds = lastCpu ? (now - lastCpu.at) / 1000 : 0
-    pushSample(buffers.klipper, now, klipperChartValues(stats, lastCpu?.cputime ?? null, seconds, s.status.vo_klipper_health), SYSTEM_RETENTION)
-    lastCpu = typeof stats?.cputime === 'number' ? { cputime: stats.cputime, at: now } : null
+    const cpu = klipperCpuTime()
+    pushSample(buffers.klipper, now, klipperChartValues(s.status.system_stats, lastCpu, cpu, s.status.vo_klipper_health), SYSTEM_RETENTION)
+    lastCpu = cpu
     for (const name of s.objects) {
       if (name !== 'mcu' && !name.startsWith('mcu ')) continue
       const v = mcuChartValues(s.status[name]?.last_stats)
