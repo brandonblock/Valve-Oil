@@ -92,11 +92,17 @@ describe('chart-data.ts', () => {
   })
 
   describe('klipperChartValues', () => {
-    it('turns cputime into a percent of a core over the sample time', () => {
-      expect(klipperChartValues({ sysload: 0.65, cputime: 101.5 }, 100, 2, { timers: 80, main_thread_load: 0.251 })).toEqual({ load: 0.65, cputime_change: 75, timers: 80, main_thread: 25.1 })
+    it("turns cputime into a percent of a core over Klipper's clock", () => {
+      expect(klipperChartValues({ sysload: 0.65 }, { cputime: 100, eventtime: 500 }, { cputime: 101.5, eventtime: 502 }, { timers: 80, main_thread_load: 0.251 })).toEqual({ load: 0.65, cputime_change: 75, timers: 80, main_thread: 25.1 })
     })
     it('waits for a second sample before charting Klipper load', () => {
-      expect(klipperChartValues({ sysload: 0.5, cputime: 10 }, null, 0)).toEqual({ load: 0.5 })
+      expect(klipperChartValues({ sysload: 0.5 }, null, { cputime: 10, eventtime: 500 })).toEqual({ load: 0.5 })
+    })
+    it('averages updates a hidden page gets late over the time they cover, without a spike', () => {
+      // A page hidden for six minutes at 25 % gets 90 s of CPU at once. Over the browser's one second between samples
+      // it charted 9000 %.
+      expect(klipperChartValues({}, { cputime: 100, eventtime: 1000 }, { cputime: 100, eventtime: 1000 })).toEqual({})
+      expect(klipperChartValues({}, { cputime: 100, eventtime: 1000 }, { cputime: 190, eventtime: 1360 })).toEqual({ cputime_change: 25 })
     })
   })
 
