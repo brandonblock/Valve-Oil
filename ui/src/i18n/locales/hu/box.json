@@ -80,7 +80,6 @@
       "slightly_high": "Kissé magas páratartalom",
       "high": "Magas páratartalom"
     },
-    "from_tag": "A tekercs RFID-címkéjéről",
     "turning": "Tekercs forgatása",
     "empty_title": "{{slot}} · Üres",
     "runout_group": "Tartalékcsoport {{group}}",
@@ -89,6 +88,9 @@
     "heating_temp_left": "Fűtés {{temp}} °C · {{time}}",
     "heater_heating_title": "Fűtés módosítása vagy kikapcsolása",
     "heater_off_title": "Box fűtése"
+  },
+  "slot_tag": {
+    "read": "Beállítás tekercscímkéről ({{format}})"
   },
   "settings": {
     "enable_box": "QIDI Box használata",

@@ -1372,3 +1372,35 @@ fn the_usb_tag_reader_shows_on_the_external_spool_only_while_plugged_in() {
     v.qbox.selected = Some(1);
     assert_eq!(images(&s, &v), 0);
 }
+
+#[test]
+fn a_slot_read_from_a_tag_gets_the_gold_chip_in_its_tiles_corner_and_beside_its_name() {
+    use crate::ui::step::Step as Draw;
+    let (s, mut v) = load("box-slot-tags.json");
+    let fonts = Fonts::new();
+    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
+    let chips = |v: &View| -> Vec<(f32, f32)> {
+        build(&s, &look, v, &fonts, None)
+            .items
+            .iter()
+            .filter_map(|i| match &i.step {
+                Draw::Box { r, fill, .. } if *fill == slots::CHIP_GOLD && (r.w, r.h) == slots::CHIP => Some((r.x, r.y)),
+                _ => None,
+            })
+            .collect()
+    };
+    let frame = build(&s, &look, &v, &fonts, None);
+    // 1A and 1C, in Box 1's tiles. 1D's spool has gone, and 2A is on Box 2's tab.
+    let c = crate::screens::frame::CONTENT;
+    let tile = (c.w - 3.0 * 12.0) / 4.0;
+    let corner = |k: f32| (c.x + k * (tile + 12.0) + tile - 10.0 - slots::CHIP.0, c.y + 46.0 + 12.0 + 10.0);
+    assert_eq!(chips(&v), [corner(0.0), corner(2.0)]);
+    // Selected, 1A's details show the chip after its name too, as VO UI's SlotPanel does.
+    v.qbox.selected = Some(0);
+    let with_1a = chips(&v);
+    assert_eq!(with_1a.len(), 3);
+    assert!(with_1a[2].1 > corner(0.0).1 + 168.0, "below the tiles: {with_1a:?}");
+    // 1B, set from QIDI's tag read without a format Valve Oil names, keeps the tag mark beside its material.
+    let marks = frame.items.iter().filter(|i| matches!(i.step, Draw::Icon { icon: crate::gfx::icons::Icon::Nfc, .. }));
+    assert_eq!(marks.count(), 1);
+}

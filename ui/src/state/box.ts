@@ -13,8 +13,8 @@ import { record } from '../lib/json'
 
 export { QIDI_BOX_EXTERNAL_SLOT, qidiBoxSlotLabel }
 export type { QidiBoxSlot }
-export { tagSets } from './box-model'
-export type { TagFormat } from './box-model'
+export { slotTagLabel, tagSets } from './box-model'
+export type { SlotTagFormat, TagFormat } from './box-model'
 export { boxCommands, boxHeaterMax, boxHeatLimiters, boxSwitch, deriveBox, externalIdle, externalSpoolLoads, runoutText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus } from './box-model'
 export type { BoxSetting, BoxState } from './box-model'
 

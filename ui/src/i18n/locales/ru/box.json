@@ -80,7 +80,6 @@
       "slightly_high": "Слегка повышенная влажность",
       "high": "Высокая влажность"
     },
-    "from_tag": "Считано с RFID-метки катушки",
     "turning": "Катушка вращается",
     "empty_title": "{{slot}} · Пусто",
     "runout_group": "Резервная группа {{group}}",
@@ -89,6 +88,9 @@
     "heating_temp_left": "Нагрев {{temp}} °C · {{time}}",
     "heater_heating_title": "Нагрев: изменить или выключить",
     "heater_off_title": "Нагреть Box"
+  },
+  "slot_tag": {
+    "read": "Задано по метке катушки ({{format}})"
   },
   "settings": {
     "enable_box": "Использовать QIDI Box",
