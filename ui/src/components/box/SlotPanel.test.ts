@@ -26,7 +26,7 @@ import { QIDI_BOX_EXTERNAL_SLOT } from '../../qidi/qidi-box'
 import { SlotPanel, TangledNotice } from './SlotPanel'
 
 // 2A (4) and 2B (5) hold filament at their inlets, and Valve Oil marked 2A Tangled.
-function panel(index: number) {
+function panel(index: number, status: Record<string, unknown> = {}) {
   data.printer = {
     conn: 'open', klippy: 'ready', objects: [], console: [], commands: [],
     status: {
@@ -36,6 +36,7 @@ function panel(index: number) {
       'box_stepper slot4': { runout_button: 0 },
       'box_stepper slot5': { runout_button: 0 },
       vo_box_runout_continue: { mode: 'pause', tangled: [4] },
+      ...status,
     },
   } as unknown as PrinterState
   const box = deriveBox(data.printer, { database: null, databaseError: false })
@@ -66,6 +67,26 @@ describe('a Box slot marked Tangled', () => {
     await click(ready)
     expect(sent).toEqual(['VO_BOX_TANGLE_CLEAR SLOT=4'])
     expect(button(render(createElement(TangledNotice, { slot: 4, ready: false })).container, 'Clear Tangled')!.disabled).toBe(true)
+  })
+})
+
+describe("a Box slot's NFC tag", () => {
+  const chips = (el: Element) => [...el.querySelectorAll('svg[role="img"]')].map((c) => c.getAttribute('aria-label'))
+
+  it('shows a chip beside the filament and names the tag format under it', () => {
+    const el = panel(5, { vo_box_rfid: { slot_tags: { slot5: 'openspool' } } })
+    expect(chips(el)).toEqual(["Read from the spool's NFC tag (OpenSpool)"])
+    expect(el.querySelector('svg[role="img"] title')!.textContent).toBe("Read from the spool's NFC tag (OpenSpool)")
+    expect(el.textContent).toContain("Read from the spool's NFC tag (OpenSpool)")
+  })
+
+  it("names a format it doesn't know only as an NFC tag", () => {
+    const el = panel(5, { vo_box_rfid: { slot_tags: { slot5: 'smartspool' } } })
+    expect(chips(el)).toEqual(["Read from the spool's NFC tag"])
+  })
+
+  it('shows no chip on a slot no tag identified', () => {
+    expect(chips(panel(5, { vo_box_rfid: { slot_tags: { slot4: 'qidi' } } }))).toEqual([])
   })
 })
 

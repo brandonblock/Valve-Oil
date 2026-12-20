@@ -314,6 +314,7 @@ With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the inst
 - A tag sets the slot to that brand's filament in QIDI's list, such as **Anycubic PLA High Speed**, **Elegoo Rapid PLA+**, **Bambu PLA Basic**, or **Creality Hyper PLA**. If the list has no such filament, the slot gets the brand's plain filament of that type, then Generic's, then QIDI's. A two-color Bambu Lab spool sets both colors. TigerTag, OpenTag3D, and OpenSpool tags name their brand, so a TigerTag spool from Polymaker sets the Polymaker filament. An OpenSpool tag with no brand sets Generic's filament of its type. A filament you added yourself with the same name is used instead of this project's.
 - Creality, TigerTag, OpenTag3D, and OpenSpool support follows their published formats and hasn't been tried on real spools yet. If one doesn't read, [send a report](#spools-that-dont-read).
 - Tags the Box can't read, such as OpenPrintTag, leave the slot's filament as it was.
+- A slot whose spool was read from its tag shows a gold chip in Valve Oil UI and on the VO screen. Hover it in Valve Oil UI to see the tag's format. The chip goes when the slot's filament comes out, or a read of the slot finds no tag it can use.
 - Each reader serves two slots, 1A with 1B and 1C with 1D. A spool may need a full turn before it reads.
 - With [Spoolman](spoolman.md#spools-with-tags), a tag also brings its spool to the slot.
 - The external spool's tag can be read on a [USB tag reader](usb-tag-reader.md).

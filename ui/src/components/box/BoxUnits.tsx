@@ -1,11 +1,12 @@
 // Each Box: its air and heater on the header line, then a tile per slot with the spool in its real color, the material
-// and brand, and a tag mark when the Box read the spool's RFID tag. The spool says whether the slot holds filament (drawn
-// or dashed) and whether it's loaded to the toolhead (a ring, and its tool badge filled); words appear only for the
-// states it can't show: marked Tangled, at the hub, and reading a tag.
+// and brand, and a tag mark when the Box read the spool's RFID tag, a gold chip when Valve Oil knows the tag's format.
+// The spool says whether the slot holds filament (drawn or dashed) and whether it's loaded to the toolhead (a ring, and
+// its tool badge filled); words appear only for the states it can't show: marked Tangled, at the hub, and reading a tag.
 import { Droplet, Flame, Tag, Thermometer } from 'lucide-react'
 import { Spool } from '../Spool'
 import { fmtDuration } from '../../lib/format'
-import { externalIdle, QIDI_BOX_EXTERNAL_SLOT, slotStatus, useHeatLeft, type BoxState, type QidiBoxSlot } from '../../state/box'
+import { externalIdle, QIDI_BOX_EXTERNAL_SLOT, slotStatus, slotTagLabel, useHeatLeft, type BoxState, type QidiBoxSlot } from '../../state/box'
+import { TagChip } from './TagChip'
 import { t, type MessageKey } from '../../i18n'
 
 type Handlers = { selected: number | null; onSelect: (slot: number) => void; onTool: (tool: number, slot: number) => void; onHeater: (box: number) => void }
@@ -67,7 +68,8 @@ function SlotTile({ box, slot, selected, onSelect, onTool }: { box: BoxState; sl
   const turning = box.spoolRoll?.rolling === slot.label
   const title = slot.present ? [slot.label, slot.vendor, slot.name, loaded ? t('box.slot.loaded') : null].filter(Boolean).join(' · ') : t('box.units.empty_title', { slot: slot.label })
   // The slot's one control for keyboards and screen readers: supplement its visible text with the slot identity and tag state.
-  const details = [title, box.fromTag[slot.index] ? t('box.units.from_tag') : null, turning ? t('box.units.turning') : null].filter(Boolean).join(' · ')
+  const tag = box.slotTags[slot.index]
+  const details = [title, tag ? slotTagLabel(tag) : box.fromTag[slot.index] ? t('box.units.from_tag') : null, turning ? t('box.units.turning') : null].filter(Boolean).join(' · ')
   const toolButtons = (cls: string) => (
     <div className={cls}>
       {tools.map((tool) => (
@@ -87,7 +89,11 @@ function SlotTile({ box, slot, selected, onSelect, onTool }: { box: BoxState; sl
         {/* A second tap target for the same slot; the button below is the one keyboards and screen readers use. */}
         <button type="button" tabIndex={-1} aria-hidden="true" title={title} onClick={() => onSelect(slot.index)} className="flex min-h-6 min-w-0 items-center gap-0.5 border-0 bg-transparent p-0 text-inherit @min-[92px]:flex-col @min-[92px]:items-start @min-[92px]:pt-1">
           <span className="text-[11px] font-bold text-ink-3">{slot.label}</span>
-          {box.fromTag[slot.index] && <Tag size={11} className="ml-0.5 shrink-0 text-ink-3 @min-[92px]:ml-0" aria-label={t('box.units.from_tag')} />}
+          {tag ? (
+            <TagChip format={tag} size={13} className="ml-0.5 @min-[92px]:mt-0.5 @min-[92px]:ml-0" />
+          ) : (
+            box.fromTag[slot.index] && <Tag size={11} className="ml-0.5 shrink-0 text-ink-3 @min-[92px]:ml-0" aria-label={t('box.units.from_tag')} />
+          )}
         </button>
         <span className="flex-1" />
         <div className="flex shrink-0 flex-col items-end gap-0.5">

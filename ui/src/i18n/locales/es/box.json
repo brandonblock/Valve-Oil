@@ -90,6 +90,10 @@
     "heater_heating_title": "Calentando: cambiar o apagar",
     "heater_off_title": "Calentar el Box"
   },
+  "slot_tag": {
+    "read": "Leído de la etiqueta NFC de la bobina ({{format}})",
+    "read_unknown": "Leído de la etiqueta NFC de la bobina"
+  },
   "settings": {
     "enable_box": "Usar QIDI Box",
     "auto_read_rfid": "Detección al insertar",

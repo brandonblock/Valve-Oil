@@ -90,6 +90,10 @@
     "heater_heating_title": "Heating: change or turn off",
     "heater_off_title": "Heat the Box"
   },
+  "slot_tag": {
+    "read": "Read from the spool's NFC tag ({{format}})",
+    "read_unknown": "Read from the spool's NFC tag"
+  },
   "settings": {
     "enable_box": "Use QIDI Box",
     "auto_read_rfid": "Detection on insertion",

@@ -90,6 +90,10 @@
     "heater_heating_title": "Нагрев: изменить или выключить",
     "heater_off_title": "Нагреть Box"
   },
+  "slot_tag": {
+    "read": "Считано с NFC-метки катушки ({{format}})",
+    "read_unknown": "Считано с NFC-метки катушки"
+  },
   "settings": {
     "enable_box": "Использовать QIDI Box",
     "auto_read_rfid": "Распознавание при вставке",

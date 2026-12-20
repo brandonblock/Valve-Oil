@@ -90,6 +90,10 @@
     "heater_heating_title": "Fűtés módosítása vagy kikapcsolása",
     "heater_off_title": "Box fűtése"
   },
+  "slot_tag": {
+    "read": "A tekercs NFC-címkéjéről ({{format}})",
+    "read_unknown": "A tekercs NFC-címkéjéről"
+  },
   "settings": {
     "enable_box": "QIDI Box használata",
     "auto_read_rfid": "Észlelés behelyezéskor",

@@ -45,6 +45,11 @@
 # every tag it selects, or writes with every option exposed. Both publish
 # their progress and result in this object's status under "job".
 #
+# A slot whose read QIDI accepted a tag from is listed in get_status's
+# slot_tags with the tag's format (qidi, openspool, bambu, and so on), which
+# the Valve Oil UI and VO screen show as a chip on the slot. It is kept in
+# TAGGED_SLOTS until a read of the slot accepts no tag or its filament leaves.
+#
 # QIDI's parser, two-read confirmation, slot saving, touchscreen, and Fluidd
 # behavior stay QIDI's. Boxes on any other firmware keep QIDI's read. The tag
 # layouts are in openspec/observations/qidi-box/material-metadata.md.
@@ -108,6 +113,8 @@ WRITE_SECONDS = 60.  # turning by hand
 WRITE_TIMEOUT = 10  # reader timer units for write frames; tags take up to 10 ms to program
 INIT_READ = "INIT_RFID_READ"
 SLOT_READ_EVENT = "vo_box_rfid:slot_read"
+TAGGED_SLOTS = "vo_box_tagged_slots"
+TAG_WATCH = 1.
 INIT_READ_POLL, INIT_READ_WAIT = 0.25, 60.
 ANYCUBIC_HEADER = b"\x7b\x00\x65\x00"
 ELEGOO_HEADER = b"\x36\xee\xee\xee"
@@ -1307,6 +1314,9 @@ class BoxRfid:
         self.captured = set()
         self.last_report = None
         self.job = {"run": 0, "running": False}
+        self.slot_tags = {}  # slot: the format of the tag its spool was read from
+        self.tag_watch = None
+        self.watched_inlets = {}  # slot: its inlet sensor when last looked at, for the filament leaving
         self.printer.register_event_handler("klippy:connect", self._guard_init_read)
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.lookup_object("gcode").register_command(
@@ -1400,6 +1410,7 @@ class BoxRfid:
             self.readers[reader.name] = reader
             self._follow_reads(reader)
         logging.info("vo_box_rfid: tag reading on %s", sorted(self.readers) or "no reader (stock Box firmware)")
+        self._load_slot_tags()
 
     def _follow_reads(self, reader):
         """Wrap QIDI's poll timer for READER's slot reads (box_rfid.so, harness 2026-12-03): start_rfid_read(stepper)
@@ -1427,6 +1438,10 @@ class BoxRfid:
             if getattr(rfid, "read_rfid_timer", None) is None and slot is not None:
                 uids, accepted = session["uids"], getattr(rfid, "had_get_value", False) is True
                 session.update(start=None, uids=[])
+                try:
+                    self._note_slot_tag(slot, accepted, reader.last.get("layout"))
+                except Exception:
+                    logging.exception("vo_box_rfid: slot %s's tag check failed", slot_label(slot))
                 uid, uid_hex = uids[-1] if accepted and len(uids) >= 2 and uids[-1][0] is not None \
                     and uids[-1] == uids[-2] else (None, None)
                 if accepted and uid is None:
@@ -1580,6 +1595,76 @@ class BoxRfid:
         self._job(gcmd, "write", slot, label, reader, seconds=seconds, area=area,
                   turn=-WRITE_TURN if jog else 0., jog=jog)
 
+    def _saved_variables(self):
+        return getattr(self.printer.lookup_object("save_variables", None), "allVariables", None) or {}
+
+    def _save_variable(self, name, value):
+        save_vars = self.printer.lookup_object("save_variables", None)
+        if save_vars is None or self._saved_variables().get(name) == value:
+            return
+        gcode = self.printer.lookup_object("gcode")
+        save_vars.cmd_SAVE_VARIABLE(gcode.create_gcode_command(
+            "SAVE_VARIABLE", "SAVE_VARIABLE", {"VARIABLE": name, "VALUE": repr(value)}))
+
+    def _slot_inlet(self, slot):
+        """The slot's inlet sensor (QIDI's r_endstop_state: 0 with filament), or None without one."""
+        state = getattr(self.printer.lookup_object("box_stepper slot%d" % (slot,), None), "r_endstop_state", None)
+        return state if state in (0, 1) else None
+
+    def _load_slot_tags(self):
+        tagged = self._saved_variables().get(TAGGED_SLOTS)
+        if isinstance(tagged, dict):
+            self.slot_tags = {int(k): v for k, v in tagged.items()
+                              if str(k).isdigit() and 0 <= int(k) < 16 and isinstance(v, str)}
+        # Kept from before the restart as if their filament was in, so one taken out meanwhile ends at once.
+        self.watched_inlets = {slot: 0 for slot in self.slot_tags}
+        self._watch_slot_tags()
+
+    def _note_slot_tag(self, slot, accepted, layout):
+        """A read of SLOT that QIDI accepted a tag from, in LAYOUT, marks the slot's spool tagged; one with none
+        unmarks it."""
+        if accepted:
+            self.slot_tags[slot] = layout if isinstance(layout, str) and layout else "qidi"
+            self.watched_inlets[slot] = self._slot_inlet(slot)
+        elif self.slot_tags.pop(slot, None) is None:
+            return
+        self._save_slot_tags()
+
+    def _save_slot_tags(self):
+        self._save_variable(TAGGED_SLOTS, {str(slot): layout for slot, layout in sorted(self.slot_tags.items())})
+        self._watch_slot_tags()
+
+    def _watch_slot_tags(self):
+        if not self.slot_tags or self.tag_watch is not None:
+            return
+
+        def watch(eventtime):
+            left = self._filament_left()
+            gone = [slot for slot in self.slot_tags if slot in left]
+            if gone:
+                for slot in gone:
+                    del self.slot_tags[slot]
+                self._save_slot_tags()
+            if self.slot_tags:
+                return eventtime + TAG_WATCH
+            self.tag_watch = None
+            self.watched_inlets = {}
+            return self.reactor.NEVER
+        # vo-actor: while a slot is marked read from a tag; drops the mark once the slot's inlet sensor shows its
+        # filament gone, checked every second.
+        self.tag_watch = self.reactor.register_timer(watch, self.reactor.monotonic() + TAG_WATCH)
+
+    def _filament_left(self):
+        """The watched slots whose inlet sensor went from filament to none since the last look. A spool read on an
+        empty slot's rollers, as VO_BOX_RFID_SCAN does, never had filament there, so its slot isn't one."""
+        left = set()
+        for slot in set(self.slot_tags):
+            inlet = self._slot_inlet(slot)
+            if inlet == 1 and self.watched_inlets.get(slot) == 0:
+                left.add(slot)
+            self.watched_inlets[slot] = inlet
+        return left
+
     def cmd_VO_BOX_RFID_TEST(self, gcmd):
         action = gcmd.get("ACTION", "SCAN").upper()
         if action not in ("SCAN", "WRITE"):
@@ -1729,6 +1814,7 @@ class BoxRfid:
         return {"readers": {name: reader.last for name, reader in self.readers.items()},
                 "last_tag": {name: reader.last_tag for name, reader in self.readers.items()},
                 "last_report": self.last_report, "init_read": self.init_read,
+                "slot_tags": {"slot%d" % (slot,): layout for slot, layout in sorted(self.slot_tags.items())},
                 # _job_update replaces the job, and nothing changes a dict in
                 # it once it is in the job, so it is reported as it is.
                 "job": self.job}

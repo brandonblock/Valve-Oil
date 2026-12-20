@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PrinterState } from './printer'
 import { QIDI_BOX_EXTERNAL_SLOT } from '../qidi/qidi-box'
 import { misreadGcodeNumber } from '../components/control/gcode'
-import { boxCommands, boxHeaterMax, boxSwitch, deriveBox, externalIdle, heatLeft, runoutText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus, tagFormat, tagSets, type BoxState, type Lists, type SlotActions } from './box-model'
+import { boxCommands, boxHeaterMax, boxSwitch, deriveBox, externalIdle, heatLeft, runoutText, shownButtons, slotActions, slotByIndex, slotOverline, slotStatus, slotTagFormat, slotTagLabel, slotTagName, slotTags, tagFormat, tagSets, type BoxState, type Lists, type SlotActions } from './box-model'
 
 type Status = PrinterState['status']
 
@@ -83,6 +83,33 @@ describe('slots read from a tag', () => {
     })
     expect(flat.fromTag).toStrictEqual({ 0: true, [SLOT_2A]: true })
     expect(flat.fromTag).toStrictEqual(whole.fromTag)
+  })
+})
+
+describe("the NFC tag a slot's spool was read from", () => {
+  it("comes from vo_box_rfid's slot_tags for each slot with filament", () => {
+    const b = box({ status: { ...inlets(0, 1, SLOT_2A, 7), vo_box_rfid: { slot_tags: { slot0: 'qidi', slot1: 'qidi+name', slot4: 'bambu', slot7: 'tigertag' } } } })
+    expect(b.slotTags).toStrictEqual({ 0: 'qidi', 1: 'qidi', [SLOT_2A]: 'bambu', 7: 'tigertag' })
+  })
+
+  it('leaves out slots slot_tags lacks, and a slot whose filament left', () => {
+    expect(box({ status: { ...inlets(0, 1), vo_box_rfid: { slot_tags: { slot0: 'openspool', slot6: 'elegoo' } } } }).slotTags).toStrictEqual({ 0: 'openspool' })
+    expect(box({ status: inlets(0) }).slotTags).toStrictEqual({})
+    expect(box({ status: { ...inlets(0), vo_box_rfid: {} } }).slotTags).toStrictEqual({})
+  })
+
+  it("reads a format it doesn't know as a generic NFC tag, and skips what isn't a slot or a format", () => {
+    expect(slotTags({ slot_tags: { slot2: 'smartspool', slot3: '', slot4: 7, slot16: 'qidi', slotA: 'qidi', 'slot 5': 'qidi', 0: 'qidi', slot7: null } })).toStrictEqual({ 2: 'nfc' })
+    expect(slotTags(undefined)).toStrictEqual({})
+    expect(slotTags({ slot_tags: ['qidi'] })).toStrictEqual({})
+    expect(slotTagFormat('toString')).toBe('nfc')
+  })
+
+  it('names each format, the same in every language, and says where the slot was read from', () => {
+    const formats = ['qidi', 'qidi+name', 'openspool', 'bambu', 'creality', 'anycubic', 'elegoo', 'tigertag', 'opentag3d', 'what']
+    expect(formats.map((f) => slotTagName(slotTagFormat(f)!))).toEqual(['QIDI', 'QIDI', 'OpenSpool', 'Bambu Lab', 'Creality', 'Anycubic', 'Elegoo', 'TigerTag', 'OpenTag3D', null])
+    expect(slotTagLabel('bambu')).toBe("Read from the spool's NFC tag (Bambu Lab)")
+    expect(slotTagLabel('nfc')).toBe("Read from the spool's NFC tag")
   })
 })
 

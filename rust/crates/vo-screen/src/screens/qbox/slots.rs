@@ -26,6 +26,12 @@ const GAP: f32 = 12.0;
 const TOP: f32 = 46.0;
 /// A slot tile: 10 padding, the 68 spool, the 24 type line, the 18 brand line, the 26 pills, 10, with 4 between.
 const TILE: f32 = 168.0;
+/// The gold NFC chip in a tile's top-right corner on a slot whose spool was read from a tag, as VO UI's `TagChip`
+/// draws it: its plate, the plate's darker edge, and the contact pads' lines.
+pub(super) const CHIP: (f32, f32) = (18.0, 14.0);
+pub(super) const CHIP_GOLD: Color = Color::hex(0xe6b74a);
+const CHIP_EDGE: Color = Color::hex(0x7a5410);
+const CHIP_PADS: Color = Color::hex(0x8a6216);
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, v: &BoxView) {
     if b.base.box_count == 0 {
@@ -187,6 +193,32 @@ fn external_chip(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, ext: &Slot, on: boo
     widgets::text_fit(ui, tx, top + lh(11.0), 14.0 * 1.25, &name, TextStyle::new(14.0, SEMIBOLD), color, tw);
 }
 
+/// The NFC chip with its top-left at (x, y): VO UI's `TagChip` plate (13.5 by 10.5 in its 16 viewBox) at 4/3.
+fn tag_chip(ui: &mut Ui<Action>, x: f32, y: f32) {
+    let (w, h) = CHIP;
+    ui.push(Step::Box {
+        r: Rect::new(x, y, w, h),
+        radius: 3.0,
+        fill: CHIP_GOLD,
+        ring: Some(Ring::inset(CHIP_EDGE, 1.0)),
+    });
+    // The middle pad, and three rows to each side of it, as lines from the pad to the plate's edges.
+    let pad = Rect::new(x + 6.3, y + 3.7, 5.4, 6.6);
+    ui.push(Step::Box { r: pad, radius: 1.2, fill: CHIP_GOLD, ring: Some(Ring::inset(CHIP_PADS, 1.0)) });
+    let (top, bottom) = (y + 4.7, y + 9.3);
+    let lines = [
+        [(x + 1.0, top), (pad.x, top)],
+        [(x + 1.0, bottom), (pad.x, bottom)],
+        [(pad.right(), top), (x + w - 1.0, top)],
+        [(pad.right(), bottom), (x + w - 1.0, bottom)],
+        [(x + w / 2.0, y + 1.0), (x + w / 2.0, pad.y)],
+        [(x + w / 2.0, pad.bottom()), (x + w / 2.0, y + h - 1.0)],
+    ];
+    for points in lines {
+        ui.push(Step::Polyline { points: Rc::from(points), color: CHIP_PADS, width: 1.0, dash: None });
+    }
+}
+
 /// A slot tile (mockup `BoxScreen`): the spool with its label, the material and tag mark, the brand, the tool badges,
 /// and the slot's state.
 fn tile(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot, on: bool) {
@@ -207,7 +239,12 @@ fn tile(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot, on: 
     let kind =
         if slot.present { slot.kind.clone().unwrap_or_else(|| ui.tr("Unknown").into()) } else { ui.tr("Empty").into() };
     let style = TextStyle::new(16.0, BOLD);
-    let tag = b.from_tag.contains_key(&slot.index);
+    // A spool read from a tag Valve Oil names gets the gold chip in the corner in place of the tag mark.
+    let chip = b.slot_tags.contains_key(&slot.index);
+    if chip {
+        tag_chip(ui, r.right() - 10.0 - CHIP.0, r.y + 10.0);
+    }
+    let tag = !chip && b.from_tag.contains_key(&slot.index);
     let mark = if tag { 4.0 + 14.0 } else { 0.0 };
     let fitted = ui.fit(&kind, &style, inner.w - mark);
     let w = ui.measure(&fitted, &style) + mark;

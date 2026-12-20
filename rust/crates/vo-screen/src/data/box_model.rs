@@ -98,6 +98,8 @@ pub struct BoxModel {
     /// `VO_BOX_RFID_WRITE` with QIDI's controller and its filament database (`canWriteTag`).
     pub can_write_tag: bool,
     pub from_tag: HashMap<usize, bool>,
+    /// The Box slots with filament whose spool was read from an NFC tag, with the tag's format (`slotTags`).
+    pub slot_tags: HashMap<usize, SlotTag>,
     pub can_edit_filament: bool,
     pub filament_database_invalid: bool,
     pub flow_paused: bool,
@@ -615,6 +617,8 @@ pub fn derive(s: &State) -> BoxModel {
             from_tag.insert(sl.index, true);
         }
     }
+    let mut tagged = slot_tags(p);
+    tagged.retain(|slot, _| base.slots.iter().any(|sl| sl.index == *slot && sl.present));
     let has = |c: &str| s.commands.iter().any(|k| k == c);
     let nozzle_reading = t.as_ref().and_then(|t| nozzle_reading(p, t));
     // The reading beside a heat step's text gives the target, so the text leaves it out.
@@ -680,6 +684,7 @@ pub fn derive(s: &State) -> BoxModel {
         can_cut: has("VO_CUT_FILAMENT"),
         can_write_tag: has("VO_BOX_RFID_WRITE") && has_controller && database_ok,
         from_tag,
+        slot_tags: tagged,
         can_edit_filament: has_controller && database_ok,
         filament_database_invalid: has_controller && s.filament_db_error,
         flow_paused,
@@ -690,6 +695,54 @@ pub fn derive(s: &State) -> BoxModel {
         print_state,
         base,
     }
+}
+
+/// The format of the NFC tag a Box slot's spool was read from, as `vo_box_rfid.slot_tags` names it (`SlotTagFormat`).
+/// A QIDI tag that also carries a filament name (`qidi+name`) is QIDI's, and a format this list doesn't know is a
+/// generic NFC tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotTag {
+    Qidi,
+    OpenSpool,
+    Bambu,
+    Creality,
+    Anycubic,
+    Elegoo,
+    TigerTag,
+    OpenTag3d,
+    Nfc,
+}
+
+impl SlotTag {
+    /// A `slot_tags` value, or None when it names no format.
+    fn parse(v: &Value) -> Option<SlotTag> {
+        Some(match v.as_str().filter(|t| !t.is_empty())? {
+            "qidi" | "qidi+name" => SlotTag::Qidi,
+            "openspool" => SlotTag::OpenSpool,
+            "bambu" => SlotTag::Bambu,
+            "creality" => SlotTag::Creality,
+            "anycubic" => SlotTag::Anycubic,
+            "elegoo" => SlotTag::Elegoo,
+            "tigertag" => SlotTag::TigerTag,
+            "opentag3d" => SlotTag::OpenTag3d,
+            _ => SlotTag::Nfc,
+        })
+    }
+}
+
+/// `vo_box_rfid.slot_tags` (`"slot<N>"`, N from 0 to 15) keyed by slot: the format of the tag each slot's spool was
+/// read from. A slot it doesn't list wasn't identified by a tag.
+pub fn slot_tags(p: &Printer) -> HashMap<usize, SlotTag> {
+    let Some(tags) = p.get("vo_box_rfid", "slot_tags").as_object() else { return HashMap::new() };
+    tags.iter()
+        .filter_map(|(key, v)| {
+            let n = key
+                .strip_prefix("slot")
+                .filter(|n| (1..=2).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))?;
+            let slot = n.parse::<usize>().ok().filter(|n| *n < EXTERNAL_SLOT)?;
+            Some((slot, SlotTag::parse(v)?))
+        })
+        .collect()
 }
 
 /// With no Box, the external spool loads and unloads through QIDI's controller.
@@ -1754,5 +1807,56 @@ mod tests {
         assert_eq!(humidity_level(39.0), Humidity::Normal);
         assert_eq!(humidity_level(59.0), Humidity::SlightlyHigh);
         assert_eq!(humidity_level(60.0), Humidity::High);
+    }
+
+    #[test]
+    fn slot_tags_are_read_by_slot_with_unknown_formats_as_generic_tags() {
+        let s = state(
+            json!({"vo_box_rfid": {"slot_tags": {
+                "slot0": "qidi+name", "slot1": "openspool", "slot2": "smartspool", "slot3": "", "slot4": 7,
+                "slot5": "bambu", "slot7": null, "slot15": "tigertag", "slot16": "qidi", "slotA": "qidi",
+                "slot 6": "qidi", "slot007": "qidi", "8": "qidi"
+            }}}),
+            &[],
+        );
+        let tags = slot_tags(&s.printer);
+        assert_eq!(
+            tags,
+            HashMap::from([
+                (0, SlotTag::Qidi),
+                (1, SlotTag::OpenSpool),
+                (2, SlotTag::Nfc),
+                (5, SlotTag::Bambu),
+                (15, SlotTag::TigerTag)
+            ]),
+            "no empty or non-text format, no external spool, and only `slot<N>` keys"
+        );
+        for (layout, tag) in [
+            ("qidi", SlotTag::Qidi),
+            ("creality", SlotTag::Creality),
+            ("anycubic", SlotTag::Anycubic),
+            ("elegoo", SlotTag::Elegoo),
+            ("opentag3d", SlotTag::OpenTag3d),
+            ("QIDI", SlotTag::Nfc),
+        ] {
+            assert_eq!(SlotTag::parse(&json!(layout)), Some(tag), "{layout}");
+        }
+        assert!(slot_tags(&state(json!({"vo_box_rfid": {"slot_tags": ["qidi"]}}), &[]).printer).is_empty());
+        assert!(slot_tags(&state(json!({"vo_box_rfid": {"job": {}}}), &[]).printer).is_empty());
+        assert!(slot_tags(&State::default().printer).is_empty(), "a Valve Oil without the field shows no tags");
+    }
+
+    #[test]
+    fn only_slots_with_filament_show_their_tag_and_a_slot_that_drops_out_loses_it() {
+        // 1A and 1B hold filament, 1C and 1D don't.
+        let mut s = state(
+            one_box(json!({"vo_box_rfid": {"slot_tags": {"slot0": "qidi", "slot1": "openspool", "slot2": "bambu"}}})),
+            &[],
+        );
+        assert_eq!(derive(&s).slot_tags, HashMap::from([(0, SlotTag::Qidi), (1, SlotTag::OpenSpool)]));
+        // Klipper sends the whole field when it changes, so a slot it leaves out is no longer tagged.
+        s.printer.merge(&json!({"vo_box_rfid": {"slot_tags": {"slot1": "openspool"}}}));
+        assert_eq!(derive(&s).slot_tags, HashMap::from([(1, SlotTag::OpenSpool)]));
+        assert!(derive(&state(one_box(json!({})), &[])).slot_tags.is_empty());
     }
 }

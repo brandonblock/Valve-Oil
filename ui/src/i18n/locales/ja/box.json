@@ -90,6 +90,10 @@
     "heater_heating_title": "加熱中：変更またはオフ",
     "heater_off_title": "Box を加熱"
   },
+  "slot_tag": {
+    "read": "スプールの NFC タグから読み取り（{{format}}）",
+    "read_unknown": "スプールの NFC タグから読み取り"
+  },
   "settings": {
     "enable_box": "QIDI Box を使用",
     "auto_read_rfid": "挿入時に検出",

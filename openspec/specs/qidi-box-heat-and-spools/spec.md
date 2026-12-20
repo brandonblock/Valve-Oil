@@ -492,6 +492,17 @@ While an install runs on the current boot, Valve Oil's configuration SHALL leave
 - **WHEN** an install ends without finishing and the printer reboots
 - **THEN** the startup read runs at the next Klipper start
 
+### Requirement: Slots read from a tag
+On a USB Box with the Valve Oil Box firmware, a slot read that QIDI accepts a tag from SHALL list the slot in `vo_box_rfid` `slot_tags` with the tag's format, kept across restarts, until a read of the slot accepts no tag or the slot's inlet sensor shows its filament gone. Valve Oil UI SHALL show a chip on the slot's tile and beside its filament, naming the format, and the VO screen SHALL show it on the slot's tile.
+
+#### Scenario: Tagged spool read
+- **WHEN** QIDI's read of a slot accepts the filament on its spool's tag
+- **THEN** both screens show the chip on that slot
+
+#### Scenario: Chip ends
+- **WHEN** a read of the slot accepts no tag, or the slot's filament leaves its inlet
+- **THEN** the chip goes
+
 ### Requirement: Spool tag reports
 Valve Oil's configuration SHALL save a report in Klipper's log folder for each distinct tag a Box with the Valve Oil Box firmware reads but cannot use, and `VO_BOX_RFID_REPORT SLOT=`, also answering to its earlier name `TLTG_BOX_RFID_REPORT`, SHALL read a slot's tag without slot motion into a report. Reports MUST NOT contain tag UID bytes.
 

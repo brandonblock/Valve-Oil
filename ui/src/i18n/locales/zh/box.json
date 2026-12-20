@@ -90,6 +90,10 @@
     "heater_heating_title": "加热中：更改或关闭",
     "heater_off_title": "加热 Box"
   },
+  "slot_tag": {
+    "read": "从料盘的 NFC 标签读取（{{format}}）",
+    "read_unknown": "从料盘的 NFC 标签读取"
+  },
   "settings": {
     "enable_box": "使用 QIDI Box",
     "auto_read_rfid": "插入时检测",
