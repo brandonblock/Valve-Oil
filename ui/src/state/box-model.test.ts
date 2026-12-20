@@ -108,8 +108,8 @@ describe("the NFC tag a slot's spool was read from", () => {
   it('names each format, the same in every language, and says where the slot was read from', () => {
     const formats = ['qidi', 'qidi+name', 'openspool', 'bambu', 'creality', 'anycubic', 'elegoo', 'tigertag', 'opentag3d', 'what']
     expect(formats.map((f) => slotTagName(slotTagFormat(f)!))).toEqual(['QIDI', 'QIDI', 'OpenSpool', 'Bambu Lab', 'Creality', 'Anycubic', 'Elegoo', 'TigerTag', 'OpenTag3D', null])
-    expect(slotTagLabel('bambu')).toBe("Read from the spool's NFC tag (Bambu Lab)")
-    expect(slotTagLabel('nfc')).toBe("Read from the spool's NFC tag")
+    expect(slotTagLabel('bambu')).toBe('Set from the spool’s tag (Bambu Lab)')
+    expect(slotTagLabel('nfc')).toBe('Set from the spool’s tag')
   })
 })
 

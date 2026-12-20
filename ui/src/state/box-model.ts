@@ -501,10 +501,10 @@ export function slotTags(rfid: unknown): Record<number, SlotTagFormat> {
 /** A tag format's name, or null for a generic NFC tag. */
 export const slotTagName = (format: SlotTagFormat): string | null => (format === 'nfc' ? null : SLOT_TAG_NAMES[format])
 
-/** What a slot's tag mark says: that its spool was read from an NFC tag, and the tag's format when it has one. */
+/** What a slot's tag mark says: that its filament was set from the spool's tag, and the tag's format when it has one. */
 export function slotTagLabel(format: SlotTagFormat): string {
   const name = slotTagName(format)
-  return name ? t('box.slot_tag.read', { format: name }) : t('box.slot_tag.read_unknown')
+  return name ? t('box.slot_tag.read', { format: name }) : t('box.slot.from_tag')
 }
 
 export const boxCommands = {

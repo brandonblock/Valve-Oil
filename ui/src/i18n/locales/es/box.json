@@ -80,7 +80,6 @@
       "slightly_high": "Humedad algo alta",
       "high": "Humedad alta"
     },
-    "from_tag": "Leído de la etiqueta RFID de la bobina",
     "turning": "Girando su bobina",
     "empty_title": "{{slot}} · Vacía",
     "runout_group": "Grupo de repuesto {{group}}",
@@ -91,8 +90,7 @@
     "heater_off_title": "Calentar el Box"
   },
   "slot_tag": {
-    "read": "Leído de la etiqueta NFC de la bobina ({{format}})",
-    "read_unknown": "Leído de la etiqueta NFC de la bobina"
+    "read": "Definido desde la etiqueta de la bobina ({{format}})"
   },
   "settings": {
     "enable_box": "Usar QIDI Box",

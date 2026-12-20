@@ -69,7 +69,7 @@ function SlotTile({ box, slot, selected, onSelect, onTool }: { box: BoxState; sl
   const title = slot.present ? [slot.label, slot.vendor, slot.name, loaded ? t('box.slot.loaded') : null].filter(Boolean).join(' · ') : t('box.units.empty_title', { slot: slot.label })
   // The slot's one control for keyboards and screen readers: supplement its visible text with the slot identity and tag state.
   const tag = box.slotTags[slot.index]
-  const details = [title, tag ? slotTagLabel(tag) : box.fromTag[slot.index] ? t('box.units.from_tag') : null, turning ? t('box.units.turning') : null].filter(Boolean).join(' · ')
+  const details = [title, tag ? slotTagLabel(tag) : box.fromTag[slot.index] ? t('box.slot.from_tag') : null, turning ? t('box.units.turning') : null].filter(Boolean).join(' · ')
   const toolButtons = (cls: string) => (
     <div className={cls}>
       {tools.map((tool) => (
@@ -92,7 +92,7 @@ function SlotTile({ box, slot, selected, onSelect, onTool }: { box: BoxState; sl
           {tag ? (
             <TagChip format={tag} size={13} className="ml-0.5 @min-[92px]:mt-0.5 @min-[92px]:ml-0" />
           ) : (
-            box.fromTag[slot.index] && <Tag size={11} className="ml-0.5 shrink-0 text-ink-3 @min-[92px]:ml-0" aria-label={t('box.units.from_tag')} />
+            box.fromTag[slot.index] && <Tag size={11} className="ml-0.5 shrink-0 text-ink-3 @min-[92px]:ml-0" aria-label={t('box.slot.from_tag')} />
           )}
         </button>
         <span className="flex-1" />

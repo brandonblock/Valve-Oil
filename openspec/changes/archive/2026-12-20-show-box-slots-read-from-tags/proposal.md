@@ -6,7 +6,8 @@ Nothing on the screens says whether a slot's filament came from its spool's tag 
 
 - `vo_box_rfid` lists, in `slot_tags`, each slot whose last read QIDI accepted a tag from, with the tag's format: QIDI, OpenSpool, Bambu Lab, Creality, and the other formats the Box reads. It's kept across restarts.
 - A read of the slot that accepts no tag, or the slot's inlet sensor seeing its filament gone, ends it.
-- Valve Oil UI shows a gold chip on the slot's tile and beside its filament in the slot's details, naming the format when hovered. The VO screen shows it on the slot's tile.
+- A spool read on an empty slot's rollers keeps it until filament fed into the slot leaves.
+- Valve Oil UI and the VO screen show a gold chip on the slot's tile and beside its filament, and the slot's details name the format.
 
 ## Capabilities
 

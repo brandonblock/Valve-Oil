@@ -728,6 +728,36 @@ impl SlotTag {
             _ => SlotTag::Nfc,
         })
     }
+
+    /// The format's name, the same in every language, or None for a generic NFC tag (`slotTagName`).
+    pub fn name(self) -> Option<&'static str> {
+        Some(match self {
+            SlotTag::Qidi => "QIDI",
+            SlotTag::OpenSpool => "OpenSpool",
+            SlotTag::Bambu => "Bambu Lab",
+            SlotTag::Creality => "Creality",
+            SlotTag::Anycubic => "Anycubic",
+            SlotTag::Elegoo => "Elegoo",
+            SlotTag::TigerTag => "TigerTag",
+            SlotTag::OpenTag3d => "OpenTag3D",
+            SlotTag::Nfc => return None,
+        })
+    }
+
+    /// What the slot's details say of it: its filament was set from the spool's tag, in this format (`slotTagLabel`).
+    pub fn label(self, language: crate::data::i18n::Language) -> String {
+        use crate::data::i18n::Language;
+        let Some(name) = self.name() else {
+            return crate::data::i18n::text(language, "Set from the spool’s tag").into();
+        };
+        match language {
+            Language::English => format!("Set from the spool’s tag ({name})"),
+            Language::Hungarian => format!("Beállítás tekercscímkéről ({name})"),
+            Language::Russian => format!("Задано по метке катушки ({name})"),
+            Language::Chinese => format!("从料盘的标签设置（{name}）"),
+            Language::Japanese => format!("スプールのタグから設定（{name}）"),
+        }
+    }
 }
 
 /// `vo_box_rfid.slot_tags` (`"slot<N>"`, N from 0 to 15) keyed by slot: the format of the tag each slot's spool was
@@ -1082,6 +1112,8 @@ pub fn details(b: &BoxModel, slot: &Slot, language: crate::data::i18n::Language)
     }
     if slot.reading {
         out.push(crate::data::i18n::text(language, "Reading RFID…").into());
+    } else if let Some(tag) = b.slot_tags.get(&slot.index) {
+        out.push(tag.label(language));
     } else if b.from_tag.contains_key(&slot.index) {
         out.push(crate::data::i18n::text(language, "Set from the spool’s tag").into());
     }
@@ -1858,5 +1890,19 @@ mod tests {
         s.printer.merge(&json!({"vo_box_rfid": {"slot_tags": {"slot1": "openspool"}}}));
         assert_eq!(derive(&s).slot_tags, HashMap::from([(1, SlotTag::OpenSpool)]));
         assert!(derive(&state(one_box(json!({})), &[])).slot_tags.is_empty());
+    }
+
+    #[test]
+    fn a_slots_details_name_the_format_of_the_tag_its_filament_was_set_from() {
+        use crate::data::i18n::Language;
+        let s = state(one_box(json!({"vo_box_rfid": {"slot_tags": {"slot0": "bambu", "slot1": "smartspool"}}})), &[]);
+        let b = derive(&s);
+        let line = |slot: usize, language| details(&b, &b.base.slots[slot], language);
+        assert!(line(0, Language::English).contains(&"Set from the spool’s tag (Bambu Lab)".to_string()));
+        assert!(line(0, Language::Japanese).contains(&"スプールのタグから設定（Bambu Lab）".to_string()));
+        assert!(
+            line(1, Language::English).contains(&"Set from the spool’s tag".to_string()),
+            "a tag of no named format"
+        );
     }
 }

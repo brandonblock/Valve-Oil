@@ -80,7 +80,6 @@
       "slightly_high": "湿度：やや高い",
       "high": "湿度：高い"
     },
-    "from_tag": "スプールの RFID タグから読み取り",
     "turning": "スプールを回転中",
     "empty_title": "{{slot}} · 空",
     "runout_group": "バックアップグループ {{group}}",
@@ -91,8 +90,7 @@
     "heater_off_title": "Box を加熱"
   },
   "slot_tag": {
-    "read": "スプールの NFC タグから読み取り（{{format}}）",
-    "read_unknown": "スプールの NFC タグから読み取り"
+    "read": "スプールのタグから設定（{{format}}）"
   },
   "settings": {
     "enable_box": "QIDI Box を使用",

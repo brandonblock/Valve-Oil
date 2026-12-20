@@ -488,8 +488,11 @@ fn slot_text(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot)
     let editable = b.can_edit_filament && slot.present;
     let a = model::slot_actions(b, slot);
     let pencil = if editable && a.edit { 8.0 + 16.0 } else { 0.0 };
+    // The gold chip of a spool read from its tag follows the name and its pencil, outside the edit button, as in
+    // VO UI's SlotPanel.
+    let chip = if b.slot_tags.contains_key(&slot.index) { 8.0 + CHIP.0 } else { 0.0 };
     let name_h = if a.rfid_needs_unload { 24.0 } else { lh(19.0) };
-    let w = widgets::text_fit(ui, r.x, y, name_h, &name, style, color, r.w - pencil);
+    let w = widgets::text_fit(ui, r.x, y, name_h, &name, style, color, r.w - pencil - chip);
     if pencil > 0.0 {
         ui.push(Step::Icon {
             icon: Icon::Pencil,
@@ -499,6 +502,9 @@ fn slot_text(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot)
             color: ink_3,
         });
         ui.hit(Rect::new(r.x - 6.0, y, w + pencil + 12.0, lh(19.0)), BoxAction::Edit(slot.index).into());
+    }
+    if chip > 0.0 {
+        tag_chip(ui, r.x + w + pencil + 8.0, y + (name_h - CHIP.1) / 2.0);
     }
     y += name_h;
     let hints = hints(ui, b, slot);

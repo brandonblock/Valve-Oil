@@ -75,14 +75,14 @@ describe("a Box slot's NFC tag", () => {
 
   it('shows a chip beside the filament and names the tag format under it', () => {
     const el = panel(5, { vo_box_rfid: { slot_tags: { slot5: 'openspool' } } })
-    expect(chips(el)).toEqual(["Read from the spool's NFC tag (OpenSpool)"])
-    expect(el.querySelector('svg[role="img"] title')!.textContent).toBe("Read from the spool's NFC tag (OpenSpool)")
-    expect(el.textContent).toContain("Read from the spool's NFC tag (OpenSpool)")
+    expect(chips(el)).toEqual(['Set from the spool’s tag (OpenSpool)'])
+    expect(el.querySelector('svg[role="img"] title')!.textContent).toBe('Set from the spool’s tag (OpenSpool)')
+    expect(el.textContent).toContain('Set from the spool’s tag (OpenSpool)')
   })
 
-  it("names a format it doesn't know only as an NFC tag", () => {
+  it("names a format it doesn't know only as a tag", () => {
     const el = panel(5, { vo_box_rfid: { slot_tags: { slot5: 'smartspool' } } })
-    expect(chips(el)).toEqual(["Read from the spool's NFC tag"])
+    expect(chips(el)).toEqual(['Set from the spool’s tag'])
   })
 
   it('shows no chip on a slot no tag identified', () => {
