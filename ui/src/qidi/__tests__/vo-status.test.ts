@@ -497,7 +497,7 @@ describe('voStatusView updateNow', () => {
 
 describe('voStatusView boards', () => {
   const board = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, state, firmware: '1.0.2', ...extra })
-  const closedLoopDetail = 'The closed-loop motor drivers were not updated: Valve Oil doesn\'t update them yet, so they keep their firmware (X 03.01.01, Y 03.01.01). Update the motor drivers from the touchscreen\'s firmware page to install it.'
+  const closedLoopDetail = 'The closed-loop motor drivers were not updated: Valve Oil doesn\'t update them yet, so they keep their firmware (X 03.01.01, Y 03.01.01).'
   const boxNote = 'QIDI firmware 01.01.08.01 carries Box firmware 1.0.5, and this Box runs other firmware, 1.0.2. Valve Oil can update it once a release supports what it runs.'
   const thrItem = { kind: 'board', version: '1.0.4', current: '1.0.2', board: 'thr', blocked_by: [] }
 
@@ -528,9 +528,9 @@ describe('voStatusView boards', () => {
       'the closed-loop drivers kept on their firmware, in the printer\'s words',
       board('closed_loop', 'held', { detail: closedLoopDetail, issue_url: issue }),
       {},
-      { name: 'Closed-loop drivers', badge: 'touchscreen', note: null, shownDetail: closedLoopDetail, reportUrl: issue }
+      { name: 'Closed-loop drivers', badge: 'held', note: null, shownDetail: closedLoopDetail, reportUrl: issue }
     ],
-    ['the closed-loop drivers kept on their firmware, without a detail', board('closed_loop', 'held'), {}, { badge: 'touchscreen', note: 'held_closed_loop', shownDetail: null }],
+    ['the closed-loop drivers kept on their firmware, without a detail', board('closed_loop', 'held'), {}, { badge: 'held', note: 'held_closed_loop', shownDetail: null }],
     ['another board kept as it is', board('thr', 'held'), {}, { badge: 'held', note: 'held' }],
     [
       'a THR waiting for the QIDI firmware update, from a service that does not say',

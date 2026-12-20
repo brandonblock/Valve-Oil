@@ -368,7 +368,7 @@ def mark_failed(paths, kind: str, message: str, *, board: str | None = None) -> 
 def _refresh_closed_loop(paths, found: Findings, *, urlopen) -> None:
     """The Max 4's closed-loop drivers in the status, from the versions Klipper reports (nothing is sent to them).
     Both on the target package's version: current, which also ends a "held" a firmware update recorded once they
-    were updated from the touchscreen's firmware page. On another version with the printer already on the target
+    report it. On another version with the printer already on the target
     firmware: held, since only a firmware update sends them an image. While a firmware update is still to come they
     are left out until it has run."""
     from .closed_loop_firmware import reported_versions

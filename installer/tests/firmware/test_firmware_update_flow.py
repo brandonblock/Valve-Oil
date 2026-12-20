@@ -880,7 +880,7 @@ class FirmwareUpdateTests(unittest.TestCase):
                 self.assertEqual(printer.start().state, firmware_update.SUCCEEDED, printer.output.getvalue())
                 self.assertEqual(self.driver_commands(printer), [])
                 self.assertEqual(board(printer).state, valve_oil_status.HELD)
-                self.assertIn("touchscreen's firmware page", board(printer).detail)
+                self.assertNotIn("firmware page", board(printer).detail)
                 self.assertIn("/issues/new", board(printer).issue_url)
                 self.assertIn("X driver reports" if case != "other hardware" else "hardware 9.2", board(printer).detail)
 
@@ -1366,13 +1366,14 @@ class FirmwareUpdateTests(unittest.TestCase):
         self.assertNotIn(("dpkg", "-i"), [event[:2] for event in printer.events])
 
     def test_a_board_failure_ends_with_the_way_out_its_state_allows(self):
-        # The mainboard is left on a version the new Klipper can't use: the touchscreen comes back for QIDI's own board
-        # update, and the record waits for the operator.
+        # The mainboard is left on a version the new Klipper can't use. The touchscreen comes back, and the record waits
+        # for the operator to run the installer again, since QIDI's firmware page doesn't run under Valve Oil.
         printer = Printer(firmware="01.01.06.03", mainboard="02.01.01.11")
         printer.mcu_outcome = "waiting"
         result = printer.start()
         self.assertEqual(result.state, firmware_update.FAILED)
-        self.assertIn("touchscreen's firmware page", result.message)
+        self.assertIn("Run ./install.sh again to update the mainboard", result.message)
+        self.assertNotIn("firmware page", result.message)
         self.assertNotIn("install", [event[0] for event in printer.events])
         self.assertEqual(printer.services, dict.fromkeys(printer.services, "active"))
         # Continuing fails to start the unit: the record isn't then continued at the next boot.

@@ -69,7 +69,6 @@ const BOARD_TONE: Record<VoBoardBadge, string> = {
   unrecognized_firmware: 'tone-warn',
   unrecognized_bootloader: 'tone-warn',
   held: 'tone-muted',
-  touchscreen: 'tone-muted',
   unknown: 'tone-muted',
 }
 // The builds a board's firmware can be, as the printer names them, that are said beside it: Valve Oil's own build

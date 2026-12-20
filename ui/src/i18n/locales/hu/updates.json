@@ -156,7 +156,6 @@
       "unrecognized_firmware": "Ismeretlen firmware",
       "unrecognized_bootloader": "Még nem támogatott",
       "held": "QIDI firmware maradt",
-      "touchscreen": "Frissítés az érintőkijelzőről",
       "unknown": "Nincs ellenőrizve"
     },
     "note": {
@@ -165,7 +164,7 @@
       "unrecognized_firmware": "A vezérlőn ismeretlen firmware fut, ezért a Valve Oil változatlanul hagyja. Nyiss hibajegyet a későbbi támogatáshoz.",
       "unknown": "A Valve Oil még nem tudta kiolvasni a vezérlő firmware-ét.",
       "held_box": "Ez a Box visszakapta a QIDI firmware-ét. A következő Valve Oil-kiadás telepítéséig így marad.",
-      "held_closed_loop": "A Valve Oil változatlanul hagyta a zárt hurkú motorvezérlőket. Frissítsd őket a kijelző firmware-lapján.",
+      "held_closed_loop": "A Valve Oil változatlanul hagyta a zárt hurkú motorvezérlőket. Ha frissülniük kellett volna, nyiss hibajegyet.",
       "held": "A Valve Oil ezt a vezérlőfirmware-t változatlanul hagyja.",
       "after_firmware": "A Valve Oil ugyanebben a frissítésben, közvetlenül a QIDI firmware után frissíti a vezérlőt.",
       "after_firmware_version": "A Valve Oil ugyanebben a frissítésben, közvetlenül a QIDI {{version}} firmware után frissíti a vezérlőt."
