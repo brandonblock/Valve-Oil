@@ -66,6 +66,8 @@ T4 not run: QIDI's tool change runs only during a print. To load a slot, use Loa
 
 Box heater targets go up to 65 °C, the Box's advertised maximum. A higher target from the console, a macro, or a print file heats to 65 °C, and the console says so.
 
+The heater's plate runs much hotter than the Box air, and Klipper stops the printer, and any print, if the plate passes 130 °C. Above 110 °C the heater runs at reduced power until the plate cools, so the Box takes longer to heat, and a printer warning says so. This can happen heating to 65 °C. If it happens at a lower temperature, check that the Box fan runs and nothing covers its vents.
+
 ### Drying
 
 Drying is Box heat that turns off after a time. Open the Box heater from the Box card in Valve Oil UI or the VO screen's Box tab, set the temperature, and pick how long under **Turn off after**. While it heats you can change the temperature, change the time, or clear it so the heat stays on. Every screen shows the time left, Fluidd's Box card included.
@@ -315,6 +317,7 @@ With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the inst
 - Creality, TigerTag, OpenTag3D, and OpenSpool support follows their published formats and hasn't been tried on real spools yet. If one doesn't read, [send a report](#spools-that-dont-read).
 - Tags the Box can't read, such as OpenPrintTag, leave the slot's filament as it was.
 - Each reader serves two slots, 1A with 1B and 1C with 1D. A spool may need a full turn before it reads.
+- At each Klipper start the Box reads every slot with filament. A slot whose last two reads found no tag is left out while its filament stays in, and the console names it. Pulling the filament out, or a read of the slot that finds a tag, puts it back. If you change that spool with the printer off, read the slot with **Read RFID**.
 - With [Spoolman](spoolman.md#spools-with-tags), a tag also brings its spool to the slot.
 - The external spool's tag can be read on a [USB tag reader](usb-tag-reader.md).
 

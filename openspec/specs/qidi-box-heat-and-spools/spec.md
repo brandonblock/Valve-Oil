@@ -296,6 +296,25 @@ Valve Oil's configuration SHALL give each USB QIDI Box heater QIDI's 5 s heater 
 - **WHEN** the extruder, bed, or chamber heater holds a steady output
 - **THEN** it is resent on Klipper's normal schedule
 
+### Requirement: QIDI Box heating plate limit
+While either NTC sensor on a USB QIDI Box's heating plate reads above 110 °C, Valve Oil's configuration SHALL hold that Box heater's output to at most the share left between the hotter reading and 120 °C, out of the 10 °C from 110 °C, with QIDI's Klipper or Valve Oil's, and SHALL publish a printer warning naming the Box until 60 s after the last output it held back. Up to 110 °C the output SHALL be unchanged, and the heater's target and checks SHALL be unchanged.
+
+#### Scenario: Normal heat
+- **WHEN** a Box heats to 45 °C and its plate stays below 110 °C
+- **THEN** the heater's output is what it would be without the limit, and no warning shows
+
+#### Scenario: Hot plate
+- **WHEN** a Box heats to 65 °C and its hotter plate sensor reads 115 °C
+- **THEN** the heater runs at no more than half power, a printer warning names the Box, and the plate stays below 120 °C
+
+#### Scenario: Plate cools
+- **WHEN** the plate falls back to 110 °C or below
+- **THEN** the heater runs at full output again and the warning clears a minute later
+
+#### Scenario: Heat that stops gaining
+- **WHEN** a held-back heater stops gaining temperature until QIDI's heater check gives up
+- **THEN** the Box heat ends with `QDE_005_001` and the printer and any print carry on
+
 ### Requirement: Off QIDI Box heaters read their sensor every 10 s
 While a USB QIDI Box heater's target is 0 and its output is 0, Valve Oil's configuration SHALL read that Box's AHT20 every 10 s instead of at QIDI's rate, with QIDI's Klipper or Valve Oil's. A heater whose target drops to 0 SHALL keep QIDI's rate until its output is 0. A target above 0, from any command, SHALL read the sensor at once and return to QIDI's rate. Between the slower reads the Box heater's temperature SHALL be its last reading, not 0.
 
@@ -491,6 +510,34 @@ While an install runs on the current boot, Valve Oil's configuration SHALL leave
 #### Scenario: Install interrupted by a reboot
 - **WHEN** an install ends without finishing and the printer reboots
 - **THEN** the startup read runs at the next Klipper start
+
+### Requirement: Start-up tag read leaves out untagged slots
+On a USB Box with the Valve Oil Box firmware, QIDI's start-up tag read SHALL leave out each slot whose last two reads found no tag while filament was at its inlet and whose inlet sensor hasn't changed since, with a console line naming the slots. A read of the slot that QIDI takes a tag from, or a change of its inlet sensor while Klipper runs, SHALL return it to the start-up read, and the slot's own read SHALL stay unchanged.
+
+#### Scenario: Slot read no tag
+- **WHEN** Klipper starts and a slot whose last two reads found no tag still has its filament at the inlet
+- **THEN** QIDI's start-up read neither feeds nor reads that slot
+- **AND** the console names the slot and says to read its tag from the slot after a spool change with the printer off
+
+#### Scenario: Spool changed while Klipper runs
+- **WHEN** the slot's inlet sensor changes while Klipper runs
+- **THEN** the next start-up read reads the slot
+
+#### Scenario: One tagless read
+- **WHEN** a slot's last read found no tag and the one before it named a tag, or there was none
+- **THEN** the next start-up read reads the slot
+
+#### Scenario: Box on QIDI's firmware
+- **WHEN** a slot's Box no longer runs the Valve Oil Box firmware
+- **THEN** the start-up read reads the slot, as QIDI's does
+
+#### Scenario: Tagged slot
+- **WHEN** a slot's last read named a tag
+- **THEN** the start-up read reads it at every start, as QIDI's does
+
+#### Scenario: Read from the slot
+- **WHEN** the operator reads a left-out slot's tag
+- **THEN** the read feeds and reads the slot as before, and a tag it names returns the slot to the start-up read
 
 ### Requirement: Spool tag reports
 Valve Oil's configuration SHALL save a report in Klipper's log folder for each distinct tag a Box with the Valve Oil Box firmware reads but cannot use, and `VO_BOX_RFID_REPORT SLOT=`, also answering to its earlier name `TLTG_BOX_RFID_REPORT`, SHALL read a slot's tag without slot motion into a report. Reports MUST NOT contain tag UID bytes.
