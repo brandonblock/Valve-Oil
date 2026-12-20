@@ -69,6 +69,18 @@
 # get_status's init_read is true, so the installer can say what it waits for.
 # While a Valve Oil install runs it holds the boot ID in SKIP_INIT_READ, and
 # the read is left out, with a console line, until the next Klipper start.
+#
+# QIDI's start-up read (box_extras' rfid_init_read_box1, harness 2026-12-19)
+# runs each slot's cmd_SLOT_RFID_READ whose inlet sensor shows filament, and
+# stops at the first that returns a false value. Each read feeds its slot to
+# the hub while its reader polls, about 30 s for a slot whose tag it can't
+# read, at every Klipper start. A slot whose last read found no
+# tag and whose filament hasn't left its inlet since would read nothing again,
+# so the start-up read leaves it out. The slots are saved in UNTAGGED_SLOTS:
+# a slot read that names no tag adds its slot while filament is at the inlet,
+# one that names a tag removes it, and so does any change of its inlet sensor
+# Valve Oil sees. Tagged slots read at every start as QIDI's do, so a tagged
+# spool swapped with the printer off is still found.
 
 import hashlib
 import hmac
@@ -109,6 +121,9 @@ WRITE_TIMEOUT = 10  # reader timer units for write frames; tags take up to 10 ms
 INIT_READ = "INIT_RFID_READ"
 SLOT_READ_EVENT = "vo_box_rfid:slot_read"
 INIT_READ_POLL, INIT_READ_WAIT = 0.25, 60.
+UNTAGGED_SLOTS = "vo_box_untagged_slots"  # saved variable: slots whose filament read no tag
+INLET_WATCH = 1.  # s between checks of the inlets of UNTAGGED_SLOTS
+SLOT_READ = "cmd_SLOT_RFID_READ"  # box_stepper's slot read, which QIDI's start-up read looks up on each slot
 ANYCUBIC_HEADER = b"\x7b\x00\x65\x00"
 ELEGOO_HEADER = b"\x36\xee\xee\xee"
 # Bambu Lab tags: MIFARE Classic 1K whose sector keys come from the UID.
@@ -1307,6 +1322,8 @@ class BoxRfid:
         self.captured = set()
         self.last_report = None
         self.job = {"run": 0, "running": False}
+        self.inlets_seen = {}
+        self.watching_inlets = False
         self.printer.register_event_handler("klippy:connect", self._guard_init_read)
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.lookup_object("gcode").register_command(
@@ -1337,16 +1354,19 @@ class BoxRfid:
                 gcmd.respond_info("QIDI's start-up Box RFID read is running. Klipper stays busy until it finishes, "
                                   "about 30 s for each slot with filament whose tag it can't read.")
             start = self.reactor.monotonic()
+            left_out = self._leave_out_untagged(gcmd)
             self.init_read = True
             try:
                 return original(gcmd)
             finally:
                 self.init_read = False
+                self._restore_slot_reads(left_out)
                 if boxes:
                     gcmd.respond_info("QIDI's start-up Box RFID read finished after %.0f s."
                                       % (self.reactor.monotonic() - start,))
 
         def cmd_INIT_RFID_READ(gcmd):
+            self._watch_inlets_from_now()
             if self._install_running():
                 logging.info("vo_box_rfid: a Valve Oil install is running; %s left out", INIT_READ)
                 gcmd.respond_info("Valve Oil is installing, so QIDI's start-up Box RFID read is skipped. "
@@ -1372,6 +1392,110 @@ class BoxRfid:
             # and not after a shutdown.
             self.reactor.register_timer(retry, self.reactor.monotonic() + INIT_READ_POLL)
         gcode.register_command(INIT_READ, cmd_INIT_RFID_READ, desc=getattr(gcode, "gcode_help", {}).get(INIT_READ))
+
+    # ------------------------------------------------- start-up read of untagged slots
+    def _variables(self):
+        return getattr(self.printer.lookup_object("save_variables", None), "allVariables", None) or {}
+
+    def _untagged(self):
+        slots = self._variables().get(UNTAGGED_SLOTS)
+        if not isinstance(slots, (list, tuple)):
+            return set()
+        return {slot for slot in slots if isinstance(slot, int) and 0 <= slot < 16}
+
+    def _save_untagged(self, slots):
+        if slots == self._untagged():
+            return
+        save_vars = self.printer.lookup_object("save_variables", None)
+        if save_vars is None:
+            return
+        gcode = self.printer.lookup_object("gcode")
+        save_vars.cmd_SAVE_VARIABLE(gcode.create_gcode_command(
+            "SAVE_VARIABLE", "SAVE_VARIABLE", {"VARIABLE": UNTAGGED_SLOTS, "VALUE": repr(sorted(slots))}))
+
+    def _inlet(self, slot):
+        """The slot's inlet sensor (QIDI's r_endstop_state: 0 with filament), or None without one."""
+        state = getattr(self.printer.lookup_object("box_stepper slot%d" % (slot,), None), "r_endstop_state", None)
+        return state if state in (0, 1) else None
+
+    def _note_read(self, slot, tag):
+        """A slot read that named TAG, or no tag with None: only a tagless read with filament at the inlet keeps
+        the slot out of the next start-up read."""
+        untagged = self._untagged()
+        inlet = self._inlet(slot)
+        if tag is None and inlet == 0:
+            untagged.add(slot)
+            self.inlets_seen[slot] = inlet
+        else:
+            untagged.discard(slot)
+        self._save_untagged(untagged)
+
+    def _leave_out_untagged(self, gcmd):
+        """Before QIDI's start-up read: hide the slot read of each slot that read no tag and still has its filament,
+        and say which. Returns what _restore_slot_reads puts back."""
+        if not self._variables().get("auto_init_detect"):
+            return []
+        left_out = []
+        for slot in sorted(self._untagged()):
+            stepper = self.printer.lookup_object("box_stepper slot%d" % (slot,), None)
+            if stepper is None or self._inlet(slot) != 0 or not hasattr(stepper, SLOT_READ):
+                continue
+            own = vars(stepper).get(SLOT_READ) if hasattr(stepper, "__dict__") else None
+
+            def left_out_read(*args, slot=slot):
+                # True: QIDI's start-up read stops at the first slot read that returns a false value.
+                logging.info("vo_box_rfid: start-up read leaves out slot %s, which read no tag", slot_label(slot))
+                return True
+            try:
+                setattr(stepper, SLOT_READ, left_out_read)
+            except (AttributeError, TypeError):
+                continue
+            left_out.append((stepper, slot, own))
+        if left_out:
+            gcmd.respond_info("QIDI's start-up Box RFID read leaves out %s: the last read found no spool tag, and the "
+                              "filament hasn't left the slot since. If you changed a spool there with the printer off, "
+                              "read its tag from the slot." % (", ".join(slot_label(slot) for _, slot, _ in left_out),))
+        return left_out
+
+    def _restore_slot_reads(self, left_out):
+        for stepper, slot, own in left_out:
+            try:
+                if own is None:
+                    delattr(stepper, SLOT_READ)
+                else:
+                    setattr(stepper, SLOT_READ, own)
+            except (AttributeError, TypeError):
+                logging.exception("vo_box_rfid: slot %s's read couldn't be put back", slot_label(slot))
+
+    def _watch_inlets_from_now(self):
+        if self.watching_inlets:
+            return
+        self.watching_inlets = True
+        # vo-actor: watches the inlets of slots that read no tag, every second from the start-up read on; it only
+        # saves vo_box_untagged_slots.
+        self.reactor.register_timer(self._watch_inlets, self.reactor.monotonic())
+
+    def _watch_inlets(self, eventtime):
+        try:
+            untagged = self._untagged()
+            for slot in list(self.inlets_seen):
+                if slot not in untagged:
+                    del self.inlets_seen[slot]
+            changed = set()
+            for slot in untagged:
+                inlet = self._inlet(slot)
+                seen = self.inlets_seen.setdefault(slot, inlet)
+                if inlet != seen:
+                    changed.add(slot)
+            if changed:
+                logging.info("vo_box_rfid: %s changed filament; the start-up read reads it again",
+                             ", ".join(slot_label(slot) for slot in sorted(changed)))
+                for slot in changed:
+                    del self.inlets_seen[slot]
+                self._save_untagged(untagged - changed)
+        except Exception:
+            logging.exception("vo_box_rfid: watching untagged slots' inlets failed")
+        return eventtime + INLET_WATCH
 
     def _install_running(self):
         """True while SKIP_INIT_READ holds this boot's ID; a marker from an earlier boot skips nothing."""
@@ -1431,6 +1555,11 @@ class BoxRfid:
                     and uids[-1] == uids[-2] else (None, None)
                 if accepted and uid is None:
                     logging.info("vo_box_rfid: slot %s's read wasn't confirmed by one tag", slot_label(slot))
+                try:
+                    self._note_read(slot, uid)
+                except Exception:
+                    logging.exception("vo_box_rfid: slot %s's read wasn't saved for the start-up read",
+                                      slot_label(slot))
                 try:
                     profile = reader.spool_profile() if uid else None
                     self.printer.send_event(SLOT_READ_EVENT, slot, uid, uid_hex, profile)
