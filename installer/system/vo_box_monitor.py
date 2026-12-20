@@ -14,6 +14,12 @@ so moving a Box to another USB port doesn't renumber the Boxes. It waits while a
 firmware update runs, or a board operation awaits its rescue, and while the printer is busy it says so in a status file
 Klipper's printer warnings read.
 
+A Box whose firmware lacks a command box.cfg has Klipper configure on it stops Klipper at its start, and with it every
+other Box and the printer. box.cfg lists only Boxes whose USB product names firmware Klipper can use in the printer's
+layout (CAN_USE). The monitor leaves any other Box out, numbered after the Boxes box.cfg lists, and names it in the
+same status file, so Klipper starts with the other Boxes and its printer warnings say which Box was left out and why.
+box-firmware.sh reads and flashes a Box left out as it does any other (installer/runtime/box_firmware.py).
+
 The installer's firmware update loads this file to write box.cfg after QIDI's package resets it (box_config.py).
 """
 import fcntl
@@ -42,6 +48,13 @@ WAIT_FOR = (".vo_firmware_update_pending.json", ".vo_recovery_required",
             ".vo_mainboard_firmware_pending.json")
 SCHEMA = 1
 MAX_BOXES = 5
+# The USB products of the Box firmware Klipper can use, for each layout. Firmware without a command box.cfg configures
+# stops Klipper at its start. In the other printers' layout QIDI's box_autofeed configures its auto-feed commands
+# (mcb_config, mcb_*, set_limit_a) on every Box and buttons_irq irq_button_query on the last, which QIDI's 02.03.01.21
+# added (openspec/observations/qidi-box/mcu-firmware.md). QIDI_BOX_V2_1.2.1 is QIDI's 02.03.01.21 and every Valve Oil
+# build, and QIDI_BOX_V2_1.1.3 QIDI's 02.03.01.13, which has only the commands the Q2's layout configures.
+CAN_USE = ("QIDI_BOX_V2_1.2.1",)
+CAN_USE_Q2 = CAN_USE + ("QIDI_BOX_V2_1.1.3",)
 SETTLE_SECONDS = 5.0
 POLL_SECONDS = 0.5
 WAIT_SECONDS = 10.0
@@ -267,6 +280,22 @@ def is_box(name):
     return name.startswith(prefix) and (name[len(prefix):].startswith("02.03") or "QIDI_BOX_V" in name)
 
 
+def usb_product(path):
+    """The USB product in a /dev/serial/by-id name, usb-Klipper_<product>_<serial>-if<N>, or None."""
+    name = os.path.basename(path)
+    stem, separator, interface = name.rpartition("-if")
+    prefix = "usb-Klipper_"
+    if not separator or not interface.isdigit() or not stem.startswith(prefix):
+        return None
+    product = stem[len(prefix):].rpartition("_")[0]
+    return product or None
+
+
+def klipper_can_use(path, extras=EXTRAS_TEMPLATE):
+    """Whether Klipper can start with this Box in box.cfg in the layout `extras` belongs to, as its USB product says."""
+    return usb_product(path) in (CAN_USE_Q2 if extras is Q2_EXTRAS_TEMPLATE else CAN_USE)
+
+
 def connected(by_id=SERIAL_BY_ID):
     try:
         names = os.listdir(by_id)
@@ -372,19 +401,39 @@ def seed(printer_data):
     return record
 
 
+def owned(text, extras=EXTRAS_TEMPLATE):
+    """Whether box.cfg is in a layout Valve Oil writes, so the monitor keeps it. On a Q2, a file in the other printers'
+    layout, as written while nothing told the printer, is written again in the Q2's."""
+    return any(parse(text, layout) is not None for layout in (extras, EXTRAS_TEMPLATE))
+
+
+def split(record, boxes, extras=EXTRAS_TEMPLATE):
+    """(the record with every Box box.cfg lists numbered, those Boxes in number order, and (number, Box) for each Box
+    left out because Klipper can't use its firmware, numbered after them). A Box left out takes no number in the
+    record: it keeps a recorded one as a disconnected Box does, and a new one gets the lowest free number once Klipper
+    can use it, the number it was told by while it was left out."""
+    numbers, listed = number_boxes(record, [box for box in boxes if klipper_can_use(box, extras)])
+    first = min(len(listed), MAX_BOXES) + 1
+    left = sorted(box for box in boxes if not klipper_can_use(box, extras))
+    return numbers, listed, [(first + index, box) for index, box in enumerate(left)]
+
+
 def plan(printer_data, boxes, extras=EXTRAS_TEMPLATE):
-    """(the record, box.cfg as it is, box.cfg for these Boxes, or None to leave a file in another layout). On a Q2, a
-    file in the other printers' layout, as written while nothing told the printer, is written again in the Q2's."""
-    record, ordered = number_boxes(seed(printer_data), boxes)
+    """(the record, box.cfg as it is, box.cfg for these Boxes, or None to leave a file in another layout, and the Boxes
+    left out as split gives them; none for a file in another layout)."""
+    record, listed, left = split(seed(printer_data), boxes, extras)
     current = read_text(os.path.join(printer_data, BOX_CFG))
-    known = any(parse(current, layout) is not None for layout in (extras, EXTRAS_TEMPLATE))
-    return record, current, (generate(ordered, extras) if known else None)
+    if not owned(current, extras):
+        return record, current, None, []
+    return record, current, generate(listed, extras), left
 
 
 def write_config(printer_data, boxes, extras=EXTRAS_TEMPLATE):
-    """Write box.cfg for these Boxes when it would change, and return whether it did."""
-    record, current, wanted = plan(printer_data, boxes, extras)
+    """Write box.cfg for these Boxes when it would change, and name the Boxes left out in the status file. Returns
+    whether box.cfg was written."""
+    record, current, wanted, left = plan(printer_data, boxes, extras)
     save_record(printer_data, record)
+    publish(printer_data, left_out=left)
     if wanted is None or wanted == current:
         return False
     path = os.path.join(printer_data, BOX_CFG)
@@ -510,9 +559,21 @@ def restart_klipper(moonraker=MOONRAKER):
         pass
 
 
-def publish_waiting(printer_data, reason, boxes):
-    _write(os.path.join(printer_data, STATE),
-           json.dumps({"schema": SCHEMA, "waiting": {"reason": reason, "boxes": len(boxes)}}) + "\n")
+def publish(printer_data, waiting=None, left_out=()):
+    """Say in the status file what Klipper's printer warnings show, which is a Box change waiting for the printer to be
+    idle (waiting: (reason, Boxes)) and each Box left out (left_out: (number, Box)) by its number and USB product, not
+    its serial number. With neither, the file goes."""
+    value = {"schema": SCHEMA}
+    if waiting is not None:
+        value["waiting"] = {"reason": waiting[0], "boxes": len(waiting[1])}
+    if left_out:
+        value["left_out"] = [{"number": number, "product": usb_product(box) or os.path.basename(box)}
+                             for number, box in left_out]
+    path = os.path.join(printer_data, STATE)
+    if len(value) == 1:
+        _remove(path)
+    elif read_text(path) != json.dumps(value) + "\n":
+        _write(path, json.dumps(value) + "\n")
 
 
 def settle(boxes_now, *, clock, sleep):
@@ -533,7 +594,7 @@ def run(printer_data=PRINTER_DATA, *, boxes_now=connected, busy=printer_busy, re
         sleep(max(0.0, BOOT_SECONDS - uptime()))
     if keep_mcu_id(printer_data, by_id):
         say("MCU_ID.cfg now names the mainboard connected.")
-    waiting = None
+    waiting, said = None, set()
     while True:
         work = board_work(printer_data)
         if work:
@@ -544,15 +605,20 @@ def run(printer_data=PRINTER_DATA, *, boxes_now=connected, busy=printer_busy, re
             continue
         boxes = settle(boxes_now, clock=clock, sleep=sleep)
         extras = extras_template(printer_data, manifest)
-        record, current, wanted = plan(printer_data, boxes, extras)
+        record, current, wanted, left = plan(printer_data, boxes, extras)
+        for number, box in left:
+            if (number, box) not in said:
+                say("Box %d is left out of box.cfg, since its firmware (%s) isn't one Klipper can use here." % (
+                    number, usb_product(box) or os.path.basename(box)))
+                said.add((number, box))
         if wanted is None:
             save_record(printer_data, record)
-            _remove(os.path.join(printer_data, STATE))
+            publish(printer_data)
             return "box.cfg isn't in QIDI's layout, so it was left alone"
         if wanted == current:
             save_record(printer_data, record)
-            _remove(os.path.join(printer_data, STATE))
-            return "box.cfg already lists the Boxes"
+            publish(printer_data, left_out=left)
+            return "box.cfg already lists the Boxes" + _left_out_note(left)
         try:
             reason = busy()
         except (OSError, ValueError, KeyError, urllib.error.URLError) as exc:
@@ -561,14 +627,13 @@ def run(printer_data=PRINTER_DATA, *, boxes_now=connected, busy=printer_busy, re
             if reason != waiting:
                 say("A Box change waits: %s." % reason)
                 waiting = reason
-                publish_waiting(printer_data, reason, boxes)
+                publish(printer_data, (reason, boxes), left)
             sleep(WAIT_SECONDS)
             continue
         # An installer run or board operation may have started while the printer was checked.
         if board_work(printer_data) or boxes_now() != boxes:
             continue
         write_config(printer_data, boxes, extras)
-        _remove(os.path.join(printer_data, STATE))
         while True:
             try:
                 restart()
@@ -577,7 +642,13 @@ def run(printer_data=PRINTER_DATA, *, boxes_now=connected, busy=printer_busy, re
                 # box.cfg is written; Klipper loads it once restarted after the print.
                 say("Klipper's restart for the Box change waits: %s." % exc)
                 sleep(WAIT_SECONDS)
-        return "box.cfg now lists %d Box%s; Klipper restarted" % (len(boxes), "" if len(boxes) == 1 else "es")
+        listed = min(len(boxes) - len(left), MAX_BOXES)
+        return "box.cfg now lists %d Box%s; Klipper restarted%s" % (listed, "" if listed == 1 else "es",
+                                                                     _left_out_note(left))
+
+
+def _left_out_note(left):
+    return "".join("; Box %d is left out" % number for number, _ in left)
 
 
 def _uptime():

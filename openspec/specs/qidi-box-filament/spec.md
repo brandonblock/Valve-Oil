@@ -672,7 +672,7 @@ On the Q2 and Q2C, whose Box feeds faster when its buffer runs low only while QI
 - **THEN** QIDI's pause turns buffer monitoring off and QIDI's resume turns it on again, as on stock
 
 ### Requirement: Valve Oil writes box.cfg for USB Boxes
-Valve Oil SHALL stop the touchscreen app from writing `box.cfg` or `MCU_ID.cfg` or restarting Klipper for the Boxes, and SHALL write `box.cfg` itself in the layout the printer's own touchscreen app writes for the USB Boxes connected and `MCU_ID.cfg` in the app's form for the mainboard connected.
+Valve Oil SHALL stop the touchscreen app from writing `box.cfg` or `MCU_ID.cfg` or restarting Klipper for the Boxes, and SHALL write `box.cfg` itself in the layout the printer's own touchscreen app writes for the USB Boxes connected whose firmware Klipper can use, and `MCU_ID.cfg` in the app's form for the mainboard connected. A USB Box whose firmware Klipper can't use MUST NOT stop Klipper from starting with the other Boxes.
 
 #### Scenario: The touchscreen app starts or sees a Box
 - **WHEN** the patched app starts, or a USB Box connects or disconnects
@@ -698,9 +698,17 @@ Valve Oil SHALL stop the touchscreen app from writing `box.cfg` or `MCU_ID.cfg` 
 - **THEN** Valve Oil writes the Q2's layout on a 480x272 touchscreen and the other printers' layout on any other, or when the screen's size can't be read
 - **AND** on a Q2, a `box.cfg` written in the other printers' layout meanwhile is written again in the Q2's once the printer can be told
 
+#### Scenario: A Box whose firmware Klipper can't use
+- **WHEN** a USB Box is connected whose USB product names firmware lacking a command `box.cfg` configures on every Box in the printer's layout, which is anything but QIDI's `02.03.01.21` and Valve Oil's builds in the other printers' layout, whose auto-feed those added, and also QIDI's `02.03.01.13` in the Q2's
+- **THEN** `box.cfg` leaves it out, so Klipper starts with the other Boxes, and while Klipper runs a printer warning, which Valve Oil UI shows and the VO screen shows on its Box tab, names the Box, numbered after the Boxes `box.cfg` lists, with its USB product, and says to run `box-firmware.sh install` for it, or once a read found it unsupported, that its own firmware warning links the support issue
+- **AND** it takes no number in the Box record: a recorded Box keeps its number as a disconnected Box does, and a new one gets the lowest free number once it runs firmware Klipper can use
+- **AND** a `box.cfg` that lists it, as written before this rule, is written without it and Klipper restarted as for any Box change, so only while no print runs or is paused, and at once when Klipper stopped on that Box and reports no print
+- **AND** while a print runs or is paused, connecting or disconnecting such a Box changes neither `box.cfg` nor Klipper, and its warning comes and goes without a Klipper restart
+- **AND** the monitor names it again at each run, so the warning survives a restart of the monitor, Moonraker, or Klipper, and goes once the Box is disconnected or listed
+
 #### Scenario: box.cfg in another layout
 - **WHEN** `box.cfg` is neither in the layout the patched app writes nor lists no Box, such as a file edited by hand
-- **THEN** Valve Oil leaves it as it is and restarts nothing
+- **THEN** Valve Oil leaves it as it is, leaves no Box out of it, and restarts nothing
 
 #### Scenario: Unreviewed touchscreen app
 - **WHEN** Valve Oil is installed and the touchscreen app on disk isn't a reviewed build, or isn't running, as with the VO screen on the touchscreen

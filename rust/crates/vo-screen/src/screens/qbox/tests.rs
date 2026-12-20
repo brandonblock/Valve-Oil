@@ -274,6 +274,61 @@ fn external_spool_without_a_box() {
 }
 
 #[test]
+fn a_box_left_out_of_box_cfg_gets_a_tab_with_vo_uis_warning() {
+    // Issue #836: the Box monitor leaves out a Box whose firmware Klipper can't use, and `vo_printer_warnings` names
+    // it, as VO UI shows it.
+    let (mut s, mut v) = load("box-left-out.json");
+    let b = model::derive(&s);
+    let out = model::LeftOut { number: 2, product: "QIDI_BOX_V1_1.1.1".into(), support: false };
+    assert_eq!(b.left_out, vec![out]);
+    assert_eq!((unit(&b, &v.qbox), selected(&b, &v.qbox)), (2, None));
+    let shown = texts(&s, &v).join(" ");
+    for text in ["Box 2 is left out because of its firmware.", "QIDI_BOX_V1_1.1.1", "./box-firmware.sh"] {
+        assert!(shown.contains(text), "{text}: {shown}");
+    }
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::Unit(1).into()) && offered.contains(&BoxAction::Select(EXTERNAL_SLOT).into()));
+    assert!(!offered.iter().any(|a| matches!(a, Action::Box(BoxAction::Select(i)) if *i != EXTERNAL_SLOT)), "no slots");
+    // The external spool's panel takes the card's place, and Box 2's tab goes back to the card.
+    act(&mut v, &mut s, BoxAction::Select(EXTERNAL_SLOT));
+    assert_eq!((unit(&b, &v.qbox), selected(&b, &v.qbox)), (2, Some(EXTERNAL_SLOT)));
+    assert!(!texts(&s, &v).join(" ").contains("left out"));
+    assert!(targets(&s, &v).contains(&BoxAction::Unit(2).into()));
+    act(&mut v, &mut s, BoxAction::Unit(2));
+    assert!(texts(&s, &v).join(" ").contains("left out"));
+    act(&mut v, &mut s, BoxAction::Unit(1));
+    assert_eq!(selected(&model::derive(&s), &v.qbox), Some(1), "Box 1's slots as before");
+
+    // Once a read found firmware Valve Oil can't update yet, the card says where the support issue is.
+    let (mut s, v) = load("box-left-out-only.json");
+    let b = model::derive(&s);
+    assert_eq!((b.base.box_count, unit(&b, &v.qbox)), (0, 1));
+    let shown = texts(&s, &v).join(" ");
+    assert!(shown.contains("Box 1's firmware warning links a prefilled support issue"), "{shown}");
+    assert!(!shown.contains("box-firmware.sh"));
+    for language in ["hu", "ru", "zh", "ja"] {
+        s.system.prefs.language = crate::data::i18n::Language::from_value(&json!(language));
+        let shown = texts(&s, &v).join(" ");
+        assert!(shown.contains("QIDI_BOX_V2_1.1.3") && !shown.contains("left out"), "{language}: {shown}");
+    }
+
+    // Flashed, the Box is in box.cfg under the same number, and its warning goes.
+    let (mut s, v) = load("box-left-out.json");
+    s.printer.merge(&json!({"vo_printer_warnings": {"warnings": []}}));
+    let b = model::derive(&s);
+    assert!(b.left_out.is_empty());
+    assert_eq!(unit(&b, &v.qbox), 1, "Box 2 isn't a Box any more");
+    assert!(!targets(&s, &v).contains(&BoxAction::Unit(2).into()));
+    // A Box numbered within box.cfg's isn't taken for one left out, and nothing shows while Klipper isn't ready.
+    let (mut s, _) = load("box-left-out.json");
+    s.printer.merge(&json!({"vo_printer_warnings": {"warnings": [{"id": "box_left_out_box1", "product": "X"}]}}));
+    assert!(model::derive(&s).left_out.is_empty());
+    let (mut s, _) = load("box-left-out.json");
+    s.printer.klippy = crate::data::printer::Klippy::Startup;
+    assert!(model::derive(&s).left_out.is_empty());
+}
+
+#[test]
 fn every_box_page_draws() {
     for name in [
         "box.json",

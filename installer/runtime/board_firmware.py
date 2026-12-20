@@ -256,6 +256,14 @@ def reported_versions(paths, names, urlopen) -> dict[str, str | None]:
         return dict.fromkeys(names)
 
 
+def klipper_versions(paths, names, urlopen, boxes) -> dict[str, str | None]:
+    """reported_versions, with none for a Box left out of box.cfg: Klipper doesn't have it, and a version under its
+    name would be another Box's."""
+    versions = reported_versions(paths, names, urlopen)
+    versions.update({f"box{box.number}": None for box in boxes if box.left_out and f"box{box.number}" in versions})
+    return versions
+
+
 def board_names(paths, printer, boxes) -> dict[str, str]:
     """Each board this release manages on `printer` (thr, mcu, box<N>) -> its Klipper MCU object name."""
     managed = managed_boards(paths.bundle_root, printer)
@@ -319,7 +327,7 @@ def read_boards(
     kinds = {name: "box" if name.startswith("box") else name for name in names}
     manifests = {kind: load_board_manifest(paths.bundle_root, kind, printer) for kind in set(kinds.values())}
     pinned = {kind: pinned_board_image(paths.bundle_root, printer, kind) for kind in manifests}
-    versions = reported_versions(paths, names, urlopen)
+    versions = klipper_versions(paths, names, urlopen, boxes)
     previous = None if new_install else load_board_admission(paths)
     not_ready = None
     if previous is not None and not dry_run and not any(versions.values()):
@@ -331,7 +339,7 @@ def read_boards(
         except ThrFirmwareError as exc:
             not_ready = exc.message  # what a read would stop on too, after the same wait
         else:
-            versions = reported_versions(paths, names, urlopen)
+            versions = klipper_versions(paths, names, urlopen, boxes)
     release = manifest.package.version
     held = held_boxes(paths, release)
     statuses: dict[str, BoardStatus] = {}
@@ -765,12 +773,13 @@ def _reported_box_version(printer) -> str | None:
 
 def box_note(status: BoardStatus, printer) -> str | None:
     """For a Box this release doesn't admit that reports another version than QIDI's firmware carries, such as the
-    board maker's own build on a Box QIDI's update never reached: updating it from the touchscreen may be all it needs."""
+    board maker's own build on a Box QIDI's update never reached. QIDI's touchscreen app, whose firmware page would
+    update it, doesn't run while Valve Oil is installed, and Valve Oil flashes only what it admits."""
     target = printer.target_firmware.board_version("box")
     if status.kind == "box" and status.state in UNADMITTED_STATES and status.version not in (
             None, target, _reported_box_version(printer)):
-        return (f"QIDI firmware {printer.target_firmware.version} carries Box firmware {target}; update this Box from "
-                "the touchscreen's firmware page.")
+        return (f"QIDI firmware {printer.target_firmware.version} carries Box firmware {target}, and this Box runs "
+                f"other firmware, {status.version}. Valve Oil can update it once a release supports what it runs.")
     return None
 
 
@@ -931,9 +940,8 @@ def support_message(status: BoardStatus, printer) -> str:
     if status.report:
         parts.append(f"Its shareable report is {status.report}, also {_log_report_name(status)} in the Logs of Fluidd "
                      "and Valve Oil; keep the .bin files beside it private.")
-    parts.append(("If it still isn't supported after that, open" if note else "To get it supported, open")
-                 + " this prefilled support issue. It fills in the printer, its firmware, and the board's report; "
-                 "the form also asks how the board got its firmware: "
+    parts.append("To get it supported, open this prefilled support issue. It fills in the printer, its firmware, and "
+                 "the board's report; the form also asks how the board got its firmware: "
                  + (status.issue_url or ISSUE_FORM + "?template=" + ISSUE_TEMPLATE))
     return " ".join(parts)
 

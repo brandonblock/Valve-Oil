@@ -498,7 +498,7 @@ describe('voStatusView updateNow', () => {
 describe('voStatusView boards', () => {
   const board = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, state, firmware: '1.0.2', ...extra })
   const closedLoopDetail = 'The closed-loop motor drivers were not updated: Valve Oil doesn\'t update them yet, so they keep their firmware (X 03.01.01, Y 03.01.01). Update the motor drivers from the touchscreen\'s firmware page to install it.'
-  const boxNote = "QIDI firmware 01.01.08.01 carries Box firmware 1.0.5; update this Box from the touchscreen's firmware page."
+  const boxNote = 'QIDI firmware 01.01.08.01 carries Box firmware 1.0.5, and this Box runs other firmware, 1.0.2. Valve Oil can update it once a release supports what it runs.'
   const thrItem = { kind: 'board', version: '1.0.4', current: '1.0.2', board: 'thr', blocked_by: [] }
 
   const waitingDetail = 'will be updated after the QIDI firmware update to 01.01.08.01'

@@ -158,6 +158,9 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     ("vo_load_alert", &["pause"]),
     // Tune's notice while quiet hours slow the print, not whether they're active between prints.
     (crate::screens::print_flow::tune::QUIET_HOURS, &["slowing", "speed"]),
+    // Valve Oil's setup warnings: Calibration's input shaper warning, and the Box tab's Boxes left out of box.cfg.
+    // They change only when a warning comes or goes.
+    ("vo_printer_warnings", &["warnings"]),
     // Whether a Box step's flow recovery is wiping the nozzle ("Purging").
     ("vo_box_flow_recovery", &["wiping"]),
     // The slots a print uses and the slots being moved, not the slots waiting their turn.
@@ -210,13 +213,13 @@ const SUBSCRIBE_MOVES: &[(&str, &[&str])] = &[
 ];
 
 /// Objects subscribed only while Calibration shows: whether Klipper is busy or homed, a pending save, what says a
-/// calibration is saved or needed, the saved mesh profiles among them, and Bed screws' results.
+/// calibration is saved or needed (with `vo_printer_warnings`, subscribed always), the saved mesh profiles among them,
+/// and Bed screws' results.
 const SUBSCRIBE_CALIBRATION: &[(&str, &[&str])] = &[
     ("idle_timeout", &["state"]),
     ("toolhead", &["homed_axes"]),
     ("configfile", &["save_config_pending"]),
     ("vo_macro_status", &["input_shaper"]),
-    ("vo_printer_warnings", &["warnings"]),
     ("vo_phase_correction", &["supported", "active", "phase", "motors"]),
     // Chopper tuning's step: whether it applies, each motor's state, and a session's motor, stage and progress.
     ("vo_chopper_tuning", &["supported", "phase", "stage", "motor", "progress", "motors"]),
@@ -618,6 +621,14 @@ mod tests {
         let mut p = Printer::default();
         p.set_objects(&json!({"objects": ["webhooks", "heater_generic heater_box1", "extruder", "heater_bed", "heater_generic chamber", "fan_generic auxiliary_cooling_fan", "motion_report", "gcode_move", "virtual_sdcard", "box_stepper slot0", "gcode_macro T0", "toolhead", "idle_timeout"]}));
         p
+    }
+
+    #[test]
+    fn printer_warnings_are_read_on_every_page() {
+        // Calibration's input shaper warning, and the Box tab's Boxes left out of box.cfg.
+        let mut p = Printer::default();
+        p.set_objects(&json!({"objects": ["webhooks", "vo_printer_warnings"]}));
+        assert_eq!(p.subscription()["objects"]["vo_printer_warnings"], json!(["warnings"]));
     }
 
     #[test]

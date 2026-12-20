@@ -215,6 +215,12 @@ The VO screen SHALL show each QIDI Box slot's filament, color, and state as VO U
 - **WHEN** an operator writes a tag as OpenSpool in VO UI, then opens a tag write on the VO screen
 - **THEN** the VO screen's write starts on OpenSpool, as each write in either starts on the format last written from either, or QIDI before any
 
+#### Scenario: A Box left out of box.cfg
+- **WHEN** Klipper runs while Valve Oil's printer warnings name a USB Box left out of `box.cfg` because Klipper can't use its firmware
+- **THEN** the Box tab gives that Box a marked tab, the only one with no Box in `box.cfg`, whose card says what VO UI's warning says in the VO screen's language
+- **AND** where VO UI's warning sends the operator to the support issue its Box firmware warning links, the card says to open it from that warning in VO UI, since the VO screen shows no link
+- **AND** the external spool's chip still opens its panel, and the tab and card go once the warning does
+
 ### Requirement: Klipper's stop reason on the touchscreen
 When Klipper stops with an error, the VO screen SHALL show Klipper's own message and the action that restarts it.
 

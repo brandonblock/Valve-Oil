@@ -157,7 +157,7 @@ def _assess_boards(paths, *, manifest, printer, firmware, urlopen, resolve_usb):
     kinds = {name: "box" if name.startswith("box") else name for name in names}
     manifests = {kind: load_board_manifest(paths.bundle_root, kind, printer) for kind in set(kinds.values())}
     pinned = {kind: pinned_board_image(paths.bundle_root, printer, kind) for kind in manifests}
-    versions = board_firmware.reported_versions(paths, names, urlopen)
+    versions = board_firmware.klipper_versions(paths, names, urlopen, boxes)
     previous = load_board_admission(paths)
     held = held_boxes(paths, manifest.package.version)
     findings = []
@@ -181,6 +181,13 @@ def _assess_boards(paths, *, manifest, printer, firmware, urlopen, resolve_usb):
             if state not in UNADMITTED_STATES:
                 status = replace(status, report=None, issue_url=None)
             need = NONE if state in UNADMITTED_STATES else _flash_or_wait(status, printer, firmware, paths)
+        elif version is None and box is not None and box.left_out:
+            # Left out of box.cfg, since Klipper can't use its firmware. Read it, as a Box on another version is, to see
+            # whether this release can flash it.
+            status = BoardStatus(name, UNREAD, detail=f"{box.label} is left out of box.cfg, since its firmware isn't "
+                                                      "one Klipper can use on this printer. It is read before it is "
+                                                      "updated.")
+            need = READ
         elif version is None:
             # Klipper isn't ready or doesn't see the board: what was known stays.
             status, need = prior or BoardStatus(name, UNREAD, detail="Klipper doesn't report this board."), NONE
