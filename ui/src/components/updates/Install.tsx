@@ -132,7 +132,9 @@ export function InstallStepsCard({ progress, onDismiss }: { progress: VoStatusPr
           <span className="flex-1 font-medium text-warn">{t('updates.install.dont_turn_off')}</span>
         ) : (
           <span className="flex-1 text-ink-2">
-            {progress.state === 'interrupted' ? t('updates.install.interrupted_body') : t('updates.install.failed_body')}
+            {progress.state !== 'interrupted'
+              ? t('updates.install.failed_body')
+              : progress.origin === 'ssh' ? t('updates.install.interrupted_body') : t('updates.install.interrupted_finish')}
           </span>
         )}
         {progress.log && (

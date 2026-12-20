@@ -5,7 +5,7 @@
 //! SSH connection, and the OOM killer then killed OctoEverywhere, the biggest single process, mostly swapped out.
 //! Klipper's `Stats` lines show the fall but not who caused it. Once a second this thread reads `/proc/meminfo`. When
 //! available memory is low, or falls fast toward low, it writes a snapshot to [`LOG`]: the time, available and free
-//! memory, swap used and free, and the process names and then the single processes holding the most memory and growing
+//! memory, swap used and free, the kernel's memory it can't free, and the process names and then the single processes holding the most memory and growing
 //! the most, resident and swapped, with how much each grew since a baseline taken before the fall. It writes one
 //! snapshot when an event starts, one more if memory falls a good deal further, and a line when memory has recovered,
 //! with the lowest point and how long it lasted.
@@ -79,6 +79,9 @@ pub struct Meminfo {
     pub free: u64,
     pub swap_total: u64,
     pub swap_free: u64,
+    /// SUnreclaim: the kernel's slab that it can't free, 25 to 30 MB on a printer that is well. #837's Plus 5 held
+    /// about 250 MB after 7 days up, and only a restart gave it back. 0 when `/proc/meminfo` doesn't give it.
+    pub unreclaimable: u64,
 }
 
 impl Meminfo {
@@ -87,7 +90,7 @@ impl Meminfo {
     }
 }
 
-/// `/proc/meminfo`'s MemAvailable, MemFree, SwapTotal, and SwapFree; None without MemAvailable.
+/// `/proc/meminfo`'s MemAvailable, MemFree, SwapTotal, SwapFree, and SUnreclaim; None without MemAvailable.
 pub fn parse_meminfo(text: &[u8]) -> Option<Meminfo> {
     let mut info = Meminfo::default();
     let mut available = false;
@@ -100,6 +103,7 @@ pub fn parse_meminfo(text: &[u8]) -> Option<Meminfo> {
             b"MemFree" => &mut info.free,
             b"SwapTotal" => &mut info.swap_total,
             b"SwapFree" => &mut info.swap_free,
+            b"SUnreclaim" => &mut info.unreclaimable,
             _ => continue,
         };
         let Some(value) = number(&line[colon + 1..]) else {
@@ -620,7 +624,7 @@ impl Watcher {
         let started = Instant::now();
         self.heading(unix);
         let _ = writeln!(self.text, "{title}");
-        let _ = writeln!(
+        let _ = write!(
             self.text,
             "Available {} MB, free {} MB. Swap {} MB used and {} MB free of {} MB.",
             megabytes(info.available),
@@ -629,6 +633,14 @@ impl Watcher {
             megabytes(info.swap_free),
             megabytes(info.swap_total)
         );
+        if info.unreclaimable > 0 {
+            let _ = write!(
+                self.text,
+                " The kernel holds {} MB it can't free.",
+                megabytes(info.unreclaimable)
+            );
+        }
+        let _ = writeln!(self.text);
         if let Err(error) = self.proc_fs.walk(&mut self.current, true) {
             let _ = writeln!(self.text, "The processes couldn't be read: {error}\n");
             return;
@@ -934,14 +946,16 @@ mod tests {
             free: 4 * MB,
             swap_total: 236 * MB,
             swap_free: 200 * MB,
+            unreclaimable: 0,
         }
     }
 
     #[test]
-    fn meminfo_gives_available_free_and_swap() {
+    fn meminfo_gives_available_free_swap_and_what_the_kernel_cant_free() {
         let text = b"MemTotal:         497584 kB\nMemFree:           19212 kB\nMemAvailable:     158112 kB\n\
             Buffers:            1024 kB\nSwapCached:         2048 kB\nSwapTotal:        241660 kB\n\
-            SwapFree:         180000 kB\nHugePages_Total:       0\n";
+            SwapFree:         180000 kB\nSReclaimable:      13620 kB\nSUnreclaim:       257608 kB\n\
+            HugePages_Total:       0\n";
         let info = parse_meminfo(text).unwrap();
         assert_eq!(
             info,
@@ -949,7 +963,8 @@ mod tests {
                 available: 158_112,
                 free: 19_212,
                 swap_total: 241_660,
-                swap_free: 180_000
+                swap_free: 180_000,
+                unreclaimable: 257_608,
             }
         );
         assert_eq!(info.swap_used(), 61_660);
@@ -1117,7 +1132,8 @@ mod tests {
         process_tree(&dir, &before);
         fs::write(
             dir.join("meminfo"),
-            "MemFree: 3000 kB\nMemAvailable: 40000 kB\nSwapTotal: 241660 kB\nSwapFree: 117000 kB\n",
+            "MemFree: 3000 kB\nMemAvailable: 40000 kB\nSwapTotal: 241660 kB\nSwapFree: 117000 kB\n\
+             SUnreclaim: 24576 kB\n",
         )
         .unwrap();
         watcher.tick();
@@ -1128,7 +1144,8 @@ mod tests {
             lines[1..15],
             [
                 "Available memory fell 156.2 MB in 0 s, to 39.1 MB.",
-                "Available 39.1 MB, free 2.9 MB. Swap 121.7 MB used and 114.3 MB free of 236.0 MB.",
+                "Available 39.1 MB, free 2.9 MB. Swap 121.7 MB used and 114.3 MB free of 236.0 MB. The kernel holds \
+                 24.0 MB it can't free.",
                 "Programs holding the most memory, by process name, and the change over the last 0 s:",
                 "  PROCESSES   RSS MB  SWAP MB CHANGE MB  NAME",
                 "   25 (+24)    170.0      0.0    +168.0  sshd",
