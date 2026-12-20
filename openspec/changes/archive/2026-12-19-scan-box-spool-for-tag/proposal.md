@@ -12,9 +12,10 @@ Today a spool that doesn't read can be checked only with `VO_BOX_RFID_REPORT`, t
 
 - `VO_BOX_RFID_SCAN SLOT=` turns the spool on an empty slot backward, up to 700 mm, a little over one full turn, polling the reader every 10 mm, and stops when a tag comes past.
 - QIDI's own slot read then reads the stopped tag, so the slot's filament, Spoolman, and the logs are set as when filament is inserted.
-- A tag at the reader before the turn may be the other slot's, since each reader serves two slots, so it counts only once it has been gone for three polls.
+- A tag at the reader before the turn may be the other slot's, since each reader serves two slots, so it counts only once it has been gone for twenty polls (200 mm). A spool's own tag is gone for 420 mm or more of each turn.
 - With no tag in a full turn the console says to turn the spool over or tag that side, and with a blank tag it points to `VO_BOX_RFID_WRITE`.
 - A slot with filament at its inlet is never turned, as for the tag writer.
+- When QIDI starts a read on the reader during the turn, such as for filament put in the other slot, the spool stops and the scan leaves that read alone.
 
 Not part of this change: a scan of slots with filament loaded, and buttons in Valve Oil UI or the VO screen.
 

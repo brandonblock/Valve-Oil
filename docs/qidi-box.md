@@ -329,7 +329,7 @@ A slot reads a tag only while it passes the reader, and when you insert filament
 VO_BOX_RFID_SCAN SLOT=6
 ```
 
-Slots are numbered from 0, so 2C is slot 6. The Box turns the spool backward, up to a little over one full turn, stops when the tag comes past, and reads it as it would on insert. If no tag comes past, the tag is on the side away from the reader: turn the spool over, or put a tag on that side. A blank tag stops the turn too, and [Writing spool tags](#writing-spool-tags) can write the slot's filament to it.
+Slots are numbered from 0, so 2C is slot 6. The Box turns the spool backward, up to a little over one full turn, stops when the tag comes past, and reads it as it would on insert. If no tag comes past, the tag is on the side away from the reader. Turn the spool over, or put a tag on that side. A blank tag stops the turn too, and [Writing spool tags](#writing-spool-tags) can write the slot's filament to it.
 
 <a id="anycubic-elegoo-and-bambu-lab-filaments"></a>
 

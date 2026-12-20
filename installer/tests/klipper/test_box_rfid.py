@@ -944,7 +944,7 @@ class BoxRfidTests(unittest.TestCase):
         with self.assertRaises(CommandError) as raised:
             self.scan()
         self.assertEqual(self.printer.jog.moves, [(7, -box_rfid.SCAN_TURN)])
-        self.assertIn("turn the spool over", str(raised.exception))
+        self.assertIn("Turn the spool over", str(raised.exception))
         self.assertEqual(self.rfid.saved, [])
 
     def test_a_tag_already_at_the_reader_counts_only_once_it_moves(self):
@@ -965,6 +965,36 @@ class BoxRfidTests(unittest.TestCase):
         self.scan()
         self.assertEqual(self.printer.jog.moves, [(7, -500.)])
         self.assertEqual(self.rfid.saved, [("slot7", QIDI_SPOOL["block4"])])
+
+    def test_a_tag_at_the_edge_of_the_reader_never_stops_the_scan(self):
+        """The other slot's tag at the edge of the reader's field can drop out for a few polls. It counts only once
+        it has been gone longer than the spool's own tag takes to come round again, so the scan doesn't stop for it
+        and sets nothing from it."""
+        neighbor = Tag("classic", uid=bytes.fromhex("0badcafe"), **QIDI_SPOOL)
+        self.module(neighbor)
+        self.pass_tag_at(neighbor, (0, 100), (160, box_rfid.SCAN_TURN))
+        with self.assertRaises(CommandError):
+            self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -box_rfid.SCAN_TURN)])
+        self.assertEqual(self.rfid.saved, [])
+
+    def test_a_scan_stops_turning_for_a_read_qidi_starts_and_leaves_it_alone(self):
+        """Filament put in the reader's other slot starts QIDI's read there while the spool turns. The turn stops,
+        and the scan neither cancels that read nor starts its own."""
+        self.module()
+        turned = [0.]
+
+        def on_turn():
+            turned[0] += box_rfid.TURN_PIECE
+            if turned[0] == 100:
+                self.rfid.start_rfid_read(self.printer.slot6)
+        self.printer.jog.on_turn = on_turn
+        with self.assertRaises(CommandError) as raised:
+            self.scan()
+        self.assertEqual(self.printer.jog.moves, [(7, -100.)])
+        self.assertIn("QIDI started reading slot 2C's tag, so slot 2D's spool stopped turning", str(raised.exception))
+        self.assertIs(self.rfid.stepper, self.printer.slot6)
+        self.assertIsNotNone(self.rfid.read_rfid_timer)
 
     def test_a_scan_of_a_blank_tag_points_to_writing_it(self):
         """A blank tag, as a Plus 5's reader 1 found (block 4 all zeros), stops the turn but reads no filament."""
