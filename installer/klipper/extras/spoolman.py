@@ -22,6 +22,18 @@
 # tag changes no spool, as untagged spools are told apart only by hand.
 # A spool is in one slot at a time: giving it to a slot takes it off another.
 #
+# Empty slots: a Box slot QIDI records going from filled to empty, after an
+# eject or with the spool taken out, loses its spool and its tag, so the
+# next spool put in, tagged or not, isn't charged to it. The spool stays
+# its tag's, so putting it back brings it back. A slot that runs out while
+# loaded keeps its spool for the filament still feeding, and loses it when
+# the slot fills again or stops being loaded, unless the slot reads a tag
+# or is given a spool first. A spool given to an empty slot stays when its
+# filament goes in, and a new tag read then becomes that spool's. What each
+# slot was last seen holding is saved in vo_spoolman_slot_filament, so this
+# holds across restarts. The external spool has no inlet sensor and keeps
+# its spool.
+#
 # Spoolman 0.27 and later link tags to spools by UID. Each read with a tag
 # also asks Moonraker's Spoolman component, which the installer patches, for
 # the spool Spoolman links that UID to, and Moonraker answers with
@@ -43,6 +55,10 @@ AUTO_VARIABLE = "vo_spoolman_auto_create"
 SPOOLS_VARIABLE = "vo_spoolman_spools"
 TAGS_VARIABLE = "vo_spoolman_tags"
 UNTRACKED_VARIABLE = "vo_spoolman_untracked"
+FILAMENT_VARIABLE = "vo_spoolman_slot_filament"
+FILLED, EMPTY, RAN_OUT = "filled", "empty", "ran out"
+# Given its spool while empty, and not read since it filled.
+GIVEN, GIVEN_FILLED = "given", "given, filled"
 EXTERNAL_SLOT = 16
 SET_ACTIVE_METHOD = "spoolman_set_active_spool"
 SLOT_READ_EVENT = "vo_box_rfid:slot_read"
@@ -153,6 +169,122 @@ class Spoolman:
             self._save_variable(UNTRACKED_VARIABLE, dict(
                 ("slot%d" % slot, tag) for slot, tag in sorted(untracked.items())))
 
+    def filament(self):
+        """What each Box slot was last seen holding, by number: FILLED,
+        EMPTY, RAN_OUT for a slot that went empty while loaded, or GIVEN or
+        GIVEN_FILLED for a slot given its spool while empty and not read
+        since it filled."""
+        saved = self._variables().get(FILAMENT_VARIABLE)
+        seen = {}
+        if isinstance(saved, dict):
+            for key, state in saved.items():
+                slot = _slot_number(key)
+                if slot is not None and slot != EXTERNAL_SLOT and state in (FILLED, EMPTY, RAN_OUT, GIVEN, GIVEN_FILLED):
+                    seen[slot] = state
+        return seen
+
+    def _save_filament(self, seen):
+        if seen != self.filament():
+            self._save_variable(FILAMENT_VARIABLE, dict(
+                ("slot%d" % slot, state) for slot, state in sorted(seen.items())))
+
+    def _slot_filled(self, slot):
+        """Whether QIDI records SLOT as holding filament, or None when it
+        records nothing for it."""
+        state = self._variables().get("slot%d" % (slot,))
+        return state != 0 if type(state) is int else None
+
+    def _awaiting_tag(self, slot):
+        """Whether SLOT was given its spool while empty, has filled since,
+        and hasn't been read: a read now is of that spool."""
+        return self.filament().get(slot) in (GIVEN, GIVEN_FILLED) and self._slot_filled(slot) is True
+
+    def _chosen(self, slot, spool):
+        """SLOT was given SPOOL by hand, or cleared with 0. A spool given
+        while it's empty stays when it fills. Either way, a slot that ran
+        out keeps what it has when it fills."""
+        seen = self.filament()
+        filled = self._slot_filled(slot)
+        if slot == EXTERNAL_SLOT or filled is None:
+            return
+        if spool and not filled:
+            seen[slot] = GIVEN
+        elif seen.get(slot) == RAN_OUT:
+            seen[slot] = FILLED if filled else EMPTY
+        self._save_filament(seen)
+
+    def _was_read(self, slot, tag):
+        """SLOT was read. A tag read in a slot that ran out is the new
+        spool's, so filling keeps what it brought. Any read once a slot
+        given its spool while empty fills ends the wait for its tag."""
+        seen = self.filament()
+        filled = self._slot_filled(slot)
+        if (seen.get(slot) == RAN_OUT and tag) or (seen.get(slot) in (GIVEN, GIVEN_FILLED) and filled):
+            seen[slot] = FILLED if filled else EMPTY
+            self._save_filament(seen)
+
+    def _empty(self, slot, spools, links, slots, untracked):
+        """Forget what SLOT held, now that it's empty; returns its spool.
+        The spool stays its tag's, so putting it back brings it back."""
+        spool = spools.pop(slot, None)
+        tag = slots.get(slot)
+        if spool and tag and tag not in links and spool not in links.values():
+            links[tag] = spool
+        if tag:
+            slots[slot] = ""
+        untracked.pop(slot, None)
+        for pending in (self.reads, self.finding, self.requests):
+            pending.pop(slot, None)
+        return spool
+
+    def _follow_filament(self):
+        """Clear the spool and tag of each Box slot QIDI records going from
+        filled to empty. A loaded slot is cleared once it fills again or
+        stops being loaded, so the filament still feeding is charged to its
+        spool."""
+        seen = self.filament()
+        spools = self.spools()
+        links, slots = self.tags()
+        if not spools and not links and self._auto_weight() is None:
+            # Nothing follows the slots. Forget what was seen, so a spool
+            # given later isn't cleared for a change made before it.
+            self._save_filament({})
+            return
+        # The slot charged while loaded. QIDI leaves slot_sync naming a slot
+        # after unloading it, so it doesn't count.
+        loaded = _slot_number(self._variables().get("last_load_slot"))
+        untracked = self.untracked()
+        now = {}
+        cleared = []
+        for slot in range(EXTERNAL_SLOT):
+            filled = self._slot_filled(slot)
+            if filled is None:
+                continue
+            was = seen.get(slot)
+            if was in (GIVEN, GIVEN_FILLED):
+                if slot in spools and (filled or was == GIVEN):
+                    # Still waiting for the given spool's filament or tag.
+                    now[slot] = GIVEN_FILLED if filled else GIVEN
+                    continue
+                # Its spool went elsewhere, or it emptied before a read.
+                was = FILLED if was == GIVEN_FILLED else EMPTY
+            state = FILLED if filled else EMPTY
+            if was in (FILLED, RAN_OUT) and not filled and slot == loaded:
+                state = RAN_OUT
+            elif (was == FILLED and not filled) or was == RAN_OUT:
+                spool = self._empty(slot, spools, links, slots, untracked)
+                if spool:
+                    cleared.append((slot, spool, filled))
+            now[slot] = state
+        self._save(spools, (links, slots))
+        self._save_untracked(untracked)
+        self._save_filament(now)
+        for slot, spool, filled in cleared:
+            message = "Spoolman: %s %s, so it no longer has spool %d." % (
+                slot_label(slot), "has a new spool" if filled else "is empty", spool)
+            self.gcode.respond_info(message)
+            logging.info("vo_spoolman: %s", message)
+
     def _save_variable(self, name, value):
         save_vars = self.printer.lookup_object("save_variables")
         gcmd = self.gcode.create_gcode_command(
@@ -221,6 +353,12 @@ class Spoolman:
         return eventtime + CHECK_INTERVAL
 
     def sync(self):
+        try:
+            self._follow_filament()
+        except Exception:
+            # A failed save leaves the slots as they were; the active spool
+            # still follows the loaded slot.
+            logging.exception("vo_spoolman: following the slots' filament failed")
         variables = self.settled = self._variables()
         spools = self.spools()
         empty = not spools and not self.tags()[0]
@@ -266,7 +404,7 @@ class Spoolman:
         """vo_box_rfid's report of QIDI's read of SLOT: the accepted tag's
         hash and its UID as hex, or None for both."""
         try:
-            message = self._apply_read(slot, tag)
+            message, linked = self._apply_read(slot, tag)
         except Exception:
             logging.exception("vo_spoolman: slot %s's tag read failed", slot_label(slot))
             return
@@ -280,8 +418,12 @@ class Spoolman:
                 and isinstance(uid, str) and 8 <= len(uid) <= 20 and not len(uid) % 2
                 and all(c in HEX_DIGITS for c in uid)):
             self.reads[slot] = (tag, uid, profile)
+            registering = self._auto_weight() is not None
             weight = self._auto_weight() if slot not in self.spools() else None
-            asked = self._find_tag(slot, message, weight=weight, report=True)
+            # With registration on, a tag that became a spool's is linked in
+            # Spoolman too, as when the spool is chosen after a read.
+            asked = self._find_tag(slot, message, weight=weight, link=linked if registering else None,
+                                   report=True)
         if not asked and message:
             self.gcode.respond_info(message)
         logging.info("vo_spoolman: %s read %s%s", slot_label(slot),
@@ -318,8 +460,12 @@ class Spoolman:
         return True
 
     def _apply_read(self, slot, tag):
+        """Returns the console message, if any, and the spool a new tag
+        became the spool of, if it did."""
         if not isinstance(slot, int) or not 0 <= slot <= EXTERNAL_SLOT:
-            return None
+            return None, None
+        awaiting = self._awaiting_tag(slot)
+        linked = None
         spools = self.spools()
         links, slots = self.tags()
         previous = slots.get(slot)
@@ -341,6 +487,11 @@ class Spoolman:
             # The same tag read again in a slot given its spool before tags
             # were followed: it's that spool's tag.
             links[tag] = spools[slot]
+        elif awaiting and slot in spools:
+            # The first read of the spool given to the slot while it was
+            # empty: it's that spool's tag.
+            linked = links[tag] = spools[slot]
+            message = "Spoolman: %s's tag is now spool %d's." % (slot_label(slot), linked)
         elif slot in spools:
             message = ("Spoolman: %s has a spool with a new tag, so it's no longer spool %d. "
                        "Choose its spool with Change spool, or VO_SPOOLMAN_SLOT SLOT=%d SPOOL=<id>."
@@ -349,7 +500,8 @@ class Spoolman:
             message = ("Spoolman: %s has a spool with a new tag. Choose its spool with Change spool, "
                        "or VO_SPOOLMAN_SLOT SLOT=%d SPOOL=<id>." % (slot_label(slot), slot))
         self._save(spools, (links, slots))
-        return message
+        self._was_read(slot, tag)
+        return message, linked
 
     def _apply_spoolman_tag(self, slot, tag, spool):
         """Spoolman links TAG, read in SLOT, to SPOOL: make SPOOL the tag's
@@ -468,6 +620,7 @@ class Spoolman:
             message = "Spoolman: %s has no spool." % (slot_label(slot),)
         self._save(spools, (links, slots))
         self._save_untracked(untracked)
+        self._chosen(slot, spool)
         self.sync()
         if spool and self._auto_weight() is not None and slot in self.reads:
             self._find_tag(slot, link=spool)

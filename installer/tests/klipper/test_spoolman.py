@@ -116,6 +116,182 @@ class SpoolmanTests(unittest.TestCase):
     def status(self, module):
         return module.get_status(0)
 
+    def restart(self):
+        """Klipper restarting: a new module over the saved variables."""
+        return self.module(**self.printer.save_variables.allVariables)
+
+    def save(self, **variables):
+        """QIDI's saves, such as a slot's state as its inlet sensor changes (0 when it clears) or last_load_slot."""
+        for name, value in variables.items():
+            self.printer.save_variables.save(name, value)
+        self.tick()
+
+    # Issue 803: a spool taken out of a slot stayed the slot's spool, so the next spool put in was charged to it.
+    def test_an_ejected_slot_loses_its_spool_and_putting_the_spool_back_brings_it_back(self):
+        module = self.module(vo_spoolman_spools={"slot1": 30, "slot2": 41},
+                             vo_spoolman_tags={"links": {}, "slots": {"slot2": THIRD}}, slot0=1, slot1=2, slot2=1)
+        self.read(0, FIRST)
+        self.slot(SLOT=0, SPOOL=29)
+        self.save(slot0=3)
+        self.save(slot0=0)  # ejected
+        self.assertEqual(self.status(module)["spools"], {"slot1": 30, "slot2": 41})
+        self.assertEqual(Printer.console[-1], "Spoolman: 1A is empty, so it no longer has spool 29.")
+        self.save(slot0=3)
+        self.read(0, None)  # an untagged spool in its place
+        self.save(slot0=1)
+        self.assertEqual(self.status(module)["spools"], {"slot1": 30, "slot2": 41})
+        self.save(slot0=0)
+        self.save(slot0=1)
+        self.read(0, FIRST)
+        self.assertEqual(self.status(module)["spools"], {"slot0": 29, "slot1": 30, "slot2": 41})
+
+        # 1C's spool was given before its tag was followed, so only the slot knew the tag was 41's.
+        self.save(slot2=0)
+        self.save(slot2=1)
+        self.read(2, THIRD)
+        self.assertEqual(self.status(module)["spools"], {"slot0": 29, "slot1": 30, "slot2": 41})
+
+    def test_an_ejected_slot_stops_asking_for_a_spool(self):
+        module = self.module(vo_spoolman_spools={"slot1": 30}, slot0=1, slot2=1)
+        self.read(0, FIRST)
+        self.slot(SLOT=0, SPOOL=0)  # Without tracking
+        self.read(2, SECOND)
+        self.assertEqual(self.status(module)["needs_spool"], ["slot2"])
+        self.save(slot0=0, slot2=0)
+        self.assertEqual(self.status(module)["needs_spool"], [])
+        self.read(0, FIRST)
+        self.assertEqual(self.status(module)["needs_spool"], ["slot0"], "Without tracking was for the spool taken out")
+
+    def test_a_spool_given_to_an_empty_slot_stays_when_its_filament_goes_in(self):
+        module = self.module(vo_spoolman_spools={"slot1": 30}, slot0=0)
+        self.slot(SLOT=0, SPOOL=29)
+        module = self.restart()
+        self.save(slot0=3)
+        self.save(slot0=1)
+        self.read(0, None)
+        self.assertEqual(self.status(module)["spools"], {"slot0": 29, "slot1": 30})
+
+    def test_a_new_tag_on_a_spool_given_to_the_empty_slot_becomes_its_tag(self):
+        """A new tag read in a slot with a spool meant a swapped spool and cleared it, so a spool chosen before putting
+        it in was dropped, and with registration on Spoolman gained a second spool for it."""
+        module = self.module(vo_spoolman_spools={"slot1": 30}, slot0=0)
+        self.printer.webhooks.finds_tags = True
+        self.slot(AUTO_CREATE=1)
+        self.slot(SLOT=0, SPOOL=29)
+        self.read(0, None)  # a read before the filament goes in doesn't count
+        module = self.restart()
+        self.printer.webhooks.finds_tags = True
+        self.printer.save_variables.save("slot0", 3)
+        self.read(0, FIRST, FIRST_UID)  # before the check sees the slot fill
+        lookup, = self.printer.webhooks.finds
+        self.assertEqual((lookup["link"], lookup["weight"]), (29, None))
+        self.answer(29)
+        self.assertEqual(self.status(module)["spools"], {"slot0": 29, "slot1": 30})
+        self.assertEqual(self.status(module)["needs_spool"], [])
+        self.assertEqual(Printer.console, ["Spoolman: 1A's tag is now spool 29's."])
+        self.read(0, SECOND, SECOND_UID)  # only the first read: another tag later is another spool
+        self.answer(0)
+        self.assertEqual(self.status(module)["spools"], {"slot1": 30})
+
+        self.save(slot0=0)
+        self.save(slot0=1)
+        self.printer.webhooks.finds_tags = False
+        self.read(0, FIRST, FIRST_UID)
+        self.assertEqual(self.status(module)["spools"], {"slot0": 29, "slot1": 30})
+
+    def test_a_spool_given_to_an_empty_slot_waits_only_while_it_is_the_slots(self):
+        module = self.module(vo_spoolman_spools={"slot1": 30}, slot0=0, slot2=0)
+        self.slot(SLOT=0, SPOOL=29)
+        self.slot(SLOT=2, SPOOL=29)  # moved before its filament went in
+        self.save(slot0=1)
+        self.read(0, FIRST)
+        self.assertEqual(self.status(module)["needs_spool"], ["slot0"])
+
+        self.save(slot2=1)
+        self.save(slot2=0)  # taken out again before a read
+        self.assertEqual(self.status(module)["spools"], {"slot1": 30})
+
+    def test_spoolmans_answer_for_a_spool_since_taken_out_changes_nothing(self):
+        module = self.module(vo_spoolman_spools={"slot1": 30}, slot0=1)
+        self.printer.webhooks.finds_tags = True
+        self.slot(AUTO_CREATE=1)
+        self.read(0, FIRST, FIRST_UID)
+        self.save(slot0=0)
+        self.answer(146)
+        self.slot(SLOT=0, SPOOL=29)
+        self.assertEqual(self.status(module)["spools"], {"slot0": 29, "slot1": 30})
+        self.assertEqual(self.printer.webhooks.finds, [], "no stale read is linked to the spool given later")
+
+    def test_slot_errors_count_as_filament_and_reset_forgets_what_slots_held(self):
+        module = self.module(vo_spoolman_spools={"slot0": 29, "slot1": 30}, slot0=1)
+        self.tick()
+        self.save(slot0=-1)
+        self.save(slot0=-2)
+        self.assertEqual(self.status(module)["spools"], {"slot0": 29, "slot1": 30})
+        self.save(slot0=0)
+        self.assertEqual(self.status(module)["spools"], {"slot1": 30})
+        self.slot(RESET=1)
+        self.assertNotIn(spoolman.FILAMENT_VARIABLE, {
+            name for name, value in self.printer.save_variables.allVariables.items() if value})
+
+    def test_a_failed_save_still_lets_the_active_spool_follow_the_loaded_slot(self):
+        self.module(vo_spoolman_spools={"slot0": 29, "slot2": 41}, slot0=1, slot2=1)
+        self.tick()
+        save_variables = self.printer.save_variables
+
+        def failing(gcmd):
+            raise CommandError("Unable to save variable")
+        save_variables.cmd_SAVE_VARIABLE = failing
+        with self.assertLogs(level="ERROR"):
+            self.save(slot0=0, last_load_slot="slot2")
+        self.assertEqual(self.printer.webhooks.active, 41)
+
+    def test_a_slot_emptied_while_klipper_is_stopped_loses_its_spool_at_the_start(self):
+        self.module(vo_spoolman_spools={"slot0": 29, "slot1": 30}, slot0=1)
+        self.tick()
+        self.printer.save_variables.save("slot0", 0)
+        module = self.restart()
+        self.tick()
+        self.assertEqual(self.status(module)["spools"], {"slot1": 30})
+
+    def test_a_loaded_slot_that_runs_out_keeps_its_spool_until_it_fills_again(self):
+        """The filament still feeding after the inlet clears is the old spool's. A spool put in during the pause isn't,
+        unless its tag or the operator says so."""
+        module = self.module(vo_spoolman_spools={"slot1": 30}, slot1=2)
+        self.tick()
+        self.save(slot1=0)
+        self.assertEqual((self.status(module)["spools"], self.printer.webhooks.active), ({"slot1": 30}, 30))
+        module = self.restart()
+        self.tick()
+        self.assertEqual((self.status(module)["spools"], self.printer.webhooks.active), ({"slot1": 30}, 30))
+        self.save(slot1=3)  # an untagged spool put in during the pause
+        self.assertEqual((self.status(module)["spools"], self.printer.webhooks.active), ({}, None))
+        self.assertEqual(Printer.console[-1], "Spoolman: 1B has a new spool, so it no longer has spool 30.")
+        self.save(slot1=1, last_load_slot="slot16")
+        self.read(1, None)
+        self.assertEqual(self.status(module)["spools"], {})
+
+    def test_a_spool_put_in_after_a_runout_keeps_the_spool_its_tag_or_the_operator_gives_it(self):
+        module = self.module(vo_spoolman_spools={"slot1": 30, "slot2": 41},
+                             vo_spoolman_tags={"links": {SECOND: 31}, "slots": {}}, slot1=2, slot2=1)
+        self.tick()
+        self.save(slot1=0)
+        self.printer.save_variables.save("slot1", 3)
+        self.read(1, SECOND)  # read before the slot was seen filling
+        self.save(slot1=1)
+        self.assertEqual(self.status(module)["spools"], {"slot1": 31, "slot2": 41})
+
+        self.save(slot1=0)
+        self.slot(SPOOL=32)  # chosen during the pause
+        self.save(slot1=3)
+        self.read(1, THIRD)  # a tag Valve Oil hasn't seen
+        self.assertEqual(self.status(module)["spools"], {"slot1": 32, "slot2": 41})
+
+        self.save(slot1=0)
+        self.save(last_load_slot="slot2")  # the print carries on from another slot
+        self.assertEqual(self.status(module)["spools"], {"slot2": 41})
+        self.assertEqual(self.printer.webhooks.active, 41)
+
     def test_a_new_tagged_spool_never_charges_the_slots_old_spool(self):
         """Issue 480: a new spool in 1A kept 1A's old, empty spool, and an auto-reload to 1A charged the old spool. A
         tag that belongs to no spool clears the slot's spool and asks for one; a spool given to the slot then belongs
@@ -204,14 +380,15 @@ class SpoolmanTests(unittest.TestCase):
 
     def test_without_slot_spools_the_active_spool_and_console_are_left_alone(self):
         """Operators who pick one active spool in Fluidd, without slot spools, see no change from tags."""
-        module = self.module()
+        module = self.module(slot0=1)
         self.printer.webhooks.active = 12
         self.read(0, FIRST)
         self.read(1, SECOND)
-        self.tick()
+        self.save(slot0=0)
         self.assertEqual((self.printer.webhooks.active, self.printer.webhooks.calls), (12, 0))
         self.assertEqual(Printer.console, [])
         self.assertEqual(self.status(module)["spools"], {})
+        self.assertNotIn(spoolman.FILAMENT_VARIABLE, self.printer.save_variables.allVariables)
 
     def test_reset_forgets_slot_spools_and_tags(self):
         module = self.module(vo_spoolman_spools={"slot1": 30})
