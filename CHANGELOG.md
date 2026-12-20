@@ -11,6 +11,7 @@
 - Valve Oil UI's **Klipper load** chart no longer jumps to thousands of percent after the page has been in the background, such as OrcaSlicer's device tab while another tab is open. It charted all the CPU time Klipper used while the page was away as if it had been used in one second. Klipper itself was never that busy.
 - The logs in a support bundle now unzip readable on Linux and macOS. Before, they unzipped with no permissions and had to be made readable first.
 - Valve Oil UI and the VO screen are now in Japanese too. Pick **日本語** in Valve Oil UI's **Settings → General → Language** or the VO screen's **Settings → Screen → Language**. The VO screen draws Japanese with the M PLUS 1 typeface.
+- A QIDI Box slot whose spool tag didn't read the last two times is now left out of the start-up tag read while its filament stays in, so Klipper is ready about 30 seconds sooner for each one. The read fed every loaded slot to the hub and back at each start, finding nothing new. Tagged spools still read at every start. Pulling the filament out, or a **Read RFID** of the slot that finds a tag, puts the slot back. See [Spool tags](docs/qidi-box.md#spool-tags).
 
 ## 26.12.18.1
 - Valve Oil UI and the VO screen are now in Simplified Chinese too. Pick **简体中文** in Valve Oil UI's **Settings → General → Language** or the VO screen's **Settings → Screen → Language**.
