@@ -210,13 +210,10 @@ SCAN_PATCHED = tuple(r'''
     async def _vo_extra(self, uid):
         """The spool whose card_uids extra lists UID, as tools that provision OpenSpool tags record it without
         linking a Spoolman tag; 0 for none."""
-        try:
-            response = await self.http_client.get(
-                f"{self.spoolman_url}/v1/spool", connect_timeout=1., request_timeout=3., enable_cache=False
-            )
-            rows = [] if response is None or response.has_error() else response.json()
-        except Exception:
-            rows = []
+        response = await self.http_client.get(
+            f"{self.spoolman_url}/v1/spool", connect_timeout=1., request_timeout=3., enable_cache=False
+        )
+        rows = [] if response.has_error() else response.json()
         for spool in rows if isinstance(rows, list) else []:
             if not spool.get("archived") and self._vo_extra_uid(spool, uid):
                 return self._vo_id(spool)
@@ -284,9 +281,9 @@ SCAN_PATCHED = tuple(r'''
                 return spool["id"], ""
             if match["matched_filament_id"] is not None or match.get("filament") or match.get("spool"):
                 return 0, " CHECK=1"
-            spool = await self._vo_extra(uid)
-            if spool:
-                return spool, ""
+            for spool in await api("spool"):  # a failed list ends the read CHECK=1, never a second spool
+                if spool["archived"] is False and self._vo_extra_uid(spool, uid):
+                    return self._vo_id(spool), ""
             if link is None and weight is None:
                 return 0, ""
         # Recheck both kinds of owner without generating a second reader event.
@@ -382,37 +379,13 @@ SCAN_PATCHED = tuple(r'''
 
 '''.splitlines()[1:]) + FIND_STOCK
 SCAN_REMOTE = REMOTE_PATCHED + ("        self._vo_registration = asyncio.Lock()",)
-# The card_uids lookup this generation adds, which the one release 26.12.17.2 installed does not have, and the
-# _vo_id definition its removal leaves behind.
-_VO_EXTRA_METHODS = '''    async def _vo_extra(self, uid):
-        """The spool whose card_uids extra lists UID, as tools that provision OpenSpool tags record it without
-        linking a Spoolman tag; 0 for none."""
-        try:
-            response = await self.http_client.get(
-                f"{self.spoolman_url}/v1/spool", connect_timeout=1., request_timeout=3., enable_cache=False
-            )
-            rows = [] if response is None or response.has_error() else response.json()
-        except Exception:
-            rows = []
-        for spool in rows if isinstance(rows, list) else []:
-            if not spool.get("archived") and self._vo_extra_uid(spool, uid):
-                return self._vo_id(spool)
-        return 0
-
-    @staticmethod
-    def _vo_extra_uid(spool, uid):
-        extra = spool.get("extra") if isinstance(spool, dict) else None
-        value = extra.get("card_uids") if isinstance(extra, dict) else None
-        if not isinstance(value, str):
-            return False
-        if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
-            value = value[1:-1]  # a JSON string of the list, as provisioning tools write it
-        return uid in value.replace(":", "").replace(" ", "").upper().split(",")
-
-    @staticmethod
-    def _vo_id(row):'''
-_VO_ID_DEF = '''    @staticmethod
-    def _vo_id(row):'''
+# The card_uids lookup this generation adds, which the one release 26.12.17.2 installed does not have: cut out of
+# the scan it is part of, so it cannot drift from it.
+_SCANS_LF = "\n".join(SCAN_PATCHED) + "\n"
+_LOOKUP_CARD_UIDS = _SCANS_LF[_SCANS_LF.index("    async def _vo_extra(self, uid):"):
+                             _SCANS_LF.index("    @staticmethod\n    def _vo_id(row):")]
+_SCAN_CARD_UIDS = _SCANS_LF[_SCANS_LF.index('            for spool in await api("spool"):')
+                           :_SCANS_LF.index("            if link is None and weight is None:")]
 # Patched by releases before 26.12.06.1, which had no tag lookup.
 EARLIER_BLOCKS = (
     (IMPORT_STOCK, IMPORT_PATCHED),
@@ -450,16 +423,9 @@ def patch_spoolman(text: str) -> str:
     # an install written by any of those releases upgrade instead of being refused.
     scans_lf = "\n".join(SCAN_PATCHED) + "\n"
     scans_17_2_lf = (
-        scans_lf.replace(_VO_EXTRA_METHODS, _VO_ID_DEF, 1)
+        scans_lf.replace(_LOOKUP_CARD_UIDS, "", 1)
         .replace("        return await self._vo_extra(uid)\n", "        return 0\n", 1)
-        .replace(
-            "            spool = await self._vo_extra(uid)\n"
-            "            if spool:\n"
-            '                return spool, ""\n'
-            "            if link is None and weight is None:\n",
-            "            if link is None and weight is None:\n",
-            1,
-        )
+        .replace(_SCAN_CARD_UIDS, "", 1)
     )
     scans_pre_17_2_lf = (
         scans_17_2_lf.replace("not 0 <= slot <= 16", "not 0 <= slot < 16", 1)
