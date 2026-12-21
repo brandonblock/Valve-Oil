@@ -40,6 +40,7 @@ fn quiet_text(language: Language, speed: f64) -> String {
     let speed = crate::data::gcode::number(speed);
     match language {
         Language::English => format!("Quiet hours slow this print to {speed}%."),
+        Language::French => format!("Les heures calmes ralentissent cette impression à {speed} %."),
         Language::Hungarian => format!("A csendes órák {speed}%-ra lassítják ezt a nyomtatást."),
         Language::Russian => format!("Тихие часы замедляют эту печать до {speed}%."),
         Language::Chinese => format!("静音时段会将本次打印速度降至 {speed}%。"),
@@ -84,6 +85,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
     let step = match s.language() {
         crate::data::i18n::Language::Hungarian => format!("lépés {z_step}"),
         crate::data::i18n::Language::English => format!("step {z_step}"),
+        crate::data::i18n::Language::French => format!("pas {z_step}"),
         crate::data::i18n::Language::Russian => format!("шаг {z_step}"),
         crate::data::i18n::Language::Chinese => format!("步长 {z_step}"),
         crate::data::i18n::Language::Japanese => format!("ステップ {z_step}"),
@@ -134,8 +136,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView) {
         let sub = match (s.language(), left_out) {
             (crate::data::i18n::Language::Hungarian, n) if n > 0 => format!("Még {} / {count}", count - left_out),
             (crate::data::i18n::Language::English, n) if n > 0 => format!("{} of {count} left", count - left_out),
+            (crate::data::i18n::Language::French, n) if n > 0 => format!("{} sur {count} restants", count - left_out),
             (crate::data::i18n::Language::Hungarian, _) => format!("{count} a lapon"),
             (crate::data::i18n::Language::English, _) => format!("{count} on the plate"),
+            (crate::data::i18n::Language::French, _) => format!("{count} sur le plateau"),
             (crate::data::i18n::Language::Russian, n) if n > 0 => format!("Осталось {} из {count}", count - left_out),
             (crate::data::i18n::Language::Russian, _) => format!("На столе: {count}"),
             (crate::data::i18n::Language::Chinese, n) if n > 0 => format!("剩余 {} / {count}", count - left_out),

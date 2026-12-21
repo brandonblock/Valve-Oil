@@ -325,6 +325,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
             text += &match s.language() {
                 crate::data::i18n::Language::Hungarian => format!(". Itt állt le · {}.", up.step_label),
                 crate::data::i18n::Language::English => format!(". It stopped at: {}.", up.step_label),
+                crate::data::i18n::Language::French => format!(". Elle s’est arrêtée à : {}.", up.step_label),
                 crate::data::i18n::Language::Russian => {
                     format!(". Остановлено на этапе: {}.", vo_status::progress_step(&up.step_label, s.language()))
                 }
@@ -366,6 +367,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
                 match s.language() {
                     crate::data::i18n::Language::Hungarian => format!("A frissítéskeresés félbeszakadt. {f}"),
                     crate::data::i18n::Language::English => format!("The check for updates didn't finish: {f}"),
+                    crate::data::i18n::Language::French => format!("La recherche de mises à jour ne s’est pas terminée : {f}"),
                     crate::data::i18n::Language::Russian => format!("Проверка обновлений не завершена: {f}"),
                     crate::data::i18n::Language::Chinese => format!("检查更新未完成：{f}"),
                     crate::data::i18n::Language::Japanese => format!("アップデートの確認が完了しませんでした：{f}"),
@@ -384,6 +386,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
             match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("A legutóbbi keresés sikertelen. {m}"),
                 crate::data::i18n::Language::English => format!("The last check for updates failed: {m}"),
+                crate::data::i18n::Language::French => format!("La dernière recherche de mises à jour a échoué : {m}"),
                 crate::data::i18n::Language::Russian => {
                     format!("Последняя проверка обновлений завершилась ошибкой: {m}")
                 }
@@ -401,6 +404,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
             crate::data::i18n::Language::English => {
                 format!("This Valve Oil release updates the QIDI firmware to {target}.")
             }
+            crate::data::i18n::Language::French => format!("Cette version de Valve Oil met le firmware QIDI à jour en {target}."),
             crate::data::i18n::Language::Russian => {
                 format!("Эта версия Valve Oil обновляет прошивку QIDI до {target}.")
             }
@@ -448,6 +452,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
             match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("Fejlesztői verzió {dev}"),
                 crate::data::i18n::Language::English => format!("Dev build {dev}"),
+                crate::data::i18n::Language::French => format!("Version de dév. {dev}"),
                 crate::data::i18n::Language::Russian => format!("Версия для разработки {dev}"),
                 crate::data::i18n::Language::Chinese => format!("开发版本 {dev}"),
                 crate::data::i18n::Language::Japanese => format!("開発ビルド {dev}"),
@@ -463,6 +468,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
         match s.language() {
             crate::data::i18n::Language::Hungarian => format!("{head} · frissítéskeresés…"),
             crate::data::i18n::Language::English => format!("{head} · checking for updates…"),
+            crate::data::i18n::Language::French => format!("{head} · recherche de mises à jour…"),
             crate::data::i18n::Language::Russian => format!("{head} · проверка обновлений…"),
             crate::data::i18n::Language::Chinese => format!("{head} · 正在检查更新…"),
             crate::data::i18n::Language::Japanese => format!("{head} · アップデートを確認中…"),
@@ -476,6 +482,7 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
                 crate::data::i18n::Language::English => {
                     format!("{head} · checked {}", format::ago(at, s.now, s.language()))
                 }
+                crate::data::i18n::Language::French => format!("{head} · vérifié {}", format::ago(at, s.now, s.language())),
                 crate::data::i18n::Language::Russian => {
                     format!("{head} · проверено {}", format::ago(at, s.now, s.language()))
                 }
@@ -678,11 +685,13 @@ fn usb_job_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
     let line = match (s.language(), release.filter(|r| !r.is_empty())) {
         (crate::data::i18n::Language::Hungarian, Some(r)) => format!("Valve Oil {r} másolása a meghajtóról…"),
         (crate::data::i18n::Language::English, Some(r)) => format!("Copying Valve Oil {r} from the drive…"),
+        (crate::data::i18n::Language::French, Some(r)) => format!("Copie de Valve Oil {r} depuis la clé…"),
         (crate::data::i18n::Language::Russian, Some(r)) => format!("Копирование Valve Oil {r} с накопителя…"),
         (crate::data::i18n::Language::Chinese, Some(r)) => format!("正在从驱动器复制 Valve Oil {r}…"),
         (crate::data::i18n::Language::Japanese, Some(r)) => format!("ドライブから Valve Oil {r} をコピー中…"),
         (crate::data::i18n::Language::Hungarian, None) => "Valve Oil másolása a meghajtóról…".to_string(),
         (crate::data::i18n::Language::English, None) => "Copying Valve Oil from the drive…".to_string(),
+        (crate::data::i18n::Language::French, None) => "Copie de Valve Oil depuis la clé…".to_string(),
         (crate::data::i18n::Language::Russian, None) => "Копирование Valve Oil с накопителя…".to_string(),
         (crate::data::i18n::Language::Chinese, None) => "正在从驱动器复制 Valve Oil…".to_string(),
         (crate::data::i18n::Language::Japanese, None) => "ドライブから Valve Oil をコピー中…".to_string(),
@@ -716,6 +725,7 @@ fn toggles_card(ui: &mut Ui<Action>, at: Rect, u: &Updates) -> Rect {
     let window = st.window.map(|w| match ui.locale() {
         crate::data::i18n::Language::Hungarian => format!("{:02}:00 és {:02}:00 között", w.start, w.end),
         crate::data::i18n::Language::English => format!("Between {:02}:00 and {:02}:00", w.start, w.end),
+        crate::data::i18n::Language::French => format!("Entre {:02}:00 et {:02}:00", w.start, w.end),
         crate::data::i18n::Language::Russian => format!("С {:02}:00 до {:02}:00", w.start, w.end),
         crate::data::i18n::Language::Chinese => format!("{:02}:00 至 {:02}:00", w.start, w.end),
         crate::data::i18n::Language::Japanese => format!("{:02}:00〜{:02}:00", w.start, w.end),
@@ -782,6 +792,7 @@ fn progress_card(ui: &mut Ui<Action>, r: Rect, p: &Progress, now: f64, language:
         let step = match language {
             crate::data::i18n::Language::Hungarian => format!("{}/{}. lépés", p.index, p.steps.len()),
             crate::data::i18n::Language::English => format!("Step {} of {}", p.index, p.steps.len()),
+            crate::data::i18n::Language::French => format!("Étape {} sur {}", p.index, p.steps.len()),
             crate::data::i18n::Language::Russian => format!("Шаг {} из {}", p.index, p.steps.len()),
             crate::data::i18n::Language::Chinese => format!("第 {} 步，共 {} 步", p.index, p.steps.len()),
             crate::data::i18n::Language::Japanese => format!("手順 {} / {}", p.index, p.steps.len()),

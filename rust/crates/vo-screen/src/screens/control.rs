@@ -448,6 +448,7 @@ pub fn act(view: &mut ControlView, s: &State, a: Act, now: Instant) -> Vec<Call>
             view.say = Some(match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("A(z) {axis} tengely elérte a mozgáshatárt."),
                 crate::data::i18n::Language::English => format!("{axis} is at the end of its travel."),
+                crate::data::i18n::Language::French => format!("{axis} est en bout de course."),
                 crate::data::i18n::Language::Russian => format!("Ось {axis} достигла границы хода."),
                 crate::data::i18n::Language::Chinese => format!("{axis} 轴已到达行程终点。"),
                 crate::data::i18n::Language::Japanese => format!("{axis} は移動範囲の端にあります。"),
@@ -1043,6 +1044,7 @@ fn draw_move(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         let range = match s.language() {
             crate::data::i18n::Language::Hungarian => format!("{}–{} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
             crate::data::i18n::Language::English => format!("{} to {} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
+            crate::data::i18n::Language::French => format!("{} à {} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
             crate::data::i18n::Language::Russian => format!("{}–{} мм/с", SPEED_RANGE.0, SPEED_RANGE.1),
             crate::data::i18n::Language::Chinese => format!("{}–{} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
             crate::data::i18n::Language::Japanese => format!("{}〜{} mm/s", SPEED_RANGE.0, SPEED_RANGE.1),
@@ -1145,6 +1147,7 @@ fn draw_extruder(ui: &mut Ui<Action>, s: &State, view: &ControlView, r: Rect) {
             crate::data::i18n::Language::English => {
                 format!("Heat to {} °C", heaters::js_round(control::min_extrude_temp(p)))
             }
+            crate::data::i18n::Language::French => format!("Chauffez à {} °C", heaters::js_round(control::min_extrude_temp(p))),
             crate::data::i18n::Language::Russian => {
                 format!("Нагреть до {} °C", heaters::js_round(control::min_extrude_temp(p)))
             }
@@ -1296,6 +1299,7 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         let title = match s.language() {
             crate::data::i18n::Language::Hungarian => format!("{name} célértéke"),
             crate::data::i18n::Language::English => format!("{name} target"),
+            crate::data::i18n::Language::French => format!("Consigne de {name}"),
             crate::data::i18n::Language::Russian => format!("Цель: {name}"),
             crate::data::i18n::Language::Chinese => format!("{name} 目标温度"),
             crate::data::i18n::Language::Japanese => format!("{name} の目標温度"),
@@ -1303,6 +1307,7 @@ fn draw_heat(ui: &mut Ui<Action>, s: &State, view: &ControlView) {
         let range_text = match s.language() {
             crate::data::i18n::Language::Hungarian => format!("{lo}–{hi} °C"),
             crate::data::i18n::Language::English => format!("{lo} to {hi} °C"),
+            crate::data::i18n::Language::French => format!("{lo} à {hi} °C"),
             crate::data::i18n::Language::Russian => format!("{lo}–{hi} °C"),
             crate::data::i18n::Language::Chinese => format!("{lo}–{hi} °C"),
             crate::data::i18n::Language::Japanese => format!("{lo}〜{hi}°"),

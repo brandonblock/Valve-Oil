@@ -189,6 +189,7 @@ pub fn keypad_state(s: &State, heater: &str, entry: &str) -> (String, String, bo
     let title = match s.language() {
         crate::data::i18n::Language::Hungarian => format!("{name} célértéke"),
         crate::data::i18n::Language::English => format!("{name} target"),
+        crate::data::i18n::Language::French => format!("Consigne de {name}"),
         crate::data::i18n::Language::Russian => format!("Цель: {name}"),
         crate::data::i18n::Language::Chinese => format!("{name} 目标"),
         crate::data::i18n::Language::Japanese => format!("{name} の目標"),
@@ -203,6 +204,7 @@ pub fn keypad_state(s: &State, heater: &str, entry: &str) -> (String, String, bo
             crate::data::i18n::Language::English => {
                 format!("{:.0} to {:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
             }
+            crate::data::i18n::Language::French => format!("{:.0} à {:.0} °C", range.min.max(0.0).ceil(), range.max.floor()),
             crate::data::i18n::Language::Russian => {
                 format!("{:.0}–{:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
             }

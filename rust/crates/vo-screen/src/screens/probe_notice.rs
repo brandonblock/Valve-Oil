@@ -86,6 +86,13 @@ pub fn paragraphs(n: &Notice, language: crate::data::i18n::Language) -> Vec<Stri
                     mm(to), mm(from), mm(adjust.abs()),
                 )
             }
+            crate::data::i18n::Language::French => {
+                let way = if adjust > 0.0 { "plus près du" } else { "plus loin du" };
+                format!(
+                    "Valve Oil a remis l’offset Z de la sonde à la valeur QIDI de {} mm. Il était de {} mm : les impressions sortent donc {} mm {way} plateau qu’avant.",
+                    mm(to), mm(from), mm(adjust.abs()),
+                )
+            },
             crate::data::i18n::Language::Russian => {
                 let way = if adjust > 0.0 { "ближе к столу" } else { "дальше от стола" };
                 format!(
@@ -117,6 +124,7 @@ pub fn paragraphs(n: &Notice, language: crate::data::i18n::Language) -> Vec<Stri
             "From now on, set the Z offset only with the print Z offset, which the printer saves between prints."
                 .to_string()
         }
+        crate::data::i18n::Language::French => "Désormais, réglez l’offset Z uniquement avec l’offset Z d’impression, que l’imprimante garde d’une impression à l’autre.".to_string(),
         crate::data::i18n::Language::Russian => {
             "Теперь задавайте смещение Z только через смещение Z печати: принтер сохраняет его между заданиями."
                 .to_string()
@@ -137,6 +145,9 @@ pub fn paragraphs(n: &Notice, language: crate::data::i18n::Language) -> Vec<Stri
             crate::data::i18n::Language::English => {
                 how.push_str(&format!(" To print as before, change it by {} mm.", signed(adjust)));
             }
+            crate::data::i18n::Language::French => {
+                how.push_str(&format!(" Pour imprimer comme avant, modifiez-le de {} mm.", signed(adjust)));
+            },
             crate::data::i18n::Language::Russian => {
                 how.push_str(&format!(" Чтобы печатать как раньше, измените его на {} мм.", signed(adjust)));
             }

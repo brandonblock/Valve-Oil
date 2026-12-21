@@ -157,7 +157,7 @@ mod tests {
         let fonts = Fonts::new();
         let look = Look::new(&Identity::default());
         for language in
-            [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese]
+            [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese, Language::French]
         {
             let mut s = State { now: 1796589120.0, twelve_hour: true, ..State::default() };
             s.system.prefs.language = language;

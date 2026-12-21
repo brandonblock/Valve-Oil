@@ -363,9 +363,11 @@ pub fn bar_for(s: &State, job: &Job, screen: Option<&Screen>) -> Option<Bar> {
             let status = match (s.language(), r.tangled) {
                 (crate::data::i18n::Language::Hungarian, false) => format!("Szünet · {slot} kifogyott"),
                 (crate::data::i18n::Language::English, false) => format!("Paused · {slot} ran out"),
+                (crate::data::i18n::Language::French, false) => format!("Pause · {slot} est vide"),
                 (crate::data::i18n::Language::Russian, false) => format!("Пауза · закончился филамент: {slot}"),
                 (crate::data::i18n::Language::Hungarian, true) => format!("Szünet · adagolási hiba: {slot}"),
                 (crate::data::i18n::Language::English, true) => format!("Paused · The Box couldn't feed {slot}"),
+                (crate::data::i18n::Language::French, true) => format!("Pause · La Box n’a pas pu alimenter {slot}"),
                 (crate::data::i18n::Language::Russian, true) => format!("Пауза · Box не смог подать {slot}"),
                 (crate::data::i18n::Language::Chinese, false) => format!("暂停 · {slot} 耗材用尽"),
                 (crate::data::i18n::Language::Japanese, false) => format!("一時停止 · {slot} のフィラメント切れ"),
@@ -378,6 +380,7 @@ pub fn bar_for(s: &State, job: &Job, screen: Option<&Screen>) -> Option<Bar> {
             status: match s.language() {
                 crate::data::i18n::Language::Hungarian => "Szünet · külső tekercs a fejnél".into(),
                 crate::data::i18n::Language::English => "Paused · external spool at the toolhead".into(),
+                crate::data::i18n::Language::French => "Pause · bobine externe dans la tête".into(),
                 crate::data::i18n::Language::Russian => "Пауза · внешняя катушка у печатающей головки".into(),
                 crate::data::i18n::Language::Chinese => "暂停 · 工具头处为外置料盘".into(),
                 crate::data::i18n::Language::Japanese => "一時停止 · ツールヘッドに外部スプール".into(),
@@ -400,6 +403,7 @@ pub fn bar_for(s: &State, job: &Job, screen: Option<&Screen>) -> Option<Bar> {
                     crate::data::i18n::Language::English => {
                         format!(" at {}", format::clock(t, s.twelve_hour, s.language()))
                     }
+                    crate::data::i18n::Language::French => format!(" à {}", format::clock(t, s.twelve_hour, s.language())),
                     crate::data::i18n::Language::Russian => {
                         format!(" в {}", format::clock(t, s.twelve_hour, s.language()))
                     }
@@ -414,10 +418,13 @@ pub fn bar_for(s: &State, job: &Job, screen: Option<&Screen>) -> Option<Bar> {
             let (status, progress) = match (s.language(), job.state) {
                 (crate::data::i18n::Language::Hungarian, JobState::Complete) => (format!("Elkészült{at}"), Some(1.0)),
                 (crate::data::i18n::Language::English, JobState::Complete) => (format!("Finished{at}"), Some(1.0)),
+                (crate::data::i18n::Language::French, JobState::Complete) => (format!("Terminée{at}"), Some(1.0)),
                 (crate::data::i18n::Language::Hungarian, JobState::Cancelled) => (format!("Megszakítva{at}"), progress),
                 (crate::data::i18n::Language::English, JobState::Cancelled) => (format!("Cancelled{at}"), progress),
+                (crate::data::i18n::Language::French, JobState::Cancelled) => (format!("Annulée{at}"), progress),
                 (crate::data::i18n::Language::Hungarian, _) => ("Hiba miatt leállt".to_string(), progress),
                 (crate::data::i18n::Language::English, _) => ("Stopped with an error".to_string(), progress),
+                (crate::data::i18n::Language::French, _) => ("Arrêtée sur une erreur".to_string(), progress),
                 (crate::data::i18n::Language::Russian, JobState::Complete) => (format!("Завершено{at}"), Some(1.0)),
                 (crate::data::i18n::Language::Russian, JobState::Cancelled) => (format!("Отменено{at}"), progress),
                 (crate::data::i18n::Language::Russian, _) => ("Остановлено из-за ошибки".to_string(), progress),

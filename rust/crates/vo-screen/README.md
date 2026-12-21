@@ -68,9 +68,9 @@ sleeps, `Printer::asleep` keeps only what wakes it, what standby acts on, and wh
 `App::subscription_tick` sends a subscription that adds objects at once, and one that drops some after a second and
 twice, since QIDI's Moonraker builds Klipper's subscription with this connection's previous one still in it.
 
-Text Valve Oil writes comes in English, Hungarian, Russian, Simplified Chinese, and Japanese through `Language::select`
-(`src/data/i18n.rs`) and its Chinese and Japanese tables (`src/data/i18n_zh.rs`, `src/data/i18n_ja.rs`). Hungarian,
-Chinese, and Japanese are tables keyed by the English text, so new English text needs an entry there or it shows in English.
+Text Valve Oil writes comes in English, French, Hungarian, Russian, Simplified Chinese, and Japanese through `Language::select`
+(`src/data/i18n.rs`) and its French, Chinese, and Japanese tables (`src/data/i18n_fr.rs`, `src/data/i18n_zh.rs`,
+`src/data/i18n_ja.rs`). French, Hungarian, Chinese, and Japanese are tables keyed by the English text, so new English text needs an entry there or it shows in English.
 Both use the terms in `ui/src/i18n/GLOSSARY.md`, as VO UI does, so "Box" stays "Box". Each character is drawn in
 Montserrat when it has the glyph and otherwise in a Noto Sans SC subset (`scripts/fonts/NotoSansSC-VF.ttf`), as a
 browser falls back between fonts. The subset holds the common Chinese characters (`THIRD_PARTY_NOTICES.md` says how

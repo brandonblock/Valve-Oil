@@ -21,8 +21,10 @@ pub fn rows(s: &State) -> Vec<(&'static str, Option<String>, Option<String>)> {
     let dev = st.and_then(|st| st.dev_build()).map(|d| match (s.language(), d.is_empty()) {
         (crate::data::i18n::Language::Hungarian, true) => "Fejlesztői verzió".to_string(),
         (crate::data::i18n::Language::English, true) => "Dev build".to_string(),
+        (crate::data::i18n::Language::French, true) => "Version de dév.".to_string(),
         (crate::data::i18n::Language::Hungarian, false) => format!("Fejlesztői verzió {d}"),
         (crate::data::i18n::Language::English, false) => format!("Dev build {d}"),
+        (crate::data::i18n::Language::French, false) => format!("Version de dév. {d}"),
         (crate::data::i18n::Language::Russian, true) => "Версия для разработки".to_string(),
         (crate::data::i18n::Language::Russian, false) => format!("Версия для разработки {d}"),
         (crate::data::i18n::Language::Chinese, true) => "开发版".to_string(),

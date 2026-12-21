@@ -13,6 +13,7 @@ pub mod heaters;
 pub mod i18n;
 pub mod i18n_ja;
 pub mod i18n_zh;
+pub mod i18n_fr;
 pub mod job;
 pub mod lights;
 pub mod mesh_grid;

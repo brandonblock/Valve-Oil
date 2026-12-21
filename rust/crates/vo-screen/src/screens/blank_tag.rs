@@ -100,6 +100,7 @@ pub fn title(label: &str, language: Language) -> String {
         Language::Hungarian => format!("Üres tekercscímke · {label}"),
         Language::Chinese => format!("{label} 的料盘标签是空白的"),
         Language::Japanese => format!("{label}のスプールのタグは空です"),
+        Language::French => format!("L’étiquette de la bobine {label} est vierge"),
     }
 }
 
