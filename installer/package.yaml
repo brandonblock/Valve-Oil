@@ -1094,10 +1094,12 @@ patches:
           expected_normalized_sha256: "ea8be4dae3bc5bbe881b8e3ca5c49e0b28a74b17cb9a4d8515d598bd006ce3a7"
 
     # QIDI's adaptive mesh differs by printer, and the Q2's probed the whole bed along Y. Valve Oil's
-    # (vo-macros/bed_mesh.cfg) is the same on every printer.
+    # (vo-macros/bed_mesh.cfg) is the same on every printer. It replaces an operator's edited copy too, which uninstall
+    # puts back.
     - id: bed_mesh_calibrate
       file: "config/klipper-macros-qd/bed_mesh.cfg"
       section: "gcode_macro BED_MESH_CALIBRATE"
+      even_if_edited: true
       variants:
         - firmwares: ["01.01.06.03", "01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02", "01.01.02.01",
                       "01.01.02.02", "smart5-01.01.02.01"]
@@ -1106,6 +1108,7 @@ patches:
     - id: kamp_settings_bed_mesh_calibrate
       file: "config/klipper-macros-qd/KAMP_Settings.cfg"
       section: "gcode_macro BED_MESH_CALIBRATE"
+      even_if_edited: true
       variants:
         - firmwares: ["q2-01.01.03.04", "q2c-01.01.03.04"]
           expected_normalized_sha256: "c63779df732a92d6e00d74238348d77bf1e2f5180dac712a8a9d14a5accbfa4f"

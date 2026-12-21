@@ -823,6 +823,32 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                                  [(section, "user_modified")])
                 self.assertEqual(snapshot_tree(printer_root / "config"), before)
 
+    def test_an_edited_qidi_adaptive_mesh_is_replaced_and_uninstall_puts_the_edit_back(self):
+        # Operators edited QIDI's BED_MESH_CALIBRATE, such as the Q2's, which probed the bed's whole depth. Valve Oil's
+        # adaptive mesh replaces it whatever it holds, so the install goes on, and uninstall puts the edited one back.
+        for firmware, name in (("01.01.07.02", "bed_mesh.cfg"), ("q2-01.01.03.04", "KAMP_Settings.cfg")):
+            with self.subTest(firmware=firmware):
+                printer_root, paths, _ = self._fixture(firmware)
+                macros = printer_root / "config/klipper-macros-qd" / name
+                text = macros.read_text(encoding="utf-8")
+                body = klipper_cfg.resolve_unique_section(text, "gcode_macro BED_MESH_CALIBRATE").text
+                edited = body.replace("gcode:", "variable_mine: 1\ngcode:", 1)
+                macros.write_text(text.replace(body, edited, 1), encoding="utf-8")
+
+                result = self._run_install(paths)
+
+                classification = {item.id: item.classification for item in result.patch_results}
+                self.assertEqual(classification[next(item.id for item in result.patch_results
+                                                     if item.file.endswith(name))], "applied")
+                self.assertFalse(klipper_cfg.has_section(macros.read_text(encoding="utf-8"),
+                                                         "gcode_macro BED_MESH_CALIBRATE"))
+
+                run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                              input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
+                restored = macros.read_text(encoding="utf-8")
+                self.assertEqual(klipper_cfg.resolve_unique_section(restored, "gcode_macro BED_MESH_CALIBRATE").text,
+                                 edited)
+
     def test_q2_install_keeps_a_hotend_fan_the_operator_rewired_or_moved(self):
         # Issue #827: a 2510 or 3010 hotend fan swap drops the tachometer lines or moves [heater_fan hotend_fan] to
         # an include. The tachometer patch is kept as user-modified, and the rest of the install goes on.

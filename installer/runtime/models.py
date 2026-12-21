@@ -108,6 +108,9 @@ class SectionPatchSpec:
     file: str
     section: str
     variants: tuple[SectionPatchVariantSpec, ...]
+    # Deleted whatever it holds, an operator's edits included, which uninstall puts back. Otherwise a section that
+    # differs from QIDI's is kept and stops the install.
+    even_if_edited: bool = False
 
     @property
     def option(self) -> str:
