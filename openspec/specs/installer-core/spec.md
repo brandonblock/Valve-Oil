@@ -118,7 +118,8 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 
 #### Scenario: Mutation begins only after complete preflight
 - **WHEN** a mutating operation starts
-- **THEN** it validates printer state, prior state, targets, paths, bundle contents, and required storage before backup or writes
+- **THEN** it validates printer state, prior state, targets, paths, bundle contents, required storage, and, for an install or update, at least 200 MB of available memory and free swap before backup or writes
+- **AND** an install short of memory says how much is free and to restart the printer, and an update reports that as its result
 - **AND** printing, paused, unknown, malformed, concurrent, or recovery-blocked state fails closed
 - **AND** while Klipper is ready, any nonzero heater target, including the chamber and Box heaters, fails closed even with no print running, because restarting Klipper or rebooting the host while a heater is on leaves that heater's MCU shut down until a firmware restart
 
@@ -153,6 +154,11 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 - **WHEN** a guarded option patch declares a maximum and its live value is a number above it, including a value the operator set
 - **THEN** install and update set it to the patch's desired value and record the live value as the value uninstall restores
 - **AND** a value at or below the maximum that matches neither the stock nor a prior-managed value is preserved as user-modified
+
+#### Scenario: A guarded option the operator removed or moved is kept
+- **WHEN** a guarded option patch's option, or its whole section, isn't in the patch's file, such as a hotend fan section moved to an include or left without its tachometer lines
+- **THEN** install and update go on and preserve the target as user-modified, and uninstall leaves it as it is
+- **AND** a section or option found twice in the file still refuses the install
 
 #### Scenario: A value an earlier release set is replaced
 - **WHEN** a guarded option holds the desired value an earlier release recorded in the ownership ledger, such as the print error macro `OPTIMIZED_CANCEL_PRINT_ON_ERROR` that became `VO_CANCEL_PRINT_ON_ERROR` in 26.11.18.2

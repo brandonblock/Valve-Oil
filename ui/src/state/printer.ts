@@ -229,6 +229,16 @@ function scheduleFlush() {
   frameTimer = setTimeout(flush, HIDDEN_FLUSH_MS)
 }
 
+// Klipper's process CPU time with Klipper's clock when it was read, from the newest status carrying it. The Klipper
+// load chart takes its rate over Klipper's clock: a page that's hidden or frozen gets its updates late or all at once,
+// so the browser's clock between two samples says nothing about the CPU time between them.
+let klipperCpu: { cputime: number; eventtime: number } | null = null
+export const klipperCpuTime = () => klipperCpu
+function noteCpu(status: Status | undefined, eventtime: unknown) {
+  const cputime = status?.system_stats?.cputime
+  if (typeof cputime === 'number' && typeof eventtime === 'number') klipperCpu = { cputime, eventtime }
+}
+
 function queueStatus(update: Status) {
   if (!queued) queued = {}
   for (const [obj, fields] of Object.entries(update)) queued[obj] = mergeFields(obj, queued[obj], fields)
@@ -452,8 +462,9 @@ async function initKlippy() {
     // The settings (heater limits, known commands) don't gate it either: Klipper enforces its own limits, and a query
     // that keeps failing would otherwise hold every screen at Loading. They load in the background until they arrive.
     const [, q] = await Promise.all([
-      client.call<{ status: Status }>('printer.objects.subscribe', { objects: sub }).then((res) => {
+      client.call<{ status: Status; eventtime?: number }>('printer.objects.subscribe', { objects: sub }).then((res) => {
         if (stale()) return
+        noteCpu(res.status, res.eventtime)
         // Apply the snapshot immediately so later notifications cannot be overwritten by it.
         queued = null
         printer.set((s) => ({ ...s, objects, status: res.status }))
@@ -625,10 +636,10 @@ function takeFileChanges() {
 }
 
 // ---- hidden tabs: after HIDDEN_NARROW_MS hidden, the Klipper subscription shrinks to what a hidden tab still shows or
-// reacts to: the tab title's print state and progress, the update banner and printer warnings, and the pause, runout,
-// Box failure and probe offset notices. The websocket stays open, so console lines and Moonraker's notifications keep
-// coming. Shown again, the page subscribes to everything at once and takes the whole answer, and reads Moonraker's
-// temperature store for the time it didn't sample. ----
+// reacts to: the tab title's print state and progress, the update banner and printer warnings, the pause, runout, Box
+// failure and probe offset notices, and the Box's blank spool tag questions. The websocket stays open, so console lines
+// and Moonraker's notifications keep coming. Shown again, the page subscribes to everything at once and takes the whole
+// answer, and reads Moonraker's temperature store for the time it didn't sample. ----
 export const HIDDEN_NARROW_MS = 60_000
 /** Objects (with the fields, or null for all) a hidden tab keeps, of those the printer has. */
 export const HIDDEN_SUBSCRIPTION: Record<string, string[] | null> = {
@@ -641,6 +652,7 @@ export const HIDDEN_SUBSCRIPTION: Record<string, string[] | null> = {
   vo_load_alert: null,
   vo_pause_timeout: null,
   vo_box_runout_continue: null,
+  vo_box_rfid: ['blank_tags'],
   [START_SPOOL_CHOICE_OBJECT]: null,
   multi_color_controller: ['task', 'box_warning_info', 'box'],
   box_extras: ['box_button_state'],
@@ -673,8 +685,9 @@ async function narrow() {
     // QIDI's Moonraker sends Klipper the union of every connection's subscription with this connection's old one in it,
     // so Klipper narrows only on the next subscribe; the second one makes it narrow now.
     for (let i = 0; i < 2; i++) {
-      const res = await client.call<{ status: Status }>('printer.objects.subscribe', { objects })
+      const res = await client.call<{ status: Status; eventtime?: number }>('printer.objects.subscribe', { objects })
       if (load !== subscriptionLoad) return
+      noteCpu(res.status, res.eventtime)
       queueStatus(res.status)
     }
   } catch {
@@ -688,8 +701,9 @@ async function widen() {
   const load = ++subscriptionLoad
   const klippy = klippyLoad
   try {
-    const res = await client.call<{ status: Status }>('printer.objects.subscribe', { objects: fullSubscription })
+    const res = await client.call<{ status: Status; eventtime?: number }>('printer.objects.subscribe', { objects: fullSubscription })
     if (load !== subscriptionLoad || klippy !== klippyLoad) return
+    noteCpu(res.status, res.eventtime)
     // As initKlippy does: the answer is newer than any update still waiting.
     queued = null
     printer.set((s) => ({ ...s, status: res.status }))
@@ -740,7 +754,10 @@ export function startPrinterConnection() {
       void initKlippy()
     }
   })
-  client.on('notify_status_update', (p) => queueStatus(p[0] as Status))
+  client.on('notify_status_update', (p) => {
+    noteCpu(p[0] as Status, p[1])
+    queueStatus(p[0] as Status)
+  })
   // The newest state for the next page, as this one closes or reloads.
   if (typeof window !== 'undefined') window.addEventListener('pagehide', saveSnapshot)
   if (typeof document !== 'undefined') {

@@ -153,11 +153,15 @@ const SUBSCRIBE_FIELDS: &[(&str, &[&str])] = &[
     (crate::screens::print_flow::spool_choice::MACRO, &["pending"]),
     // The Box's slots' filament (flattened in `box`), its task, and its warnings, not the controller's settings.
     ("multi_color_controller", &["box", "task", "extra", "operation", "box_warning_info"]),
-    // The tag write under way, not each reader's last poll.
-    ("vo_box_rfid", &["job"]),
+    // The tag write under way, the slots read from a tag, and the blank spool tags to ask about, not each reader's
+    // last poll.
+    ("vo_box_rfid", &["job", "slot_tags", "blank_tags"]),
     ("vo_load_alert", &["pause"]),
     // Tune's notice while quiet hours slow the print, not whether they're active between prints.
     (crate::screens::print_flow::tune::QUIET_HOURS, &["slowing", "speed"]),
+    // Valve Oil's setup warnings: Calibration's input shaper warning, and the Box tab's Boxes left out of box.cfg.
+    // They change only when a warning comes or goes.
+    ("vo_printer_warnings", &["warnings"]),
     // Whether a Box step's flow recovery is wiping the nozzle ("Purging").
     ("vo_box_flow_recovery", &["wiping"]),
     // The slots a print uses and the slots being moved, not the slots waiting their turn.
@@ -175,7 +179,7 @@ const BOX_EXTRAS_FIELDS: &[&str] = &["box_button_state", "b_endstop_state", "is_
 const HEATER_FIELDS: &[&str] = &["temperature", "target"];
 /// Objects subscribed while the screen sleeps, whatever it shows: what wakes it (a pause, the probe Z offset notice,
 /// Klipper's by-hand bed screws helper),
-/// what standby acts on (the case light, the print's file), and what the Clock and the charts read.
+/// what standby acts on (the lights, the print's file), and what the Clock and the charts read.
 const ASLEEP: &[(&str, Option<&[&str]>)] = &[
     ("webhooks", None),
     ("print_stats", None),
@@ -184,6 +188,7 @@ const ASLEEP: &[(&str, Option<&[&str]>)] = &[
     ("vo_pause_timeout", None),
     (crate::screens::probe_notice::OBJECT, None),
     (super::lights::CASELIGHT_PIN, None),
+    (super::lights::LIGHT_MACRO, Some(&["effect"])),
     ("virtual_sdcard", Some(&["is_active", "progress"])),
     ("display_status", Some(&["progress"])),
     ("vo_load_alert", Some(&["pause"])),
@@ -209,14 +214,16 @@ const SUBSCRIBE_MOVES: &[(&str, &[&str])] = &[
 ];
 
 /// Objects subscribed only while Calibration shows: whether Klipper is busy or homed, a pending save, what says a
-/// calibration is saved or needed, the saved mesh profiles among them, and Bed screws' results.
+/// calibration is saved or needed (with `vo_printer_warnings`, subscribed always), the saved mesh profiles among them,
+/// and Bed screws' results.
 const SUBSCRIBE_CALIBRATION: &[(&str, &[&str])] = &[
     ("idle_timeout", &["state"]),
     ("toolhead", &["homed_axes"]),
     ("configfile", &["save_config_pending"]),
     ("vo_macro_status", &["input_shaper"]),
-    ("vo_printer_warnings", &["warnings"]),
     ("vo_phase_correction", &["supported", "active", "phase", "motors"]),
+    // Chopper tuning's step: whether it applies, each motor's state, and a session's motor, stage and progress.
+    ("vo_chopper_tuning", &["supported", "phase", "stage", "motor", "progress", "motors"]),
     ("bed_mesh", &["profiles"]),
     // Bed screws' results, and whether its check runs Z tilt.
     ("screws_tilt_adjust", &["results"]),
@@ -618,6 +625,14 @@ mod tests {
     }
 
     #[test]
+    fn printer_warnings_are_read_on_every_page() {
+        // Calibration's input shaper warning, and the Box tab's Boxes left out of box.cfg.
+        let mut p = Printer::default();
+        p.set_objects(&json!({"objects": ["webhooks", "vo_printer_warnings"]}));
+        assert_eq!(p.subscription()["objects"]["vo_printer_warnings"], json!(["warnings"]));
+    }
+
+    #[test]
     fn heaters_come_from_klipper_in_vo_ui_order() {
         let p = max4();
         let names: Vec<(String, usize)> = p.heaters(false).into_iter().map(|h| (h.name, h.series)).collect();
@@ -771,7 +786,7 @@ mod tests {
         assert!(sub["objects"]["multi_color_controller"].as_array().unwrap().contains(&json!("box")));
         assert_eq!(sub["objects"]["box_extras"], json!(["box_button_state", "b_endstop_state", "is_tool_change"]));
         assert_eq!(sub["objects"]["fan"], json!(["speed"]));
-        assert_eq!(sub["objects"]["vo_box_rfid"], json!(["job"]));
+        assert_eq!(sub["objects"]["vo_box_rfid"], json!(["job", "slot_tags", "blank_tags"]));
         p.set_objects(&json!({"objects": ["vo_box_spare_slots"]}));
         assert_eq!(p.subscription()["objects"]["vo_box_spare_slots"], json!(["print_slots", "moving"]));
     }

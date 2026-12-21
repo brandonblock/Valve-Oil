@@ -80,7 +80,6 @@
       "slightly_high": "湿度稍高",
       "high": "湿度过高"
     },
-    "from_tag": "从料盘的 RFID 标签读取",
     "turning": "正在转动其料盘",
     "empty_title": "{{slot}} · 空",
     "runout_group": "备用组 {{group}}",
@@ -89,6 +88,9 @@
     "heating_temp_left": "正在加热 {{temp}} °C · {{time}}",
     "heater_heating_title": "加热中：更改或关闭",
     "heater_off_title": "加热 Box"
+  },
+  "slot_tag": {
+    "read": "从料盘的标签设置（{{format}}）"
   },
   "settings": {
     "enable_box": "使用 QIDI Box",
@@ -354,6 +356,13 @@
     "written_toast": "{{slot}} 的料盘标签现已写入 {{filament}}。",
     "written_no_match_toast": "{{slot}} 的料盘标签已写入，但库中没有耗材与之匹配。",
     "failed_toast": "{{slot}} 的料盘标签未写入。"
+  },
+  "blank_tag": {
+    "title": "{{slot}} 的料盘标签是空白的",
+    "intro": "这是哪种耗材？槽位会立即设置为该耗材，标签会在下次经过读取器时写入。",
+    "set": "设置并写入标签",
+    "not_now": "暂不",
+    "ignore": "不再询问此料盘"
   },
   "scene": {
     "sketch_ab": "一个打开的 QIDI Box 示意图。槽位 {{slot}} 的读取器位于槽位 A 和 B 之间的隔板上，标签应贴在料盘朝向读取器的一侧。",

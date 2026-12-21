@@ -105,16 +105,36 @@ def seed_record(paths) -> None:
 
 def write_for_connected(paths, *, by_id: str | None = None) -> int | None:
     """Write box.cfg for the USB Boxes connected, numbered from the record, in the printer's layout, and return how
-    many it lists, or None when box.cfg is in another layout and was left alone. Klipper is not restarted."""
+    many it lists, or None when box.cfg is in another layout and was left alone. A Box whose firmware Klipper can't
+    use is left out, as the monitor leaves it. Klipper is not restarted."""
     module = monitor()
     boxes = module.connected(by_id or module.SERIAL_BY_ID)
     root = str(paths.printer_data_root)
     extras = module.extras_template(root, str(paths.firmware_manifest_path))
-    _, _, wanted = module.plan(root, boxes, extras)
+    _, _, wanted, left = module.plan(root, boxes, extras)
     if wanted is None:
         return None
     module.write_config(root, boxes, extras)
-    return min(len(boxes), module.MAX_BOXES)
+    return min(len(boxes) - len(left), module.MAX_BOXES)
+
+
+def left_out(paths, configured, *, by_id: str | None = None) -> list[tuple[int, str]]:
+    """(number, /dev/serial/by-id path) of each USB Box connected that box.cfg leaves out because Klipper can't use its
+    firmware, as the monitor leaves it out, numbered after `configured`, the Boxes' numbers in box.cfg. None while
+    box.cfg is in a layout Valve Oil doesn't keep, or lists the Box. Changes no file."""
+    module = monitor()
+    root = str(paths.printer_data_root)
+    manifest = getattr(paths, "firmware_manifest_path", None)
+    extras = module.extras_template(root, str(manifest) if manifest else module.FIRMWARE_MANIFEST)
+    current = module.read_text(str(Path(root) / module.BOX_CFG))
+    if not module.owned(current, extras):
+        return []
+    listed = module.listed(current)
+    record = module.load_record(root)
+    boxes = module.connected(by_id or module.SERIAL_BY_ID)
+    _, _, left = module.split(listed if record is None else record, boxes, extras)
+    first = max(configured, default=0) + 1
+    return [(first + index, box) for index, (_, box) in enumerate(entry for entry in left if entry[1] not in listed)]
 
 
 def remove_files(paths) -> None:

@@ -305,7 +305,7 @@ While an install or update holds the touchscreen, whether started from a USB dri
 - **THEN** no progress screen is drawn on it, and the install goes on
 
 ### Requirement: The browser shows install progress
-Every install, whether started from a USB drive, over SSH, or as an automatic update, SHALL publish its steps, its current step, how it was started, the versions it goes from and to, its log's name, and its result through the status service, so Valve Oil UI can follow it without having started it.
+Every install, whether started from a USB drive, over SSH, by Update now, or as an automatic update, SHALL publish its steps, its current step, how it was started, the versions it goes from and to, its log's name, and its result through the status service, so Valve Oil UI can follow it without having started it.
 
 #### Scenario: Install runs
 - **WHEN** an install is on a step
@@ -314,6 +314,8 @@ Every install, whether started from a USB drive, over SSH, or as an automatic up
 #### Scenario: Installer process ends partway
 - **WHEN** the installer's process ends, or the printer reboots, before the install finishes
 - **THEN** the status service reports the install as interrupted at the step it was on
+- **AND** Valve Oil UI gives a closed SSH session as a likely reason only for an install started over SSH
+- **AND** an update whose installer ended while the kernel's out-of-memory killer stopped a process reports that the printer ran out of memory and to restart it
 
 #### Scenario: Uninstall
 - **WHEN** the package is uninstalled
@@ -485,7 +487,7 @@ A firmware update SHALL run independently of the session that started it, SHALL 
 - **AND** the screen says the update did not finish while the touchscreen app stays stopped
 - **AND** a board's rescue may run only once the update has stopped with that failure
 - **AND** after a board write that cannot be verified only Moonraker is started again; after a failure that wrote nothing to a board, Klipper and Moonraker are started again too
-- **AND** when the mainboard is left on a version the target firmware's Klipper can't use, the touchscreen is started as well and the result says to update the mainboard from the touchscreen's firmware page before running the installer again
+- **AND** when the mainboard is left on a version the target firmware's Klipper can't use, the touchscreen is started as well and the result says to run the installer again, and to open a support issue if the mainboard still isn't updated
 
 #### Scenario: A recorded update this release cannot continue
 - **WHEN** an install or update finds a firmware update recorded by another release, for another target firmware or in a newer format
@@ -550,7 +552,7 @@ A firmware update, an install, and an automatic update SHALL bring the THR on ev
 
 #### Scenario: Closed-loop drivers not as expected
 - **WHEN** either driver reports another version or hardware, or is not idle, before anything was sent
-- **THEN** neither driver is sent an image, the rest of the update goes on, and the update's result and the Valve Oil section name the driver and say to update the drivers from the touchscreen's firmware page
+- **THEN** neither driver is sent an image, the rest of the update goes on, and the update's result and the Valve Oil section name the driver with a prefilled support issue, since QIDI's touchscreen firmware page doesn't run while Valve Oil is installed
 
 #### Scenario: A closed-loop driver update fails
 - **WHEN** a driver isn't verified after three transfers
@@ -559,7 +561,7 @@ A firmware update, an install, and an automatic update SHALL bring the THR on ev
 
 #### Scenario: Closed-loop drivers in the status
 - **WHEN** an update check runs on a Max 4 that is on the release's QIDI firmware
-- **THEN** the status lists the closed-loop drivers with the version Klipper reports, up to date on the target package's version and otherwise to be updated from the touchscreen's firmware page
+- **THEN** the status lists the closed-loop drivers with the version Klipper reports, up to date on the target package's version and otherwise held on their firmware
 - **AND** the check sends the drivers nothing
 
 #### Scenario: Smart 5 boards
@@ -616,12 +618,12 @@ The update check SHALL notice a configured USB Box that is not on its pinned fir
 #### Scenario: Box with firmware the release does not recognize
 - **WHEN** a USB Box has an admitted bootloader and firmware the release does not recognize
 - **THEN** the Box is left unchanged with a printer warning that gives the filled-in issue link, and a release that recognizes it flashes it
-- **AND** when the Box reports a version other than the one the target firmware carries, the warning says to update that Box from the touchscreen's firmware page
+- **AND** when the Box reports a version other than the one the target firmware carries, the warning names both versions and says a release that supports what the Box runs updates it
 
 #### Scenario: Box with a bootloader the release does not admit
 - **WHEN** a USB Box has a bootloader the release does not admit
 - **THEN** the Box is left unchanged, a printer warning says what to do and gives the filled-in issue link, and firmware delivery continues for the rest of the printer
-- **AND** when the Box reports a version other than the one the target firmware carries, the warning says to update that Box from the touchscreen's firmware page
+- **AND** when the Box reports a version other than the one the target firmware carries, the warning names both versions and says a release that supports what the Box runs updates it
 - **AND** update checks don't read that Box again until it reports another version or a release admits what was found
 
 #### Scenario: Box restored to QIDI's firmware
@@ -663,7 +665,7 @@ While a release, a firmware update, or a board flash is waiting, `vo_printer_war
 - **THEN** a dialog says the support bundle will be downloaded and must be attached to the issue, and offers its download
 - **AND** the issue can't be opened from the dialog until its download has been asked for and has finished, whether or not it succeeded
 - **AND** this project's bug report form then opens with the printer, its details, and the install channel filled in
-- **AND** the browser downloads a support bundle holding the newest part of `klippy.log` and `moonraker.log` and of their last rotated copies, the Box link log, the kernel's messages about USB devices, hubs, and drives and its warnings and errors since the printer started, what the board firmware tools printed and reported in their three newest runs, the printer's Klipper config files, the last print's record and its slicer settings, the printer's uptime, load, free disk space, and service states and restarts, the last Update now, add-on change, and QIDI firmware update logs, the USB hand-off's log, the newest install and uninstall logs, Valve Oil's status, and the printer details
+- **AND** the browser downloads a support bundle holding the newest part of `klippy.log` and `moonraker.log` and of their last rotated copies, the Box link log, the kernel's messages about USB devices, hubs, and drives and its warnings and errors since the printer started, each of its out-of-memory reports whole, what the board firmware tools printed and reported in their three newest runs, the printer's Klipper config files, the last print's record and its slicer settings, the printer's uptime, load, free disk space, and service states and restarts, the last Update now, add-on change, and QIDI firmware update logs, the USB hand-off's log, the newest install and uninstall logs, Valve Oil's status, and the printer details
 - **AND** the bundle is fetched under the same authorization as the section's data, one at a time, and changes nothing on the printer
 - **AND** the form's logs field says the bundle was downloaded to the browser's downloads folder and asks for it to be attached
 

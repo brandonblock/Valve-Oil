@@ -63,7 +63,9 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`M300 [S<Hz>] [P<ms>]`](tools.md#beeper-songs) | Plays a note on the beeper, as Marlin's `M300` does. `S0` rests. |
 | [`VO_LOAD_ALERT_TEST [TUNE=] [PART=call\|answer\|both]`](qidi-box.md#load-alert) | Plays a load alert tune on the beeper: the part played while waiting, the part played when the filament goes in, or both. |
 | [`VO_BOX_RFID_REPORT SLOT= [SECONDS=]`](qidi-box.md#spools-that-dont-read) | Reads the spool tag in a QIDI Box slot into a report you can share. Needs the Valve Oil Box firmware. |
+| [`VO_BOX_RFID_SCAN SLOT=`](qidi-box.md#finding-a-spools-tag) | Turns the spool on an empty QIDI Box slot backward, up to a little over one full turn, until its tag comes past, and reads it. Needs the Valve Oil Box firmware. |
 | [`VO_BOX_RFID_WRITE SLOT= [FILAMENT=] [COLORS=] [FORMAT=OPENSPOOL] [NAME=0] [SECONDS=]`](qidi-box.md#writing-spool-tags) | Writes a filament to the spool tag in a QIDI Box slot, in QIDI's layout or as OpenSpool, turning an empty slot's spool until the tag comes past. Needs the Valve Oil Box firmware. |
+| [`VO_BOX_RFID_BLANK_TAG SLOT= FILAMENT= COLORS=`, `VO_BOX_RFID_BLANK_TAG SLOT= IGNORE=1`](qidi-box.md#blank-tags) | Sets a QIDI Box slot whose spool has a blank tag to a filament, and writes the tag the next time it comes past the reader, or stops asking about that tag. Needs the Valve Oil Box firmware. |
 | [`VO_BOX_RFID_TEST SLOT= ACTION=SCAN\|WRITE`](qidi-box.md#writing-spool-tags) | Diagnostic: lists the tags a QIDI Box reader sees, or writes one with every option. |
 | [`VO_BOX_BACKUPS SLOT= ORDER=`](qidi-box.md#choosing-backups) | Sets the backup order for a QIDI Box slot. `SLOT=0 ORDER=3,1` uses 1D then 1B for 1A. `ORDER=clear` removes the order. |
 | [`VO_RUNOUT_CONTINUE SLOT=`](qidi-box.md#when-a-slot-runs-out-during-a-print) | Continues a print paused because a QIDI Box slot or the external spool ran out, from the given Box slot or the external spool (16), for the rest of the print. |
@@ -87,6 +89,8 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 | [`COMPARE_BELTS_RESPONSES`, `AXES_SHAPER_CALIBRATION`, `CREATE_VIBRATIONS_PROFILE`, `AXES_MAP_CALIBRATION`, `EXCITATE_AXIS_AT_FREQ`](tools.md#shaketune) | Shake&Tune's tools. Results are in `config/vo_shaketune/`. |
 | [`VO_SHAKETUNE_APPLY AXIS= SHAPER= FREQ=`](tools.md#shaketune) | Sets an input shaper for one axis, to save with the pending changes. Valve Oil UI's **Apply** uses it. |
 | [`VO_SHAKETUNE_HOLD AXIS= FREQUENCY= [DURATION=120]`](tools.md#shaketune) | Shakes X or Y at one frequency for up to 2 minutes. Valve Oil UI's **Shake** uses it. |
+| [`VO_CHOPPER_TUNING_CALIBRATE`, `VO_CHOPPER_TUNING_VERIFY`](tools.md#chopper-tuning) | Tunes the X and Y drivers' chopper settings and saves the winner, or checks the saved ones against the previous. Results are in `config/vo_chopper_tuning/`. |
+| [`VO_CHOPPER_TUNING_RESTORE`, `VO_CHOPPER_TUNING_STOP`, `VO_CHOPPER_TUNING_STATUS`](tools.md#chopper-tuning) | Goes back to the previous or default chopper settings, stops a measurement, or says which settings each motor is on. |
 | [`VO_PHASE_CORRECTION_CALIBRATE`, `VO_PHASE_CORRECTION_VERIFY`](tools.md#phase-correction) | Measures the X and Y motors' ripple and saves a correction, or checks how much it removes. Results are in `config/vo_phase_correction/`. |
 | [`VO_PHASE_CORRECTION_ENABLE`, `VO_PHASE_CORRECTION_DISABLE`, `VO_PHASE_CORRECTION_RESTORE`, `VO_PHASE_CORRECTION_STOP`, `VO_PHASE_CORRECTION_STATUS`](tools.md#phase-correction) | Switches phase correction on or off, goes back to the previous calibration, stops a measurement, or says whether each motor is corrected. |
 | [`SHAPER_CALIBRATE`, `TEST_RESONANCES` with `SWEEPING_PERIOD=`, `SWEEPING_ACCEL=`, `ACCEL_PER_HZ=`](tools.md#input-shaper-calibration) | Klipper's resonance test settings for one run. `SWEEPING_PERIOD=0` runs QIDI's test. |
@@ -154,7 +158,8 @@ Valve Oil UI's **Settings → Touchscreen** and the VO screen's **Settings → S
 | [Sleep when idle](vo-screen.md#brightness-and-sleep) | **Never**, **5**, **10** (the default), or **30** minutes without a touch before the VO screen shows its screensaver. |
 | [Sleep during prints](vo-screen.md#brightness-and-sleep) | Off by default. When on, the VO screen also sleeps while a print is running, and wakes if the print pauses. |
 | [Screensaver](vo-screen.md#brightness-and-sleep) | **Off**, **Clock** (the default), **Logo**, **Gallery**, **Spools**, **Stats**, **Rain**, or **Custom image**. Choose the picture for **Custom image** in Valve Oil UI. |
-| [Turn off case light on sleep](vo-screen.md#brightness-and-sleep) | On by default. Turns the case light off when the VO screen sleeps and back on when it wakes, except during a print with timelapse enabled. On the VO screen it's under **Control → Lights**. |
+| [Turn off case light on sleep](vo-screen.md#brightness-and-sleep) | On by default. Turns the case light off when the VO screen sleeps and back on when it wakes, except during a print with timelapse enabled. On the VO screen it's the **Case light** button under **Control → Lights**. |
+| [Turn off RGB light on sleep](vo-screen.md#brightness-and-sleep) | Off by default. On the Max 4, Plus 5, and Smart 5, turns the RGB light off when the VO screen sleeps and back on in its effect when it wakes. On the VO screen it's the **RGB** button under **Control → Lights**. |
 
 Over SSH, an install chooses the app:
 

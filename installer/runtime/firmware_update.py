@@ -1183,8 +1183,8 @@ def _board_failure(ctx, message: str) -> _Failed:
 
 def _stranded_mainboard(ctx, detail: str, *, outcome: str | None = None) -> _Failed | None:
     """The failure when the mainboard wasn't flashed and Klipper can't use it: it isn't found on USB, or it runs an
-    earlier version than the new Klipper needs. In the second case the touchscreen comes back too, since QIDI's own
-    board update from its firmware page can still fix the mainboard."""
+    earlier version than the new Klipper needs. In the second case the touchscreen comes back too, so it shows the
+    printer's state while the operator runs the installer again."""
     from scripts.build_box_firmware import board_spec, predecessor_versions
     from .board_images import load_board_manifest, managed_boards
 
@@ -1203,8 +1203,8 @@ def _stranded_mainboard(ctx, detail: str, *, outcome: str | None = None) -> _Fai
     return _Failed(
         f"The mainboard still runs firmware {version or 'of an unknown version'}, which the Klipper in QIDI firmware "
         f"{ctx.target.soc_version} can't use, and it could not be updated ({detail}). Klipper, Moonraker, and the "
-        "touchscreen were started again. Update the mainboard from the touchscreen's firmware page, then run "
-        "./install.sh to finish the firmware update.", keep=True, start=QIDI_SERVICES + (TIMER_NAME,), screen=False)
+        "touchscreen were started again. Run ./install.sh again to update the mainboard and finish the firmware "
+        "update. If the mainboard still isn't updated, open a support issue.", keep=True, start=QIDI_SERVICES + (TIMER_NAME,), screen=False)
 
 
 # Steps.
@@ -1331,8 +1331,7 @@ def _closed_loop(ctx: _Run) -> None:
         result.detail = (f"{result.detail}. Valve Oil sent no firmware to the {' and '.join(behind)} closed-loop "
                          f"motor driver{'s' if len(behind) > 1 else ''}, so "
                          f"{'they keep' if len(behind) > 1 else 'it keeps'} the firmware it has; QIDI firmware "
-                         f"{ctx.target.version} carries driver firmware {target}. Update the motor drivers from the "
-                         "touchscreen's firmware page.")
+                         f"{ctx.target.version} carries driver firmware {target}.")
         ctx.reporter.line("  " + result.detail)
         result_issue = _closed_loop_issue_url(ctx, result.detail)
         ctx.reporter.line("  If they should have been updated, open a support issue: " + result_issue)
@@ -1384,15 +1383,14 @@ def _closed_loop_failure(ctx: _Run, message: str, *, reset: bool = True) -> _Fai
     target = ctx.target.board_version("closed_loop")
     valve_oil_status.record_boards(ctx.paths, (valve_oil_status.BoardStatus(
         id="closed_loop", state=valve_oil_status.NEEDS_IMAGE, pinned=target, issue_url=url,
-        detail=message[:1].upper() + message[1:] + ". Run the Valve Oil installer again to retry, or update the "
-        "motor drivers from the touchscreen's firmware page.", checked_at=valve_oil_status.now()),))
+        detail=message[:1].upper() + message[1:] + ". Run the Valve Oil installer again to retry.",
+        checked_at=valve_oil_status.now()),))
     ctx.reporter.line("  If it keeps failing, open a support issue: " + url)
-    power = "" if reset else (" Valve Oil couldn't reset the motor drivers' connection: turn the printer off and on "
-                              "again before using it.")
+    power = "" if reset else (" Valve Oil couldn't reset the motor drivers' connection, so turn the printer off and "
+                              "on again before using it.")
     return _Failed(f"The closed-loop motor driver update failed: {message}. QIDI firmware {ctx.target.version} was "
-                   "not installed, and everything was started again." + power + " Run ./install.sh again to retry, "
-                   "or update the motor drivers from the touchscreen's firmware page; the Valve Oil section links a "
-                   "support issue.",
+                   "not installed, and everything was started again." + power + " Run ./install.sh again to retry. "
+                   "If it keeps failing, open the support issue the Valve Oil section links.",
                    keep=True, start=QIDI_SERVICES + (TIMER_NAME,), screen=False)
 
 
@@ -1805,8 +1803,8 @@ def _end(ctx: _Run, status_run, *, state: str, message: str, keep: bool, blocker
 
 
 def _record_closed_loop(ctx: _Run, closed_loop: dict) -> None:
-    """The drivers in the status file: up to date once on the target, or "held" (left on their firmware, to be updated
-    from the touchscreen's firmware page) when the run didn't send them an image."""
+    """The drivers in the status file: up to date once on the target, or "held" (left on their firmware) when the run
+    didn't send them an image."""
     drivers = closed_loop.get("drivers") or ()
     versions = sorted({driver.get("version") for driver in drivers if driver.get("version")})
     updated = _closed_loop_current(closed_loop)

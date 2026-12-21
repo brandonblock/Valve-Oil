@@ -79,7 +79,14 @@ class Printer:
 
     def waiting(self) -> dict | None:
         path = self.data / MONITOR.STATE
-        return json.loads(path.read_text())["waiting"] if path.exists() else None
+        return json.loads(path.read_text()).get("waiting") if path.exists() else None
+
+    def left_out(self) -> list | None:
+        path = self.data / MONITOR.STATE
+        return json.loads(path.read_text()).get("left_out") if path.exists() else None
+
+    def named(self, product: str, serial: str) -> str:
+        return str(self.by_id / f"usb-Klipper_{product}_{serial}-if00")
 
 
 class BoxConfigTests(unittest.TestCase):
@@ -159,6 +166,89 @@ class BoxConfigTests(unittest.TestCase):
         printer.unplug("AAA", "CCC")
         printer.run()
         self.assertEqual((printer.box_cfg.read_text(), printer.restarts), ("# No Box Config\n", 4))
+
+    def test_a_box_whose_firmware_klipper_cant_use_is_left_out_and_named(self):
+        # Issue #836: a second Box on firmware older than QIDI's 02.03.01.21 lacks the auto-feed commands QIDI's
+        # box_autofeed configures on every Box in the other printers' layout, so with it in box.cfg Klipper stopped at
+        # its start and the printer couldn't print with the first Box either.
+        printer = Printer("# No Box Config\n")
+        printer.plug("AAA")
+        maker = printer.named("QIDI_BOX_V1_1.1.1", "NEW")
+        Path(maker).write_text("")
+        self.assertEqual(printer.run(), "box.cfg now lists 1 Box; Klipper restarted; Box 2 is left out")
+        self.assertEqual((printer.box_cfg.read_text(), printer.restarts), (MONITOR.generate([printer.box("AAA")]), 1))
+        # Klipper's printer warnings name it by its number and USB product, never its serial number.
+        self.assertEqual(printer.left_out(), [{"number": 2, "product": "QIDI_BOX_V1_1.1.1"}])
+        self.assertNotIn("NEW", (printer.data / MONITOR.STATE).read_text())
+        # Every firmware but QIDI's 02.03.01.21 and Valve Oil's builds is left out in that layout: QIDI's Q2 image
+        # 02.03.01.13, older images named by their version, and any product no release knows yet.
+        for product in ("QIDI_BOX_V2_1.1.3", "02.03.00.11", "QIDI_BOX_V3_1.0.0"):
+            self.assertFalse(MONITOR.klipper_can_use(printer.named(product, "X")), product)
+        self.assertTrue(MONITOR.klipper_can_use(printer.box("X")))
+        # The Q2's layout configures no auto-feed, so its QIDI image 02.03.01.13 is listed there.
+        self.assertTrue(MONITOR.klipper_can_use(printer.named("QIDI_BOX_V2_1.1.3", "X"), MONITOR.Q2_EXTRAS_TEMPLATE))
+        self.assertFalse(MONITOR.klipper_can_use(printer.named("02.03.00.11", "X"), MONITOR.Q2_EXTRAS_TEMPLATE))
+
+        # The monitor runs again, as at boot. Nothing changes, and the Box is still named.
+        self.assertEqual(printer.run(), "box.cfg already lists the Boxes; Box 2 is left out")
+        self.assertEqual((printer.restarts, printer.left_out()), (1, [{"number": 2, "product": "QIDI_BOX_V1_1.1.1"}]))
+        # box-firmware.sh and the installer find it as the monitor numbers it, and the firmware update's box.cfg
+        # leaves it out too.
+        paths = type("Paths", (), {"printer_data_root": printer.data, "firmware_manifest_path": printer.manifest})()
+        self.assertEqual(box_config.left_out(paths, [1], by_id=str(printer.by_id)), [(2, maker)])
+        self.assertEqual(box_config.write_for_connected(paths, by_id=str(printer.by_id)), 1)
+        self.assertEqual(printer.box_cfg.read_text(), MONITOR.generate([printer.box("AAA")]))
+
+        # Flashed to firmware Klipper can use, it comes back under a new name with its serial number and number, and
+        # Klipper restarts with both Boxes.
+        Path(maker).unlink()
+        printer.plug("NEW")
+        printer.run()
+        self.assertEqual(printer.box_cfg.read_text(), MONITOR.generate([printer.box("AAA"), printer.box("NEW")]))
+        self.assertEqual((printer.restarts, printer.left_out()), (2, None))
+        self.assertEqual(box_config.left_out(paths, [1, 2], by_id=str(printer.by_id)), [])
+
+        # A Box left out while a print runs changes neither box.cfg nor Klipper, and is named at once.
+        printer.unplug("NEW")
+        printer.busy = "a print is running"
+        printer.box_cfg.write_text(MONITOR.generate([printer.box("AAA")]), encoding="utf-8")
+        Path(maker).write_text("")
+        printer.run()
+        self.assertEqual((printer.restarts, printer.waiting()), (2, None))
+        self.assertEqual(printer.left_out(), [{"number": 2, "product": "QIDI_BOX_V1_1.1.1"}])
+        # Unplugged, it is no longer named, and nothing restarts.
+        Path(maker).unlink()
+        printer.run()
+        self.assertEqual((printer.restarts, printer.left_out()), (2, None))
+        self.assertFalse((printer.data / MONITOR.STATE).exists())
+
+        # The reporter's printer. A box.cfg written before this release lists the Box, and Klipper stopped on it, so
+        # Moonraker reports no print. The monitor writes box.cfg without it and restarts Klipper.
+        printer.busy = None
+        Path(maker).write_text("")
+        printer.box_cfg.write_text(MONITOR.generate([printer.box("AAA"), maker]), encoding="utf-8")
+        printer.run()
+        self.assertEqual((printer.box_cfg.read_text(), printer.restarts), (MONITOR.generate([printer.box("AAA")]), 3))
+        # A print running meanwhile holds the change, and the warning names both the change and the Box.
+        printer.box_cfg.write_text(MONITOR.generate([printer.box("AAA"), maker]), encoding="utf-8")
+        printer.busy = "a print is running"
+
+        def print_ends():
+            self.assertEqual(printer.waiting(), {"reason": "a print is running", "boxes": 2})
+            self.assertEqual(printer.left_out(), [{"number": 2, "product": "QIDI_BOX_V1_1.1.1"}])
+            printer.busy = None
+
+        printer.at(600, print_ends)
+        printer.run()
+        self.assertEqual((printer.box_cfg.read_text(), printer.restarts), (MONITOR.generate([printer.box("AAA")]), 4))
+        self.assertEqual((printer.waiting(), printer.left_out()), (None, [{"number": 2, "product": "QIDI_BOX_V1_1.1.1"}]))
+
+        # A box.cfg in another layout is the operator's, so nothing is left out of it, and nothing is named.
+        edited = MONITOR.generate([printer.box("AAA")]) + "[include my_box.cfg]\n"
+        printer.box_cfg.write_text(edited, encoding="utf-8")
+        printer.run()
+        self.assertEqual((printer.box_cfg.read_text(), printer.left_out()), (edited, None))
+        self.assertEqual(box_config.left_out(paths, [1], by_id=str(printer.by_id)), [])
 
     def test_mcu_id_and_save_config_backups_are_kept_as_qidis_app_kept_them(self):
         printer = Printer("# No Box Config\n")

@@ -10,6 +10,9 @@ use miniz_oxide::deflate::core::{
 };
 
 const LEVEL: i32 = 6;
+/// Every member is a regular file only its owner reads and writes, so it unzips readable. Without the file type and
+/// mode, unzip on Linux and macOS left the logs with no permissions at all.
+const MEMBER_MODE: u32 = (0o100_000 | 0o600) << 16;
 
 struct Central {
     name: String,
@@ -53,7 +56,6 @@ impl ZipWriter {
             .map(|elapsed| elapsed.as_secs() as i64)
             .unwrap_or(0);
         let mut entry = self.start(name, now)?;
-        entry.central.external = 0o600 << 16;
         entry.write(data)?;
         entry.finish()
     }
@@ -69,7 +71,7 @@ impl ZipWriter {
             crc: 0,
             compressed: 0,
             size: 0,
-            external: 0,
+            external: MEMBER_MODE,
             offset: u32::try_from(offset).map_err(|_| io::Error::other("the support bundle is too large"))?,
         };
         self.out.write_all(&local_header(&central))?;
@@ -295,6 +297,14 @@ mod tests {
             u16::from_le_bytes(bytes[bytes.len() - 12..bytes.len() - 10].try_into().unwrap()),
             3
         );
+        // Each member unzips as a regular file its owner can read: the central directory's external attributes.
+        let modes: Vec<u32> = bytes
+            .windows(4)
+            .enumerate()
+            .filter(|(_, window)| *window == 0x0201_4b50u32.to_le_bytes())
+            .map(|(at, _)| u32::from_le_bytes(bytes[at + 38..at + 42].try_into().unwrap()))
+            .collect();
+        assert_eq!(modes, vec![MEMBER_MODE; 3]);
     }
 
     #[test]

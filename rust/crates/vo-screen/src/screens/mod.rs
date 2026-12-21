@@ -6,6 +6,7 @@
 //! [`build`]. The commands an action sends live in [`crate::app`], next to the Moonraker calls VO UI makes for them.
 
 pub mod bed_screws;
+pub mod blank_tag;
 pub mod calibration;
 pub mod control;
 pub mod dry;
@@ -91,6 +92,8 @@ pub struct View {
     pub toast: Option<crate::ui::toast::Toast>,
     /// The probe Z offset notice's acknowledgement, while the notice shows.
     pub probe_notice: probe_notice::Ack,
+    /// The blank spool tag questions put off or answered here.
+    pub blank_tag: blank_tag::Asked,
 }
 
 /// What a touch asks for.
@@ -143,6 +146,8 @@ pub enum Action {
     Settings(settings::Act),
     /// On the probe Z offset notice, over every screen.
     ProbeNotice(probe_notice::Act),
+    /// On the blank spool tag question, over the content.
+    BlankTag(blank_tag::Act),
     /// Home's resume of an interrupted print.
     PowerLoss(home::PowerLossAct),
 }
@@ -232,6 +237,9 @@ pub fn status_line(s: &State) -> String {
                     crate::data::i18n::Language::Chinese => {
                         format!("启动中 · {}", now.label(s.language()).to_lowercase())
                     }
+                    crate::data::i18n::Language::Japanese => {
+                        format!("開始中 · {}", now.label(s.language()).to_lowercase())
+                    }
                 },
                 None if !stages.is_empty() => crate::data::i18n::text(s.language(), "Starting").into(),
                 None => printing_line(s, &job, pct),
@@ -258,7 +266,11 @@ pub fn status_line(s: &State) -> String {
                 (crate::data::i18n::Language::Chinese, true) => {
                     format!("继续中 · 喷嘴加热至 {target:.0}°")
                 }
+                (crate::data::i18n::Language::Japanese, true) => {
+                    format!("再開中 · ノズルを {target:.0}° に加熱")
+                }
                 (crate::data::i18n::Language::Chinese, false) => "继续中 · 排料并擦拭喷嘴".into(),
+                (crate::data::i18n::Language::Japanese, false) => "再開中 · パージとノズルの拭き取り".into(),
             }
         }
         JobState::Paused => match s.language() {
@@ -266,6 +278,7 @@ pub fn status_line(s: &State) -> String {
             crate::data::i18n::Language::English => format!("Paused · {pct}%"),
             crate::data::i18n::Language::Russian => format!("Пауза · {pct}%"),
             crate::data::i18n::Language::Chinese => format!("已暂停 · {pct}%"),
+            crate::data::i18n::Language::Japanese => format!("一時停止中 · {pct}%"),
         },
         _ if !p.get("box_extras", "box_button_state").is_null()
             && p.get("box_extras", "box_button_state").as_bool() != Some(false)
@@ -294,12 +307,16 @@ fn printing_line(s: &State, job: &Job, pct: f64) -> String {
                 crate::data::i18n::Language::Chinese => {
                     format!("打印中 · {pct}% · 预计 {} 完成", format::clock(s.now + left, s.twelve_hour, s.language()))
                 }
+                crate::data::i18n::Language::Japanese => {
+                    format!("印刷中 · {pct}% · {} に完了予定", format::clock(s.now + left, s.twelve_hour, s.language()))
+                }
             },
             None => match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("Nyomtatás · {pct}%"),
                 crate::data::i18n::Language::English => format!("Printing · {pct}%"),
                 crate::data::i18n::Language::Russian => format!("Печать · {pct}%"),
                 crate::data::i18n::Language::Chinese => format!("打印中 · {pct}%"),
+                crate::data::i18n::Language::Japanese => format!("印刷中 · {pct}%"),
             },
         },
         _ => match s.language() {
@@ -307,6 +324,7 @@ fn printing_line(s: &State, job: &Job, pct: f64) -> String {
             crate::data::i18n::Language::English => format!("Printing · {pct}%"),
             crate::data::i18n::Language::Russian => format!("Печать · {pct}%"),
             crate::data::i18n::Language::Chinese => format!("打印中 · {pct}%"),
+            crate::data::i18n::Language::Japanese => format!("印刷中 · {pct}%"),
         },
     }
 }
@@ -522,6 +540,10 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     }
     if home && view.dialog.is_none() {
         print_flow::overlay(&mut ui, s, &view.print);
+    }
+    // Over the content, under a toast, which may say Klipper refused the answer.
+    if let Some(question) = blank_tag::shown(s, view) {
+        blank_tag::draw(&mut ui, &question);
     }
     if let Some(toast) = &view.toast {
         // Over everything but the rail and the top bar, as VO UI's toasts are over its dialogs.

@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -35,7 +36,7 @@ from .box_enablement import (
     maybe_repair_saved_variables,
     verify_pending_saved_variable_expectations,
 )
-from . import bundle_swap, earlier_names, messages, printer_disruption, safety, update_folder, update_window
+from . import bundle_swap, earlier_names, host_memory, messages, printer_disruption, safety, update_folder, update_window
 from .bootstrap import INSTALL_NICE_ENV, restore_install_priority
 from .errors import (
     ActivePrintError,
@@ -726,6 +727,7 @@ def run_latest_installer(
                                                                               installed=installed_version))
         previous_bundle = _replace_bundle(staged_bundle, paths.bundle_root)
         archive_path.unlink()
+        started = time.monotonic()
         result = run_installer(
             ["/bin/sh", str(paths.bundle_root / "install.sh"), "--yes", "--plain"],
             run=run,
@@ -735,7 +737,10 @@ def run_latest_installer(
                  FAILURE_FILE_ENV: str(stage / FAILURE_FILE)},
         )
         if result.returncode != 0:
-            raise AutoUpdateError(_installer_failure(stage / FAILURE_FILE) or messages.AUTO_UPDATE_INSTALLER_FAILED)
+            # An installer the kernel stopped for memory leaves nothing to say why (#837).
+            raise AutoUpdateError(_installer_failure(stage / FAILURE_FILE)
+                                  or (messages.AUTO_UPDATE_OUT_OF_MEMORY if host_memory.killed_for_memory_since(started)
+                                      else messages.AUTO_UPDATE_INSTALLER_FAILED))
     except BaseException:
         # Only an installer that failed before it changed the installed state gets the previous bundle back; one that
         # failed after leaves the installed release's own bundle in place for the next check.

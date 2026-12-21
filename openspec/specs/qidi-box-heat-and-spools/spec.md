@@ -132,12 +132,23 @@ When Moonraker is connected to Spoolman, Valve Oil UI SHALL show current spool d
 - **THEN** it remains visible on its slot but cannot be picked as a new assignment until restored
 
 ### Requirement: Spoolman spools follow the loaded QIDI Box slot
-Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for each QIDI Box slot and the external spool, SHALL keep each spool in at most one slot, and SHALL make the loaded slot's spool Moonraker's active spool whenever the slot recorded as loaded changes.
+Valve Oil's configuration SHALL keep an operator-assigned Spoolman spool for each QIDI Box slot and the external spool, SHALL keep each spool in at most one slot, and SHALL make the loaded slot's spool Moonraker's active spool whenever the slot recorded as loaded changes. A Box slot QIDI records going from holding filament to empty SHALL lose its spool. The external spool has no inlet sensor and SHALL keep its spool.
 
 #### Scenario: A slot is loaded
 - **WHEN** at least one slot or tag has a spool and the slot recorded as loaded changes
 - **THEN** that slot's spool becomes the active spool, or no spool is active when that slot has none
 - **AND** the external spool's spool applies when no Box slot is loaded or the Box is disabled
+
+#### Scenario: A spool is taken out of a Box slot
+- **WHEN** at least one slot or tag has a spool and QIDI records a Box slot that isn't loaded going from holding filament to empty, by an eject or with the spool pulled out, including while Klipper was stopped
+- **THEN** the slot loses its spool and the tag last read in it, the console names the spool it lost, and the slot isn't listed as needing a spool
+- **AND** the spool stays its tag's, so the same spool put back gives the slot its spool again
+- **AND** a spool given to an empty slot stays when it goes in, and a tag with no spool read in the slot then becomes that spool's
+
+#### Scenario: The loaded slot runs out
+- **WHEN** QIDI records the loaded Box slot empty, as when it runs out during a print
+- **THEN** the slot keeps its spool, through a pause and a Klipper restart, so the filament already fed is charged to it
+- **AND** it loses its spool once it is recorded holding filament again or stops being the loaded slot, unless it read a tag or was given a spool after it ran out
 
 #### Scenario: No slot spools are assigned
 - **WHEN** no slot and no tag has a spool
@@ -167,7 +178,7 @@ On USB Boxes running the Valve Oil Box firmware, and for the external spool read
 - **AND** an answer that arrives after the slot read again, the tag was read in another slot, or the operator gave the slot a spool changes nothing
 
 #### Scenario: A spool with a new tag replaces a slot's spool
-- **WHEN** QIDI's read of a slot accepts a tag, or the USB tag reader applies one to the external spool, that has no spool and Spoolman links to none, while any slot or tag has one and no new spool is registered
+- **WHEN** QIDI's read of a slot accepts a tag, or the USB tag reader applies one to the external spool, that has no spool and Spoolman links to none, while any slot or tag has one and no new spool is registered, other than the first read after a spool given to the empty slot goes in
 - **THEN** the slot's spool is cleared so the spool it held is not charged, the console says how to choose one, and Valve Oil UI lists the slot as needing a spool until one is given
 - **AND** while Spoolman is asked, for at most 15 seconds, the console message and the listing wait for its answer
 
@@ -177,7 +188,7 @@ On USB Boxes running the Valve Oil Box firmware, and for the external spool read
 
 #### Scenario: A read finds no tag
 - **WHEN** QIDI's read of a slot ends without accepting a tag, or its two confirming reads came from different tags, or the USB tag reader's tag is taken away
-- **THEN** no slot's spool changes
+- **THEN** the read changes no slot's spool
 
 #### Scenario: A new spool in an empty inventory
 - **WHEN** automatic creation is enabled and Spoolman confirms the tag is unlinked, the Box or the USB tag reader identifies the filament and the starting weight is known
@@ -284,6 +295,25 @@ Valve Oil's configuration SHALL give each USB QIDI Box heater QIDI's 5 s heater 
 #### Scenario: Other heaters keep Klipper's timing
 - **WHEN** the extruder, bed, or chamber heater holds a steady output
 - **THEN** it is resent on Klipper's normal schedule
+
+### Requirement: QIDI Box heating plate limit
+While either NTC sensor on a USB QIDI Box's heating plate reads above 110 °C, Valve Oil's configuration SHALL hold that Box heater's output to at most the share left between the hotter reading and 120 °C, out of the 10 °C from 110 °C, with QIDI's Klipper or Valve Oil's, and SHALL publish a printer warning naming the Box until 60 s after the last output it held back. Up to 110 °C the output SHALL be unchanged, and the heater's target and checks SHALL be unchanged.
+
+#### Scenario: Normal heat
+- **WHEN** a Box heats to 45 °C and its plate stays below 110 °C
+- **THEN** the heater's output is what it would be without the limit, and no warning shows
+
+#### Scenario: Hot plate
+- **WHEN** a Box heats to 65 °C and its hotter plate sensor reads 115 °C
+- **THEN** the heater runs at no more than half power, a printer warning names the Box, and the plate stays below 120 °C
+
+#### Scenario: Plate cools
+- **WHEN** the plate falls back to 110 °C or below
+- **THEN** the heater runs at full output again and the warning clears a minute later
+
+#### Scenario: Heat that stops gaining
+- **WHEN** a held-back heater stops gaining temperature until QIDI's heater check gives up
+- **THEN** the Box heat ends with `QDE_005_001` and the printer and any print carry on
 
 ### Requirement: Off QIDI Box heaters read their sensor every 10 s
 While a USB QIDI Box heater's target is 0 and its output is 0, Valve Oil's configuration SHALL read that Box's AHT20 every 10 s instead of at QIDI's rate, with QIDI's Klipper or Valve Oil's. A heater whose target drops to 0 SHALL keep QIDI's rate until its output is 0. A target above 0, from any command, SHALL read the sensor at once and return to QIDI's rate. Between the slower reads the Box heater's temperature SHALL be its last reading, not 0.
@@ -481,6 +511,87 @@ While an install runs on the current boot, Valve Oil's configuration SHALL leave
 - **WHEN** an install ends without finishing and the printer reboots
 - **THEN** the startup read runs at the next Klipper start
 
+### Requirement: Blank spool tag question
+On a USB Box with the Valve Oil Box firmware, a slot read that QIDI accepts no tag from, of a slot with filament at its inlet, during which exactly one blank tag was away from the reader for the read's first or last three polls, SHALL list the slot in `vo_box_rfid` `blank_tags`. `VO_BOX_RFID_BLANK_TAG SLOT= FILAMENT= COLORS=` SHALL set the slot's filament and colors at once and write that tag when it next comes past in a read of the slot. `IGNORE=1` SHALL never ask about that tag again.
+
+#### Scenario: Blank tag comes past
+- **WHEN** a blank tag comes past the reader while a slot with filament is read and QIDI accepts no tag
+- **THEN** Valve Oil UI and the VO screen ask which filament the slot's spool is
+
+#### Scenario: The other slot's blank tag
+- **WHEN** a blank tag stays at the reader for most of the read
+- **THEN** nothing is asked for the slot being read
+
+#### Scenario: Answered tag that doesn't move
+- **WHEN** an answered tag wasn't away from the reader for three polls in a row in a read of its slot
+- **THEN** it isn't written in that read
+
+#### Scenario: Answer
+- **WHEN** the operator picks a filament and colors for the slot
+- **THEN** the slot is set to them at once, a read of the slot starts unless a print runs, filament is loaded from the Box or at its hub, or the Box is busy, and the tag is written and read back as it comes past, so QIDI's read takes the written filament
+
+#### Scenario: Answer during a print
+- **WHEN** a running print uses the slot or may switch to it
+- **THEN** Valve Oil UI and the VO screen don't ask, and the command refuses the answer
+
+#### Scenario: Write stopped partway
+- **WHEN** a read of the slot finds the answered tag holding a block other than the answer's
+- **THEN** the tag is written again as it comes past, and QIDI's read doesn't take the partial block
+
+#### Scenario: Tag refuses the write
+- **WHEN** the answered tag can't be written, such as one with its lock bits set
+- **THEN** the question ends, that tag isn't asked about again, the console says so, and the slot keeps the answer
+
+#### Scenario: Write not read back
+- **WHEN** the read that writes the tag ends before the written tag comes past again
+- **THEN** Valve Oil reads the slot once more
+
+#### Scenario: Question ends
+- **WHEN** the operator chooses not to be asked for that spool, the slot's filament leaves its inlet, or a read of the slot finds a tag QIDI accepts
+- **THEN** the slot is no longer listed
+### Requirement: Slots read from a tag
+On a USB Box with the Valve Oil Box firmware, a slot read that QIDI accepts a tag from SHALL list the slot in `vo_box_rfid` `slot_tags` with the tag's format, kept across restarts, until a read of the slot accepts no tag or the slot's inlet sensor shows its filament gone. Valve Oil UI and the VO screen SHALL each show a chip on the slot's tile and beside its filament, and name the format in the slot's details.
+
+#### Scenario: Tagged spool read
+- **WHEN** QIDI's read of a slot accepts the filament on its spool's tag
+- **THEN** both screens show the chip on that slot
+
+#### Scenario: Chip ends
+- **WHEN** a read of the slot accepts no tag, or the slot's filament leaves its inlet
+- **THEN** the chip goes
+
+#### Scenario: Spool read on an empty slot's rollers
+- **WHEN** a read accepts the tag of a spool whose filament isn't fed into the slot, and Klipper restarts
+- **THEN** the chip stays until filament fed into the slot leaves it
+
+### Requirement: Start-up tag read leaves out untagged slots
+On a USB Box with the Valve Oil Box firmware, QIDI's start-up tag read SHALL leave out each slot whose last two reads found no tag while filament was at its inlet and whose inlet sensor hasn't changed since, with a console line naming the slots. A read of the slot that QIDI takes a tag from, or a change of its inlet sensor while Klipper runs, SHALL return it to the start-up read, and the slot's own read SHALL stay unchanged.
+
+#### Scenario: Slot read no tag
+- **WHEN** Klipper starts and a slot whose last two reads found no tag still has its filament at the inlet
+- **THEN** QIDI's start-up read neither feeds nor reads that slot
+- **AND** the console names the slot and says to read its tag from the slot after a spool change with the printer off
+
+#### Scenario: Spool changed while Klipper runs
+- **WHEN** the slot's inlet sensor changes while Klipper runs
+- **THEN** the next start-up read reads the slot
+
+#### Scenario: One tagless read
+- **WHEN** a slot's last read found no tag and the one before it named a tag, or there was none
+- **THEN** the next start-up read reads the slot
+
+#### Scenario: Box on QIDI's firmware
+- **WHEN** a slot's Box no longer runs the Valve Oil Box firmware
+- **THEN** the start-up read reads the slot, as QIDI's does
+
+#### Scenario: Tagged slot
+- **WHEN** a slot's last read named a tag
+- **THEN** the start-up read reads it at every start, as QIDI's does
+
+#### Scenario: Read from the slot
+- **WHEN** the operator reads a left-out slot's tag
+- **THEN** the read feeds and reads the slot as before, and a tag it names returns the slot to the start-up read
+
 ### Requirement: Spool tag reports
 Valve Oil's configuration SHALL save a report in Klipper's log folder for each distinct tag a Box with the Valve Oil Box firmware reads but cannot use, and `VO_BOX_RFID_REPORT SLOT=`, also answering to its earlier name `TLTG_BOX_RFID_REPORT`, SHALL read a slot's tag without slot motion into a report. Reports MUST NOT contain tag UID bytes.
 
@@ -491,6 +602,33 @@ Valve Oil's configuration SHALL save a report in Klipper's log folder for each d
 #### Scenario: Report on request
 - **WHEN** an operator runs `VO_BOX_RFID_REPORT` and turns the spool past the slot's reader
 - **THEN** the full readable tag memory and its decoding are saved without the spool's serial number, and the console names the file
+
+### Requirement: Box tag scan
+On a USB Box with the Valve Oil Box firmware, `VO_BOX_RFID_SCAN SLOT=` SHALL turn the spool on a slot QIDI counts empty, with no filament at its inlet, backward up to 700 mm, polling the slot's reader every 10 mm, stop when a tag comes past, and run QIDI's own slot read on it. A tag at the reader before the turn SHALL count only after 200 mm without it. The scan MUST NOT turn a slot with filament, or start a read while QIDI reads on the reader.
+
+#### Scenario: Tag comes past
+- **WHEN** the operator scans an empty slot whose spool's tag faces the reader
+- **THEN** the spool stops with its tag at the reader, QIDI's read sets the slot's filament, and the console names it
+
+#### Scenario: No tag in a full turn
+- **WHEN** no tag comes past in 700 mm
+- **THEN** the scan stops and the console says to turn the spool over or put a tag on the side facing the reader
+
+#### Scenario: The other slot's tag at the reader
+- **WHEN** the tag of the spool in the reader's other slot stays at the reader through the turn
+- **THEN** the scan doesn't stop for it and sets nothing from it
+
+#### Scenario: QIDI reads the other slot during the turn
+- **WHEN** QIDI starts a read on the slot's reader while the spool turns, such as for filament put in the other slot
+- **THEN** the spool stops, QIDI's read carries on, and the console says to scan again when it finishes
+
+#### Scenario: Blank tag
+- **WHEN** a tag comes past but QIDI's read accepts no filament from it
+- **THEN** the console says so and points to `VO_BOX_RFID_WRITE` for the slot
+
+#### Scenario: Slot with filament
+- **WHEN** the operator scans a slot with filament at its inlet or loaded
+- **THEN** nothing turns and the console says only a spool with no filament fed is turned
 
 ### Requirement: A USB tag reader sets the external spool
 Valve Oil's Klipper SHALL read spool tags on a USB CCID contactless reader plugged into the printer, decode them as a Box slot's read decodes them, and give the external spool a recognized tag's filament and colors, as choosing them in either UI does. A tag SHALL be applied once each time it comes to the reader. A reader that fails or is missing MUST NOT stop Klipper starting or a print.

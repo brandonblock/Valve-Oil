@@ -1,11 +1,13 @@
 //! The Box page (mockup `box`): the Box tabs with the Box's humidity and temperature and its heater, a tile per slot,
 //! and the selected slot's panel with its actions, or the running or failed Box flow. With no Box, the external
-//! spool's card on a printer with QIDI's controller.
+//! spool's card on a printer with QIDI's controller. A Box left out of box.cfg because of its firmware gets a tab
+//! with a card that says why and what to do (VO UI's `box_left_out_box<N>` warning).
 
 use super::parts::{idle_spool, pill, pill_width, slot_spool};
-use super::{backups, selected, unit, BoxAction, BoxView};
-use crate::data::box_model::{self as model, gnum, heat_left, humidity_level, BoxModel, Humidity, SlotStatus};
+use super::{backups, left_out, selected, unit, BoxAction, BoxView};
+use crate::data::box_model::{self as model, gnum, heat_left, humidity_level, BoxModel, Humidity, LeftOut, SlotStatus};
 use crate::data::format;
+use crate::data::i18n::Language;
 use crate::data::qbox::{Slot, EXTERNAL_SLOT};
 use crate::data::state::State;
 use crate::gfx::color::Color;
@@ -26,9 +28,15 @@ const GAP: f32 = 12.0;
 const TOP: f32 = 46.0;
 /// A slot tile: 10 padding, the 68 spool, the 24 type line, the 18 brand line, the 26 pills, 10, with 4 between.
 const TILE: f32 = 168.0;
+/// The gold NFC chip in a tile's top-right corner on a slot whose spool was read from a tag, as VO UI's `TagChip`
+/// draws it: its plate, the plate's darker edge, and the contact pads' lines.
+pub(super) const CHIP: (f32, f32) = (18.0, 14.0);
+pub(super) const CHIP_GOLD: Color = Color::hex(0xe6b74a);
+const CHIP_EDGE: Color = Color::hex(0x7a5410);
+const CHIP_PADS: Color = Color::hex(0x8a6216);
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, v: &BoxView) {
-    if b.base.box_count == 0 {
+    if b.base.box_count == 0 && b.left_out.is_empty() {
         external_card(ui, s, b);
         return;
     }
@@ -36,8 +44,16 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, b: &BoxModel, v: &BoxView) {
     let unit = unit(b, v);
     let sel = selected(b, v);
     let (top, rest) = c.split_top(TOP, GAP);
-    let (tiles, panel) = rest.split_top(TILE, GAP);
     top_row(ui, top, s, b, unit, sel);
+    // A Box left out of box.cfg has no slots. Its card shows, or the external spool's panel once that's picked.
+    if let Some(l) = left_out(b, unit) {
+        match sel.and_then(|i| b.slot(i)) {
+            Some(slot) => slot_panel(ui, rest, s, b, slot),
+            None => left_out_card(ui, rest, s, l),
+        }
+        return;
+    }
+    let (tiles, panel) = rest.split_top(TILE, GAP);
     let w = (tiles.w - 3.0 * GAP) / 4.0;
     for (k, slot) in b.base.slots.iter().filter(|sl| sl.index != EXTERNAL_SLOT && sl.index / 4 + 1 == unit).enumerate()
     {
@@ -55,16 +71,24 @@ fn top_row(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, unit: usize, s
     let (ink_2, ink_3) = (t.ink_2, t.ink_3);
     let mid = r.center_y();
     let mut x = r.x;
-    if b.base.box_count > 1 {
-        let labels: Vec<String> = (1..=b.base.box_count).map(|n| format!("Box {n}")).collect();
+    // A Box left out of box.cfg gets a tab of its own, marked, which shows its card. While the external spool's panel
+    // shows in the card's place, the tab isn't chosen, so a tap goes back to the card.
+    let card_shown = left_out(b, unit).is_some() && sel.is_none();
+    if b.base.box_count > 1 || !b.left_out.is_empty() {
+        let numbers: Vec<usize> = (1..=b.base.box_count).chain(b.left_out.iter().map(|l| l.number)).collect();
+        let labels: Vec<String> = numbers.iter().map(|n| format!("Box {n}")).collect();
         let options = labels
             .iter()
-            .enumerate()
-            .map(|(i, l)| Segment {
-                label: Label::new(l.as_str(), 15.0),
-                on: i + 1 == unit,
-                action: BoxAction::Unit(i + 1).into(),
-                enabled: true,
+            .zip(&numbers)
+            .map(|(l, n)| {
+                let out = left_out(b, *n).is_some();
+                let label = Label::new(l.as_str(), 15.0);
+                Segment {
+                    label: if out { label.icon(Icon::TriangleAlert, 16.0) } else { label },
+                    on: *n == unit && (!out || card_shown),
+                    action: BoxAction::Unit(*n).into(),
+                    enabled: true,
+                }
             })
             .collect();
         x += segments::segments(ui, x, r.y, 40.0, 16.0, options) + GAP;
@@ -87,6 +111,9 @@ fn top_row(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, unit: usize, s
                 crate::data::i18n::Language::Chinese => {
                     format!("正在加热 {} °C · {}", gnum(t), format::duration(left, s.language()))
                 }
+                crate::data::i18n::Language::Japanese => {
+                    format!("{} °C に加熱中 · {}", gnum(t), format::duration(left, s.language()))
+                }
                 crate::data::i18n::Language::Russian => {
                     format!("Нагрев до {} °C · {}", gnum(t), format::duration(left, s.language()))
                 }
@@ -95,6 +122,7 @@ fn top_row(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, unit: usize, s
                 crate::data::i18n::Language::Hungarian => format!("Fűtés {} °C", gnum(t)),
                 crate::data::i18n::Language::English => format!("Heating {} °C", gnum(t)),
                 crate::data::i18n::Language::Chinese => format!("正在加热 {} °C", gnum(t)),
+                crate::data::i18n::Language::Japanese => format!("{} °C に加熱中", gnum(t)),
                 crate::data::i18n::Language::Russian => format!("Нагрев до {} °C", gnum(t)),
             },
             (None, _) => ui.tr("Heat").into(),
@@ -183,6 +211,32 @@ fn external_chip(ui: &mut Ui<Action>, r: Rect, b: &BoxModel, ext: &Slot, on: boo
     widgets::text_fit(ui, tx, top + lh(11.0), 14.0 * 1.25, &name, TextStyle::new(14.0, SEMIBOLD), color, tw);
 }
 
+/// The NFC chip with its top-left at (x, y): VO UI's `TagChip` plate (13.5 by 10.5 in its 16 viewBox) at 4/3.
+fn tag_chip(ui: &mut Ui<Action>, x: f32, y: f32) {
+    let (w, h) = CHIP;
+    ui.push(Step::Box {
+        r: Rect::new(x, y, w, h),
+        radius: 3.0,
+        fill: CHIP_GOLD,
+        ring: Some(Ring::inset(CHIP_EDGE, 1.0)),
+    });
+    // The middle pad, and three rows to each side of it, as lines from the pad to the plate's edges.
+    let pad = Rect::new(x + 6.3, y + 3.7, 5.4, 6.6);
+    ui.push(Step::Box { r: pad, radius: 1.2, fill: CHIP_GOLD, ring: Some(Ring::inset(CHIP_PADS, 1.0)) });
+    let (top, bottom) = (y + 4.7, y + 9.3);
+    let lines = [
+        [(x + 1.0, top), (pad.x, top)],
+        [(x + 1.0, bottom), (pad.x, bottom)],
+        [(pad.right(), top), (x + w - 1.0, top)],
+        [(pad.right(), bottom), (x + w - 1.0, bottom)],
+        [(x + w / 2.0, y + 1.0), (x + w / 2.0, pad.y)],
+        [(x + w / 2.0, pad.bottom()), (x + w / 2.0, y + h - 1.0)],
+    ];
+    for points in lines {
+        ui.push(Step::Polyline { points: Rc::from(points), color: CHIP_PADS, width: 1.0, dash: None });
+    }
+}
+
 /// A slot tile (mockup `BoxScreen`): the spool with its label, the material and tag mark, the brand, the tool badges,
 /// and the slot's state.
 fn tile(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot, on: bool) {
@@ -203,7 +257,12 @@ fn tile(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot, on: 
     let kind =
         if slot.present { slot.kind.clone().unwrap_or_else(|| ui.tr("Unknown").into()) } else { ui.tr("Empty").into() };
     let style = TextStyle::new(16.0, BOLD);
-    let tag = b.from_tag.contains_key(&slot.index);
+    // A spool read from a tag Valve Oil names gets the gold chip in the corner in place of the tag mark.
+    let chip = b.slot_tags.contains_key(&slot.index);
+    if chip {
+        tag_chip(ui, r.right() - 10.0 - CHIP.0, r.y + 10.0);
+    }
+    let tag = !chip && b.from_tag.contains_key(&slot.index);
     let mark = if tag { 4.0 + 14.0 } else { 0.0 };
     let fitted = ui.fit(&kind, &style, inner.w - mark);
     let w = ui.measure(&fitted, &style) + mark;
@@ -447,8 +506,11 @@ fn slot_text(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot)
     let editable = b.can_edit_filament && slot.present;
     let a = model::slot_actions(b, slot);
     let pencil = if editable && a.edit { 8.0 + 16.0 } else { 0.0 };
+    // The gold chip of a spool read from its tag follows the name and its pencil, outside the edit button, as in
+    // VO UI's SlotPanel.
+    let chip = if b.slot_tags.contains_key(&slot.index) { 8.0 + CHIP.0 } else { 0.0 };
     let name_h = if a.rfid_needs_unload { 24.0 } else { lh(19.0) };
-    let w = widgets::text_fit(ui, r.x, y, name_h, &name, style, color, r.w - pencil);
+    let w = widgets::text_fit(ui, r.x, y, name_h, &name, style, color, r.w - pencil - chip);
     if pencil > 0.0 {
         ui.push(Step::Icon {
             icon: Icon::Pencil,
@@ -458,6 +520,9 @@ fn slot_text(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, slot: &Slot)
             color: ink_3,
         });
         ui.hit(Rect::new(r.x - 6.0, y, w + pencil + 12.0, lh(19.0)), BoxAction::Edit(slot.index).into());
+    }
+    if chip > 0.0 {
+        tag_chip(ui, r.x + w + pencil + 8.0, y + (name_h - CHIP.1) / 2.0);
     }
     y += name_h;
     let hints = hints(ui, b, slot);
@@ -742,6 +807,7 @@ fn spool_button(ui: &mut Ui<Action>, s: &State, r: Rect, slot: usize, which: &Sl
                 (Some(l), Some(o), crate::data::i18n::Language::Hungarian) => format!("{l} / {o}"),
                 (Some(l), Some(o), crate::data::i18n::Language::English) => format!("{l} of {o}"),
                 (Some(l), Some(o), crate::data::i18n::Language::Chinese) => format!("{l} / {o}"),
+                (Some(l), Some(o), crate::data::i18n::Language::Japanese) => format!("{l} / {o}"),
                 (Some(l), Some(o), crate::data::i18n::Language::Russian) => format!("{l} из {o}"),
                 (Some(l), None, _) => l,
                 _ => "—".into(),
@@ -774,6 +840,106 @@ fn spool_name(language: crate::data::i18n::Language, id: u64) -> String {
         crate::data::i18n::Language::Hungarian => format!("Tekercs #{id}"),
         crate::data::i18n::Language::English => format!("Spool #{id}"),
         crate::data::i18n::Language::Chinese => format!("料盘 #{id}"),
+        crate::data::i18n::Language::Japanese => format!("スプール #{id}"),
         crate::data::i18n::Language::Russian => format!("Катушка #{id}"),
     }
+}
+
+/// A Box Valve Oil's Box monitor left out of box.cfg because Klipper can't use its firmware: VO UI's
+/// `box_left_out_box<N>` warning, which says why and what to do. VO UI links the support issue from the Box's firmware
+/// warning, which the VO screen doesn't show, so here the text says where to find it.
+fn left_out_card(ui: &mut Ui<Action>, r: Rect, s: &State, l: &LeftOut) {
+    let t = ui.theme;
+    let (ink, ink_2, warn) = (t.ink, t.ink_2, t.warn);
+    let [title, why, next] = left_out_text(s.language(), l);
+    let title_style = TextStyle::new(18.0, BOLD);
+    let body = TextStyle::new(15.0, REGULAR);
+    let tx = r.x + 20.0 + 20.0 + 10.0;
+    let tw = r.right() - 20.0 - tx;
+    let title = widgets::wrap(ui, &title, &title_style, tw, 2);
+    let why = widgets::wrap(ui, &why, &body, tw, 4);
+    let next = widgets::wrap(ui, &next, &body, tw, 5);
+    // As tall as its text, as VO UI's warning is.
+    let h = 20.0
+        + title.len() as f32 * lh(18.0)
+        + (10.0 + why.len() as f32 * lh(15.0))
+        + 10.0
+        + next.len() as f32 * lh(15.0)
+        + 20.0;
+    widgets::card(ui, Rect::new(r.x, r.y, r.w, h.min(r.h)));
+    let mut y = r.y + 20.0;
+    let icon_y = y + (lh(18.0) - 20.0) / 2.0;
+    ui.push(Step::Icon { icon: Icon::TriangleAlert, x: r.x + 20.0, y: icon_y, size: 20.0, color: warn });
+    for line in &title {
+        widgets::text(ui, tx, y, lh(18.0), line, title_style, ink);
+        y += lh(18.0);
+    }
+    for (lines, color) in [(why, ink_2), (next, ink)] {
+        y += 10.0;
+        for line in &lines {
+            widgets::text(ui, tx, y, lh(15.0), line, body, color);
+            y += lh(15.0);
+        }
+    }
+}
+
+/// The left-out card's title, why the Box is left out, and what to do: VO UI's warning in the screen's language.
+fn left_out_text(language: Language, l: &LeftOut) -> [String; 3] {
+    let (n, product) = (l.number, l.product.as_str());
+    let title = match language {
+        Language::English => format!("Box {n} is left out because of its firmware."),
+        Language::Hungarian => format!("A Box {n} a firmware-e miatt kimaradt."),
+        Language::Russian => format!("Box {n} исключён из-за его прошивки."),
+        Language::Chinese => format!("Box {n} 因固件问题未被使用。"),
+        Language::Japanese => format!("Box {n} はファームウェアのため使われていません。"),
+    };
+    let why = match language {
+        Language::English => format!("Its firmware, {product}, doesn't work with this printer's Klipper."),
+        Language::Hungarian => format!("A firmware-e ({product}) nem működik a nyomtató Klipperével."),
+        Language::Russian => format!("Его прошивка ({product}) не работает с Klipper этого принтера."),
+        Language::Chinese => format!("它的固件（{product}）无法与这台打印机的 Klipper 配合使用。"),
+        Language::Japanese => format!("このファームウェア（{product}）は、このプリンターの Klipper では使えません。"),
+    };
+    let next = match (language, l.support) {
+        (Language::English, false) => format!(
+            "Run ./box-firmware.sh install --box {n} over SSH. It updates the Box if Valve Oil supports what it runs, \
+             or gives you a prefilled support issue to open."
+        ),
+        (Language::English, true) => format!(
+            "Valve Oil can't update it yet. In Valve Oil UI, Box {n}'s firmware warning links a prefilled support \
+             issue to open."
+        ),
+        (Language::Hungarian, false) => format!(
+            "Futtasd SSH-n a ./box-firmware.sh install --box {n} parancsot. Frissíti a Boxot, ha a Valve Oil \
+             támogatja a rajta futó firmware-t, különben ad egy előre kitöltött hibajegyet, amelyet megnyithatsz."
+        ),
+        (Language::Hungarian, true) => format!(
+            "A Valve Oil még nem tudja frissíteni. A Valve Oil UI-ban a Box {n} firmware-figyelmeztetése egy előre \
+             kitöltött hibajegyre mutat, amelyet megnyithatsz."
+        ),
+        (Language::Russian, false) => format!(
+            "Выполните по SSH ./box-firmware.sh install --box {n}. Команда обновит Box, если Valve Oil поддерживает \
+             его прошивку, или даст заполненное обращение в поддержку, которое нужно открыть."
+        ),
+        (Language::Russian, true) => format!(
+            "Valve Oil пока не может его обновить. В Valve Oil UI предупреждение о прошивке Box {n} ведёт на \
+             заполненное обращение в поддержку, которое нужно открыть."
+        ),
+        (Language::Chinese, false) => format!(
+            "通过 SSH 运行 ./box-firmware.sh install --box {n}。如果 Valve Oil 支持它的固件，就会更新这个 Box，\
+             否则会给你一个预先填好的支持问题，请提交它。"
+        ),
+        (Language::Chinese, true) => {
+            format!("Valve Oil 暂时无法更新它。在 Valve Oil UI 中，Box {n} 的固件警告链接到一个预先填好的支持问题，请提交它。")
+        }
+        (Language::Japanese, false) => format!(
+            "SSH で ./box-firmware.sh install --box {n} を実行してください。Valve Oil がその Box のファームウェアに\
+             対応していれば更新し、対応していなければ入力済みのサポート Issue を表示するので、それを作成してください。"
+        ),
+        (Language::Japanese, true) => format!(
+            "Valve Oil はまだ更新できません。Valve Oil UI の Box {n} のファームウェア警告に入力済みのサポート Issue \
+             へのリンクがあるので、それを作成してください。"
+        ),
+    };
+    [title, why, next]
 }

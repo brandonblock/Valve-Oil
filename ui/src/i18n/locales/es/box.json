@@ -80,7 +80,6 @@
       "slightly_high": "Humedad algo alta",
       "high": "Humedad alta"
     },
-    "from_tag": "Leído de la etiqueta RFID de la bobina",
     "turning": "Girando su bobina",
     "empty_title": "{{slot}} · Vacía",
     "runout_group": "Grupo de repuesto {{group}}",
@@ -89,6 +88,9 @@
     "heating_temp_left": "Calentando {{temp}} °C · {{time}}",
     "heater_heating_title": "Calentando: cambiar o apagar",
     "heater_off_title": "Calentar el Box"
+  },
+  "slot_tag": {
+    "read": "Definido desde la etiqueta de la bobina ({{format}})"
   },
   "settings": {
     "enable_box": "Usar QIDI Box",
@@ -356,6 +358,13 @@
     "written_toast": "La etiqueta de la bobina de {{slot}} ahora contiene {{filament}}.",
     "written_no_match_toast": "Se escribió la etiqueta de la bobina de {{slot}}, pero ningún filamento de la biblioteca coincide con ella.",
     "failed_toast": "No se escribió la etiqueta de la bobina de {{slot}}."
+  },
+  "blank_tag": {
+    "title": "La bobina de {{slot}} tiene una etiqueta en blanco",
+    "intro": "¿Qué filamento es? La ranura se configura con él ahora, y la etiqueta se escribe la próxima vez que pase por el lector.",
+    "set": "Configurar y escribir etiqueta",
+    "not_now": "Ahora no",
+    "ignore": "No preguntar por esta bobina"
   },
   "scene": {
     "sketch_ab": "Un boceto de un QIDI Box con la tapa abierta. El lector de la ranura {{slot}} está en el separador entre las ranuras A y B, y la etiqueta va en el lado de la bobina que mira hacia él.",

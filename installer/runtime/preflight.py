@@ -5,7 +5,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, Iterable
 
-from . import klipper_cfg, patches, safety
+from . import host_memory, klipper_cfg, patches, safety
 from .ensure_lines import has_active_line
 from .manifest import active_patch_entries, select_patch_variant
 from .errors import PathSafetyError, PreflightTargetsError
@@ -54,12 +54,15 @@ def run_install_environment_preflight(
         required_bytes,
         disk_usage=disk_usage,
     )
+    # An install that runs out of memory stops partway (host_memory.py), so one that can't fit doesn't start.
+    free_memory_kb = host_memory.ensure_enough_memory()
     if reporter is not None:
         reporter.debug(
             event="install.preflight.environment",
             printer_state=printer_state,
             required_free_bytes=required_bytes,
             free_bytes=free_bytes,
+            free_memory_kb=free_memory_kb,
         )
 
 
@@ -397,7 +400,7 @@ def _patch_target_issues(
                             )
                         )
             else:
-                klipper_cfg.option_value(text, entry.section, entry.option, absent_ok=patches.expects_absent(entry))
+                patches.live_option_value(text, entry)
         except klipper_cfg.TargetResolutionError as exc:
             if (
                 entry.option == "__section__"

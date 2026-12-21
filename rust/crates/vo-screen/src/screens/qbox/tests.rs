@@ -274,6 +274,61 @@ fn external_spool_without_a_box() {
 }
 
 #[test]
+fn a_box_left_out_of_box_cfg_gets_a_tab_with_vo_uis_warning() {
+    // Issue #836: the Box monitor leaves out a Box whose firmware Klipper can't use, and `vo_printer_warnings` names
+    // it, as VO UI shows it.
+    let (mut s, mut v) = load("box-left-out.json");
+    let b = model::derive(&s);
+    let out = model::LeftOut { number: 2, product: "QIDI_BOX_V1_1.1.1".into(), support: false };
+    assert_eq!(b.left_out, vec![out]);
+    assert_eq!((unit(&b, &v.qbox), selected(&b, &v.qbox)), (2, None));
+    let shown = texts(&s, &v).join(" ");
+    for text in ["Box 2 is left out because of its firmware.", "QIDI_BOX_V1_1.1.1", "./box-firmware.sh"] {
+        assert!(shown.contains(text), "{text}: {shown}");
+    }
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::Unit(1).into()) && offered.contains(&BoxAction::Select(EXTERNAL_SLOT).into()));
+    assert!(!offered.iter().any(|a| matches!(a, Action::Box(BoxAction::Select(i)) if *i != EXTERNAL_SLOT)), "no slots");
+    // The external spool's panel takes the card's place, and Box 2's tab goes back to the card.
+    act(&mut v, &mut s, BoxAction::Select(EXTERNAL_SLOT));
+    assert_eq!((unit(&b, &v.qbox), selected(&b, &v.qbox)), (2, Some(EXTERNAL_SLOT)));
+    assert!(!texts(&s, &v).join(" ").contains("left out"));
+    assert!(targets(&s, &v).contains(&BoxAction::Unit(2).into()));
+    act(&mut v, &mut s, BoxAction::Unit(2));
+    assert!(texts(&s, &v).join(" ").contains("left out"));
+    act(&mut v, &mut s, BoxAction::Unit(1));
+    assert_eq!(selected(&model::derive(&s), &v.qbox), Some(1), "Box 1's slots as before");
+
+    // Once a read found firmware Valve Oil can't update yet, the card says where the support issue is.
+    let (mut s, v) = load("box-left-out-only.json");
+    let b = model::derive(&s);
+    assert_eq!((b.base.box_count, unit(&b, &v.qbox)), (0, 1));
+    let shown = texts(&s, &v).join(" ");
+    assert!(shown.contains("Box 1's firmware warning links a prefilled support issue"), "{shown}");
+    assert!(!shown.contains("box-firmware.sh"));
+    for language in ["hu", "ru", "zh", "ja"] {
+        s.system.prefs.language = crate::data::i18n::Language::from_value(&json!(language));
+        let shown = texts(&s, &v).join(" ");
+        assert!(shown.contains("QIDI_BOX_V2_1.1.3") && !shown.contains("left out"), "{language}: {shown}");
+    }
+
+    // Flashed, the Box is in box.cfg under the same number, and its warning goes.
+    let (mut s, v) = load("box-left-out.json");
+    s.printer.merge(&json!({"vo_printer_warnings": {"warnings": []}}));
+    let b = model::derive(&s);
+    assert!(b.left_out.is_empty());
+    assert_eq!(unit(&b, &v.qbox), 1, "Box 2 isn't a Box any more");
+    assert!(!targets(&s, &v).contains(&BoxAction::Unit(2).into()));
+    // A Box numbered within box.cfg's isn't taken for one left out, and nothing shows while Klipper isn't ready.
+    let (mut s, _) = load("box-left-out.json");
+    s.printer.merge(&json!({"vo_printer_warnings": {"warnings": [{"id": "box_left_out_box1", "product": "X"}]}}));
+    assert!(model::derive(&s).left_out.is_empty());
+    let (mut s, _) = load("box-left-out.json");
+    s.printer.klippy = crate::data::printer::Klippy::Startup;
+    assert!(model::derive(&s).left_out.is_empty());
+}
+
+#[test]
 fn every_box_page_draws() {
     for name in [
         "box.json",
@@ -1371,4 +1426,128 @@ fn the_usb_tag_reader_shows_on_the_external_spool_only_while_plugged_in() {
     let (s, mut v) = load("box-external-tag-reader-ru.json");
     v.qbox.selected = Some(1);
     assert_eq!(images(&s, &v), 0);
+}
+
+#[test]
+fn a_blank_tag_is_answered_from_the_filament_page_with_valve_oils_command() {
+    let (mut s, mut v) = load("box-blank-tag.json");
+    v.tab = Tab::Home;
+    act(&mut v, &mut s, BoxAction::BlankTag(0));
+    assert_eq!(v.tab, Tab::Box);
+    let (slot, blank, picked) = (edit(&v).slot, edit(&v).blank.clone(), edit(&v).picked.clone());
+    assert_eq!((slot, blank.as_deref()), (0, Some("a1b2c3d4")));
+    let b = model::derive(&s);
+    let saved = b.slot(0).unwrap();
+    assert_eq!((picked.filament.as_ref(), picked.color), (saved.filament_id.as_ref(), saved.color), "prefilled");
+    assert_eq!(title(&v.qbox, crate::data::i18n::Language::English).as_deref(), Some("Blank tag · Box 1 · 1A"));
+
+    // Set and write tag is the page's only action; Save, Read tag, and Write tag aren't offered.
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::BlankTagSet.into()));
+    for a in [BoxAction::Save, BoxAction::WriteTag, BoxAction::ReadTag(0)] {
+        assert!(!offered.contains(&a.clone().into()), "{a:?}");
+    }
+    assert!(act(&mut v, &mut s, BoxAction::Save).is_empty());
+
+    act(&mut v, &mut s, BoxAction::Step(Step::Color));
+    act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
+    let filament = edit(&v).picked.filament.clone().expect("a filament");
+    let effects = act(&mut v, &mut s, BoxAction::BlankTagSet);
+    assert_eq!(v.qbox.page, Page::Slots);
+    match &effects[..] {
+        [Effect::BlankTag(0, tag, call)] => {
+            assert_eq!(tag, "a1b2c3d4");
+            assert_eq!(
+                call.params["script"],
+                format!("VO_BOX_RFID_BLANK_TAG SLOT=0 FILAMENT={filament} COLORS=E5484D")
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_blank_tag_answered_elsewhere_or_already_answered_sends_nothing() {
+    // Already answered: the page doesn't open.
+    let (mut s, mut v) = load("box-blank-tag.json");
+    act(&mut v, &mut s, BoxAction::BlankTag(5));
+    assert_eq!(v.qbox.page, Page::Slots);
+    // Answered in VO UI while the page shows: Set goes back without sending.
+    let (mut s, mut v) = load("box-blank-tag-edit.json");
+    assert_eq!(edit(&v).blank.as_deref(), Some("a1b2c3d4"));
+    s.printer.merge(&json!({"vo_box_rfid": {"blank_tags": [
+        {"slot": 0, "label": "1A", "tag": "a1b2c3d4", "filament": "QFA00", "colors": ["FFFFFF"]}
+    ]}}));
+    assert!(act(&mut v, &mut s, BoxAction::BlankTagSet).is_empty());
+    assert_eq!(v.qbox.page, Page::Slots);
+    // Without the command, neither opens nor sends.
+    let (mut s, mut v) = load("box-blank-tag.json");
+    s.commands.retain(|c| c != "VO_BOX_RFID_BLANK_TAG");
+    act(&mut v, &mut s, BoxAction::BlankTag(0));
+    assert_eq!(v.qbox.page, Page::Slots);
+}
+
+/// Slot 1A saved as a two-color spool, its first color the one QIDI shows. Moonraker sends save_variables'
+/// variables whole.
+fn multicolor(s: &mut State) {
+    let mut variables = s.printer.get("save_variables", "variables").clone();
+    variables["color_slot0"] = json!(["33373D", "00AA00"]);
+    s.printer.merge(&json!({"save_variables": {"variables": variables}}));
+}
+
+#[test]
+fn a_blank_tag_answer_keeps_a_multicolor_spools_colors_until_another_is_picked() {
+    let (mut s, mut v) = load("box-blank-tag.json");
+    multicolor(&mut s);
+    act(&mut v, &mut s, BoxAction::BlankTag(0));
+    let filament = edit(&v).picked.filament.clone().expect("a filament");
+    match &act(&mut v, &mut s, BoxAction::BlankTagSet)[..] {
+        [Effect::BlankTag(0, _, call)] => assert_eq!(
+            call.params["script"],
+            format!("VO_BOX_RFID_BLANK_TAG SLOT=0 FILAMENT={filament} COLORS=33373D,00AA00")
+        ),
+        other => panic!("{other:?}"),
+    }
+
+    let (mut s, mut v) = load("box-blank-tag.json");
+    multicolor(&mut s);
+    act(&mut v, &mut s, BoxAction::BlankTag(0));
+    act(&mut v, &mut s, BoxAction::Step(Step::Color));
+    act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
+    match &act(&mut v, &mut s, BoxAction::BlankTagSet)[..] {
+        [Effect::BlankTag(0, _, call)] => assert!(call.params["script"].as_str().unwrap().ends_with(" COLORS=E5484D")),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_slot_read_from_a_tag_gets_the_gold_chip_in_its_tiles_corner_and_beside_its_name() {
+    use crate::ui::step::Step as Draw;
+    let (s, mut v) = load("box-slot-tags.json");
+    let fonts = Fonts::new();
+    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
+    let chips = |v: &View| -> Vec<(f32, f32)> {
+        build(&s, &look, v, &fonts, None)
+            .items
+            .iter()
+            .filter_map(|i| match &i.step {
+                Draw::Box { r, fill, .. } if *fill == slots::CHIP_GOLD && (r.w, r.h) == slots::CHIP => Some((r.x, r.y)),
+                _ => None,
+            })
+            .collect()
+    };
+    let frame = build(&s, &look, &v, &fonts, None);
+    // 1A and 1C, in Box 1's tiles. 1D's spool has gone, and 2A is on Box 2's tab.
+    let c = crate::screens::frame::CONTENT;
+    let tile = (c.w - 3.0 * 12.0) / 4.0;
+    let corner = |k: f32| (c.x + k * (tile + 12.0) + tile - 10.0 - slots::CHIP.0, c.y + 46.0 + 12.0 + 10.0);
+    assert_eq!(chips(&v), [corner(0.0), corner(2.0)]);
+    // Selected, 1A's details show the chip after its name too, as VO UI's SlotPanel does.
+    v.qbox.selected = Some(0);
+    let with_1a = chips(&v);
+    assert_eq!(with_1a.len(), 3);
+    assert!(with_1a[2].1 > corner(0.0).1 + 168.0, "below the tiles: {with_1a:?}");
+    // 1B, set from QIDI's tag read without a format Valve Oil names, keeps the tag mark beside its material.
+    let marks = frame.items.iter().filter(|i| matches!(i.step, Draw::Icon { icon: crate::gfx::icons::Icon::Nfc, .. }));
+    assert_eq!(marks.count(), 1);
 }

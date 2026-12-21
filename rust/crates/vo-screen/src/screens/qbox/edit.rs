@@ -49,6 +49,9 @@ pub struct Edit {
     pub drag: Option<(Scroll, f32)>,
     /// Opened from an empty Box slot only to write a spool tag (no Save, Read tag, or Same as).
     pub tag_only: bool,
+    /// Opened to answer the blank spool tag Valve Oil names by this hash (`screens::blank_tag`): Set and write tag in
+    /// place of Read tag, Write tag, and Save.
+    pub blank: Option<String>,
     /// A tag write started from this page, with its card over it.
     pub tag: Option<super::tag::TagRun>,
 }
@@ -126,6 +129,7 @@ pub fn color_text(language: Language, c: Option<Color>) -> String {
                 Language::Hungarian => format!("Egyéni #{}", filaments::hex6(c)),
                 Language::English => format!("Custom #{}", filaments::hex6(c)),
                 Language::Chinese => format!("自定义 #{}", filaments::hex6(c)),
+                Language::Japanese => format!("カスタム #{}", filaments::hex6(c)),
                 Language::Russian => format!("Свой #{}", filaments::hex6(c)),
             },
         },
@@ -158,6 +162,7 @@ impl Edit {
             list_y: 0.0,
             drag: None,
             tag_only: false,
+            blank: None,
             tag: None,
         }
     }
@@ -167,6 +172,14 @@ impl Edit {
     pub fn open_tag_write(s: &State, b: &BoxModel, slot: &Slot) -> Edit {
         let mut e = Self::open(s, b, slot);
         e.tag_only = true;
+        e
+    }
+
+    /// Opened to answer a slot's blank spool tag: the slot's saved filament and color, as [`Edit::open`], with Set and
+    /// write tag as the only action.
+    pub fn open_blank_tag(s: &State, b: &BoxModel, slot: &Slot, tag: String) -> Edit {
+        let mut e = Self::open(s, b, slot);
+        e.blank = Some(tag);
         e
     }
 
@@ -292,6 +305,9 @@ fn picked_label(language: Language, name: Option<String>) -> String {
 pub fn picked_name(s: &State, b: &BoxModel, e: &Edit) -> String {
     picked_data_name(s, b, e).unwrap_or_else(|| i18n::text(s.language(), "Choose a filament").into())
 }
+
+/// The blank spool tag answer's button.
+pub const SET_AND_WRITE: &str = "Set and write tag";
 
 // ---- layout ---------------------------------------------------------------------------------------------------------
 
@@ -496,21 +512,27 @@ fn same_as_card(ui: &mut Ui<Action>, db: Option<&[Filament]>, e: &Edit, sl: &Slo
 }
 
 /// The bottom row: Read tag, Write tag, the picked filament, and Save, or the picked filament and a primary Write
-/// tag on an empty slot.
+/// tag on an empty slot, or Set and write tag for a blank spool tag.
 fn bottom_row(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, slot: &Slot, bottom: Rect, enabled: bool) {
     let a = model::slot_actions(b, slot);
     let mut left = bottom.x;
-    let primary = if e.tag_only {
+    let one = e.tag_only || e.blank.is_some();
+    let primary = if one {
+        let (text, action, can) = if e.blank.is_some() {
+            (SET_AND_WRITE, BoxAction::BlankTagSet, b.can_answer_blank_tag)
+        } else {
+            ("Write tag", BoxAction::WriteTag, b.can_write_tag)
+        };
         let style = TextStyle::new(16.0, widgets::CONTROL);
-        let w = (20.0 + 18.0 + 7.0 + ui.measure(ui.tr("Write tag"), &style) + 20.0).max(160.0);
+        let w = (20.0 + 18.0 + 7.0 + ui.measure(ui.tr(text), &style) + 20.0).max(160.0);
         let rect = Rect::new(bottom.right() - w, bottom.y, w, 52.0);
-        let on = enabled && b.can_write_tag && e.picked.filament.is_some() && e.picked.color.is_some();
+        let on = enabled && can && e.picked.filament.is_some() && e.picked.color.is_some();
         widgets::button(
             ui,
             rect,
             ButtonKind::Primary,
-            Label::new(ui.tr("Write tag"), 16.0).icon(Icon::WriteTag, 18.0),
-            BoxAction::WriteTag.into(),
+            Label::new(ui.tr(text), 16.0).icon(Icon::WriteTag, 18.0),
+            action.into(),
             on,
         );
         rect
@@ -563,7 +585,7 @@ fn bottom_row(ui: &mut Ui<Action>, s: &State, b: &BoxModel, e: &Edit, slot: &Slo
     let max_w = primary.x - 12.0 - left - 34.0 - 8.0;
     let fitted = ui.fit(&name, &name_style, max_w.max(0.0));
     let w = ui.measure(&fitted, &name_style);
-    let start = if e.tag_only { left } else { primary.x - 12.0 - w - 8.0 - 34.0 };
+    let start = if one { left } else { primary.x - 12.0 - w - 8.0 - 34.0 };
     let mid = bottom.center_y();
     widgets::spool(ui, start + 17.0, mid, 34.0, e.picked.color, true, false);
     widgets::text(ui, start + 42.0, mid - lh(15.0) / 2.0, lh(15.0), &fitted, name_style, ui.theme.ink);
@@ -614,6 +636,7 @@ pub(crate) fn material_choices(
             Language::Hungarian => format!("{family} típusa"),
             Language::English => format!("{family} type"),
             Language::Chinese => format!("{family} 类型"),
+            Language::Japanese => format!("{family} の種類"),
             Language::Russian => format!("Тип {family}"),
         };
         widgets::section_label(ui, c.x, y, &label);
@@ -651,12 +674,14 @@ pub(crate) fn list_options(
             Language::Hungarian => format!("{} {label}", filaments::family_of(kind)),
             Language::English => format!("{} {label}", filaments::family_of(kind)),
             Language::Chinese => format!("{} {label}", filaments::family_of(kind)),
+            Language::Japanese => format!("{} {label}", filaments::family_of(kind)),
             Language::Russian => format!("{label} {}", filaments::family_of(kind)),
         };
         let label = match ui.locale() {
             Language::Hungarian => format!("{name} gyártói"),
             Language::English => format!("{name} brands"),
             Language::Chinese => format!("{name} 品牌"),
+            Language::Japanese => format!("{name} のブランド"),
             Language::Russian => format!("Бренды {name}"),
         };
         (options, label, 52.0)

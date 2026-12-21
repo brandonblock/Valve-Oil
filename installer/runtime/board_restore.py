@@ -12,7 +12,7 @@ import subprocess
 import time
 import urllib.request
 
-from .board_firmware import board_names, reported_versions
+from .board_firmware import board_names, klipper_versions
 from .board_images import installed_printer, load_board_manifest, managed_boards
 from .box_firmware import discover_boxes, run_box_firmware, usb_path_for_serial
 from .errors import InstallerError
@@ -43,7 +43,7 @@ def restore_board_firmware(*, paths, reporter, input_stream=None, environ=None, 
         return ()
     boxes = discover_boxes(paths, resolve_usb=resolve_usb) if "box" in managed else []
     names = board_names(paths, printer, boxes)
-    versions = reported_versions(paths, names, urlopen)
+    versions = klipper_versions(paths, names, urlopen, boxes)
     specs = {board: load_board_manifest(paths.bundle_root, board, printer)[board] for board in managed}
     reported = {"thr": [versions.get("thr")], "mcu": [versions.get("mcu")],
                 "box": [versions.get(f"box{box.number}") for box in boxes]}

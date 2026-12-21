@@ -30,6 +30,8 @@ Automatic updates and **Update now** don't install anything while Klipper isn't 
 
 **`sudo authentication through the mks account failed.`** on the Q2: the installer asked for the password of QIDI's `mks` account, through which it reaches root there, and the one entered was wrong. Run it again and enter the `mks` password. See [The `qidi` password](install.md#the-qidi-password).
 
+**`The printer has <N> MB of memory free, and an install needs 200 MB.`** or **`The printer ran out of memory, so the update stopped before it finished.`** Restart the printer, then run the installer or **Update now** again. The installer counts available memory and free swap, and doesn't start below 200 MB. See [The printer running low on memory](#the-printer-running-low-on-memory).
+
 **The install or uninstall was cut off** by a power cut or the printer restarting. Run the same command again. It finishes from wherever the stopped run got to. If an uninstall says `An earlier install stopped before it finished`, run the installer again first, then uninstall. If the next run says an earlier run left system changes it couldn't roll back, attach `~/printer_data/.vo_system_journal.json.set-aside-<time>` when you [report a problem](#reporting-a-problem).
 
 **`A QIDI firmware update is in progress or did not finish; run ./install.sh to follow or finish it before anything else`:** run `~/valve-oil/install.sh`. See [A QIDI firmware update stopped part way](#a-qidi-firmware-update-stopped-part-way).
@@ -80,7 +82,7 @@ What it says, and what to do:
 - **`Installing QIDI firmware … failed`** or **`The board firmware could not be updated (…); no board was written.`**: run `./install.sh` to try again.
 - **`A board firmware write could not be verified`**: the board may hold part of an image. See [A board flash couldn't be verified](#a-board-flash-couldnt-be-verified), then run `./install.sh` to finish the update.
 - **`The mainboard was not found on USB`**: check that the printer is fully powered, then run `./install.sh`.
-- **`The mainboard still runs firmware …, which the Klipper in QIDI firmware … can't use`**: update the mainboard from the touchscreen's firmware page, then run `./install.sh`.
+- **`The mainboard still runs firmware …, which the Klipper in QIDI firmware … can't use`**: run `./install.sh` again, which updates the mainboard and finishes the update. If the mainboard still isn't updated, [report it](#reporting-a-problem).
 - **`QIDI firmware … and the board firmware are installed, but installing Valve Oil for it failed`**: run `./install.sh` again.
 - **`The firmware update stopped continuing at boot after 3 attempts`**: run `./install.sh` to continue it, and [report it](#reporting-a-problem) if it stops again.
 - **`Not carried over:`** after a finished update, or **`The saved calibration could not be restored`**: that part of your saved calibration isn't in the new `printer.cfg`. Copy what you need by hand from `config/printer.cfg` in the backup the message names, or calibrate again. Don't restore that whole backup with `./restore.sh`, because it holds the old firmware's stock config files.
@@ -100,11 +102,11 @@ If this happened during a QIDI firmware update, run `./install.sh` after the res
 
 ### The closed-loop motor drivers weren't updated
 
-On the Max 4, a QIDI firmware update updates the closed-loop motor drivers only when both report exactly the firmware and hardware Valve Oil expects. The update's result and the **Valve Oil** section say which driver didn't and what it reported. Update them from the touchscreen's firmware page. If they should have been updated, use **Report this board** to open a support issue. See [Closed-loop motor drivers](firmware.md#closed-loop-motor-drivers).
+On the Max 4, a QIDI firmware update updates the closed-loop motor drivers only when both report exactly the firmware and hardware Valve Oil expects. The update's result and the **Valve Oil** section say which driver didn't and what it reported. Valve Oil leaves them on their firmware. If they should have been updated, use **Report this board** to open a support issue. See [Closed-loop motor drivers](firmware.md#closed-loop-motor-drivers).
 
 ### The closed-loop motor driver update failed
 
-On the Max 4, the update stopped with `The closed-loop motor driver update failed:` and why. QIDI's firmware wasn't installed and the other driver wasn't touched. Klipper may say it can't reach the driver that failed. Run `./install.sh` again to retry, or update the motor drivers from the touchscreen's firmware page. If it keeps failing, open the support issue the result links. If it also says Valve Oil couldn't reset the motor drivers' connection, turn the printer off and on before using it. Don't print until both drivers report their firmware again.
+On the Max 4, the update stopped with `The closed-loop motor driver update failed:` and why. QIDI's firmware wasn't installed and the other driver wasn't touched. Klipper may say it can't reach the driver that failed. Run `./install.sh` again to retry. If it keeps failing, open the support issue the result links. If it also says Valve Oil couldn't reset the motor drivers' connection, turn the printer off and on before using it. Don't print until both drivers report their firmware again.
 
 ## The touchscreen says "Printer service failed to start"
 
@@ -198,6 +200,8 @@ The `reset-reason mcu_boxN` lines give the most serious reset each Box has had s
 The printers have 486 MB of memory. When something takes most of it, the system pushes everything else out to make room, and Klipper can stop for a few seconds. A print can then lose steps and shift its layers. Add-ons are the usual cause, since they run alongside Klipper and Moonraker.
 
 Valve Oil keeps `printer_data/logs/vo_memory.log` for this. It's in Fluidd's log list and the [support bundle](#reporting-a-problem). When the printer's available memory drops below 64 MB, or falls 60 MB within 5 seconds on its way there, the log records the time, memory and swap, and the processes holding the most memory and those that grew the most, with how much each grew. It also adds up the processes of each name, since a program can start many of them, as SSH does for each connection. A line follows once memory has recovered, with how low it went and for how long. Look for the process, or the name, that grew by a hundred megabytes or more in seconds. The biggest process isn't always the cause, since others' memory goes to swap to make room. If it's an add-on, update it or remove it. A burst of SSH connections comes from something on your network logging in over and over. Either way, [report it](#reporting-a-problem) with the support bundle if it keeps happening.
+
+Each snapshot also gives the memory the kernel holds and can't free, normally 25 to 30 MB. When that is in the hundreds, no program is to blame and only restarting the printer gives it back. Restart it, and [report it](#reporting-a-problem) with the support bundle, which holds the kernel's own report of what it held when it ran out.
 
 ## Diagnostics
 
