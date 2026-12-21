@@ -4,9 +4,10 @@ import { useObject, usePrinter, runGcode } from '../../state/printer'
 import { createStore, useStore } from '../../lib/store'
 import { errorText } from '../../lib/browser'
 import { send, whileHoming } from '../control/common'
-import { configScrews, probingScrew, screwSummary, tiltScrews, type TiltScrew } from './calibrate'
+import { configScrews, probingScrew, screwSummary, tiltPasses, tiltScrews, type TiltScrew } from './calibrate'
 import { usePrinterFlags, useWidth } from './common'
 import { t } from '../../i18n'
+import { tr } from '../../i18n/rich'
 import { HelpTip } from './HelpTip'
 import { useLeveling } from './bed-tools'
 import { ScrewMap, type ScrewState } from './ScrewMap'
@@ -56,12 +57,34 @@ export function LevelingCard() {
               {t('tune.calibrate.z_tilt_adjust')}
             </button>
           </div>
-          <p className="m-0 text-[12.5px] text-ink-3">{t('tune.calibrate.z_tilt_hint')}</p>
+          <TiltResult />
         </div>
       )}
       {zTilt && screws && <div className="sep my-3.5" />}
       {screws && <BedScrews zTilt={zTilt} />}
     </Card>
+  )
+}
+
+/** What the last Z tilt adjust measured, pass by pass as it runs, in the hint's place once there is a pass. */
+function TiltResult() {
+  const zt = useObject('z_tilt')
+  const result = tiltPasses(zt)
+  if (!result) return <p className="m-0 text-[12.5px] text-ink-3">{t('tune.calibrate.z_tilt_hint')}</p>
+  const { passes, tolerance } = result
+  const last = passes[passes.length - 1]
+  const over = tolerance > 0 && last > tolerance
+  const values = (
+    <span className="num">
+      {passes.slice(0, -1).map((d) => `${d.toFixed(3)} → `)}
+      <b className={over ? 'text-warn' : zt.applied ? 'text-good' : 'text-ink'}>{last.toFixed(3)}</b>
+    </span>
+  )
+  return (
+    <p className="m-0 flex flex-wrap gap-x-4 text-[12.5px] text-ink-2">
+      <span>{tr('tune.calibrate.tilt_deviation', { passes: values })}</span>
+      {tolerance > 0 && <span className="text-ink-3">{t('tune.calibrate.tilt_tolerance', { value: tolerance.toFixed(3) })}</span>}
+    </p>
   )
 }
 

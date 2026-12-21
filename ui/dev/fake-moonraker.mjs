@@ -454,8 +454,10 @@ async function gcode(script) {
       await new Promise((r) => setTimeout(r, 2000))
       pushConsole('// Filament cut.')
     } else if (C === 'VO_BOX_SLOT_JOG') pushConsole(`// Moved slot ${p.SLOT} ${p.DISTANCE} mm.`)
-    else if (C === 'M84') set('toolhead', { homed_axes: '' })
-    else if (C === 'SET_KINEMATIC_POSITION') {
+    else if (C === 'M84') {
+      set('toolhead', { homed_axes: '' })
+      set('z_tilt', { applied: false })
+    } else if (C === 'SET_KINEMATIC_POSITION') {
       // Old Klipper (QIDI's): marks every axis homed at the given position.
       const pos = [...state.status.toolhead.position]
       for (const [i, ax] of ['X', 'Y', 'Z'].entries()) if (p[ax] != null) pos[i] = Number(p[ax])

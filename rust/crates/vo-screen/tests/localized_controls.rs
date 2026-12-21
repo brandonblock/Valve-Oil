@@ -433,3 +433,48 @@ fn chinese_wrap_breaks_between_characters_and_keeps_punctuation() {
         assert!(lines.iter().all(|l| !l.ends_with('“')), "at {width} px: {lines:?}");
     }
 }
+
+/// Bed screws' Z tilt card sits between the page's text and its button, or the reason nothing can start, in every
+/// language.
+#[test]
+fn the_z_tilt_card_fits_in_every_language() {
+    let renderer = Renderer::new();
+    for (name, action) in [
+        ("bed-screws-z-tilt", None),
+        ("bed-screws-z-tilt-failed", Some("Try again")),
+        ("bed-screws-results", Some("Check again")),
+    ] {
+        for language in [
+            Language::English,
+            Language::Russian,
+            Language::Hungarian,
+            Language::Chinese,
+            Language::Japanese,
+            Language::French,
+        ] {
+            for printing in [false, true] {
+                let (mut state, view) = fixture::load(&path(name)).expect("fixture");
+                state.system.prefs.language = language;
+                if printing {
+                    state.printer.merge(&serde_json::json!({"print_stats": {"state": "printing"}}));
+                }
+                let look = Look::new(&state.identity);
+                let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
+                let label = i18n::text(language, "Z tilt deviation").to_uppercase();
+                let at = frame
+                    .items
+                    .iter()
+                    .position(|item| matches!(&item.step, Step::Text { text, .. } if *text == label))
+                    .unwrap_or_else(|| panic!("{name}: no {label:?}"));
+                let Step::Box { r: card, .. } = frame.items[at - 1].step else { panic!("{name}: no card") };
+                check_content(&frame.items[at..at + 5], card, &renderer, 14.0);
+                let below = match action {
+                    Some(action) if !printing => button(&frame, i18n::text(language, action), &renderer).y,
+                    // The reason's three lines at most, at the side's foot.
+                    _ => screens::frame::CONTENT.bottom() - 48.0,
+                };
+                assert!(card.bottom() + 8.0 <= below, "{name} {language:?}: the card ends at {}", card.bottom());
+            }
+        }
+    }
+}

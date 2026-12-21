@@ -163,6 +163,8 @@
     "not_applied": "ホーミング後は未適用",
     "z_tilt_adjust": "Z チルト調整",
     "z_tilt_hint": "ベッドの両側をプローブし、ガントリーがベッドと平行になるまで Z モーターを回します。",
+    "tilt_deviation": "偏差 {{passes}} mm",
+    "tilt_tolerance": "公差 {{value}} mm",
     "bed_screws": "ベッドねじ",
     "max_deviation": "最大偏差 {{value}} mm",
     "check_screws": "ベッドねじを確認",

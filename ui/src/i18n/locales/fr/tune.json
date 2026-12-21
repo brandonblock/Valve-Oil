@@ -168,6 +168,8 @@
     "not_applied": "Non appliqué depuis la prise d’origine",
     "z_tilt_adjust": "Ajustement Z tilt",
     "z_tilt_hint": "Palpe les deux côtés du plateau et tourne les moteurs Z jusqu’à ce que le portique soit parallèle au plateau.",
+    "tilt_deviation": "Écart {{passes}} mm",
+    "tilt_tolerance": "Tolérance {{value}} mm",
     "bed_screws": "Vis du plateau",
     "max_deviation": "Écart max {{value}} mm",
     "check_screws": "Vérifier les vis du plateau",
