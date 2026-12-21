@@ -42,7 +42,70 @@
    "homed_axes": "xyz"
   },
   "z_tilt": {
-   "applied": false
+   "applied": true,
+   "retry_tolerance": 0.05,
+   "iterations": [
+    {
+     "probed_points": [
+      [
+       15.0,
+       202.5,
+       0.312,
+       0
+      ],
+      [
+       375.0,
+       202.5,
+       0.0,
+       0
+      ]
+     ],
+     "adjustments": {
+      "stepper_z": 0.312,
+      "stepper_z1": 0.0
+     }
+    },
+    {
+     "probed_points": [
+      [
+       15.0,
+       202.5,
+       0.061,
+       0
+      ],
+      [
+       375.0,
+       202.5,
+       0.0,
+       0
+      ]
+     ],
+     "adjustments": {
+      "stepper_z": 0.061,
+      "stepper_z1": 0.0
+     }
+    },
+    {
+     "probed_points": [
+      [
+       15.0,
+       202.5,
+       0.021,
+       0
+      ],
+      [
+       375.0,
+       202.5,
+       0.0,
+       0
+      ]
+     ],
+     "adjustments": {
+      "stepper_z": 0.021,
+      "stepper_z1": 0.0
+     }
+    }
+   ]
   },
   "screws_tilt_adjust": {
    "results": {

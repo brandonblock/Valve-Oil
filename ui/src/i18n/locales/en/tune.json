@@ -168,6 +168,8 @@
     "not_applied": "Not applied since homing",
     "z_tilt_adjust": "Z tilt adjust",
     "z_tilt_hint": "Probes both sides of the bed and turns the Z motors until the gantry is level with it.",
+    "tilt_deviation": "Deviation {{passes}} mm",
+    "tilt_tolerance": "Tolerance {{value}} mm",
     "bed_screws": "Bed screws",
     "max_deviation": "Max deviation {{value}} mm",
     "check_screws": "Check bed screws",

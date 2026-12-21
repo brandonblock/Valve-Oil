@@ -168,6 +168,8 @@
     "not_applied": "No aplicada desde el último home",
     "z_tilt_adjust": "Ajustar inclinación Z",
     "z_tilt_hint": "Sondea ambos lados de la cama y gira los motores Z hasta que el pórtico quede nivelado con ella.",
+    "tilt_deviation": "Desviación {{passes}} mm",
+    "tilt_tolerance": "Tolerancia {{value}} mm",
     "bed_screws": "Tornillos de la cama",
     "max_deviation": "Desviación máx. {{value}} mm",
     "check_screws": "Revisar tornillos",

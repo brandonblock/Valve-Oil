@@ -168,6 +168,8 @@
     "not_applied": "Nullázás óta nem alkalmazva",
     "z_tilt_adjust": "Z-dőlés beállítása",
     "z_tilt_hint": "Megméri az asztal két oldalát és a Z-motorokkal párhuzamba állítja a híddal.",
+    "tilt_deviation": "Eltérés {{passes}} mm",
+    "tilt_tolerance": "Tűrés {{value}} mm",
     "bed_screws": "Asztalcsavarok",
     "max_deviation": "Max. eltérés {{value}} mm",
     "check_screws": "Asztalcsavarok ellenőrzése",

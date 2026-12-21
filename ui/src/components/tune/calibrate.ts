@@ -83,6 +83,19 @@ export function configScrews(config: Record<string, unknown> | undefined): BedSc
   return screws
 }
 
+/**
+ * How far apart the points were on each pass of the last Z_TILT_ADJUST, and the tolerance it levels to. Null before a
+ * run, and with a Klipper that doesn't report its passes, such as QIDI's.
+ */
+export function tiltPasses(status: Record<string, unknown> | undefined): { passes: number[]; tolerance: number } | null {
+  const passes = (Array.isArray(status?.iterations) ? status.iterations : []).flatMap((pass) => {
+    const points = record(pass).probed_points
+    const heights = (Array.isArray(points) ? points : []).map((p) => (Array.isArray(p) ? p[2] : null)).filter((z) => typeof z === 'number')
+    return heights.length ? [Math.max(...heights) - Math.min(...heights)] : []
+  })
+  return passes.length ? { passes, tolerance: Number(status?.retry_tolerance) || 0 } : null
+}
+
 /** A screw turned less than this many minutes of a turn counts as level. */
 export const LEVEL_MINUTES = 6
 
