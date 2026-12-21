@@ -203,7 +203,8 @@ class WithSam(FakeCcid):
             return super().bulk_write(endpoint, data, timeout_ms)
         self.writes += 1
         kind, _, slot, seq = struct.unpack_from("<BIBB", data)
-        status, payload, reply_kind = {0x65: (1, b"", 0x81), 0x62: (0, b"\x3b\x00", 0x80), 0x63: (1, b"", 0x81)}[kind]
+        answers = {0x65: (1, b"", 0x81), 0x62: (0, b"\x3b\x00", 0x80), 0x63: (1, b"", 0x81)}
+        status, payload, reply_kind = answers.get(kind, (0x40, b"", 0x80))  # anything else: a refused command
         self.reply = struct.pack("<BIBBBBB", reply_kind, len(payload), slot, seq, status, 0, 0) + payload
         return len(data)
 
