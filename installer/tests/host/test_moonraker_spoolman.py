@@ -365,6 +365,28 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("SPOOL=0 READ=%s CHECK=1" % self.read, await self.ask())
         self.assertEqual([m for m, _, _ in self.calls], ["POST"])
 
+    async def test_a_spool_list_spoolman_fails_on_ends_a_read_that_cannot_register_as_a_clean_miss(self):
+        """Without a weight or a spool to link the read could not create a spool. A spool list Spoolman fails
+        ends it as one with no match does: no spool, no CHECK=1, nothing created."""
+        self.spools = Response(503)
+        answer = await self.ask(weight=None)
+        self.assertIn("SPOOL=0 READ=%s" % self.read, answer)
+        self.assertNotIn("CHECK", answer)
+        self.assertEqual([m for m, _, _ in self.calls], ["POST"])
+
+    async def test_a_spool_list_spoolman_fails_on_answers_no_spool_to_a_lookup(self):
+        """Before Klipper restarts the tag is looked up without a scan. A spool list Spoolman fails answers no
+        spool there, with no CHECK=1, as a list with no match does."""
+        async def get(url, **kwargs):  # the lookups call get; the rest of the suite's requests go through request
+            return await self.request("GET", url, None, **kwargs)
+
+        setattr(self.server.http_client, "get", get)
+        self.spools = Response(503)
+        self.responses = [[]]  # no spool links the tag
+        answer = await self.ask(request=None)
+        self.assertIn("SPOOL=0", answer)
+        self.assertNotIn("CHECK", answer)
+
     async def test_another_reader_links_the_tag_while_the_catalog_is_loading(self):
         self.responses = [[], {"id": 3}, {"id": 5}, [self.linked]]
         self.assertIn("SPOOL=71", await self.ask())
