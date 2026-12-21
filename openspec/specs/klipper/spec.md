@@ -53,6 +53,22 @@ Valve Oil's configuration SHALL hold every heater's target, however it is set, t
 - **WHEN** any command sets a QIDI Box heater's target to 70 °C, with its `target_max_temp` of 65 °C
 - **THEN** the Box heats to 65 °C and the console says so
 
+#### Scenario: A target that isn't a number
+- **WHEN** a command sends `SET_HEATER_TEMPERATURE HEATER=extruder TARGET=nan`, as a macro whose arithmetic went wrong can
+- **THEN** the command fails with an error, the nozzle keeps its target, and Klipper keeps running
+
+#### Scenario: A setting that isn't a number
+- **WHEN** `printer.cfg` sets a numeric option to `nan`
+- **THEN** Klipper stops with an error that names the option
+
+#### Scenario: An infinite value
+- **WHEN** a command or `printer.cfg` gives a number as `inf`, such as `SET_VELOCITY_LIMIT ACCEL=inf`
+- **THEN** it meets the same limits as any other number, and is taken where they allow it
+
+#### Scenario: A reading that isn't a number
+- **WHEN** a heated heater's sensor gives a reading that isn't a finite number
+- **THEN** the heater is off until the next good reading, and Klipper's heater check faults if none comes
+
 #### Scenario: A filament change for a hotter filament
 - **WHEN** the slicer's filament change sends `M104 S395` and `M109.0 S395` on a printer whose nozzle QIDI advertises up to 370 °C
 - **THEN** the nozzle heats to 370 °C and the change waits for 369 °C before it carries on
@@ -205,6 +221,11 @@ Valve Oil's Klipper SHALL answer a status query that isn't a subscription with t
 - **THEN** Klipper answers at once with the fields asked for, each field it doesn't have as null and an object it doesn't have as empty
 - **AND** the next subscription update still carries every change since the last one, including a change the query already showed
 - **AND** a Box temperature reads as the subscription last reported it while it stays within 0.1 °C of that
+
+#### Scenario: An object's fields come and go
+- **WHEN** a client subscribes to a whole object, and the object later gains a field or loses one
+- **THEN** the next subscription update carries the new field's value, and null for the field it lost
+- **AND** a client subscribed to some of the object's fields is sent only those
 
 ### Requirement: QIDI's config save without restart doesn't block Klipper
 QIDI's `SAVE_CONFIG_QD`, which QIDI's calibration macros and touchscreen use, SHALL write `printer.cfg` with QIDI's own checks, file contents, errors, and system-wide `sync`, without holding Klipper's main loop while it reads, parses, writes, and syncs. The command SHALL finish only once the file is written and on storage, and an error SHALL stop the command and the macro that ran it, as before.
