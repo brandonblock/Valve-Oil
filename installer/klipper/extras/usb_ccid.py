@@ -16,12 +16,11 @@
 # way, so its MIFARE reads go through the PN532 directly.
 #
 # Each slot keeps its own CCID sequence, and an exchange reads until the
-# reply matching its request arrives or a transfer runs out of TIMEOUT_MS,
-# so a late answer to an earlier request never ends one. An ACR1552U whose
-# firmware has wedged answers every frame with an all-zero canned frame,
-# which matches no request; its exchanges then fail, vo_usb_tag_reader
-# opens the reader again, and the card on it is read once the reader
-# answers for real.
+# reply matching its request arrives, a transfer runs out of TIMEOUT_MS, or
+# 64 reads have passed, so a late answer to an earlier request never ends
+# one. A frame that matches no request is passed over; when nothing else
+# comes, the read times out, the open fails, and vo_usb_tag_reader tries
+# the reader again.
 #
 # Nothing here imports Klipper. vo_usb_tag_reader runs it on a thread of its
 # own; each call blocks on a USB transfer of at most TIMEOUT_MS.
@@ -216,7 +215,8 @@ class UsbHandle:
 
     def bulk_read(self, endpoint, size, timeout_ms=TIMEOUT_MS):
         buf = ctypes.create_string_buffer(size)
-        return buf.raw[:self._bulk(endpoint, buf, size, timeout_ms)]
+        count = self._bulk(endpoint, buf, size, timeout_ms)  # buf.raw is a copy, so take it after the transfer
+        return buf.raw[:count]
 
     def _bulk(self, endpoint, buf, size, timeout_ms):
         if self.fd is None:
@@ -452,14 +452,16 @@ class CcidReader:
         self.slots, self.present, self.misses, self.buzzer = [], {}, {}, None
 
     def poll(self):
+        # By the slot and not its number: each of an ACR1552U's two CCID interfaces has a slot numbered 0, and
+        # one slot's polls must not count for the other's.
         for slot in self.slots:
             if slot.icc_status() == ICC_ABSENT:
-                self.misses[slot.slot] = self.misses.get(slot.slot, 0) + 1
-                if self.misses[slot.slot] >= REMOVAL_MISSES:
-                    self.present.pop(slot.slot, None)
+                self.misses[slot] = self.misses.get(slot, 0) + 1
+                if self.misses[slot] >= REMOVAL_MISSES:
+                    self.present.pop(slot, None)
                 continue
-            self.misses[slot.slot] = 0
-            if self.present.get(slot.slot):
+            self.misses[slot] = 0
+            if self.present.get(slot):
                 continue  # the card already read
             atr = slot.power_on()
             if atr is None:
@@ -468,7 +470,7 @@ class CcidReader:
             session = CcidSession(slot, sak) if contactless else None
             if session is None or not session.uid:
                 # A contact card in a combined reader, an ISO 15693 tag, or no UID: not read.
-                self.present[slot.slot] = True
+                self.present[slot] = True
                 slot.power_off()
                 continue
             return session
@@ -478,7 +480,7 @@ class CcidReader:
         """End SESSION's read. A card read to the end isn't read again until it is taken away; one that left
         mid-read is read again when it comes back."""
         session.slot.power_off()
-        self.present[session.slot.slot] = complete
+        self.present[session.slot] = complete
         if self.buzzer is not None:
             with contextlib.suppress(UsbError):
                 self.buzzer.escape(ACR122U_BEEP_DONE if complete else ACR122U_BEEP_TOO_SOON)
