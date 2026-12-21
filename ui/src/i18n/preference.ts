@@ -2,6 +2,7 @@
 export const LANGUAGES = [
   { code: 'en', name: 'English' },
   { code: 'es', name: 'Español' },
+  { code: 'fr', name: 'Français' },
   { code: 'hu', name: 'Magyar' },
   { code: 'ja', name: '日本語' },
   { code: 'ru', name: 'Русский' },

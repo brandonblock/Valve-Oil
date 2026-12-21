@@ -283,6 +283,9 @@ pub fn title(v: &BoxView, language: crate::data::i18n::Language) -> Option<Strin
             crate::data::i18n::Language::Japanese => {
                 format!("空のタグ · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
             }
+            crate::data::i18n::Language::French => {
+                format!("Étiquette vierge · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
+            }
             crate::data::i18n::Language::Russian => {
                 format!("Пустая метка · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
             }
@@ -293,6 +296,9 @@ pub fn title(v: &BoxView, language: crate::data::i18n::Language) -> Option<Strin
             }
             crate::data::i18n::Language::English => {
                 format!("Write tag · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
+            }
+            crate::data::i18n::Language::French => {
+                format!("Écrire l’étiquette · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
             }
             crate::data::i18n::Language::Chinese => {
                 format!("写入标签 · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
@@ -314,6 +320,9 @@ pub fn title(v: &BoxView, language: crate::data::i18n::Language) -> Option<Strin
             crate::data::i18n::Language::English => {
                 format!("Box {} · {} filament", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
             }
+            crate::data::i18n::Language::French => {
+                format!("Box {} · filament {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
+            }
             crate::data::i18n::Language::Chinese => {
                 format!("Box {} · {} 耗材", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
             }
@@ -327,6 +336,7 @@ pub fn title(v: &BoxView, language: crate::data::i18n::Language) -> Option<Strin
         Page::Heater(h) => Some(match language {
             crate::data::i18n::Language::Hungarian => format!("Box {} fűtése", h.number),
             crate::data::i18n::Language::English => format!("Box {} heater", h.number),
+            crate::data::i18n::Language::French => format!("Chauffage de la Box {}", h.number),
             crate::data::i18n::Language::Chinese => format!("Box {} 加热器", h.number),
             crate::data::i18n::Language::Japanese => format!("Box {} ヒーター", h.number),
             crate::data::i18n::Language::Russian => format!("Нагрев Box {}", h.number),

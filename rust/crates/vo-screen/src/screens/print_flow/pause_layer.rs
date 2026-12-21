@@ -51,6 +51,7 @@ pub fn armed(p: &Printer, language: crate::data::i18n::Language) -> Option<Strin
         match language {
             crate::data::i18n::Language::Hungarian => format!("{layer}. réteg"),
             crate::data::i18n::Language::English => format!("Layer {layer}"),
+            crate::data::i18n::Language::French => format!("Couche {layer}"),
             crate::data::i18n::Language::Russian => format!("Слой {layer}"),
             crate::data::i18n::Language::Chinese => format!("第 {layer} 层"),
             crate::data::i18n::Language::Japanese => format!("レイヤー {layer}"),
@@ -119,6 +120,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
     let error = layer_error(p, d).map(|_| match s.language() {
         crate::data::i18n::Language::Hungarian => format!("Adj meg {current} utáni réteget, legfeljebb {total} lehet."),
         crate::data::i18n::Language::English => format!("Enter a layer after {current}, up to {total}."),
+        crate::data::i18n::Language::French => format!("Entrez une couche après la {current}, jusqu’à {total}."),
         crate::data::i18n::Language::Russian => format!("Введите слой после {current}, не выше {total}."),
         crate::data::i18n::Language::Chinese => format!("请输入 {current} 之后的层数，最大 {total}。"),
         crate::data::i18n::Language::Japanese => {
@@ -158,6 +160,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, screen: Rect, d: &PauseDraft) {
     let now = match s.language() {
         crate::data::i18n::Language::Hungarian => format!("Aktuális réteg · {current} / {total}."),
         crate::data::i18n::Language::English => format!("Now on layer {current} of {total}."),
+        crate::data::i18n::Language::French => format!("Couche {current} sur {total} en cours."),
         crate::data::i18n::Language::Russian => format!("Сейчас слой {current} из {total}."),
         crate::data::i18n::Language::Chinese => format!("当前位于第 {current} 层，共 {total} 层。"),
         crate::data::i18n::Language::Japanese => format!("現在 {total} 層中 {current} 層目です。"),

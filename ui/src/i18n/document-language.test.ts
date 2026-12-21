@@ -27,6 +27,8 @@ it.each([
   { saved: 'zh', languages: ['en-US'], expected: 'zh' },
   { saved: null, languages: ['zh-CN', 'en-US'], expected: 'zh' },
   { saved: 'ja', languages: ['en-US'], expected: 'ja' },
+  { saved: 'fr', languages: ['en-US'], expected: 'fr' },
+  { saved: null, languages: ['fr-FR', 'en-US'], expected: 'fr' },
   { saved: null, languages: ['ja-JP', 'en-US'], expected: 'ja' },
   { saved: 'en', languages: ['ru-RU'], expected: 'en' },
   { saved: null, languages: ['ru-RU', 'en'], expected: 'ru' },

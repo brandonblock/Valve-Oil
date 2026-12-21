@@ -33,6 +33,7 @@ pub fn title(ui: &mut Ui<Action>, r: Rect, edit: &Edit) {
         Editing::Password { ssid } => match ui.locale() {
             crate::data::i18n::Language::Hungarian => format!("Kapcsolódás · {ssid}"),
             crate::data::i18n::Language::English => format!("Join {ssid}"),
+            crate::data::i18n::Language::French => format!("Rejoindre {ssid}"),
             crate::data::i18n::Language::Russian => format!("Подключение к {ssid}"),
             crate::data::i18n::Language::Chinese => format!("加入 {ssid}"),
             crate::data::i18n::Language::Japanese => format!("{ssid} に接続"),
