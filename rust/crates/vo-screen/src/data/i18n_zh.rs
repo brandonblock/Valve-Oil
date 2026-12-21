@@ -759,6 +759,15 @@ pub fn chinese(source: &str) -> &str {
         "Re-measuring" => "重新测量",
         "Final rounds" => "最终轮次",
         "Verifying" => "验证中",
+        "Now" => "立即",
+        "Later" => "稍后",
+        "Date" => "日期",
+        "Schedule" => "预约",
+        "Scheduled print" => "预约打印",
+        "Cancel schedule" => "取消预约",
+        "Another print started first." => "另一个打印任务先开始了。",
+        "The printer was off or Klipper was stopped at that time." => "当时打印机已关闭或 Klipper 已停止。",
+        "OK" => "确定",
         _ => source,
     }
 }

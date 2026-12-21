@@ -132,6 +132,9 @@ const SUBSCRIBE: &[&str] = &[
     "gcode_macro SET_PRINT_STATS_INFO",
     // The USB tag reader on the external spool: its name and last read, which change only when it's used.
     super::usb_tag_reader::OBJECT,
+    // A print scheduled to start later and the notice of one that didn't, which Home shows; they change only when a
+    // print is scheduled, starts, or is dropped.
+    super::schedule::OBJECT,
 ];
 /// Object types subscribed in full: every object whose name starts with one of these.
 const SUBSCRIBE_TYPES: &[&str] = &["heater_generic ", "box_stepper ", "aht20_f "];
@@ -630,6 +633,19 @@ mod tests {
         let mut p = Printer::default();
         p.set_objects(&json!({"objects": ["webhooks", "vo_printer_warnings"]}));
         assert_eq!(p.subscription()["objects"]["vo_printer_warnings"], json!(["warnings"]));
+    }
+
+    #[test]
+    fn a_scheduled_print_is_read_awake_only() {
+        // Home shows the scheduled print and its notice; a sleeping screen shows neither.
+        let mut p = Printer::default();
+        p.set_objects(&json!({"objects": ["webhooks", "print_stats", crate::data::schedule::OBJECT]}));
+        assert_eq!(p.subscription()["objects"][crate::data::schedule::OBJECT], Value::Null);
+        assert!(p.subscription()["objects"].as_object().unwrap().contains_key(crate::data::schedule::OBJECT));
+        for asleep in [Asleep::Readings, Asleep::Status] {
+            p.asleep = Some(asleep);
+            assert!(!p.subscription()["objects"].as_object().unwrap().contains_key(crate::data::schedule::OBJECT));
+        }
     }
 
     #[test]

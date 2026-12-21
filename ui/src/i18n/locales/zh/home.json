@@ -114,6 +114,14 @@
     "discard_title": "放弃此打印？",
     "discard_body": "打印机将不再提示继续此打印，此处或打印机屏幕上都不会再提示。"
   },
+  "schedule": {
+    "title": "预约打印",
+    "starts": "{{time}} 开始",
+    "cancel": "取消预约",
+    "not_started": "{{file}} 未在 {{time}} 开始。",
+    "print_started": "另一个打印先开始了。",
+    "missed": "当时打印机已关闭或 Klipper 已停止。"
+  },
   "recent": {
     "title": "最近的文件",
     "all": "所有文件",

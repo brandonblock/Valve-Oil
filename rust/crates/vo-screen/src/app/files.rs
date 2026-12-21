@@ -1,7 +1,7 @@
 //! What Files and the print setup ask of Moonraker and the file system, with the calls VO UI makes for them: the
 //! folder (`server.files.get_directory`), print history (`server.history.list`), each file's metadata
 //! (`server.files.metadata`, and `server.files.metascan` once for a file that doesn't name its tools), the bed mesh
-//! profiles, each tool's source, and Start print. Metadata is asked for only for files on the screen (or every file
+//! profiles, each tool's source, and Start print or Schedule. Metadata is asked for only for files on the screen (or every file
 //! of the folder while sorting by time, whose times are kept until each file changes), a few at a time and one at a
 //! time while a print runs; pictures are decoded one at a time and only for files on the screen, and a screen's worth
 //! more are kept for scrolling back. Leaving Files keeps the print history, the files' times, the metadata of the
@@ -12,6 +12,7 @@ use crate::data::commands::{self, Call};
 use crate::data::files::{self, match_slots, parse_listing, PastPrint, Sort, HISTORY_JOBS, HISTORY_PAGE};
 use crate::data::job::FileMeta;
 use crate::data::qbox;
+use crate::data::schedule::{self, When};
 use crate::gfx::image::Image;
 use crate::screens::files::{self as screen, FilesAction};
 use crate::screens::print_setup::{self, Setup};
@@ -32,6 +33,8 @@ const LISTING_KEPT: usize = 300;
 const THUMBS_SPARE: usize = 6;
 /// While sorting by time, the order is redone after this many answers, and when the last arrives.
 const RESORT_EVERY: usize = 25;
+/// How far Later scrolls the print setup's column to show the date, the time, and a note under them.
+const LATER_ROWS: f32 = 240.0;
 
 /// What a Files request was for.
 pub enum FilesReq {
@@ -46,12 +49,13 @@ pub enum FilesReq {
     Start(StartStep),
 }
 
-/// The steps of Start print, in the order VO UI sends them.
+/// The steps of Start print, in the order VO UI sends them, or Schedule's one line.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StartStep {
     Slots(String),
     Choice(String),
     Print,
+    Schedule(String),
 }
 
 /// A picture decoded on a worker.
@@ -111,6 +115,8 @@ pub struct Work {
     choice_sent: bool,
     /// The file Start print is starting, kept should the operator leave the print setup meanwhile.
     start_file: String,
+    /// The time Schedule is scheduling the file for, while it is.
+    scheduled_at: Option<f64>,
     /// The scroll when a drag began.
     drag: Option<f32>,
     rescanned: HashSet<String>,
@@ -249,6 +255,25 @@ impl App {
                     setup.polar_cooler = Some(on);
                 }
             }
+            FilesAction::Later(on) => {
+                let now = self.state.now;
+                if let Some(setup) = self.view.setup.as_mut().filter(|s| s.later.is_some() != on) {
+                    setup.later = on.then(|| When::next_hour(now));
+                    // The date and time rows open under Start, at the column's end: scrolled to show them.
+                    if on {
+                        setup.scroll = setup.most.get() + LATER_ROWS;
+                    }
+                }
+            }
+            FilesAction::Day(up) | FilesAction::Hour(up) | FilesAction::Minute(up) => {
+                let now = self.state.now;
+                let Some(w) = self.view.setup.as_mut().and_then(|s| s.later.as_mut()) else { return };
+                match a {
+                    FilesAction::Day(_) => w.day = w.day_step(now, up).unwrap_or(w.day),
+                    FilesAction::Hour(_) => w.hour = w.hour_step(up).unwrap_or(w.hour),
+                    _ => w.minute = w.minute_step(up).unwrap_or(w.minute),
+                }
+            }
             FilesAction::Start => self.start_print(),
         }
     }
@@ -267,17 +292,24 @@ impl App {
         }
     }
 
-    /// Start print: each tool's source, the print's choices, then the print, each after the last succeeded.
+    /// Start print: each tool's source, the print's choices, then the print, each after the last succeeded. With
+    /// Later, Schedule: one line that the printer keeps, and sends all of them itself at the time.
     fn start_print(&mut self) {
         let Some(setup) = self.view.setup.as_ref() else { return };
         if !print_setup::info(&self.state, setup).can_start {
             return;
         }
-        let (slots, choice) = print_setup::start_scripts(&self.state, setup);
-        self.files.start = [slots.map(StartStep::Slots), choice.map(StartStep::Choice), Some(StartStep::Print)]
-            .into_iter()
-            .flatten()
-            .collect();
+        if let Some((script, at)) = print_setup::schedule_script(&self.state, setup) {
+            self.files.start = vec![StartStep::Schedule(script)];
+            self.files.scheduled_at = Some(at);
+        } else {
+            let (slots, choice) = print_setup::start_scripts(&self.state, setup);
+            self.files.start = [slots.map(StartStep::Slots), choice.map(StartStep::Choice), Some(StartStep::Print)]
+                .into_iter()
+                .flatten()
+                .collect();
+            self.files.scheduled_at = None;
+        }
         self.files.choice_sent = false;
         self.files.start_file = setup.filename.clone();
         if let Some(setup) = self.view.setup.as_mut() {
@@ -289,14 +321,19 @@ impl App {
 
     fn next_start_step(&mut self) {
         if self.files.start.is_empty() {
-            // Started: Home shows the print, as VO UI goes home and says what it started.
+            // Started: Home shows the print, as VO UI goes home and says what it started. Scheduled: Home shows the
+            // scheduled print, and the toast says when it starts.
             let name = crate::data::format::display_name(&self.files.start_file);
-            let text = match self.state.language() {
-                crate::data::i18n::Language::Hungarian => format!("Nyomtatás · {name}"),
-                crate::data::i18n::Language::Chinese => format!("正在打印 {name}"),
-                crate::data::i18n::Language::Japanese => format!("{name} を印刷中"),
-                crate::data::i18n::Language::English => format!("Printing {name}"),
-                crate::data::i18n::Language::Russian => format!("Печать: {name}"),
+            let language = self.state.language();
+            let text = match self.files.scheduled_at.take() {
+                Some(at) => schedule::will_start_text(&self.files.start_file, at, self.state.twelve_hour, language),
+                None => match language {
+                    crate::data::i18n::Language::Hungarian => format!("Nyomtatás · {name}"),
+                    crate::data::i18n::Language::Chinese => format!("正在打印 {name}"),
+                    crate::data::i18n::Language::Japanese => format!("{name} を印刷中"),
+                    crate::data::i18n::Language::English => format!("Printing {name}"),
+                    crate::data::i18n::Language::Russian => format!("Печать: {name}"),
+                },
             };
             self.toast(crate::ui::toast::Toast::ok(text, std::time::Instant::now()));
             self.view.setup = None;
@@ -313,6 +350,7 @@ impl App {
                 Call::gcode(script.clone())
             }
             StartStep::Print => commands::print_start(&filename),
+            StartStep::Schedule(script) => Call::gcode(script.clone()),
         };
         self.request(call.method, call.params, Req::Files(FilesReq::Start(step)));
     }
@@ -427,6 +465,7 @@ impl App {
             FilesReq::Profiles => self.state.files.profiles = Some(Vec::new()),
             FilesReq::Start(step) => {
                 self.files.start.clear();
+                self.files.scheduled_at = None;
                 if step == StartStep::Print && self.files.choice_sent {
                     self.send(Call::gcode(commands::PRINT_CHOICE_CLEAR.into()));
                 }
@@ -854,6 +893,80 @@ mod tests {
         assert!(!setup.starting);
         assert_eq!(setup.error.as_deref(), Some("Klipper busy"));
         assert_eq!(app.view.tab, Tab::Files);
+    }
+
+    #[test]
+    fn later_schedules_in_one_line_and_goes_home() {
+        let mut app = app();
+        app.act(Action::Files(FilesAction::Later(true)));
+        let when = app.view.setup.as_ref().unwrap().later.expect("Later chosen");
+        assert_eq!(when, When::next_hour(app.state.now), "the next whole hour");
+        app.act(Action::Files(FilesAction::Day(true)));
+        app.act(Action::Files(FilesAction::Minute(true)));
+        app.act(Action::Files(FilesAction::PolarCooler(true)));
+        let when = app.view.setup.as_ref().unwrap().later.unwrap();
+        assert_eq!((when.day, when.minute), (When::next_hour(app.state.now).day + 1, 5));
+        app.act(Action::Files(FilesAction::Start));
+        let (id, step) = waiting(&app).expect("one line");
+        assert_eq!(
+            step,
+            StartStep::Schedule(format!(
+                "VO_PRINT_SCHEDULE FILE=\"headphone_stand.gcode\" AT={} SLOTS=0:1,1:2 POLAR_COOLER=1",
+                when.epoch() as i64
+            )),
+            "the sources and the changed choice go with the schedule, not before it"
+        );
+        answer(&mut app, id, Ok(json!("ok")));
+        assert!(waiting(&app).is_none());
+        assert_eq!(app.view.tab, Tab::Home);
+        assert!(app.view.setup.is_none());
+        let toast = app.view.toast.as_ref().unwrap();
+        assert!(toast.text.starts_with("headphone_stand will start "), "{}", toast.text);
+    }
+
+    #[test]
+    fn a_refused_schedule_says_why_and_now_starts_as_before() {
+        let mut app = app();
+        app.act(Action::Files(FilesAction::Later(true)));
+        app.act(Action::Files(FilesAction::Start));
+        let (id, _) = waiting(&app).unwrap();
+        let before = app.pending.values().filter(|r| matches!(r, Req::Action)).count();
+        answer(&mut app, id, Err((400, "A print is running. Schedule the next one when it has ended.".into())));
+        assert_eq!(app.pending.values().filter(|r| matches!(r, Req::Action)).count(), before, "nothing to clear");
+        let setup = app.view.setup.as_ref().unwrap();
+        assert!(!setup.starting);
+        assert_eq!(setup.error.as_deref(), Some("A print is running. Schedule the next one when it has ended."));
+        app.act(Action::Files(FilesAction::Later(false)));
+        assert_eq!(app.view.setup.as_ref().unwrap().later, None);
+        app.act(Action::Files(FilesAction::Start));
+        assert!(matches!(waiting(&app), Some((_, StartStep::Slots(_)))));
+    }
+
+    #[test]
+    fn a_time_the_printer_refuses_cant_be_scheduled() {
+        let mut app = app();
+        app.act(Action::Files(FilesAction::Later(true)));
+        for _ in 0..10 {
+            app.act(Action::Files(FilesAction::Day(false)));
+        }
+        for _ in 0..30 {
+            app.act(Action::Files(FilesAction::Hour(false)));
+        }
+        let when = app.view.setup.as_ref().unwrap().later.unwrap();
+        assert_eq!(when.hour, 0, "stops at midnight");
+        assert!(!print_setup::info(&app.state, app.view.setup.as_ref().unwrap()).can_start, "earlier today");
+        app.act(Action::Files(FilesAction::Start));
+        assert!(waiting(&app).is_none());
+        for _ in 0..10 {
+            app.act(Action::Files(FilesAction::Day(true)));
+        }
+        let today = crate::data::saver::local_day(app.state.now);
+        assert_eq!(app.view.setup.as_ref().unwrap().later.unwrap().day, today + 7, "stops 7 days ahead");
+        for _ in 0..30 {
+            app.act(Action::Files(FilesAction::Hour(true)));
+            app.act(Action::Files(FilesAction::Minute(true)));
+        }
+        assert!(!print_setup::info(&app.state, app.view.setup.as_ref().unwrap()).can_start, "more than 7 days ahead");
     }
 
     #[test]

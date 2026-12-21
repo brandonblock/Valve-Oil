@@ -139,8 +139,8 @@ fn quoted(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// `printChoiceCommand`: VO_PRINT_CHOICE for what `chosen` changes from `defaults`, or None when nothing changed.
-pub fn print_choice(filename: &str, chosen: &PrintChoice, defaults: &PrintChoice) -> Option<String> {
+/// The print's choices that differ from the printer's, as VO_PRINT_CHOICE and VO_PRINT_SCHEDULE take them.
+fn choice_words(chosen: &PrintChoice, defaults: &PrintChoice) -> Vec<String> {
     let mut words = Vec::new();
     if chosen.mesh != defaults.mesh {
         words.push(format!("MESH_PROFILE={}", quoted(&chosen.mesh)));
@@ -148,8 +148,38 @@ pub fn print_choice(filename: &str, chosen: &PrintChoice, defaults: &PrintChoice
     if let Some(on) = chosen.polar_cooler.filter(|on| Some(*on) != defaults.polar_cooler) {
         words.push(format!("POLAR_COOLER={}", on as u8));
     }
+    words
+}
+
+/// `printChoiceCommand`: VO_PRINT_CHOICE for what `chosen` changes from `defaults`, or None when nothing changed.
+pub fn print_choice(filename: &str, chosen: &PrintChoice, defaults: &PrintChoice) -> Option<String> {
+    let words = choice_words(chosen, defaults);
     (!words.is_empty()).then(|| format!("VO_PRINT_CHOICE FILE={} {}", quoted(filename), words.join(" ")))
 }
+
+/// The print dialog's Schedule: Valve Oil's VO_PRINT_SCHEDULE, which at `at` (seconds since the epoch) saves each
+/// tool's source in `slots` (16 for the external spool), sends the print's choices, and starts the file, as Start
+/// print does. It replaces any print scheduled before.
+pub fn print_schedule(
+    filename: &str,
+    at: f64,
+    slots: &[(u32, usize)],
+    chosen: &PrintChoice,
+    defaults: &PrintChoice,
+) -> String {
+    let mut words = vec![format!("FILE={}", quoted(filename)), format!("AT={}", at.round() as i64)];
+    if !slots.is_empty() {
+        let pairs: Vec<String> = slots.iter().map(|(tool, slot)| format!("{tool}:{slot}")).collect();
+        words.push(format!("SLOTS={}", pairs.join(",")));
+    }
+    words.extend(choice_words(chosen, defaults));
+    format!("VO_PRINT_SCHEDULE {}", words.join(" "))
+}
+
+/// Home's Cancel schedule.
+pub const PRINT_SCHEDULE_CANCEL: &str = "VO_PRINT_SCHEDULE CANCEL=1";
+/// OK on Home's notice of a scheduled print that didn't start.
+pub const PRINT_SCHEDULE_DISMISS: &str = "VO_PRINT_SCHEDULE DISMISS=1";
 
 /// `PRINT_CHOICE_CLEAR`: drops a choice whose print didn't start.
 pub const PRINT_CHOICE_CLEAR: &str = "VO_PRINT_CHOICE CLEAR=1";
@@ -328,6 +358,28 @@ mod tests {
         );
         assert_eq!(print_start("a.gcode").params, json!({"filename": "a.gcode"}));
         assert_eq!(print_start("a.gcode").method, "printer.print.start");
+    }
+
+    #[test]
+    fn print_schedule_carries_the_sources_and_the_changed_choices() {
+        let defaults = PrintChoice { mesh: "default".into(), polar_cooler: Some(false) };
+        assert_eq!(
+            print_schedule("a.gcode", 1796592720.0, &[], &defaults, &defaults),
+            r#"VO_PRINT_SCHEDULE FILE="a.gcode" AT=1796592720"#,
+            "nothing changed and no Box sends the file and the time alone"
+        );
+        let chosen = PrintChoice { mesh: String::new(), polar_cooler: Some(true) };
+        assert_eq!(
+            print_schedule(r#"sub/my "part".gcode"#, 1796592720.4, &[(0, 3), (1, EXTERNAL_SLOT)], &chosen, &defaults),
+            r#"VO_PRINT_SCHEDULE FILE="sub/my \"part\".gcode" AT=1796592720 SLOTS=0:3,1:16 MESH_PROFILE="" POLAR_COOLER=1"#
+        );
+        let saved = PrintChoice { mesh: "1e5".into(), polar_cooler: None };
+        assert_eq!(
+            print_schedule("1e5.gcode", 1796592720.0, &[(0, 1)], &saved, &saved),
+            r#"VO_PRINT_SCHEDULE FILE="1e5.gcode" AT=1796592720 SLOTS=0:1"#
+        );
+        assert_eq!(PRINT_SCHEDULE_CANCEL, "VO_PRINT_SCHEDULE CANCEL=1");
+        assert_eq!(PRINT_SCHEDULE_DISMISS, "VO_PRINT_SCHEDULE DISMISS=1");
     }
 
     #[test]

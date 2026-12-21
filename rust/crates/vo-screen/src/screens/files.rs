@@ -113,6 +113,15 @@ pub enum FilesAction {
     MeshMenu,
     Mesh(String),
     PolarCooler(bool),
+    /// Start's Later (true) or Now (false).
+    Later(bool),
+    /// Later's date, a day later (true) or earlier.
+    Day(bool),
+    /// Later's hour, up or down.
+    Hour(bool),
+    /// Later's minute, up or down by five.
+    Minute(bool),
+    /// Start print, or with Later, Schedule.
     Start,
 }
 

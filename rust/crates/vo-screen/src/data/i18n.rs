@@ -857,6 +857,13 @@ pub fn text(language: Language, source: &str) -> &str {
         "123" => "123",
         "−" => "−",
         "+" => "+",
+        "Now" => "Сейчас",
+        "Later" => "Позже",
+        "Date" => "Дата",
+        "Schedule" => "Запланировать",
+        "Scheduled print" => "Запланированная печать",
+        "Cancel schedule" => "Отменить запуск",
+        "OK" => "OK",
         _ => source,
     }
 }
@@ -1619,6 +1626,15 @@ fn hungarian(source: &str) -> &str {
         "Max deviation" => "Max. eltérés",
         "fine adjustment" => "finomállítás",
         "of" => "/",
+        "Now" => "Most",
+        "Later" => "Később",
+        "Date" => "Dátum",
+        "Schedule" => "Ütemezés",
+        "Scheduled print" => "Ütemezett nyomtatás",
+        "Cancel schedule" => "Ütemezés törlése",
+        "Another print started first." => "Előbb egy másik nyomtatás indult el.",
+        "The printer was off or Klipper was stopped at that time." => "A gép ki volt kapcsolva, vagy a Klipper le volt állítva ekkor.",
+        "OK" => "OK",
         _ => source,
     }
 }
