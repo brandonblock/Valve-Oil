@@ -294,6 +294,11 @@ Valve Oil's configuration SHALL fade the bed mesh from 1 mm to the height in the
 - **WHEN** the operator sends `BED_MESH_CALIBRATE` after a print, with that print's parts still defined
 - **THEN** the mesh probes the whole configured area
 
+#### Scenario: The operator's own macro
+- **WHEN** the operator's config defines its own `BED_MESH_CALIBRATE` that Klipper reads after Valve Oil's, such as in `printer.cfg`
+- **THEN** the operator's runs, and the install leaves it alone
+- **AND** a printer warning names the file it's in
+
 ### Requirement: Bed mesh area and probe points
 Valve Oil's configuration SHALL set `[bed_mesh]`'s `mesh_min`, `mesh_max`, and `probe_count` from the saved variables `vo_bed_mesh_min`, `vo_bed_mesh_max`, and `vo_bed_mesh_probe_count`, each an X and a Y, before Klipper builds the bed mesh. An unset or `None` value SHALL leave `printer.cfg`'s. A change SHALL take effect when Klipper next restarts. Valve Oil UI and the VO screen SHALL offer them in Settings → Printer, with a way back to `printer.cfg`'s.
 

@@ -1011,13 +1011,20 @@ def _collect_install_patch_results(
         )
     for patch in _active_install_section_patches(manifest, detected_firmware):
         path = paths.printer_data_root / patch.file
+        if patch.even_if_edited and not path.exists():
+            continue  # the operator removed QIDI's file, and with it the section
         text = klipper_cfg.read_text(path)
-        current_section = _resolve_section_text_or_none(text, patch.section)
+        current_section = (klipper_cfg.section_copies(text, patch.section) if patch.even_if_edited
+                           else _resolve_section_text_or_none(text, patch.section))
         result = _preserve_prior_section_expected(
             patches.classify_install_section_delete(current_section, patch, detected_firmware),
             prior_state,
         )
-        if result.classification == patches.INSTALL_NOOP_DESIRED and patches.is_section_hash(result.expected):
+        if (result.classification == patches.INSTALL_NOOP_DESIRED and patches.is_section_hash(result.expected)
+                and patch.even_if_edited):
+            # Gone before Valve Oil deleted it: the operator removed it, and uninstall leaves it removed.
+            result = replace(result, expected=patches.SECTION_DELETED)
+        elif result.classification == patches.INSTALL_NOOP_DESIRED and patches.is_section_hash(result.expected):
             # Already deleted with no record of what it held: record QIDI's text so uninstall can put it back.
             stock = patches.stock_section_text(
                 paths.installer_root / manifest.printer_for_firmware(detected_firmware).stock_snapshot(detected_firmware),
@@ -1037,7 +1044,8 @@ def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patc
         path = paths.printer_data_root / result.file
         text = file_plan.text(path)
         if result.option == "__section__":
-            file_plan.replace_text(path, klipper_cfg.delete_section(text, result.section))
+            # Every copy: preflight refuses a section found twice, unless its delete takes any it holds.
+            file_plan.replace_text(path, klipper_cfg.delete_section_copies(text, result.section))
         else:
             file_plan.replace_text(
                 path,

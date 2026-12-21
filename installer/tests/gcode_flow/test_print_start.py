@@ -3,10 +3,11 @@ macros, on every printer: homing, heating, leveling, meshing, priming, and the B
 from __future__ import annotations
 
 import itertools
+import shutil
 import unittest
 
 from installer.tests.gcode_flow import checks, slicer
-from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter
+from installer.tests.gcode_flow.printer import FIRMWARE, FlowPrinter, installed_printer_data, temp_path
 from installer.tests.gcode_flow.qidi import BoxSetup
 
 FIRST_LAYER_MIN_Y = 140.
@@ -344,6 +345,34 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assertAlmostEqual(max(ys), mesh["mesh_max"][1], delta=.1)
                 self.assertLessEqual(gaps[0], widest_gap(xs) + .1)
                 self.assertLessEqual(gaps[1], widest_gap(ys) + .1)
+
+    def test_an_operators_own_bed_mesh_calibrate_runs_and_is_named_in_a_warning(self):
+        """An operator's own BED_MESH_CALIBRATE in printer.cfg, which Klipper reads after Valve Oil's, runs in its
+        place; the installer leaves the operator's files alone. Valve Oil UI and the VO screen then say which file
+        holds it, since that printer won't mesh over the printed parts. A plain install has no such warning."""
+        def mesh_warnings(printer):
+            return [w for w in printer.status("vo_printer_warnings")["warnings"]
+                    if w["id"] == "bed_mesh_macro_replaced"]
+
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                self.assertEqual(mesh_warnings(FlowPrinter(printer_id, box=BoxSetup())), [])
+                data = temp_path(f"own-mesh-{printer_id}-") / "printer_data"
+                shutil.copytree(installed_printer_data(printer_id), data, symlinks=True)
+                printer_cfg = data / "config/printer.cfg"
+                text = printer_cfg.read_text(encoding="utf-8")
+                own = ("[gcode_macro BED_MESH_CALIBRATE]\nrename_existing: _BED_MESH_CALIBRATE\n"
+                       "gcode:\n  _BED_MESH_CALIBRATE PROFILE=mine\n\n")
+                autosave = text.find("#*#")
+                text = text + "\n" + own if autosave < 0 else text[:autosave] + own + text[autosave:]
+                printer_cfg.write_text(text, encoding="utf-8")
+                printer = FlowPrinter(printer_id, box=BoxSetup(), printer_data=data)
+                printer.idle(at=(100., 100., 20.))
+                printer.operator("BED_MESH_CALIBRATE")
+                self.assertIn("_BED_MESH_CALIBRATE PROFILE=mine", [c.line for c in printer.trace])
+                warnings = mesh_warnings(printer)
+                self.assertEqual(len(warnings), 1)
+                self.assertIn("It's in printer.cfg,", warnings[0]["message"])
 
     def test_a_print_on_a_tool_with_no_box_slot_prints_from_the_external_spool(self):
         """QIDI's BOX_PRINT_START looks up the start tool's slot with no default, so a print starting on T4 with one

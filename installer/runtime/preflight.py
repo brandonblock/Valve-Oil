@@ -373,6 +373,9 @@ def _patch_target_issues(
             continue
         seen.add(target)
         path = paths.printer_data_root / entry.file
+        # A section deleted whatever it holds may be missing, edited, or there twice, and its file may be gone.
+        if getattr(entry, "even_if_edited", False):
+            continue
         if not path.exists():
             issues.append(
                 PatchTargetIssue(
@@ -388,7 +391,7 @@ def _patch_target_issues(
             text = klipper_cfg.read_text(path)
             if entry.option == "__section__":
                 section = klipper_cfg.resolve_unique_section(text, entry.section)
-                if detected_firmware is not None and not getattr(entry, "even_if_edited", False):
+                if detected_firmware is not None:
                     variant = select_patch_variant(entry, detected_firmware)
                     current_hash = klipper_cfg.normalized_section_sha256(section.text)
                     if current_hash != variant.expected_normalized_sha256:
