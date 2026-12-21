@@ -321,8 +321,7 @@ export interface VoUpdateNowView {
  * What a board's state means for the printer, beyond its state's name:
  * - unrecognized_bootloader(_box), unrecognized_firmware, unknown: as the state says, for any board or for a Box.
  * - held_box: a Box put back on QIDI's firmware, kept there until the next release.
- * - held_closed_loop: the closed-loop motor drivers, left on their firmware by a firmware update; the touchscreen
- *   updates them.
+ * - held_closed_loop: the closed-loop motor drivers, left on their firmware by a firmware update.
  * - held: another board kept as it is.
  * - after_firmware: a board that is updated once the QIDI firmware update waiting has run, in the same update.
  * Null when the state's name says enough, or when the printer's own detail explains a held board.
@@ -338,7 +337,7 @@ export type VoBoardNote =
   | 'after_firmware'
 
 /** The short state shown beside a board: its state, or one of the per-board cases of a held or waiting board. */
-export type VoBoardBadge = VoBoardState | 'after_firmware' | 'touchscreen'
+export type VoBoardBadge = VoBoardState | 'after_firmware'
 
 export interface VoBoardView extends VoStatusBoard {
   badge: VoBoardBadge;
@@ -1003,7 +1002,6 @@ const boardView = (board: VoStatusBoard, status: VoStatus): VoBoardView => {
       if (box) {
         note = 'held_box'
       } else if (board.id === 'closed_loop') {
-        badge = 'touchscreen'
         // The printer's detail names the drivers' firmware and what to do; without it, say what it would.
         note = board.detail ? null : 'held_closed_loop'
       } else {

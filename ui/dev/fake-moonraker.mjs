@@ -955,7 +955,7 @@ function applyUpdates(name) {
     if (name === 'firmware-printing' && state.status.print_stats?.state !== 'printing') applyScenario('printing')
   } else if (name === 'boards') {
     vo.boards[1] = board('mcu', 'unknown', null, null, { detail: 'Klipper was not ready, so the board was not read.' })
-    vo.boards[2] = board('box1', 'unrecognized_bootloader', '1.0.2', 'stock', { issue_url: ISSUE_URL, detail: "QIDI firmware 01.01.07.01 carries Box firmware 1.0.3; update this Box from the touchscreen's firmware page." })
+    vo.boards[2] = board('box1', 'unrecognized_bootloader', '1.0.2', 'stock', { issue_url: ISSUE_URL, detail: "QIDI firmware 01.01.07.01 carries Box firmware 1.0.3, and this Box runs other firmware, 1.0.2. Valve Oil can update it once a release supports what it runs." })
     vo.boards[3] = board('box2', 'held', '1.0.3', 'stock')
   } else if (name === 'refused') {
     // The status still says Update now can start; the hourly check takes the installer lock just before it's pressed.
@@ -1039,7 +1039,7 @@ function voWarnings() {
       level: 'warning',
       title: "Box 1 can't get the Valve Oil Box firmware yet.",
       message:
-        "Its bootloader or firmware isn't supported yet, so it keeps the firmware it has. To get it supported, open an issue at https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml and attach vo_box_firmware_box1.json from Fluidd's Logs. QIDI firmware 01.01.07.01 carries Box firmware 1.0.3; update this Box from the touchscreen's firmware page.",
+        "Its bootloader or firmware isn't supported yet, so it keeps the firmware it has. To get it supported, open an issue at https://github.com/thelegendtubaguy/valve-oil/issues/new?template=printer-support.yml and attach vo_box_firmware_box1.json from Fluidd's Logs. QIDI firmware 01.01.07.01 carries Box firmware 1.0.3, and this Box runs other firmware, 1.0.2. Valve Oil can update it once a release supports what it runs.",
       url: ISSUE_URL,
     })
   set('vo_printer_warnings', { warnings: [...kept, ...warnings] })

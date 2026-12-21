@@ -101,7 +101,8 @@ When readback finds a Box or mainboard bootloader or application that is not adm
 #### Scenario: Box reporting a version no admitted image has
 - **WHEN** `box-firmware.sh install` runs for a USB Box that reports a version none of the manifest's images has, such as its board maker's own build
 - **THEN** the Box is read like any other and flashed only if its bootloader and application are admitted
-- **AND** when they are not, the output also says to update that Box from the touchscreen's firmware page when its version differs from the one the printer's QIDI firmware carries, and `box-firmware.sh status` says to do that and then run `install` for that Box
+- **AND** when they are not, the output also names the Box firmware the printer's QIDI firmware carries when the Box's version differs from it, and says the Box keeps its firmware until a release supports what it runs, since QIDI's touchscreen firmware page doesn't run while Valve Oil is installed
+- **AND** `box-firmware.sh status` says to run `install` for that Box
 
 #### Scenario: Operator's own Box install
 - **WHEN** an operator's `box-firmware.sh install` flashes a Box, finds it current, or finds it not admitted on a printer with an admission record
@@ -325,9 +326,16 @@ The installer bundle SHALL provide `box-firmware.sh` with `status`, `install`, `
 #### Scenario: Status
 - **WHEN** the operator runs `box-firmware.sh status`
 - **THEN** each configured USB Box's firmware is reported and no Box serial session, service change, or programming occurs
+- **AND** each USB Box left out of `box.cfg` because Klipper can't use its firmware is listed after them, by the number its printer warning gives it, with its USB product and the `install` command to run for it
+
+#### Scenario: A Box left out of box.cfg
+- **WHEN** `box-firmware.sh install`, `restore`, or `rescue`, an install, or an enrolled printer's update check runs while a USB Box is left out of `box.cfg` because Klipper can't use its firmware
+- **THEN** that Box is selected by that number and read with Klipper stopped, whatever Klipper reports under that name, and flashed only if its bootloader and application are admitted
+- **AND** once it is flashed, `box.cfg` lists it before Klipper starts again
+- **AND** when it is not admitted, it gets its warning and support issue link as a Box in `box.cfg` does, and later automatic updates and update checks don't read it again until a release admits what the read found
 
 ### Requirement: Installs bring USB Boxes to the bundled Box firmware
-After the rest of an install or update, including one run with `--yes` and the install an automatic update runs for a new release, the installer SHALL run the `box-firmware.sh install` flow for every configured USB Box without the `FLASH` prompt. An enrolled printer's update check SHALL run the same flow when a configured USB Box is not on the bundled firmware. Dry runs, uninstall, restore, and update checks on a printer that is not enrolled MUST NOT flash Box firmware.
+After the rest of an install or update, including one run with `--yes` and the install an automatic update runs for a new release, the installer SHALL run the `box-firmware.sh install` flow for every USB Box, configured or left out of `box.cfg`, without the `FLASH` prompt. An enrolled printer's update check SHALL run the same flow when such a Box is not on the bundled firmware. Dry runs, uninstall, restore, and update checks on a printer that is not enrolled MUST NOT flash Box firmware.
 
 #### Scenario: Install flashes Boxes that need it
 - **WHEN** an install finishes on an idle printer with zero heater targets and a USB Box on QIDI's stock firmware or an earlier build of this project

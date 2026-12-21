@@ -114,6 +114,38 @@ pub struct BoxModel {
     /// The spare slots that eject now: not moving, with no Box step running and no tool change under way
     /// (`spareEject`).
     pub spare_eject: Vec<usize>,
+    /// The USB Boxes Valve Oil's Box monitor left out of `box.cfg` because Klipper can't use their firmware, in
+    /// number order, as `vo_printer_warnings` names them while Klipper runs.
+    pub left_out: Vec<LeftOut>,
+}
+
+/// A USB Box left out of `box.cfg` because of its firmware (`vo_printer_warnings`' `box_left_out_box<N>`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeftOut {
+    pub number: usize,
+    /// Its firmware's USB product, such as `QIDI_BOX_V1_1.1.1`.
+    pub product: String,
+    /// A read found firmware Valve Oil can't update yet, so its own firmware warning (`box_firmware_unsupported_box<N>`)
+    /// carries the support issue.
+    pub support: bool,
+}
+
+/// [`BoxModel::left_out`]: each `box_left_out_box<N>` warning numbered after the Boxes Klipper has.
+pub fn left_out(p: &Printer, box_count: usize) -> Vec<LeftOut> {
+    let warnings = p.get("vo_printer_warnings", "warnings").as_array().map(Vec::as_slice).unwrap_or_default();
+    let id = |w: &Value| w.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+    let mut out: Vec<LeftOut> = warnings
+        .iter()
+        .filter_map(|w| {
+            let number = id(w).strip_prefix("box_left_out_box")?.parse::<usize>().ok()?;
+            let product = w.get("product").and_then(Value::as_str).filter(|p| !p.is_empty())?.to_string();
+            let support = warnings.iter().any(|o| id(o) == format!("box_firmware_unsupported_box{number}"));
+            (number > box_count).then_some(LeftOut { number, product, support })
+        })
+        .collect();
+    out.sort_by_key(|l| l.number);
+    out.dedup_by_key(|l| l.number);
+    out
 }
 
 impl BoxModel {
@@ -696,6 +728,7 @@ pub fn derive(s: &State) -> BoxModel {
         spare_slots,
         spare_eject,
         print_state,
+        left_out: if shown { left_out(p, base.box_count) } else { Vec::new() },
         base,
     }
 }

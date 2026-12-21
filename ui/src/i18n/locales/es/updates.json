@@ -156,7 +156,6 @@
       "unrecognized_firmware": "Firmware no reconocido",
       "unrecognized_bootloader": "Aún no compatible",
       "held": "Con el firmware de QIDI",
-      "touchscreen": "Actualizar desde la pantalla táctil",
       "unknown": "Sin comprobar"
     },
     "note": {
@@ -165,7 +164,7 @@
       "unrecognized_firmware": "Esta placa tiene un firmware que Valve Oil no reconoce, así que Valve Oil la deja como está. Abre una incidencia de soporte para que una versión futura sea compatible.",
       "unknown": "Valve Oil aún no ha podido leer el firmware de esta placa.",
       "held_box": "Este Box volvió al firmware de QIDI. Valve Oil lo deja así hasta que instales la próxima versión de Valve Oil.",
-      "held_closed_loop": "Valve Oil dejó los drivers de motor de lazo cerrado con su firmware. Actualízalos desde la página de firmware de la pantalla táctil.",
+      "held_closed_loop": "Valve Oil dejó los drivers de motor de lazo cerrado con su firmware. Si debían actualizarse, abre una incidencia de soporte.",
       "held": "Valve Oil deja el firmware de esta placa como está.",
       "after_firmware": "Valve Oil actualiza esta placa en la misma actualización, justo después de instalar la actualización del firmware de QIDI.",
       "after_firmware_version": "Valve Oil actualiza esta placa en la misma actualización, justo después de instalar el firmware de QIDI {{version}}."

@@ -487,7 +487,7 @@ A firmware update SHALL run independently of the session that started it, SHALL 
 - **AND** the screen says the update did not finish while the touchscreen app stays stopped
 - **AND** a board's rescue may run only once the update has stopped with that failure
 - **AND** after a board write that cannot be verified only Moonraker is started again; after a failure that wrote nothing to a board, Klipper and Moonraker are started again too
-- **AND** when the mainboard is left on a version the target firmware's Klipper can't use, the touchscreen is started as well and the result says to update the mainboard from the touchscreen's firmware page before running the installer again
+- **AND** when the mainboard is left on a version the target firmware's Klipper can't use, the touchscreen is started as well and the result says to run the installer again, and to open a support issue if the mainboard still isn't updated
 
 #### Scenario: A recorded update this release cannot continue
 - **WHEN** an install or update finds a firmware update recorded by another release, for another target firmware or in a newer format
@@ -552,7 +552,7 @@ A firmware update, an install, and an automatic update SHALL bring the THR on ev
 
 #### Scenario: Closed-loop drivers not as expected
 - **WHEN** either driver reports another version or hardware, or is not idle, before anything was sent
-- **THEN** neither driver is sent an image, the rest of the update goes on, and the update's result and the Valve Oil section name the driver and say to update the drivers from the touchscreen's firmware page
+- **THEN** neither driver is sent an image, the rest of the update goes on, and the update's result and the Valve Oil section name the driver with a prefilled support issue, since QIDI's touchscreen firmware page doesn't run while Valve Oil is installed
 
 #### Scenario: A closed-loop driver update fails
 - **WHEN** a driver isn't verified after three transfers
@@ -561,7 +561,7 @@ A firmware update, an install, and an automatic update SHALL bring the THR on ev
 
 #### Scenario: Closed-loop drivers in the status
 - **WHEN** an update check runs on a Max 4 that is on the release's QIDI firmware
-- **THEN** the status lists the closed-loop drivers with the version Klipper reports, up to date on the target package's version and otherwise to be updated from the touchscreen's firmware page
+- **THEN** the status lists the closed-loop drivers with the version Klipper reports, up to date on the target package's version and otherwise held on their firmware
 - **AND** the check sends the drivers nothing
 
 #### Scenario: Smart 5 boards
@@ -618,12 +618,12 @@ The update check SHALL notice a configured USB Box that is not on its pinned fir
 #### Scenario: Box with firmware the release does not recognize
 - **WHEN** a USB Box has an admitted bootloader and firmware the release does not recognize
 - **THEN** the Box is left unchanged with a printer warning that gives the filled-in issue link, and a release that recognizes it flashes it
-- **AND** when the Box reports a version other than the one the target firmware carries, the warning says to update that Box from the touchscreen's firmware page
+- **AND** when the Box reports a version other than the one the target firmware carries, the warning names both versions and says a release that supports what the Box runs updates it
 
 #### Scenario: Box with a bootloader the release does not admit
 - **WHEN** a USB Box has a bootloader the release does not admit
 - **THEN** the Box is left unchanged, a printer warning says what to do and gives the filled-in issue link, and firmware delivery continues for the rest of the printer
-- **AND** when the Box reports a version other than the one the target firmware carries, the warning says to update that Box from the touchscreen's firmware page
+- **AND** when the Box reports a version other than the one the target firmware carries, the warning names both versions and says a release that supports what the Box runs updates it
 - **AND** update checks don't read that Box again until it reports another version or a release admits what was found
 
 #### Scenario: Box restored to QIDI's firmware

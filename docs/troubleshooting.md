@@ -82,7 +82,7 @@ What it says, and what to do:
 - **`Installing QIDI firmware … failed`** or **`The board firmware could not be updated (…); no board was written.`**: run `./install.sh` to try again.
 - **`A board firmware write could not be verified`**: the board may hold part of an image. See [A board flash couldn't be verified](#a-board-flash-couldnt-be-verified), then run `./install.sh` to finish the update.
 - **`The mainboard was not found on USB`**: check that the printer is fully powered, then run `./install.sh`.
-- **`The mainboard still runs firmware …, which the Klipper in QIDI firmware … can't use`**: update the mainboard from the touchscreen's firmware page, then run `./install.sh`.
+- **`The mainboard still runs firmware …, which the Klipper in QIDI firmware … can't use`**: run `./install.sh` again, which updates the mainboard and finishes the update. If the mainboard still isn't updated, [report it](#reporting-a-problem).
 - **`QIDI firmware … and the board firmware are installed, but installing Valve Oil for it failed`**: run `./install.sh` again.
 - **`The firmware update stopped continuing at boot after 3 attempts`**: run `./install.sh` to continue it, and [report it](#reporting-a-problem) if it stops again.
 - **`Not carried over:`** after a finished update, or **`The saved calibration could not be restored`**: that part of your saved calibration isn't in the new `printer.cfg`. Copy what you need by hand from `config/printer.cfg` in the backup the message names, or calibrate again. Don't restore that whole backup with `./restore.sh`, because it holds the old firmware's stock config files.
@@ -102,11 +102,11 @@ If this happened during a QIDI firmware update, run `./install.sh` after the res
 
 ### The closed-loop motor drivers weren't updated
 
-On the Max 4, a QIDI firmware update updates the closed-loop motor drivers only when both report exactly the firmware and hardware Valve Oil expects. The update's result and the **Valve Oil** section say which driver didn't and what it reported. Update them from the touchscreen's firmware page. If they should have been updated, use **Report this board** to open a support issue. See [Closed-loop motor drivers](firmware.md#closed-loop-motor-drivers).
+On the Max 4, a QIDI firmware update updates the closed-loop motor drivers only when both report exactly the firmware and hardware Valve Oil expects. The update's result and the **Valve Oil** section say which driver didn't and what it reported. Valve Oil leaves them on their firmware. If they should have been updated, use **Report this board** to open a support issue. See [Closed-loop motor drivers](firmware.md#closed-loop-motor-drivers).
 
 ### The closed-loop motor driver update failed
 
-On the Max 4, the update stopped with `The closed-loop motor driver update failed:` and why. QIDI's firmware wasn't installed and the other driver wasn't touched. Klipper may say it can't reach the driver that failed. Run `./install.sh` again to retry, or update the motor drivers from the touchscreen's firmware page. If it keeps failing, open the support issue the result links. If it also says Valve Oil couldn't reset the motor drivers' connection, turn the printer off and on before using it. Don't print until both drivers report their firmware again.
+On the Max 4, the update stopped with `The closed-loop motor driver update failed:` and why. QIDI's firmware wasn't installed and the other driver wasn't touched. Klipper may say it can't reach the driver that failed. Run `./install.sh` again to retry. If it keeps failing, open the support issue the result links. If it also says Valve Oil couldn't reset the motor drivers' connection, turn the printer off and on before using it. Don't print until both drivers report their firmware again.
 
 ## The touchscreen says "Printer service failed to start"
 

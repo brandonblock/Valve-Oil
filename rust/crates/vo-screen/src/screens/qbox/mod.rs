@@ -184,6 +184,10 @@ fn gcode(script: String) -> Effect {
 /// slot, the first with filament, or the first (BoxDeck's fallback, per Box).
 pub fn selected(b: &BoxModel, v: &BoxView) -> Option<usize> {
     let unit = unit(b, v);
+    // A Box left out of box.cfg has no slots, so its card shows unless the external spool was picked.
+    if left_out(b, unit).is_some() {
+        return v.selected.filter(|s| *s == EXTERNAL_SLOT && b.slot(*s).is_some());
+    }
     let on_unit = |i: usize| i == EXTERNAL_SLOT || (i / 4 + 1 == unit);
     if let Some(s) = v.selected.filter(|s| b.slot(*s).is_some() && on_unit(*s)) {
         return Some(s);
@@ -199,11 +203,25 @@ pub fn selected(b: &BoxModel, v: &BoxView) -> Option<usize> {
         .or_else(|| b.base.slots.iter().map(|s| s.index).find(in_unit))
 }
 
-/// The Box shown: the one chosen, else the selected or loaded slot's, else Box 1.
+/// The Box shown: the one chosen, else the selected or loaded slot's, else Box 1, or with no Box in box.cfg, the first
+/// Box left out of it.
 pub fn unit(b: &BoxModel, v: &BoxView) -> usize {
+    if let Some(n) = v.unit.filter(|n| left_out(b, *n).is_some()) {
+        return n;
+    }
+    if b.base.box_count == 0 {
+        if let Some(l) = b.left_out.first() {
+            return l.number;
+        }
+    }
     let count = b.base.box_count.max(1);
     let of = |i: usize| (i != EXTERNAL_SLOT).then_some(i / 4 + 1);
     v.unit.or_else(|| v.selected.and_then(of)).or_else(|| b.base.loaded.and_then(of)).unwrap_or(1).clamp(1, count)
+}
+
+/// Box `n` when Valve Oil's Box monitor left it out of box.cfg because of its firmware.
+pub fn left_out(b: &BoxModel, n: usize) -> Option<&model::LeftOut> {
+    b.left_out.iter().find(|l| l.number == n)
 }
 
 /// Draw scrolling pages under the rail and top bar.
