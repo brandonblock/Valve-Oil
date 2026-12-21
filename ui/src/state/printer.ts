@@ -636,10 +636,10 @@ function takeFileChanges() {
 }
 
 // ---- hidden tabs: after HIDDEN_NARROW_MS hidden, the Klipper subscription shrinks to what a hidden tab still shows or
-// reacts to: the tab title's print state and progress, the update banner and printer warnings, and the pause, runout,
-// Box failure and probe offset notices. The websocket stays open, so console lines and Moonraker's notifications keep
-// coming. Shown again, the page subscribes to everything at once and takes the whole answer, and reads Moonraker's
-// temperature store for the time it didn't sample. ----
+// reacts to: the tab title's print state and progress, the update banner and printer warnings, the pause, runout, Box
+// failure and probe offset notices, and the Box's blank spool tag questions. The websocket stays open, so console lines
+// and Moonraker's notifications keep coming. Shown again, the page subscribes to everything at once and takes the whole
+// answer, and reads Moonraker's temperature store for the time it didn't sample. ----
 export const HIDDEN_NARROW_MS = 60_000
 /** Objects (with the fields, or null for all) a hidden tab keeps, of those the printer has. */
 export const HIDDEN_SUBSCRIPTION: Record<string, string[] | null> = {
@@ -652,6 +652,7 @@ export const HIDDEN_SUBSCRIPTION: Record<string, string[] | null> = {
   vo_load_alert: null,
   vo_pause_timeout: null,
   vo_box_runout_continue: null,
+  vo_box_rfid: ['blank_tags'],
   [START_SPOOL_CHOICE_OBJECT]: null,
   multi_color_controller: ['task', 'box_warning_info', 'box'],
   box_extras: ['box_button_state'],

@@ -80,7 +80,6 @@
       "slightly_high": "Kissé magas páratartalom",
       "high": "Magas páratartalom"
     },
-    "from_tag": "A tekercs RFID-címkéjéről",
     "turning": "Tekercs forgatása",
     "empty_title": "{{slot}} · Üres",
     "runout_group": "Tartalékcsoport {{group}}",
@@ -89,6 +88,9 @@
     "heating_temp_left": "Fűtés {{temp}} °C · {{time}}",
     "heater_heating_title": "Fűtés módosítása vagy kikapcsolása",
     "heater_off_title": "Box fűtése"
+  },
+  "slot_tag": {
+    "read": "Beállítás tekercscímkéről ({{format}})"
   },
   "settings": {
     "enable_box": "QIDI Box használata",
@@ -356,6 +358,13 @@
     "written_toast": "A(z) {{slot}} tekercscímkéjének új tartalma: {{filament}}.",
     "written_no_match_toast": "A(z) {{slot}} tekercscímkéjének írása sikerült, de nincs egyezés a száltárban.",
     "failed_toast": "A(z) {{slot}} tekercscímkéjének írása sikertelen."
+  },
+  "blank_tag": {
+    "title": "Üres tekercscímke · {{slot}}",
+    "intro": "Melyik filament van a tekercsen? A hely most beállítódik rá, a címke pedig akkor íródik meg, amikor legközelebb az olvasó elé kerül.",
+    "set": "Beállítás és címkeírás",
+    "not_now": "Most nem",
+    "ignore": "Ne kérdezz rá erre a tekercsre"
   },
   "scene": {
     "sketch_ab": "Nyitott QIDI Box rajza. A(z) {{slot}} rekesz olvasója az A és B közötti válaszfalon van. A tekercs olvasó felőli oldalára kerüljön a címke.",

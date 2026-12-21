@@ -316,6 +316,7 @@ With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the inst
 - A tag sets the slot to that brand's filament in QIDI's list, such as **Anycubic PLA High Speed**, **Elegoo Rapid PLA+**, **Bambu PLA Basic**, or **Creality Hyper PLA**. If the list has no such filament, the slot gets the brand's plain filament of that type, then Generic's, then QIDI's. A two-color Bambu Lab spool sets both colors. TigerTag, OpenTag3D, and OpenSpool tags name their brand, so a TigerTag spool from Polymaker sets the Polymaker filament. An OpenSpool tag with no brand sets Generic's filament of its type. A filament you added yourself with the same name is used instead of this project's.
 - Creality, TigerTag, OpenTag3D, and OpenSpool support follows their published formats and hasn't been tried on real spools yet. If one doesn't read, [send a report](#spools-that-dont-read).
 - Tags the Box can't read, such as OpenPrintTag, leave the slot's filament as it was.
+- A slot whose spool was read from its tag shows a gold chip in Valve Oil UI and on the VO screen, and the slot's details name the tag's format. The chip goes when the slot's filament comes out, or a read of the slot finds no tag it can use. A spool read on an empty slot's rollers keeps it until filament you feed into the slot comes out again. If you change a spool with the printer off and the Box setting **Detection on startup** is off, the chip stays until the slot is read again or its filament comes out.
 - Each reader serves two slots, 1A with 1B and 1C with 1D. A spool may need a full turn before it reads.
 - At each Klipper start the Box reads every slot with filament. A slot whose last two reads found no tag is left out while its filament stays in, and the console names it. Pulling the filament out, or a read of the slot that finds a tag, puts it back. If you change that spool with the printer off, read the slot with **Read RFID**.
 - With [Spoolman](spoolman.md#spools-with-tags), a tag also brings its spool to the slot.
@@ -370,6 +371,19 @@ VO_BOX_RFID_WRITE SLOT=2 FORMAT=OPENSPOOL
 ```
 
 Without `FILAMENT=` and `COLORS=` it writes the slot's saved filament and color. `FORMAT=OPENSPOOL` writes an OpenSpool tag instead of QIDI's layout. `NAME=0` leaves the name off, and `SECONDS=` (5 to 300, default 60) sets how long it waits when you turn the spool by hand. `VO_BOX_RFID_TEST SLOT= ACTION=SCAN` lists every tag a slot's reader sees, for diagnosing.
+
+### Blank tags
+
+When the Box reads a slot, on insert or at start-up, and a blank tag comes past the reader, Valve Oil UI and the VO screen ask which filament the spool is. Pick the filament and color, as for writing a tag, and the slot is set to it at once. The tag is written the next time it comes past the reader: right away, in a read of the slot that feeds its filament toward the hub, unless a print is running, filament is loaded from the Box or sits at its hub, or the Box is busy, and otherwise in the slot's next read. If that read ends before the written tag comes past again, Valve Oil reads the slot once more. After that the spool reads like any tagged spool.
+
+Each reader serves two slots, so a blank tag counts for the slot being read only when it moved while that slot's spool turned. A tag that stays at the reader is the other slot's spool and asks nothing. **Not now** asks again later, and **Don't ask for this spool** never asks about that tag again. Pulling the slot's filament out ends the question. While a print runs, only a slot the print doesn't use is asked about. A tag that can't be written, such as a locked one, ends the question, and the console says so. The slot keeps your answer.
+
+The command behind it, for macros:
+
+```gcode
+VO_BOX_RFID_BLANK_TAG SLOT=0 FILAMENT=QFA00 COLORS=E5484D
+VO_BOX_RFID_BLANK_TAG SLOT=0 IGNORE=1
+```
 
 ### Spools that don't read
 

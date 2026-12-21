@@ -1427,3 +1427,127 @@ fn the_usb_tag_reader_shows_on_the_external_spool_only_while_plugged_in() {
     v.qbox.selected = Some(1);
     assert_eq!(images(&s, &v), 0);
 }
+
+#[test]
+fn a_blank_tag_is_answered_from_the_filament_page_with_valve_oils_command() {
+    let (mut s, mut v) = load("box-blank-tag.json");
+    v.tab = Tab::Home;
+    act(&mut v, &mut s, BoxAction::BlankTag(0));
+    assert_eq!(v.tab, Tab::Box);
+    let (slot, blank, picked) = (edit(&v).slot, edit(&v).blank.clone(), edit(&v).picked.clone());
+    assert_eq!((slot, blank.as_deref()), (0, Some("a1b2c3d4")));
+    let b = model::derive(&s);
+    let saved = b.slot(0).unwrap();
+    assert_eq!((picked.filament.as_ref(), picked.color), (saved.filament_id.as_ref(), saved.color), "prefilled");
+    assert_eq!(title(&v.qbox, crate::data::i18n::Language::English).as_deref(), Some("Blank tag · Box 1 · 1A"));
+
+    // Set and write tag is the page's only action; Save, Read tag, and Write tag aren't offered.
+    let offered = targets(&s, &v);
+    assert!(offered.contains(&BoxAction::BlankTagSet.into()));
+    for a in [BoxAction::Save, BoxAction::WriteTag, BoxAction::ReadTag(0)] {
+        assert!(!offered.contains(&a.clone().into()), "{a:?}");
+    }
+    assert!(act(&mut v, &mut s, BoxAction::Save).is_empty());
+
+    act(&mut v, &mut s, BoxAction::Step(Step::Color));
+    act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
+    let filament = edit(&v).picked.filament.clone().expect("a filament");
+    let effects = act(&mut v, &mut s, BoxAction::BlankTagSet);
+    assert_eq!(v.qbox.page, Page::Slots);
+    match &effects[..] {
+        [Effect::BlankTag(0, tag, call)] => {
+            assert_eq!(tag, "a1b2c3d4");
+            assert_eq!(
+                call.params["script"],
+                format!("VO_BOX_RFID_BLANK_TAG SLOT=0 FILAMENT={filament} COLORS=E5484D")
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_blank_tag_answered_elsewhere_or_already_answered_sends_nothing() {
+    // Already answered: the page doesn't open.
+    let (mut s, mut v) = load("box-blank-tag.json");
+    act(&mut v, &mut s, BoxAction::BlankTag(5));
+    assert_eq!(v.qbox.page, Page::Slots);
+    // Answered in VO UI while the page shows: Set goes back without sending.
+    let (mut s, mut v) = load("box-blank-tag-edit.json");
+    assert_eq!(edit(&v).blank.as_deref(), Some("a1b2c3d4"));
+    s.printer.merge(&json!({"vo_box_rfid": {"blank_tags": [
+        {"slot": 0, "label": "1A", "tag": "a1b2c3d4", "filament": "QFA00", "colors": ["FFFFFF"]}
+    ]}}));
+    assert!(act(&mut v, &mut s, BoxAction::BlankTagSet).is_empty());
+    assert_eq!(v.qbox.page, Page::Slots);
+    // Without the command, neither opens nor sends.
+    let (mut s, mut v) = load("box-blank-tag.json");
+    s.commands.retain(|c| c != "VO_BOX_RFID_BLANK_TAG");
+    act(&mut v, &mut s, BoxAction::BlankTag(0));
+    assert_eq!(v.qbox.page, Page::Slots);
+}
+
+/// Slot 1A saved as a two-color spool, its first color the one QIDI shows. Moonraker sends save_variables'
+/// variables whole.
+fn multicolor(s: &mut State) {
+    let mut variables = s.printer.get("save_variables", "variables").clone();
+    variables["color_slot0"] = json!(["33373D", "00AA00"]);
+    s.printer.merge(&json!({"save_variables": {"variables": variables}}));
+}
+
+#[test]
+fn a_blank_tag_answer_keeps_a_multicolor_spools_colors_until_another_is_picked() {
+    let (mut s, mut v) = load("box-blank-tag.json");
+    multicolor(&mut s);
+    act(&mut v, &mut s, BoxAction::BlankTag(0));
+    let filament = edit(&v).picked.filament.clone().expect("a filament");
+    match &act(&mut v, &mut s, BoxAction::BlankTagSet)[..] {
+        [Effect::BlankTag(0, _, call)] => assert_eq!(
+            call.params["script"],
+            format!("VO_BOX_RFID_BLANK_TAG SLOT=0 FILAMENT={filament} COLORS=33373D,00AA00")
+        ),
+        other => panic!("{other:?}"),
+    }
+
+    let (mut s, mut v) = load("box-blank-tag.json");
+    multicolor(&mut s);
+    act(&mut v, &mut s, BoxAction::BlankTag(0));
+    act(&mut v, &mut s, BoxAction::Step(Step::Color));
+    act(&mut v, &mut s, BoxAction::Color(Color::hex(0xE5484D)));
+    match &act(&mut v, &mut s, BoxAction::BlankTagSet)[..] {
+        [Effect::BlankTag(0, _, call)] => assert!(call.params["script"].as_str().unwrap().ends_with(" COLORS=E5484D")),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_slot_read_from_a_tag_gets_the_gold_chip_in_its_tiles_corner_and_beside_its_name() {
+    use crate::ui::step::Step as Draw;
+    let (s, mut v) = load("box-slot-tags.json");
+    let fonts = Fonts::new();
+    let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
+    let chips = |v: &View| -> Vec<(f32, f32)> {
+        build(&s, &look, v, &fonts, None)
+            .items
+            .iter()
+            .filter_map(|i| match &i.step {
+                Draw::Box { r, fill, .. } if *fill == slots::CHIP_GOLD && (r.w, r.h) == slots::CHIP => Some((r.x, r.y)),
+                _ => None,
+            })
+            .collect()
+    };
+    let frame = build(&s, &look, &v, &fonts, None);
+    // 1A and 1C, in Box 1's tiles. 1D's spool has gone, and 2A is on Box 2's tab.
+    let c = crate::screens::frame::CONTENT;
+    let tile = (c.w - 3.0 * 12.0) / 4.0;
+    let corner = |k: f32| (c.x + k * (tile + 12.0) + tile - 10.0 - slots::CHIP.0, c.y + 46.0 + 12.0 + 10.0);
+    assert_eq!(chips(&v), [corner(0.0), corner(2.0)]);
+    // Selected, 1A's details show the chip after its name too, as VO UI's SlotPanel does.
+    v.qbox.selected = Some(0);
+    let with_1a = chips(&v);
+    assert_eq!(with_1a.len(), 3);
+    assert!(with_1a[2].1 > corner(0.0).1 + 168.0, "below the tiles: {with_1a:?}");
+    // 1B, set from QIDI's tag read without a format Valve Oil names, keeps the tag mark beside its material.
+    let marks = frame.items.iter().filter(|i| matches!(i.step, Draw::Icon { icon: crate::gfx::icons::Icon::Nfc, .. }));
+    assert_eq!(marks.count(), 1);
+}

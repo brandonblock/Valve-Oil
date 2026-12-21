@@ -130,6 +130,10 @@ pub enum BoxAction {
     TagClose,
     /// Back to the filament page after a failed write, to try again.
     TagAgain,
+    /// The filament page for a slot's blank spool tag, to answer which filament the spool is.
+    BlankTag(usize),
+    /// Set and write tag: the answer, from that page.
+    BlankTagSet,
     // The heater page.
     HeatTo(u32),
     TurnOff(TurnOff),
@@ -168,6 +172,8 @@ pub enum Effect {
     SpoolWeight(u64, u32),
     /// Sort the spool list this way, and save it as VO UI does.
     Sort(crate::data::spoolman::SortOrder),
+    /// A blank spool tag's answer for the slot and tag, whose refusal asks again.
+    BlankTag(usize, String, Call),
 }
 
 fn gcode(script: String) -> Effect {
@@ -264,6 +270,23 @@ pub fn title(v: &BoxView, language: crate::data::i18n::Language) -> Option<Strin
             crate::data::qbox::slot_label(*slot),
             crate::data::i18n::text(language, step.name())
         )),
+        Page::Edit(Edit { slot, blank: Some(_), .. }) => Some(match language {
+            crate::data::i18n::Language::Hungarian => {
+                format!("Üres címke · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
+            }
+            crate::data::i18n::Language::English => {
+                format!("Blank tag · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
+            }
+            crate::data::i18n::Language::Chinese => {
+                format!("空白标签 · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
+            }
+            crate::data::i18n::Language::Japanese => {
+                format!("空のタグ · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
+            }
+            crate::data::i18n::Language::Russian => {
+                format!("Пустая метка · Box {} · {}", slot / 4 + 1, crate::data::qbox::slot_label(*slot))
+            }
+        }),
         Page::Edit(e) if e.tag_only => Some(match language {
             crate::data::i18n::Language::Hungarian => {
                 format!("Címkeírás · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
@@ -458,6 +481,34 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
                 v.page = Page::Edit(Edit::open_tag_write(s, &b, &sl));
             }
         }
+        BoxAction::BlankTag(i) => {
+            let open = model::blank_tags(&s.printer).into_iter().find(|t| t.slot == i && t.open());
+            let slot = slot_of(i).filter(|sl| b.can_answer_blank_tag && model::edit_free(&b, sl));
+            if let (Some(question), Some(sl)) = (open, slot) {
+                view.tab = Tab::Box;
+                view.dialog = None;
+                v.selected = Some(i);
+                v.unit = Some(i / 4 + 1);
+                v.page = Page::Edit(Edit::open_blank_tag(s, &b, &sl, question.tag));
+            }
+        }
+        BoxAction::BlankTagSet => {
+            let Page::Edit(e) = &v.page else { return Vec::new() };
+            let (slot, Some(tag)) = (e.slot, e.blank.clone()) else { return Vec::new() };
+            let (Some(filament), Some(color)) = (e.picked.filament.clone(), e.picked.color) else { return Vec::new() };
+            let Some(sl) = slot_of(slot).filter(|sl| b.can_answer_blank_tag && model::edit_free(&b, sl)) else {
+                return Vec::new();
+            };
+            // A multicolor spool's saved colors, while the picked color is still its first, as VO UI starts from.
+            let saved = qbox::colors(s.printer.variable(&format!("color_slot{slot}")));
+            let colors = if sl.color == Some(color) && saved.first() == Some(&color) { saved } else { vec![color] };
+            // Back to the slots, as Save goes; a question answered elsewhere meanwhile sends nothing.
+            v.page = Page::Slots;
+            if model::blank_tags(&s.printer).iter().any(|t| t.slot == slot && t.tag == tag && t.open()) {
+                let call = Call::gcode(cmd::blank_tag(slot, &filament, &colors));
+                return vec![Effect::BlankTag(slot, tag, call)];
+            }
+        }
         BoxAction::Heater(n) => {
             if b.ready && b.climate(n).is_some_and(|c| c.heater.is_some()) {
                 v.page = Page::Heater(HeaterSetup::open(s, &b, n));
@@ -545,7 +596,7 @@ pub fn act(view: &mut View, s: &mut State, a: BoxAction) -> Vec<Effect> {
         BoxAction::Save => {
             if let Page::Edit(e) = &v.page {
                 let Some(sl) = slot_of(e.slot) else { return Vec::new() };
-                if !model::edit_free(&b, &sl) || e.tag_only || e.picked.filament.is_none() {
+                if !model::edit_free(&b, &sl) || e.tag_only || e.blank.is_some() || e.picked.filament.is_none() {
                     return Vec::new();
                 }
                 if !b.has_controller || s.filament_db.is_none() {
@@ -681,7 +732,7 @@ fn start_tag_write(s: &State, b: &BoxModel, e: &mut Edit, format: crate::data::b
 }
 
 /// Picks the filament page's choices from a fixture: `{"page": "edit", "slot": 1, "color": "#rrggbb"}`, with
-/// `"filament"` (an ID), `"step"` (`"material"`, `"brand"`, `"filament"`, or `"color"`), and the scroll offsets
+/// `"blank": true` to answer the slot's blank spool tag, `"filament"` (an ID), `"step"` (`"material"`, `"brand"`, `"filament"`, or `"color"`), and the scroll offsets
 /// `"same_as_x"`, `"in_use_x"`, and `"list_y"` when given, `{"page": "heater", "box": 1, "temp": 45, "hours": 4}`
 /// (`"hours": "never"` for Never), or `{"page": "spool", "slot": 1}` with `"material"`, `"search"`, `"list_y"`,
 /// `"typing"` (the keyboard's text), `"picker"` (`"material"`, `"sort"` or `"registration"`), `"ask"` (`"mismatched_filament"`,
@@ -698,8 +749,11 @@ pub fn view_from_json(v: &Value, s: &State) -> BoxView {
         Some("edit") => {
             let i = v["slot"].as_u64().unwrap_or(0) as usize;
             if let Some(sl) = b.slot(i).cloned() {
+                let blank = model::blank_tags(&s.printer).into_iter().find(|t| t.slot == i && t.open());
                 let mut e = if v["tag_only"].as_bool().unwrap_or(false) {
                     Edit::open_tag_write(s, &b, &sl)
+                } else if let Some(t) = blank.filter(|_| v["blank"].as_bool().unwrap_or(false)) {
+                    Edit::open_blank_tag(s, &b, &sl, t.tag)
                 } else {
                     Edit::open(s, &b, &sl)
                 };
