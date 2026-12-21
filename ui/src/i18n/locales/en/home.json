@@ -114,6 +114,14 @@
     "discard_title": "Discard this print?",
     "discard_body": "The printer won't offer to resume it again, here or on its screen."
   },
+  "schedule": {
+    "title": "Scheduled print",
+    "starts": "Starts {{time}}",
+    "cancel": "Cancel schedule",
+    "not_started": "{{file}} didn't start at {{time}}.",
+    "print_started": "Another print started first.",
+    "missed": "The printer was off or Klipper was stopped at that time."
+  },
   "recent": {
     "title": "Recent files",
     "all": "All files",

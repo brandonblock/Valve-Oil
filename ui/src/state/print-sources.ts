@@ -57,9 +57,14 @@ export function sourcesOk({ hasBox, enabled, fileTools, sources }: PrintSourceCo
  * spool already. With the external spool chosen, every tool in the file maps to it. Otherwise each tool with a slot
  * maps to it, and a tool without one keeps its last mapping.
  */
-export function sourceCommands({ hasBox, enabled, fileTools, sources }: PrintSourceContext): string[] {
+export function sourceCommands(context: PrintSourceContext): string[] {
+  return sourceSlots(context).map(([tool, slot]) => boxCommands.mapTool(tool, slot))
+}
+
+/** The [tool, slot] pairs sourceCommands saves, which a scheduled print saves at its start time instead. */
+export function sourceSlots({ hasBox, enabled, fileTools, sources }: PrintSourceContext): [number, number][] {
   if (!hasBox || !enabled || !fileTools) return []
   const { tools } = fileTools
-  if (externalChosen(tools, sources)) return tools.map((t) => boxCommands.mapTool(t.tool, QIDI_BOX_EXTERNAL_SLOT))
-  return tools.filter((t) => sources[t.tool] != null).map((t) => boxCommands.mapTool(t.tool, sources[t.tool]!))
+  if (externalChosen(tools, sources)) return tools.map((t) => [t.tool, QIDI_BOX_EXTERNAL_SLOT])
+  return tools.filter((t) => sources[t.tool] != null).map((t) => [t.tool, sources[t.tool]!])
 }

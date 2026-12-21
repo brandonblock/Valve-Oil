@@ -109,6 +109,19 @@ class PrintChoice:
         }
 
     # ----------------------------------------------------------- command
+    def check(self, eventtime, mesh, polar, error):
+        """Raises error(message) for a mesh or polar cooler this printer
+        can't use. vo_print_schedule checks a scheduled print's choice too."""
+        if mesh:
+            bed_mesh = self.printer.lookup_object("bed_mesh", None)
+            profiles = (bed_mesh.get_status(eventtime).get("profiles", {})
+                        if bed_mesh is not None else {})
+            if mesh not in profiles:
+                raise error("No saved bed mesh is named '%s'." % mesh)
+        if polar is not None and self.printer.lookup_object(
+                "output_pin polar_cooler", None) is None:
+            raise error("This printer has no polar cooler.")
+
     def cmd_VO_PRINT_CHOICE(self, gcmd):
         eventtime = self.reactor.monotonic()
         if gcmd.get_int("CLEAR", 0):
@@ -123,16 +136,8 @@ class PrintChoice:
             raise gcmd.error("A print is running; choose for the next one "
                              "when it has ended.")
         mesh = gcmd.get("MESH_PROFILE", None)
-        if mesh:
-            bed_mesh = self.printer.lookup_object("bed_mesh", None)
-            profiles = (bed_mesh.get_status(eventtime).get("profiles", {})
-                        if bed_mesh is not None else {})
-            if mesh not in profiles:
-                raise gcmd.error("No saved bed mesh is named '%s'." % mesh)
         polar = gcmd.get_int("POLAR_COOLER", None, minval=0, maxval=1)
-        if polar is not None and self.printer.lookup_object(
-                "output_pin polar_cooler", None) is None:
-            raise gcmd.error("This printer has no polar cooler.")
+        self.check(eventtime, mesh, polar, gcmd.error)
         self._update(eventtime)
         self.pending = None
         if mesh is None and polar is None:

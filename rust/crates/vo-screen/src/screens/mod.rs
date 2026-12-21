@@ -150,6 +150,8 @@ pub enum Action {
     BlankTag(blank_tag::Act),
     /// Home's resume of an interrupted print.
     PowerLoss(home::PowerLossAct),
+    /// Home's scheduled print and the notice of one that didn't start.
+    Schedule(home::ScheduleAct),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.

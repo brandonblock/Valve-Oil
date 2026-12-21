@@ -1,6 +1,7 @@
 # Changelog
 
 ## 26.12.20.2
+- You can now schedule a print to start later, such as overnight. Choose **Later** in Valve Oil UI's print dialog or the VO screen's print options and pick a date and time up to 7 days ahead. The print starts at that time with the slots, mesh, and polar cooler you chose, and still does after a Klipper restart or a power cut. Home shows it with **Cancel schedule**. It doesn't start if another print starts first or the printer is off at its time, and Home then says why. See [Schedule a print](docs/print-start.md#schedule-a-print) and [issue #850](https://github.com/thelegendtubaguy/valve-oil/issues/850).
 - When a Valve Oil release is waiting, the Updates screens in Valve Oil UI and on the VO screen list what changed in each release since the one installed, newest first, from the release's notes on GitHub. Valve Oil UI links each change to its pull request. See [issue #853](https://github.com/thelegendtubaguy/valve-oil/issues/853).
 - The update check now asks GitHub for a new Valve Oil release every 6 hours instead of every hour. Choose every hour, every 6 or 12 hours, or once a day, week, or month with **Check for updates** on Valve Oil UI's **Updates** screen or the VO screen's **Settings → Updates**. **Check now** still checks straight away. See [Automatic updates](docs/install.md#automatic-updates).
 

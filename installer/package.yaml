@@ -523,6 +523,9 @@ install:
     - id: print_choice
       source: "klipper/extras/print_choice.py"
       destination: "klippy/extras/vo_print_choice.py"
+    - id: print_schedule
+      source: "klipper/extras/print_schedule.py"
+      destination: "klippy/extras/vo_print_schedule.py"
     - id: start_stages
       source: "klipper/extras/start_stages.py"
       destination: "klippy/extras/vo_start_stages.py"

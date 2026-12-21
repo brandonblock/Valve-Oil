@@ -54,6 +54,20 @@ Valve Oil UI's print dialog chooses the **Bed mesh** for the print it starts, a 
 
 The choice applies to that one print and changes no setting. Later prints, and prints started from a slicer, the touchscreen, or Fluidd, use the printer's settings. A choice made for a file that doesn't start within 30 seconds is dropped.
 
+## Schedule a print
+
+To start a print later, such as overnight, choose **Later** under **Start** in Valve Oil UI's print dialog or the VO screen's print options, pick a date and time up to 7 days ahead, and touch **Schedule**. The slots, mesh, and polar cooler you chose apply when it starts. Home shows the scheduled print until then, with **Cancel schedule**. Clear the bed before you schedule, since nobody is there when it starts.
+
+One print can be scheduled at a time, and scheduling another replaces it. A print can't be scheduled while one runs or is paused. The scheduled print still starts at its time after a Klipper restart or a power cut.
+
+It doesn't start if:
+
+- another print starts first, since that print's part is then on the bed.
+- the printer is off or Klipper is stopped from its time until 10 minutes after it. It never starts late.
+- its start is still refused 10 minutes after its time, such as while filament dries on the bed. The printer tries again until then.
+
+Home then says why, until you touch **OK**.
+
 ## Polar cooler
 
 The Max 4 and Plus 5 take QIDI's polar cooler, but the printer can't tell whether one is plugged in, so Valve Oil offers it unless you say there's none. If no polar cooler is plugged in, turn off **Polar cooler attached** in Settings → Printer in Valve Oil UI or on the VO screen, or:
