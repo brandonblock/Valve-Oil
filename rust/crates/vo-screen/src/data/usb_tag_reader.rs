@@ -58,6 +58,7 @@ impl Reader {
             Last::None => text(language, "Tag reader ready").into(),
             Last::Applied(filament) => match language {
                 Language::English => format!("Tag read: {filament}"),
+                Language::French => format!("Étiquette lue : {filament}"),
                 Language::Russian => format!("Метка считана: {filament}"),
                 Language::Hungarian => format!("Címke beolvasva: {filament}"),
                 Language::Chinese => format!("已读取标签：{filament}"),
@@ -119,7 +120,9 @@ mod tests {
             let reader = read(&s).unwrap();
             assert_eq!(reader.name, "ACS ACR1552U (072f:2224)");
             assert_eq!(reader.line(Language::English), line, "{last}");
-            for language in [Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+            for language in
+                [Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese, Language::French]
+            {
                 assert_ne!(reader.line(language), line, "{line} has a {} translation", language.id());
             }
         }

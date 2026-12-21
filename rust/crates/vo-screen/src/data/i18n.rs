@@ -8,6 +8,7 @@ pub enum Language {
     Hungarian,
     Chinese,
     Japanese,
+    French,
 }
 
 impl Language {
@@ -17,6 +18,7 @@ impl Language {
             Language::Hungarian => hungarian(english),
             Language::Chinese => super::i18n_zh::chinese(english),
             Language::Japanese => super::i18n_ja::japanese(english),
+            Language::French => super::i18n_fr::french(english),
             Language::Russian => russian,
         }
     }
@@ -27,6 +29,7 @@ impl Language {
             Language::Hungarian => "hu",
             Language::Chinese => "zh",
             Language::Japanese => "ja",
+            Language::French => "fr",
             Language::Russian => "ru",
         }
     }
@@ -38,6 +41,7 @@ impl Language {
             Language::Hungarian => "Magyar",
             Language::Chinese => "简体中文",
             Language::Japanese => "日本語",
+            Language::French => "Français",
             Language::Russian => "Русский",
         }
     }
@@ -47,6 +51,7 @@ impl Language {
             Some("hu") => Language::Hungarian,
             Some("zh") => Language::Chinese,
             Some("ja") => Language::Japanese,
+            Some("fr") => Language::French,
             Some("ru") => Language::Russian,
             _ => Language::English,
         }
@@ -58,6 +63,7 @@ impl Language {
 pub fn estop(language: Language) -> &'static str {
     match language {
         Language::Hungarian => "Vészstop",
+        Language::French => "Arrêt",
         _ => text(language, "Stop"),
     }
 }
@@ -82,6 +88,9 @@ pub fn text(language: Language, source: &str) -> &str {
     }
     if language == Language::Japanese {
         return super::i18n_ja::japanese(source);
+    }
+    if language == Language::French {
+        return super::i18n_fr::french(source);
     }
     if language != Language::Russian {
         return source;
