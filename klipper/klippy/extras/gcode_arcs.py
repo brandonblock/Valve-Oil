@@ -35,9 +35,7 @@ class ArcSupport:
 
     def __init__(self, config):
         self.printer = config.get_printer()
-        # Valve Oil: every stock printer.cfg sets this chord length. It's read
-        # so the config loads, and MAX_ARC_ERROR sets the chords instead.
-        config.getfloat('resolution', 1., above=0.0)
+        self.mm_per_arc_segment = config.getfloat('resolution', 1., above=0.0)
 
         self.gcode_move = self.printer.load_object(config, 'gcode_move')
         self.gcode = self.printer.lookup_object('gcode')
@@ -106,9 +104,10 @@ class ArcSupport:
     # https://github.com/MarlinFirmware/Marlin
     #
     # The arc is approximated by generating many small linear segments.
-    # Valve Oil: each segment turns as far as MAX_ARC_ERROR allows, up to a
-    # quarter turn. Segments get longer with the radius, so an arc within the
-    # printer's reach has a few hundred at most.
+    # The longest a segment may be is configured in MM_PER_ARC_SEGMENT
+    # Valve Oil: each also turns no further than MAX_ARC_ERROR allows, or a
+    # quarter turn. On a large radius the length is what limits them, since
+    # Klipper slows down for the wider angles between longer segments.
     #
     # alpha and beta axes are the current plane, helical axis is linear travel
     def planArc(self, currentPos, targetPos, offset, clockwise,
@@ -143,11 +142,15 @@ class ArcSupport:
 
         # Determine number of segments
         linear_travel = targetPos[helical_axis] - currentPos[helical_axis]
-        # A segment turning by theta is radius * (1 - cos(theta / 2)) off the
-        # arc at its middle, or 2 * radius * sin(theta / 4)**2
-        max_theta = min(.5 * math.pi, 4. * math.asin(
-            math.sqrt(min(1., MAX_ARC_ERROR / (2. * radius)))))
-        segments = max(1, math.ceil(abs(angular_travel) / max_theta))
+        segments = 1
+        if angular_travel:
+            mm_of_travel = math.hypot(radius * angular_travel, linear_travel)
+            # A segment turning by theta is radius * (1 - cos(theta / 2)) off
+            # the arc at its middle, or 2 * radius * sin(theta / 4)**2
+            max_theta = min(.5 * math.pi, 4. * math.asin(
+                math.sqrt(min(1., MAX_ARC_ERROR / (2. * radius)))))
+            segments = max(math.ceil(mm_of_travel / self.mm_per_arc_segment),
+                           math.ceil(abs(angular_travel) / max_theta))
         # Generate coordinates
         theta_per_segment = angular_travel / segments
         linear_per_segment = linear_travel / segments

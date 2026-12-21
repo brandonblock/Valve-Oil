@@ -528,11 +528,15 @@ A `G1` or `G0` with `F` and no axis word SHALL set the G-code speed without queu
 - **THEN** the travels and retracts around the cancelled part are the same as before
 
 ### Requirement: Arcs follow the curve
-Valve Oil's Klipper SHALL turn a `G2` or `G3` arc into straight moves that stay within 0.0125 mm of the arc at any radius, using no more moves than that needs beyond four in a full circle, and SHALL spread the arc's extrusion and its travel along the third axis evenly over them. It SHALL accept `resolution` in `[gcode_arcs]`, which stock configs set, without using it. An arc SHALL never shut Klipper down.
+Valve Oil's Klipper SHALL turn a `G2` or `G3` arc into straight moves that stay within 0.0125 mm of the arc at any radius and are no longer than `resolution` in `[gcode_arcs]`, and SHALL spread the arc's extrusion and its travel along the third axis evenly over them. It SHALL use no more moves than those two limits need, beyond four in a full circle. An arc SHALL never shut Klipper down.
 
-#### Scenario: Small and large arcs
-- **WHEN** a print sends full circles of 1 mm and 100 mm radius
-- **THEN** both stay within 0.0125 mm of the circle, and each extrudes what its `E` asks for
+#### Scenario: Small arc
+- **WHEN** a print sends a full circle of 1 mm radius
+- **THEN** the toolhead stays within 0.0125 mm of the circle and extrudes what its `E` asks for
+
+#### Scenario: Large arc
+- **WHEN** a print sends an arc of more than 10 mm radius with the stock `resolution` of 1 mm
+- **THEN** its moves are at most 1 mm long, as on stock, so it prints as fast as on stock
 
 #### Scenario: Arc back to its start
 - **WHEN** an arc ends where it starts, as a spiral lift or a nozzle wipe does

@@ -15,7 +15,7 @@ It runs from the restart that ends the install. On a printer where an earlier re
 - Upstream fixes and features since QIDI's August 2024 Klipper come with it, among them input shaper calibration that sweeps as it shakes.
 - `PROBE` reports `Result: at X,Y estimate contact at z=…` instead of `Result is z=…`, and `PROBE` and `PROBE_ACCURACY` give the height where the nozzle touches the bed, so their values read higher by the probe's `z_offset` (0.05 mm on the Max 4, 0.075 mm on the Plus 5, 0.11 mm on the Smart 5, 0.07 mm on the Q2). Range and standard deviation are the same. Bed meshes, Z offsets and homing don't change.
 - `BED_MESH_CALIBRATE` writes its table of probe points to `klippy.log` instead of the console.
-- `G2` and `G3` arcs follow the curve to within 0.0125 mm at any radius. `resolution` under `[gcode_arcs]` in `printer.cfg` no longer does anything.
+- `G2` and `G3` arcs follow the curve to within 0.0125 mm at any radius. `resolution` under `[gcode_arcs]` in `printer.cfg` still sets the longest line an arc is split into, 1 mm as QIDI ships it.
 - [`RELOAD_GCODE_MACROS`](tools.md#reloading-macros) puts macros you edited into use without restarting Klipper.
 - [Input shaper calibration](tools.md#input-shaper-calibration) names the fans running when it starts, since their vibration can show up in the result.
 
