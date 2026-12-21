@@ -128,6 +128,7 @@ pub fn color_text(language: Language, c: Option<Color>) -> String {
             None => match language {
                 Language::Hungarian => format!("Egyéni #{}", filaments::hex6(c)),
                 Language::English => format!("Custom #{}", filaments::hex6(c)),
+                Language::French => format!("Personnalisée #{}", filaments::hex6(c)),
                 Language::Chinese => format!("自定义 #{}", filaments::hex6(c)),
                 Language::Japanese => format!("カスタム #{}", filaments::hex6(c)),
                 Language::Russian => format!("Свой #{}", filaments::hex6(c)),
@@ -635,6 +636,7 @@ pub(crate) fn material_choices(
         let label = match ui.locale() {
             Language::Hungarian => format!("{family} típusa"),
             Language::English => format!("{family} type"),
+            Language::French => format!("Type {family}"),
             Language::Chinese => format!("{family} 类型"),
             Language::Japanese => format!("{family} の種類"),
             Language::Russian => format!("Тип {family}"),
@@ -673,6 +675,7 @@ pub(crate) fn list_options(
             _ if label != ui.tr("Support") => label,
             Language::Hungarian => format!("{} {label}", filaments::family_of(kind)),
             Language::English => format!("{} {label}", filaments::family_of(kind)),
+            Language::French => format!("{} {label}", filaments::family_of(kind)),
             Language::Chinese => format!("{} {label}", filaments::family_of(kind)),
             Language::Japanese => format!("{} {label}", filaments::family_of(kind)),
             Language::Russian => format!("{label} {}", filaments::family_of(kind)),
@@ -680,6 +683,7 @@ pub(crate) fn list_options(
         let label = match ui.locale() {
             Language::Hungarian => format!("{name} gyártói"),
             Language::English => format!("{name} brands"),
+            Language::French => format!("Marques {name}"),
             Language::Chinese => format!("{name} 品牌"),
             Language::Japanese => format!("{name} のブランド"),
             Language::Russian => format!("Бренды {name}"),

@@ -306,7 +306,7 @@ fn a_box_left_out_of_box_cfg_gets_a_tab_with_vo_uis_warning() {
     let shown = texts(&s, &v).join(" ");
     assert!(shown.contains("Box 1's firmware warning links a prefilled support issue"), "{shown}");
     assert!(!shown.contains("box-firmware.sh"));
-    for language in ["hu", "ru", "zh", "ja"] {
+    for language in ["fr", "hu", "ru", "zh", "ja"] {
         s.system.prefs.language = crate::data::i18n::Language::from_value(&json!(language));
         let shown = texts(&s, &v).join(" ");
         assert!(shown.contains("QIDI_BOX_V2_1.1.3") && !shown.contains("left out"), "{language}: {shown}");

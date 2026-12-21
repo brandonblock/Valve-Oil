@@ -134,6 +134,7 @@ impl Runout {
             return Some(match language {
                 Language::Hungarian => format!("Folytatás innen: {slot}."),
                 Language::English => format!("Resume carries on from {slot}."),
+                Language::French => format!("Reprendre continue avec {slot}."),
                 Language::Russian => format!("«Продолжить» продолжит печать с {slot}."),
                 Language::Chinese => format!("继续后将从 {slot} 接着打印。"),
                 Language::Japanese => format!("再開すると {slot} から続けます。"),
@@ -142,6 +143,7 @@ impl Runout {
         self.tangled.then(|| match language {
             Language::Hungarian => format!("Szabadítsd ki a szálat ({slot}), majd folytasd."),
             Language::English => format!("Free {slot}'s filament, then Resume carries on from it."),
+            Language::French => format!("Libérez le filament de {slot}, puis Reprendre continue avec lui."),
             Language::Russian => format!("Освободите филамент {slot}, и «Продолжить» продолжит печать с него."),
             Language::Chinese => format!("先松开 {slot} 的耗材，然后继续即可从该槽位接着打印。"),
             Language::Japanese => format!("{slot} のフィラメントの絡まりを解くと、再開でそこから続けます。"),
@@ -182,6 +184,12 @@ fn none_offered(r: &Runout, language: crate::data::i18n::Language) -> String {
             }
             (crate::data::i18n::Language::Japanese, family) => {
                 format!("ロード済みのスロットに {family} がありません。Box にスプールをロードするか、外部スプールから続行してください。")
+            }
+            (crate::data::i18n::Language::French, "") => {
+                "Aucun emplacement de la Box ne contient de filament. Chargez une bobine dans la Box, ou continuez avec la bobine externe.".into()
+            }
+            (crate::data::i18n::Language::French, family) => {
+                format!("Aucun emplacement chargé ne contient de {family}. Chargez une bobine dans la Box, ou continuez avec la bobine externe.")
             }
             (_, "") => {
                 "No Box slot holds filament. Load a spool into the Box, or continue from the external spool.".into()
@@ -237,6 +245,18 @@ fn none_offered(r: &Runout, language: crate::data::i18n::Language) -> String {
         }
         (crate::data::i18n::Language::Japanese, false, family) => {
             format!("ロード済みのスロットに {family} がありません。スプールをロードして再開してください。")
+        }
+        (crate::data::i18n::Language::French, true, "") => {
+            "Aucun emplacement de la Box ne contient de filament. Chargez la bobine externe et reprenez.".into()
+        }
+        (crate::data::i18n::Language::French, true, family) => {
+            format!("Aucun emplacement de la Box ne contient de {family}. Chargez la bobine externe et reprenez.")
+        }
+        (crate::data::i18n::Language::French, false, "") => {
+            "Aucun emplacement de la Box ne contient de filament. Chargez une bobine pour continuer.".into()
+        }
+        (crate::data::i18n::Language::French, false, family) => {
+            format!("Aucun emplacement chargé ne contient de {family}. Chargez une bobine pour continuer.")
         }
         (_, true, "") => "No Box slot holds filament. Load the external spool and resume.".into(),
         (_, true, family) => format!("No Box slot holds {family}. Load the external spool and resume."),
@@ -330,6 +350,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
             match s.language() {
                 Language::Hungarian => format!("{slot} újra"),
                 Language::English => format!("Try {slot} again"),
+                Language::French => format!("Réessayer {slot}"),
                 Language::Russian => format!("Повторить попытку с {slot}"),
                 Language::Chinese => format!("重试 {slot}"),
                 Language::Japanese => format!("{slot} をもう一度試す"),
@@ -381,6 +402,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
         let text = match s.language() {
             Language::Hungarian => format!("Folytatás előtt visszahúzza a szálat innen: {}.", qbox::slot_label(r.slot)),
             Language::English => format!("Continuing unloads {} first.", qbox::slot_label(r.slot)),
+            Language::French => format!("Continuer décharge d’abord {}.", qbox::slot_label(r.slot)),
             Language::Russian => format!("Перед продолжением {} будет выгружен.", qbox::slot_label(r.slot)),
             Language::Chinese => format!("继续前会先卸载 {}。", qbox::slot_label(r.slot)),
             Language::Japanese => format!("続行すると、先に {} をアンロードします。", qbox::slot_label(r.slot)),
@@ -411,6 +433,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
             Language::English => {
                 format!("Its spool may be tangled or stuck. Continue from a {} slot in any color.", r.family)
             }
+            Language::French => format!("Sa bobine est peut-être emmêlée ou bloquée. Continuez avec un emplacement {} de n’importe quelle couleur.", r.family),
             Language::Russian => {
                 format!("Возможно, катушка запуталась или застряла. Продолжите со слота с {} любого цвета.", r.family)
             }

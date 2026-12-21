@@ -709,7 +709,9 @@ fn results_side(ui: &mut Ui<Action>, s: &State, side: Rect, turns: &[Turn]) {
 fn turn_screws(lang: Language, n: usize) -> String {
     match lang {
         Language::English if n == 1 => "Turn 1 screw".into(),
+        Language::French if n == 1 => "Tourner 1 vis".into(),
         Language::English => format!("Turn {n} screws"),
+        Language::French => format!("Tourner {n} vis"),
         Language::Hungarian => format!("Forgass el {n} csavart"),
         Language::Russian => {
             format!("Поверните {n} {}", crate::data::i18n::plural(n as u64, "винт", "винта", "винтов"))

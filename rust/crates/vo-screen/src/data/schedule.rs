@@ -138,18 +138,21 @@ impl When {
     }
 }
 
-const WEEKDAYS: [[&str; 7]; 5] = [
+const WEEKDAYS: [[&str; 7]; 6] = [
     ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
     ["вс", "пн", "вт", "ср", "чт", "пт", "сб"],
     ["V", "H", "K", "Sze", "Cs", "P", "Szo"],
     ["日", "一", "二", "三", "四", "五", "六"],
     ["日", "月", "火", "水", "木", "金", "土"],
+    ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."],
 ];
 const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MONTHS_RU: [&str; 12] =
     ["янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."];
 const MONTHS_HU: [&str; 12] =
     ["jan.", "febr.", "márc.", "ápr.", "máj.", "jún.", "júl.", "aug.", "szept.", "okt.", "nov.", "dec."];
+const MONTHS_FR: [&str; 12] =
+    ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 
 /// A local day with its weekday, for Later's date: "Mon, Dec 21".
 pub fn day_text(day: i64, language: Language) -> String {
@@ -163,6 +166,7 @@ pub fn day_text(day: i64, language: Language) -> String {
         Language::Hungarian => format!("{} {date}., {}", MONTHS_HU[month], WEEKDAYS[2][weekday]),
         Language::Chinese => format!("{}月{date}日 周{}", month + 1, WEEKDAYS[3][weekday]),
         Language::Japanese => format!("{}月{date}日({})", month + 1, WEEKDAYS[4][weekday]),
+        Language::French => format!("{} {date} {}", WEEKDAYS[5][weekday], MONTHS_FR[month]),
     }
 }
 
@@ -176,6 +180,7 @@ pub fn when_text(epoch: f64, twelve: bool, language: Language) -> String {
         Language::Russian => format!("{date} {}, {time}", MONTHS_RU[m]),
         Language::Hungarian => format!("{} {date}. {time}", MONTHS_HU[m]),
         Language::Chinese | Language::Japanese => format!("{}月{date}日 {time}", m + 1),
+        Language::French => format!("{date} {} à {time}", MONTHS_FR[m]),
     }
 }
 
@@ -203,6 +208,7 @@ pub fn replaces_text(s: &Scheduled, twelve: bool, language: Language) -> String 
         Language::Hungarian => format!("Lecseréli a(z) {time} időpontra ütemezett {file} nyomtatást."),
         Language::Chinese => format!("将替换已预约在 {time} 开始的 {file}。"),
         Language::Japanese => format!("{time} に予約済みの {file} を置き換えます。"),
+        Language::French => format!("Remplace {file}, programmé pour le {time}."),
     }
 }
 
@@ -216,6 +222,7 @@ pub fn will_start_text(file: &str, at: f64, twelve: bool, language: Language) ->
         Language::Hungarian => format!("{file} indul: {time}."),
         Language::Chinese => format!("{file} 将于 {time} 开始。"),
         Language::Japanese => format!("{file} は {time} に開始します。"),
+        Language::French => format!("{file} démarrera le {time}."),
     }
 }
 
@@ -228,6 +235,7 @@ pub fn starts_text(at: f64, twelve: bool, language: Language) -> String {
         Language::Hungarian => format!("Indul: {time}"),
         Language::Chinese => format!("{time} 开始"),
         Language::Japanese => format!("{time} に開始"),
+        Language::French => format!("Démarre le {time}"),
     }
 }
 
@@ -241,6 +249,7 @@ pub fn didnt_start_text(n: &Notice, twelve: bool, language: Language) -> String 
         Language::Hungarian => format!("{file} nem indult el ekkor: {time}."),
         Language::Chinese => format!("{file} 未能在 {time} 开始。"),
         Language::Japanese => format!("{file} は {time} に開始されませんでした。"),
+        Language::French => format!("{file} n’a pas démarré le {time}."),
     }
 }
 

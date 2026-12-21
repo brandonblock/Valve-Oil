@@ -103,6 +103,7 @@ impl Outcome {
                 super::i18n::Language::Chinese => format!("已打印 {n} 次"),
                 super::i18n::Language::Japanese => format!("{n} 回印刷"),
                 super::i18n::Language::English => format!("Printed {n}×"),
+                super::i18n::Language::French => format!("Imprimé {n}×"),
                 super::i18n::Language::Russian => format!("Напечатано {n}×"),
             },
             Outcome::Printed(_) => super::i18n::text(language, "Printed").into(),
