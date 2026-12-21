@@ -156,7 +156,6 @@
       "unrecognized_firmware": "Firmware not recognized",
       "unrecognized_bootloader": "Not supported yet",
       "held": "Kept on QIDI's firmware",
-      "touchscreen": "Update from the touchscreen",
       "unknown": "Not checked"
     },
     "note": {
@@ -165,7 +164,7 @@
       "unrecognized_firmware": "This board runs firmware Valve Oil doesn't recognize, so Valve Oil leaves it as it is. Open a support issue so a later release can support it.",
       "unknown": "Valve Oil hasn't been able to read this board's firmware yet.",
       "held_box": "This Box was put back on QIDI's firmware. Valve Oil leaves it there until you install the next Valve Oil release.",
-      "held_closed_loop": "Valve Oil left the closed-loop motor drivers on their firmware. Update them from the touchscreen's firmware page.",
+      "held_closed_loop": "Valve Oil left the closed-loop motor drivers on their firmware. If they should have been updated, open a support issue.",
       "held": "Valve Oil leaves this board's firmware as it is.",
       "after_firmware": "Valve Oil updates this board in the same update, right after it installs the QIDI firmware update.",
       "after_firmware_version": "Valve Oil updates this board in the same update, right after it installs QIDI firmware {{version}}."
@@ -185,12 +184,14 @@
       "ssh": "Started over SSH",
       "usb": "Started from a USB drive",
       "automatic": "Started by automatic updates",
+      "update_now": "Started from Update now",
       "firmware_update": "Continuing after the QIDI firmware update"
     },
     "origin_short": {
       "ssh": "over SSH",
       "usb": "from a USB drive",
       "automatic": "by automatic updates",
+      "update_now": "from Update now",
       "firmware_update": "after the QIDI firmware update"
     },
     "installer": "Valve Oil installer",
@@ -207,6 +208,7 @@
     "ran": "Ran {{time}}",
     "dont_turn_off": "Don't turn the printer off. Klipper and Moonraker restart during the install, so this page may lose contact for a moment.",
     "interrupted_body": "The installer stopped running partway, for example because its SSH session closed. Run the installer again to finish.",
+    "interrupted_finish": "The installer stopped running partway. Finish it with Update now or by running the Valve Oil installer.",
     "failed_body": "Its log says what went wrong and what state the printer was left in.",
     "view_log": "View log"
   },
@@ -263,5 +265,20 @@
     "attach": "Drag the zip into <b>Logs and files</b> before you submit the issue.",
     "reminder": "Reports without it get an automatic reminder until it's attached.",
     "open": "Open the issue on GitHub"
+  },
+  "check_hours": {
+    "title": "Check for updates",
+    "every_hour": "Every hour",
+    "every_6_hours": "Every 6 hours",
+    "every_12_hours": "Every 12 hours",
+    "once_a_day": "Once a day",
+    "once_a_week": "Once a week",
+    "once_a_month": "Once a month",
+    "error": "Couldn't save how often to check: {{error}}"
+  },
+  "notes": {
+    "title": "What's changed",
+    "release": "Valve Oil {{version}}",
+    "more": "See every change on GitHub"
   }
 }

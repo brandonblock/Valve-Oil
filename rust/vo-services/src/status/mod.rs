@@ -473,13 +473,14 @@ fn reply(refusal: Refusal, route: Option<&str>) -> Reply {
     }
 }
 
-/// Switch automatic updates, experimental updates, the update window, and its timezone, as posted.
+/// Switch automatic updates, experimental updates, the update window, its timezone, and how often the check asks GitHub,
+/// as posted.
 fn auto_update(body: &Object) -> Result<(), Refusal> {
-    const KEYS: [&str; 4] = ["enabled", "experimental", "window", "timezone"];
+    const KEYS: [&str; 5] = ["enabled", "experimental", "window", "timezone", "check_hours"];
     if body.is_empty() || !body.keys().all(|key| KEYS.contains(&key.as_str())) {
         return Err(Refusal::request(
             400,
-            "Expected any of \"enabled\", \"experimental\", \"window\", and \"timezone\", such as {\"enabled\": true}.",
+            "Expected any of \"enabled\", \"experimental\", \"window\", \"timezone\", and \"check_hours\", such as {\"enabled\": true}.",
         ));
     }
     let enabled = body.get("enabled").map(Value::as_bool);
@@ -500,6 +501,10 @@ fn auto_update(body: &Object) -> Result<(), Refusal> {
     if body.contains_key("window") {
         settings.window = settings::window_from(body.get("window")).map_err(|error| Refusal::request(400, error))?;
     }
+    if body.contains_key("check_hours") {
+        settings.check_hours =
+            settings::check_hours_from(body.get("check_hours")).map_err(|error| Refusal::request(400, error))?;
+    }
     // A browser's zone sent with a window sets the printer's only while nothing has set it.
     let timezone = match body.get("timezone") {
         None => None,
@@ -512,16 +517,25 @@ fn auto_update(body: &Object) -> Result<(), Refusal> {
         time_zone::set(name, "browser")?;
         settings = UpdateSettings {
             window: settings.window,
+            check_hours: settings.check_hours,
             ..UpdateSettings::read()
         };
     }
     let saved = (|| -> std::io::Result<()> {
-        if body.contains_key("window") {
+        if body.contains_key("window") || body.contains_key("check_hours") {
             settings.save()?;
+        }
+        if body.contains_key("window") {
             log(&format!(
                 "Update window {} in {}",
                 settings.window_text(),
                 settings.timezone.as_deref().unwrap_or("UTC")
+            ));
+        }
+        if body.contains_key("check_hours") {
+            log(&format!(
+                "Update check asks GitHub every {} hours",
+                settings.check_hours
             ));
         }
         if let Some(Some(enabled)) = enabled {

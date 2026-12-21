@@ -10,7 +10,7 @@ import urllib.request
 from dataclasses import replace
 
 from . import earlier_names, filament_library, filaments_service
-from .addons_cli import maybe_update_installed_addons
+from .addons_cli import maybe_update_installed_addons, start_addons_stopped_for_memory, stop_addons_for_memory
 from . import (boot_logo, boot_path, camera, errors, klipper_cfg, klipper_tree, messages, patches, printer_disruption,
                probe_offset_reset,
                printer_time_zone, progress, safety, shaketune_takeover, touchscreen, vo_screen_service)
@@ -176,7 +176,19 @@ def _replace_legacy_system_ledger(state, ledger):
     return replace(state, system_ledger=ledger)
 
 
-def run_install(
+def run_install(paths: RuntimePaths, manifest: Manifest, reporter, **options) -> InstallResult:
+    """Install, taking _run_install's options. Add-ons the install stopped for memory, or an earlier one stopped
+    partway, start again when it ends, also when it fails."""
+    try:
+        return _run_install(paths, manifest, reporter, **options)
+    finally:
+        if not options.get("dry_run"):
+            start_addons_stopped_for_memory(paths=paths, reporter=reporter, input_stream=options.get("input_stream"),
+                                            environ=options.get("environ") or {},
+                                            run=options.get("run") or subprocess.run)
+
+
+def _run_install(
     paths: RuntimePaths,
     manifest: Manifest,
     reporter,
@@ -287,6 +299,8 @@ def run_install(
         urlopen=urlopen,
         disk_usage=disk_usage,
         allow_halted=not new_install,
+        make_room=(lambda: False) if dry_run else lambda: stop_addons_for_memory(
+            paths=paths, reporter=reporter, input_stream=input_stream, environ=env, run=run),
     )
     maybe_reset_legacy_manual_install(
         paths=paths,
@@ -997,13 +1011,20 @@ def _collect_install_patch_results(
         )
     for patch in _active_install_section_patches(manifest, detected_firmware):
         path = paths.printer_data_root / patch.file
+        if patch.even_if_edited and not path.exists():
+            continue  # the operator removed QIDI's file, and with it the section
         text = klipper_cfg.read_text(path)
-        current_section = _resolve_section_text_or_none(text, patch.section)
+        current_section = (klipper_cfg.section_copies(text, patch.section) if patch.even_if_edited
+                           else _resolve_section_text_or_none(text, patch.section))
         result = _preserve_prior_section_expected(
             patches.classify_install_section_delete(current_section, patch, detected_firmware),
             prior_state,
         )
-        if result.classification == patches.INSTALL_NOOP_DESIRED and patches.is_section_hash(result.expected):
+        if (result.classification == patches.INSTALL_NOOP_DESIRED and patches.is_section_hash(result.expected)
+                and patch.even_if_edited):
+            # Gone before Valve Oil deleted it: the operator removed it, and uninstall leaves it removed.
+            result = replace(result, expected=patches.SECTION_DELETED)
+        elif result.classification == patches.INSTALL_NOOP_DESIRED and patches.is_section_hash(result.expected):
             # Already deleted with no record of what it held: record QIDI's text so uninstall can put it back.
             stock = patches.stock_section_text(
                 paths.installer_root / manifest.printer_for_firmware(detected_firmware).stock_snapshot(detected_firmware),
@@ -1023,7 +1044,8 @@ def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patc
         path = paths.printer_data_root / result.file
         text = file_plan.text(path)
         if result.option == "__section__":
-            file_plan.replace_text(path, klipper_cfg.delete_section(text, result.section))
+            # Every copy: preflight refuses a section found twice, unless its delete takes any it holds.
+            file_plan.replace_text(path, klipper_cfg.delete_section_copies(text, result.section))
         else:
             file_plan.replace_text(
                 path,

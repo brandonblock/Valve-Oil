@@ -44,20 +44,32 @@
 # Also says when a USB Box connected or disconnected while the printer was
 # busy: Valve Oil's Box monitor (installer/system/vo_box_monitor.py) then
 # leaves box.cfg and Klipper as they are until the printer is idle, and says so
-# in BOX_CHANGE_FILE, read at the same pace.
+# in BOX_CHANGE_FILE, read at the same pace. The monitor also names there each
+# USB Box it leaves out of box.cfg because Klipper can't start with its
+# firmware, by its number and USB product, and each gets a warning.
 #
 # Also says when Valve Oil reset the probe's Z offset to QIDI's value and the
 # operator hasn't acknowledged it yet, from vo_probe_offset_notice
 # (installer/klipper/extras/probe_offset_notice.py).
 #
+# Also says when the operator's own BED_MESH_CALIBRATE, in printer.cfg or a
+# file it includes, replaces Valve Oil's adaptive mesh (vo-macros/
+# bed_mesh.cfg), and names the file. Klipper merges sections of one name, and
+# the gcode: it reads last runs. The installer removes QIDI's, edited or not,
+# but leaves the operator's own files alone. Found once, as Klipper starts,
+# by reading the config files in Klipper's order.
+#
 #   warnings  a list of {"id", "level", "title", "message"}, with level
-#             "warning" or "error", and "url" for a board's prefilled
-#             support issue; empty when nothing is wrong
+#             "warning" or "error", "url" for a board's prefilled
+#             support issue, and "product" for a Box left out of box.cfg;
+#             empty when nothing is wrong
 
 import json
 import logging
 import os
 import re
+
+import configfile
 
 BOARD_REPORT = re.compile(
     r"^vo_(?:(thr|mainboard)_firmware|box_firmware_box(\d+))\.json$")
@@ -97,6 +109,41 @@ FILAMENT_POLL = 5.
 # second while Valve Oil UI, the VO screen or Fluidd is connected.
 SETTLED_POLL = 5.
 SLOT_LETTERS = "ABCD"
+MESH_MACRO = "gcode_macro BED_MESH_CALIBRATE"
+OWN_MESH_MACRO_FILE = os.path.join("vo-macros", "bed_mesh.cfg")
+
+
+class _MacroFileReader(configfile.ConfigFileReader):
+    """Klipper's config reading, which also lists each file that sets a
+    section's gcode:, in the order Klipper reads them."""
+
+    def __init__(self, section):
+        self.section = section
+        self.files = []
+
+    def append_fileconfig(self, fileconfig, data, filename):
+        configfile.ConfigFileReader.append_fileconfig(
+            self, fileconfig, data, filename)
+        piece = self._create_fileconfig()
+        configfile.ConfigFileReader.append_fileconfig(
+            self, piece, data, filename)
+        if piece.has_option(self.section, "gcode"):
+            self.files.append(filename)
+
+
+def mesh_macro_replaced_by(config_file):
+    """The file, relative to printer.cfg's folder, whose BED_MESH_CALIBRATE
+    runs in place of Valve Oil's, or None."""
+    reader = _MacroFileReader(MESH_MACRO)
+    reader.build_fileconfig_with_includes(
+        reader.read_config_file(config_file), config_file)
+    if not reader.files:
+        return None
+    folder = os.path.dirname(os.path.abspath(config_file))
+    last = os.path.abspath(reader.files[-1])
+    if last == os.path.join(folder, OWN_MESH_MACRO_FILE):
+        return None
+    return os.path.relpath(last, folder)
 
 
 def _version_key(version):
@@ -144,6 +191,7 @@ class PrinterWarnings:
         self.enrolled = False
         self.run_active = False
         self.box_change = False
+        self.boxes_left_out = []
         self.filament_next = 0.
         self.unknown_filaments = []
         self.filament_warnings = []
@@ -153,6 +201,13 @@ class PrinterWarnings:
         # until the pending files are read again.
         self.pending_warnings = None
         self.pending_installed = None
+        self.mesh_macro_file = None
+        try:
+            if config_file:
+                self.mesh_macro_file = mesh_macro_replaced_by(config_file)
+        except Exception:
+            logging.exception("vo_printer_warnings: BED_MESH_CALIBRATE check"
+                              " failed")
 
     def _read(self, name):
         try:
@@ -374,6 +429,11 @@ class PrinterWarnings:
         warnings = getattr(monitor, "printer_warnings", None)
         return warnings() if callable(warnings) else []
 
+    def _box_heater_held(self):
+        refresh = self.printer.lookup_object("vo_box_heater_refresh", None)
+        warnings = getattr(refresh, "printer_warnings", None)
+        return warnings() if callable(warnings) else []
+
     def _klipper(self, eventtime):
         status = self.printer.lookup_object("vo_klipper", None)
         problem = status.problem(eventtime) if status is not None else None
@@ -421,18 +481,60 @@ class PrinterWarnings:
                         and value.get("schema") == PENDING_SCHEMA):
                     self.pending = value
         self.run_active = self._run_active(self._pending_run())
-        self.box_change = self._box_change_waiting()
+        self.box_change, self.boxes_left_out = self._box_monitor()
         return True
 
-    def _box_change_waiting(self):
+    def _box_monitor(self):
+        """(whether a Box change waits for the printer to be idle, and
+        (number, USB product) of each Box left out of box.cfg)."""
         path = os.path.join(self.data_dir, BOX_CHANGE_FILE)
         try:
             with open(path, encoding="utf-8") as handle:
                 value = json.loads(handle.read(PENDING_MAX_BYTES + 1))
         except (OSError, ValueError):
-            return False
-        return (isinstance(value, dict) and value.get("schema") == PENDING_SCHEMA
-                and isinstance(value.get("waiting"), dict))
+            return False, []
+        if not isinstance(value, dict) or value.get("schema") != PENDING_SCHEMA:
+            return False, []
+        left_out = []
+        entries = value.get("left_out")
+        for entry in entries if isinstance(entries, list) else []:
+            number = entry.get("number") if isinstance(entry, dict) else None
+            product = self._pending_text(entry.get("product")) \
+                if isinstance(entry, dict) else ""
+            if isinstance(number, int) and not isinstance(number, bool) \
+                    and 1 <= number <= 99 and product \
+                    and number not in [n for n, _ in left_out]:
+                left_out.append((number, product))
+        return isinstance(value.get("waiting"), dict), left_out
+
+    def _boxes_left_out(self):
+        reported = set(number for number, _, _ in self.box_reports)
+        warnings = []
+        for number, product in self.boxes_left_out:
+            message = ("Its firmware, %s, doesn't work with this"
+                       " printer's Klipper." % product)
+            if number in reported:
+                # Its read found firmware Valve Oil doesn't support yet, so
+                # the Box's own warning links the support issue.
+                message += (" Valve Oil can't update it yet. Open the support"
+                            " issue that Box %d's firmware warning links."
+                            % number)
+            else:
+                message += (" Run ./box-firmware.sh install --box %d over"
+                            " SSH. It updates the Box if Valve Oil supports"
+                            " what it runs, or gives you a prefilled support"
+                            " issue to open." % number)
+            warnings.append({
+                "id": "box_left_out_box%d" % number,
+                "level": "warning",
+                "title": "Box %d is left out because of its firmware."
+                         % number,
+                "message": message,
+                # The VO screen writes its own text in the operator's
+                # language from the number and this.
+                "product": product,
+            })
+        return warnings
 
     def _pending_run(self):
         run = self.pending.get("run")
@@ -570,6 +672,7 @@ class PrinterWarnings:
                 "message": "Klipper restarts to add or remove it once no"
                            " print is running and no heater is on.",
             })
+        warnings += self._boxes_left_out()
         items = self.pending.get("pending")
         items = [item for item in items if isinstance(item, dict)] if (
             isinstance(items, list)) else []
@@ -645,6 +748,17 @@ class PrinterWarnings:
                  "title": "Valve Oil reset the probe's Z offset.",
                  "message": message}]
 
+    def _mesh_macro(self):
+        if self.mesh_macro_file is None:
+            return []
+        return [{"id": "bed_mesh_macro_replaced", "level": "warning",
+                 "title": "Your own BED_MESH_CALIBRATE replaces Valve Oil's"
+                          " adaptive mesh.",
+                 "message": "It's in %s, so prints mesh as it says rather"
+                            " than over the printed parts. Remove it and"
+                            " restart Klipper to use Valve Oil's."
+                            % (self.mesh_macro_file,)}]
+
     def get_status(self, eventtime=None):
         try:
             if eventtime is None or eventtime >= self.settled_next:
@@ -652,12 +766,14 @@ class PrinterWarnings:
                 self.settled_warnings = (
                     self._input_shaper() + self._box_firmware()
                     + self._klipper(eventtime))
-            warnings = (self._probe_offset() + self._step_loss()
+            warnings = (self._probe_offset() + self._mesh_macro()
+                        + self._step_loss()
                         + self._closed_loop()
                         + self._lossy_links(eventtime)
                         + self.settled_warnings
                         + self._unknown_filament(eventtime)
                         + self._box_humidity()
+                        + self._box_heater_held()
                         + self._pending_work(eventtime))
         except Exception:
             if not self.failed:

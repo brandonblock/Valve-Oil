@@ -97,7 +97,11 @@ pub struct BoxModel {
     pub can_cut: bool,
     /// `VO_BOX_RFID_WRITE` with QIDI's controller and its filament database (`canWriteTag`).
     pub can_write_tag: bool,
+    /// `VO_BOX_RFID_BLANK_TAG` with QIDI's controller and its filament database: a blank spool tag can be answered.
+    pub can_answer_blank_tag: bool,
     pub from_tag: HashMap<usize, bool>,
+    /// The Box slots with filament whose spool was read from an NFC tag, with the tag's format (`slotTags`).
+    pub slot_tags: HashMap<usize, SlotTag>,
     pub can_edit_filament: bool,
     pub filament_database_invalid: bool,
     pub flow_paused: bool,
@@ -110,6 +114,38 @@ pub struct BoxModel {
     /// The spare slots that eject now: not moving, with no Box step running and no tool change under way
     /// (`spareEject`).
     pub spare_eject: Vec<usize>,
+    /// The USB Boxes Valve Oil's Box monitor left out of `box.cfg` because Klipper can't use their firmware, in
+    /// number order, as `vo_printer_warnings` names them while Klipper runs.
+    pub left_out: Vec<LeftOut>,
+}
+
+/// A USB Box left out of `box.cfg` because of its firmware (`vo_printer_warnings`' `box_left_out_box<N>`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeftOut {
+    pub number: usize,
+    /// Its firmware's USB product, such as `QIDI_BOX_V1_1.1.1`.
+    pub product: String,
+    /// A read found firmware Valve Oil can't update yet, so its own firmware warning (`box_firmware_unsupported_box<N>`)
+    /// carries the support issue.
+    pub support: bool,
+}
+
+/// [`BoxModel::left_out`]: each `box_left_out_box<N>` warning numbered after the Boxes Klipper has.
+pub fn left_out(p: &Printer, box_count: usize) -> Vec<LeftOut> {
+    let warnings = p.get("vo_printer_warnings", "warnings").as_array().map(Vec::as_slice).unwrap_or_default();
+    let id = |w: &Value| w.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+    let mut out: Vec<LeftOut> = warnings
+        .iter()
+        .filter_map(|w| {
+            let number = id(w).strip_prefix("box_left_out_box")?.parse::<usize>().ok()?;
+            let product = w.get("product").and_then(Value::as_str).filter(|p| !p.is_empty())?.to_string();
+            let support = warnings.iter().any(|o| id(o) == format!("box_firmware_unsupported_box{number}"));
+            (number > box_count).then_some(LeftOut { number, product, support })
+        })
+        .collect();
+    out.sort_by_key(|l| l.number);
+    out.dedup_by_key(|l| l.number);
+    out
 }
 
 impl BoxModel {
@@ -615,6 +651,8 @@ pub fn derive(s: &State) -> BoxModel {
             from_tag.insert(sl.index, true);
         }
     }
+    let mut tagged = slot_tags(p);
+    tagged.retain(|slot, _| base.slots.iter().any(|sl| sl.index == *slot && sl.present));
     let has = |c: &str| s.commands.iter().any(|k| k == c);
     let nozzle_reading = t.as_ref().and_then(|t| nozzle_reading(p, t));
     // The reading beside a heat step's text gives the target, so the text leaves it out.
@@ -679,7 +717,9 @@ pub fn derive(s: &State) -> BoxModel {
         can_time_heat: p.has("vo_box_heat") && has("BOX_START_DRYING"),
         can_cut: has("VO_CUT_FILAMENT"),
         can_write_tag: has("VO_BOX_RFID_WRITE") && has_controller && database_ok,
+        can_answer_blank_tag: has("VO_BOX_RFID_BLANK_TAG") && has_controller && database_ok,
         from_tag,
+        slot_tags: tagged,
         can_edit_filament: has_controller && database_ok,
         filament_database_invalid: has_controller && s.filament_db_error,
         flow_paused,
@@ -688,8 +728,132 @@ pub fn derive(s: &State) -> BoxModel {
         spare_slots,
         spare_eject,
         print_state,
+        left_out: if shown { left_out(p, base.box_count) } else { Vec::new() },
         base,
     }
+}
+
+/// A Box slot whose spool's tag came past the reader blank in a read of the slot (`vo_box_rfid.blank_tags`). It asks
+/// which filament the spool is while `filament` is None. Once answered, the slot is set and the tag is written the
+/// next time it comes past the reader.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlankTag {
+    pub slot: usize,
+    pub label: String,
+    /// The hash Valve Oil names the tag by.
+    pub tag: String,
+    /// The answer's QIDI filament ID, such as `QFA00`.
+    pub filament: Option<String>,
+    pub colors: Vec<crate::gfx::color::Color>,
+    /// The answer's filament name.
+    pub name: Option<String>,
+}
+
+impl BlankTag {
+    /// Not answered yet: the question to ask.
+    pub fn open(&self) -> bool {
+        self.filament.is_none()
+    }
+}
+
+/// `vo_box_rfid.blank_tags`, in Klipper's order (by slot). Entries without a Box slot or a tag are left out.
+pub fn blank_tags(p: &Printer) -> Vec<BlankTag> {
+    let Some(list) = p.get("vo_box_rfid", "blank_tags").as_array() else { return Vec::new() };
+    list.iter()
+        .filter_map(|v| {
+            let slot = v["slot"].as_u64().filter(|n| (*n as usize) < EXTERNAL_SLOT)? as usize;
+            let text = |field: &str| v[field].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from);
+            let colors = v["colors"].as_array().into_iter().flatten().filter_map(Value::as_str);
+            Some(BlankTag {
+                slot,
+                label: text("label").unwrap_or_else(|| slot_label(slot)),
+                tag: text("tag")?,
+                filament: text("filament"),
+                colors: colors
+                    .filter_map(|c| crate::gfx::color::Color::parse(&format!("#{}", c.trim().trim_start_matches('#'))))
+                    .collect(),
+                name: text("name"),
+            })
+        })
+        .collect()
+}
+
+/// The format of the NFC tag a Box slot's spool was read from, as `vo_box_rfid.slot_tags` names it (`SlotTagFormat`).
+/// A QIDI tag that also carries a filament name (`qidi+name`) is QIDI's, and a format this list doesn't know is a
+/// generic NFC tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotTag {
+    Qidi,
+    OpenSpool,
+    Bambu,
+    Creality,
+    Anycubic,
+    Elegoo,
+    TigerTag,
+    OpenTag3d,
+    Nfc,
+}
+
+impl SlotTag {
+    /// A `slot_tags` value, or None when it names no format.
+    fn parse(v: &Value) -> Option<SlotTag> {
+        Some(match v.as_str().filter(|t| !t.is_empty())? {
+            "qidi" | "qidi+name" => SlotTag::Qidi,
+            "openspool" => SlotTag::OpenSpool,
+            "bambu" => SlotTag::Bambu,
+            "creality" => SlotTag::Creality,
+            "anycubic" => SlotTag::Anycubic,
+            "elegoo" => SlotTag::Elegoo,
+            "tigertag" => SlotTag::TigerTag,
+            "opentag3d" => SlotTag::OpenTag3d,
+            _ => SlotTag::Nfc,
+        })
+    }
+
+    /// The format's name, the same in every language, or None for a generic NFC tag (`slotTagName`).
+    pub fn name(self) -> Option<&'static str> {
+        Some(match self {
+            SlotTag::Qidi => "QIDI",
+            SlotTag::OpenSpool => "OpenSpool",
+            SlotTag::Bambu => "Bambu Lab",
+            SlotTag::Creality => "Creality",
+            SlotTag::Anycubic => "Anycubic",
+            SlotTag::Elegoo => "Elegoo",
+            SlotTag::TigerTag => "TigerTag",
+            SlotTag::OpenTag3d => "OpenTag3D",
+            SlotTag::Nfc => return None,
+        })
+    }
+
+    /// What the slot's details say of it: its filament was set from the spool's tag, in this format (`slotTagLabel`).
+    pub fn label(self, language: crate::data::i18n::Language) -> String {
+        use crate::data::i18n::Language;
+        let Some(name) = self.name() else {
+            return crate::data::i18n::text(language, "Set from the spool’s tag").into();
+        };
+        match language {
+            Language::English => format!("Set from the spool’s tag ({name})"),
+            Language::Hungarian => format!("Beállítás tekercscímkéről ({name})"),
+            Language::Russian => format!("Задано по метке катушки ({name})"),
+            Language::Chinese => format!("从料盘的标签设置（{name}）"),
+            Language::Japanese => format!("スプールのタグから設定（{name}）"),
+        }
+    }
+}
+
+/// `vo_box_rfid.slot_tags` (`"slot<N>"`, N from 0 to 15) keyed by slot: the format of the tag each slot's spool was
+/// read from. A slot it doesn't list wasn't identified by a tag.
+pub fn slot_tags(p: &Printer) -> HashMap<usize, SlotTag> {
+    let Some(tags) = p.get("vo_box_rfid", "slot_tags").as_object() else { return HashMap::new() };
+    tags.iter()
+        .filter_map(|(key, v)| {
+            let n = key
+                .strip_prefix("slot")
+                .filter(|n| (1..=2).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))?;
+            let slot = n.parse::<usize>().ok().filter(|n| *n < EXTERNAL_SLOT)?;
+            Some((slot, SlotTag::parse(v)?))
+        })
+        .collect()
 }
 
 /// With no Box, the external spool loads and unloads through QIDI's controller.
@@ -1029,6 +1193,8 @@ pub fn details(b: &BoxModel, slot: &Slot, language: crate::data::i18n::Language)
     }
     if slot.reading {
         out.push(crate::data::i18n::text(language, "Reading RFID…").into());
+    } else if let Some(tag) = b.slot_tags.get(&slot.index) {
+        out.push(tag.label(language));
     } else if b.from_tag.contains_key(&slot.index) {
         out.push(crate::data::i18n::text(language, "Set from the spool’s tag").into());
     }
@@ -1201,12 +1367,28 @@ pub mod cmd {
         }
     }
 
+    /// Colors as `COLORS=` takes them: `RRGGBB` without the `#`, separated by commas.
+    fn colors(colors: &[crate::gfx::color::Color]) -> String {
+        let colors: Vec<String> = colors.iter().map(|c| format!("{:02X}{:02X}{:02X}", c.r, c.g, c.b)).collect();
+        colors.join(",")
+    }
+
     /// `writeTag`: the database filament and up to four colors, as `RRGGBB` without the `#`, and `FORMAT=OPENSPOOL`
     /// for an OpenSpool tag.
     pub fn write_tag(slot: usize, filament: &str, colors: &[crate::gfx::color::Color], format: TagFormat) -> String {
-        let colors: Vec<String> = colors.iter().map(|c| format!("{:02X}{:02X}{:02X}", c.r, c.g, c.b)).collect();
         let format = if format == TagFormat::OpenSpool { " FORMAT=OPENSPOOL" } else { "" };
-        format!("VO_BOX_RFID_WRITE SLOT={slot} FILAMENT={filament} COLORS={}{format}", colors.join(","))
+        format!("VO_BOX_RFID_WRITE SLOT={slot} FILAMENT={filament} COLORS={}{format}", self::colors(colors))
+    }
+
+    /// The answer to a slot's blank spool tag: the slot is set to the filament and colors at once, and the tag is
+    /// written the next time it comes past the reader.
+    pub fn blank_tag(slot: usize, filament: &str, colors: &[crate::gfx::color::Color]) -> String {
+        format!("VO_BOX_RFID_BLANK_TAG SLOT={slot} FILAMENT={filament} COLORS={}", self::colors(colors))
+    }
+
+    /// Never ask about the slot's blank spool tag again.
+    pub fn ignore_blank_tag(slot: usize) -> String {
+        format!("VO_BOX_RFID_BLANK_TAG SLOT={slot} IGNORE=1")
     }
 
     pub fn rfid(b: &BoxModel, slot: usize) -> String {
@@ -1754,5 +1936,147 @@ mod tests {
         assert_eq!(humidity_level(39.0), Humidity::Normal);
         assert_eq!(humidity_level(59.0), Humidity::SlightlyHigh);
         assert_eq!(humidity_level(60.0), Humidity::High);
+    }
+
+    #[test]
+    fn blank_tags_are_read_and_only_unanswered_ones_are_open() {
+        use crate::gfx::color::Color;
+        let s = state(
+            json!({"vo_box_rfid": {"blank_tags": [
+                {"slot": 0, "label": "1A", "tag": "a1b2c3d4"},
+                {"slot": 5, "label": "2B", "tag": "e5f6a7b8", "filament": "QFA00", "colors": ["E5484D", "000000"],
+                 "name": "QIDI PLA Rapido"},
+                {"slot": 6, "tag": "0badc0de", "filament": ""},
+                {"slot": 16, "label": "Ext", "tag": "ffffffff"},
+                {"slot": 2, "label": "1C"},
+                {"label": "1D", "tag": "12345678"}
+            ]}}),
+            &[],
+        );
+        let tags = blank_tags(&s.printer);
+        assert_eq!(
+            tags,
+            [
+                BlankTag {
+                    slot: 0,
+                    label: "1A".into(),
+                    tag: "a1b2c3d4".into(),
+                    filament: None,
+                    colors: Vec::new(),
+                    name: None,
+                },
+                BlankTag {
+                    slot: 5,
+                    label: "2B".into(),
+                    tag: "e5f6a7b8".into(),
+                    filament: Some("QFA00".into()),
+                    colors: vec![Color::hex(0xE5484D), Color::hex(0x000000)],
+                    name: Some("QIDI PLA Rapido".into()),
+                },
+                BlankTag {
+                    slot: 6,
+                    label: "2C".into(),
+                    tag: "0badc0de".into(),
+                    filament: None,
+                    colors: Vec::new(),
+                    name: None,
+                },
+            ],
+            "no external spool, no entry without a tag or slot, and the label from the slot when it's missing"
+        );
+        assert_eq!(tags.iter().map(BlankTag::open).collect::<Vec<_>>(), [true, false, true]);
+        assert!(blank_tags(&state(json!({"vo_box_rfid": {"job": {}}}), &[]).printer).is_empty());
+        assert!(blank_tags(&State::default().printer).is_empty(), "a Valve Oil without the field asks nothing");
+    }
+
+    #[test]
+    fn blank_tags_are_answered_with_valve_oils_command() {
+        use crate::gfx::color::Color;
+        assert_eq!(
+            cmd::blank_tag(0, "QFA00", &[Color::hex(0xE5484D)]),
+            "VO_BOX_RFID_BLANK_TAG SLOT=0 FILAMENT=QFA00 COLORS=E5484D"
+        );
+        assert_eq!(
+            cmd::blank_tag(13, "QFZ27", &[Color::hex(0x0a0b0c), Color::hex(0xffffff)]),
+            "VO_BOX_RFID_BLANK_TAG SLOT=13 FILAMENT=QFZ27 COLORS=0A0B0C,FFFFFF"
+        );
+        assert_eq!(cmd::ignore_blank_tag(5), "VO_BOX_RFID_BLANK_TAG SLOT=5 IGNORE=1");
+        let with = |commands: &[&str]| {
+            let mut s = state(one_box(json!({})), commands);
+            s.set_filament_db(crate::data::filaments::parse_database(
+                r#"{"QIDI PLA Rapido": {"filament_id": "QFA00", "type": "PLA", "filament_vendor": "QIDI"}}"#,
+            ));
+            derive(&s).can_answer_blank_tag
+        };
+        assert!(with(&["VO_BOX_RFID_BLANK_TAG"]));
+        assert!(!with(&["VO_BOX_RFID_WRITE"]), "a Valve Oil without the command");
+        let mut s = state(one_box(json!({})), &["VO_BOX_RFID_BLANK_TAG"]);
+        s.filament_db = None;
+        assert!(!derive(&s).can_answer_blank_tag, "nothing to pick from");
+    }
+
+    #[test]
+    fn slot_tags_are_read_by_slot_with_unknown_formats_as_generic_tags() {
+        let s = state(
+            json!({"vo_box_rfid": {"slot_tags": {
+                "slot0": "qidi+name", "slot1": "openspool", "slot2": "smartspool", "slot3": "", "slot4": 7,
+                "slot5": "bambu", "slot7": null, "slot15": "tigertag", "slot16": "qidi", "slotA": "qidi",
+                "slot 6": "qidi", "slot007": "qidi", "8": "qidi"
+            }}}),
+            &[],
+        );
+        let tags = slot_tags(&s.printer);
+        assert_eq!(
+            tags,
+            HashMap::from([
+                (0, SlotTag::Qidi),
+                (1, SlotTag::OpenSpool),
+                (2, SlotTag::Nfc),
+                (5, SlotTag::Bambu),
+                (15, SlotTag::TigerTag)
+            ]),
+            "no empty or non-text format, no external spool, and only `slot<N>` keys"
+        );
+        for (layout, tag) in [
+            ("qidi", SlotTag::Qidi),
+            ("creality", SlotTag::Creality),
+            ("anycubic", SlotTag::Anycubic),
+            ("elegoo", SlotTag::Elegoo),
+            ("opentag3d", SlotTag::OpenTag3d),
+            ("QIDI", SlotTag::Nfc),
+        ] {
+            assert_eq!(SlotTag::parse(&json!(layout)), Some(tag), "{layout}");
+        }
+        assert!(slot_tags(&state(json!({"vo_box_rfid": {"slot_tags": ["qidi"]}}), &[]).printer).is_empty());
+        assert!(slot_tags(&state(json!({"vo_box_rfid": {"job": {}}}), &[]).printer).is_empty());
+        assert!(slot_tags(&State::default().printer).is_empty(), "a Valve Oil without the field shows no tags");
+    }
+
+    #[test]
+    fn only_slots_with_filament_show_their_tag_and_a_slot_that_drops_out_loses_it() {
+        // 1A and 1B hold filament, 1C and 1D don't.
+        let mut s = state(
+            one_box(json!({"vo_box_rfid": {"slot_tags": {"slot0": "qidi", "slot1": "openspool", "slot2": "bambu"}}})),
+            &[],
+        );
+        assert_eq!(derive(&s).slot_tags, HashMap::from([(0, SlotTag::Qidi), (1, SlotTag::OpenSpool)]));
+        // Klipper sends the whole field when it changes, so a slot it leaves out is no longer tagged.
+        s.printer.merge(&json!({"vo_box_rfid": {"slot_tags": {"slot1": "openspool"}}}));
+        assert_eq!(derive(&s).slot_tags, HashMap::from([(1, SlotTag::OpenSpool)]));
+        assert!(derive(&state(one_box(json!({})), &[])).slot_tags.is_empty());
+    }
+
+    #[test]
+    fn a_slots_details_name_the_format_of_the_tag_its_filament_was_set_from() {
+        use crate::data::i18n::Language;
+        let s = state(one_box(json!({"vo_box_rfid": {"slot_tags": {"slot0": "bambu", "slot1": "smartspool"}}})), &[]);
+        let b = derive(&s);
+        let line = |slot: usize, language| details(&b, &b.base.slots[slot], language);
+        assert!(line(0, Language::English).contains(&"Set from the spool’s tag (Bambu Lab)".to_string()));
+        assert!(line(0, Language::Japanese).contains(&"スプールのタグから設定（Bambu Lab）".to_string()));
+        assert!(
+            line(1, Language::English).contains(&"Set from the spool’s tag".to_string()),
+            "a tag of no named format"
+        );
     }
 }

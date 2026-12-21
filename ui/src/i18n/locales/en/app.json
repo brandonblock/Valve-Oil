@@ -159,7 +159,15 @@
     "mesh_load": "Load {{name}}",
     "mesh_missing": "Load {{name}} (not saved)",
     "polar_cooler": "Polar cooler",
-    "drying": "Filament is drying on the bed. Stop the dry to print."
+    "drying": "Filament is drying on the bed. Stop the dry to print.",
+    "start_when": "Start",
+    "now": "Now",
+    "later": "Later",
+    "date": "Date",
+    "time": "Time",
+    "schedule": "Schedule",
+    "replaces": "Replaces {{file}}, scheduled for {{time}}.",
+    "scheduled": "{{file}} will start {{time}}."
   },
   "upload": {
     "progress": "Uploading {{pct}}%",

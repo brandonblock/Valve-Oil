@@ -135,7 +135,7 @@
     "not_saved": "未保存",
     "no_profiles": "未找到现有热床网格。",
     "save_as": "另存为",
-    "help_calibrate": "<b>校准</b> 探测整个热床并保存为配置 default，替换原有配置。QIDI 的 BED_MESH_CALIBRATE 会先检查网格区域。",
+    "help_calibrate": "<b>校准</b> 探测整个热床并保存为配置 default，替换原有配置。",
     "help_clear": "<b>清除</b> 卸载网格；不更改配置。",
     "help_save_as": "<b>另存为</b> 以新名称保留已加载的网格。保存配置后，配置会写入 printer.cfg。",
     "profile_name": "配置名称",

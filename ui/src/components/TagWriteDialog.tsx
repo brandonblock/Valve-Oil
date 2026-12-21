@@ -1,15 +1,16 @@
 // Write a filament to the RFID tag on a Box slot's spool (VO_BOX_RFID_WRITE), so the Box sets the slot from it
 // whenever the spool is loaded.
 import { useRef, useState, type ReactNode } from 'react'
-import { CircleAlert, CircleCheck, Hand, LoaderCircle, Plus, RotateCcw, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, Hand, LoaderCircle, RotateCcw } from 'lucide-react'
 import { Choices, Dialog, Notice } from './ui'
 import { Spool } from './Spool'
 import { toast } from './toast'
 import { boxCommands, tagSets, useTagFormat, type BoxState, type QidiBoxSlot, type TagFormat } from '../state/box'
 import { printer, runGcode, usePrinter } from '../state/printer'
 import { useNozzleFilaments } from '../state/filament-library'
-import { ColorSwatches, FilamentPicker } from './box/FilamentPicker'
-import { colorLabel, inUseColors, libraryFilament } from './box/filament-choices'
+import { FilamentPicker } from './box/FilamentPicker'
+import { TagColors } from './box/TagColors'
+import { colorLabel, inUseColors, libraryFilament, savedTagColors } from './box/filament-choices'
 import { BoxScene } from './box/BoxScene'
 import { t } from '../i18n'
 import { tr } from '../i18n/rich'
@@ -58,18 +59,11 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
 
   // Start from the slot's own filament and colors.
   const savedId = slot.filamentId ?? String(variables[`filament_slot${slot.index}`] ?? '')
-  const [savedColors] = useState(() => {
-    const raw = variables[`color_slot${slot.index}`]
-    return (Array.isArray(raw) ? raw : [raw, slot.color])
-      .map((c) => String(c ?? '').replace(/^#/, '').toUpperCase())
-      .filter((c) => /^[0-9A-F]{6}$/.test(c))
-      .map((c) => `#${c}`)
-  })
+  const [savedColors] = useState(() => savedTagColors(variables[`color_slot${slot.index}`], slot.color))
   // An ID the library lacks, such as an earlier firmware's numeric one, starts on the first filament instead.
   const initial = libraryFilament(database, savedId)
   const [id, setId] = useState(initial?.id ?? database[0]?.id ?? '')
   const [colors, setColors] = useState<string[]>(savedColors.length ? savedColors.slice(0, 4) : ['#FFFFFF'])
-  const [picked, setPicked] = useState(0)
   // The format starts on the last one written, from here or the VO screen, until one is picked.
   const [storedFormat, saveFormat] = useTagFormat()
   const [pickedFormat, setFormat] = useState<TagFormat | null>(null)
@@ -92,8 +86,6 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
     Number(variables[slotName]) === 0 &&
     variables.slot_sync !== slotName &&
     variables.last_load_slot !== slotName
-
-  const setColor = (c: string) => setColors((cs) => cs.map((x, i) => (i === picked ? c.toUpperCase() : x)))
 
   const write = async () => {
     if (!filament || box.busy || !box.canWriteTag) return
@@ -215,44 +207,7 @@ export function TagWriteDialog({ box, slot, onClose }: { box: BoxState; slot: Qi
           />
           {format === 'openspool' && <span className="text-[12.5px] text-ink-3">{t('box.tag.openspool_hint')}</span>}
         </div>
-        <div className="grid gap-1.5">
-          <span className="section-label">{t('box.tag.colors')}</span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {colors.map((c, i) => (
-              <span key={i} className="relative">
-                <button type="button" aria-label={t('box.tag.color_n', { n: i + 1 })} title={colorLabel(c)} onClick={() => setPicked(i)} className="h-8 w-8 rounded-full border-0" style={{ background: c, boxShadow: picked === i ? '0 0 0 2px var(--surface), 0 0 0 4px var(--accent)' : 'inset 0 0 0 1px oklch(0 0 0 / .25)' }} />
-                {colors.length > 1 && picked === i && (
-                  <button
-                    type="button"
-                    aria-label={t('box.tag.remove_color', { n: i + 1 })}
-                    className="absolute -top-1.5 -right-1.5 grid h-4 w-4 place-items-center rounded-full border-0 bg-surface text-ink-2"
-                    style={{ boxShadow: 'var(--shadow-overlay)' }}
-                    onClick={() => {
-                      setColors((cs) => cs.filter((_, j) => j !== i))
-                      setPicked(0)
-                    }}
-                  >
-                    <X size={10} />
-                  </button>
-                )}
-              </span>
-            ))}
-            {colors.length < 4 && (
-              <button
-                type="button"
-                className="grid h-8 w-8 place-items-center rounded-full border border-dashed border-line-strong bg-transparent text-ink-3"
-                aria-label={t('box.tag.add_color')}
-                onClick={() => {
-                  setColors((cs) => [...cs, cs[cs.length - 1]])
-                  setPicked(colors.length)
-                }}
-              >
-                <Plus size={14} />
-              </button>
-            )}
-          </div>
-          <ColorSwatches value={colors[picked] ?? null} onChange={setColor} inUse={inUseColors(box.slots, slot.index)} size={26} />
-        </div>
+        <TagColors colors={colors} onChange={setColors} inUse={inUseColors(box.slots, slot.index)} />
         <div className="tone-muted flex items-start gap-2.5 rounded-lg px-3 py-2.5">
           {turns ? <RotateCcw size={16} className="mt-0.5 flex-none" /> : <Hand size={16} className="mt-0.5 flex-none" />}
           <span className="text-ink-2">{turns ? t('box.tag.turns_hint') : t('box.tag.hand_hint')}</span>

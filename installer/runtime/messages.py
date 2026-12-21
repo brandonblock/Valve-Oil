@@ -116,6 +116,9 @@ AUTO_UPDATE_CHECKSUM_FETCH_FAILED = "Could not fetch latest release checksum."
 AUTO_UPDATE_CHECKSUM_INVALID = "Latest release checksum was invalid."
 AUTO_UPDATE_INSTALLER_FETCH_FAILED = "Could not fetch latest installer."
 AUTO_UPDATE_INSTALLER_FAILED = "Latest installer failed."
+# The kernel's out-of-memory killer stopped something while the installer an update started was running.
+AUTO_UPDATE_OUT_OF_MEMORY = ("The printer ran out of memory, so the update stopped before it finished. Restart the "
+                             "printer, then update again.")
 AUTO_UPDATE_OLDER_RELEASE = "The downloaded Valve Oil {version} is older than the installed {installed}, so it wasn't installed."
 # The result an install that finishes records in place of an update that failed or stopped before it.
 INSTALL_SUPERSEDED_UPDATE = "Valve Oil {version} is installed."
@@ -135,6 +138,8 @@ REFUSED_DURING_PRINT = "A print is running or paused, so this was not done: {act
 CANNOT_CONTINUE_HEATER_ON = "Cannot continue while a heater is on. Turn the heaters off, then try again."
 KLIPPER_BUSY = "Klipper has not been idle long enough."
 NOT_ENOUGH_FREE_SPACE = "There is not enough free space to continue."
+NOT_ENOUGH_MEMORY = ("The printer has {free} MB of memory free, and an install needs {required} MB. Restart the printer, "
+                     "then try again.")
 COULD_NOT_VALIDATE_INSTALLED_PACKAGE_STATE = "Could not validate installed package state."
 PREVIOUS_RECOVERY_DID_NOT_COMPLETE = "Previous recovery did not complete. Restore from backup before continuing."
 

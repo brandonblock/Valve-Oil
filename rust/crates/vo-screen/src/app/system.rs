@@ -294,6 +294,17 @@ pub fn answer(ask: &Ask, undo_os: bool) -> (Call, &'static str, Value) {
     }
 }
 
+/// What Settings → Updates posts to `auto-update` for a switch or a choice, as VO UI posts it: automatic updates
+/// (`enabled`), experimental updates, or how often to check (`check_hours`).
+pub fn auto_update_body(a: &Act) -> Option<Value> {
+    match a {
+        Act::AutoUpdate(on) => Some(json!({ "enabled": on })),
+        Act::Experimental(on) => Some(json!({ "experimental": on })),
+        Act::CheckHours(hours) => Some(json!({ "check_hours": hours })),
+        _ => None,
+    }
+}
+
 fn ok(a: &Answer) -> bool {
     (200..300).contains(&a.status)
 }
@@ -846,38 +857,43 @@ impl App {
         self.dirty |= settings::timelapse::LIST.drag(&mut page.top, base, from, to, count);
     }
 
-    /// A finger went down: where a drag of Settings → Screen or Printer starts from.
-    pub(super) fn screen_press(&mut self) {
-        let local = &mut self.view.settings;
-        let scrolls = local.scrolling_rows_visible()
-            && local.ask.is_none()
-            && local.choose.is_none()
-            && local.mesh_keypad.is_none();
-        local.pane_drag_from = (self.view.tab == Tab::Settings && scrolls).then_some(local.pane_scroll);
+    /// Settings → Screen's, Printer's, or Updates' rows scroll now: their tab shows with nothing over it.
+    fn pane_scrolls(&self) -> bool {
+        let local = &self.view.settings;
+        self.view.tab == Tab::Settings
+            && local.scrolls()
+            && (local.pane != Pane::Updates || self.state.system.updates.usb(self.state.now).is_none())
     }
 
-    /// Dragging Settings → Screen or Printer scrolls only its overflowing rows.
-    pub(super) fn screen_drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+    /// A finger went down: where a drag of Settings → Screen, Printer, or Updates starts from.
+    pub(super) fn screen_press(&mut self) {
+        let scrolls = self.pane_scrolls();
         let local = &mut self.view.settings;
-        let printer = local.pane == settings::Pane::Printer;
-        let viewport = if printer { settings::printer::viewport() } else { settings::screen::viewport() };
-        if self.view.tab != Tab::Settings
-            || !local.scrolling_rows_visible()
-            || local.ask.is_some()
-            || local.choose.is_some()
-            || local.mesh_keypad.is_some()
-            || !viewport.contains(from.0, from.1)
-        {
+        local.pane_drag_from = scrolls.then_some(local.pane_scroll);
+    }
+
+    /// Dragging Settings → Screen, Printer, or Updates scrolls only its overflowing rows.
+    pub(super) fn screen_drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        if !self.pane_scrolls() {
             return;
         }
+        let local = &mut self.view.settings;
         let Some(base) = local.pane_drag_from else { return };
-        let max = if printer {
-            let ui =
-                crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None).language(self.state.language());
-            settings::printer::max_scroll(&ui, &self.state, local.quiet_hours)
-        } else {
-            settings::screen::max_scroll()
+        let ui =
+            crate::ui::frame::Ui::new(&self.renderer.fonts, &self.look.theme, None).language(self.state.language());
+        let (viewport, max) = match local.pane {
+            Pane::Printer => {
+                (settings::printer::viewport(), settings::printer::max_scroll(&ui, &self.state, local.quiet_hours))
+            }
+            Pane::Updates => match settings::updates::scroll_area(&ui, &self.state) {
+                Some(area) => area,
+                None => return,
+            },
+            _ => (settings::screen::viewport(), settings::screen::max_scroll()),
         };
+        if !viewport.contains(from.0, from.1) {
+            return;
+        }
         self.dirty |= scroll::pixels(&mut local.pane_scroll, base, from.1, to.1, max);
     }
 
@@ -1186,13 +1202,25 @@ impl App {
                 }
                 u.error.clear();
                 u.blocked_by.clear();
-                let body = if experimental {
+                if experimental {
                     u.experimental_request = Some(on);
-                    json!({ "experimental": on })
                 } else {
                     u.auto_request = Some(on);
-                    json!({ "enabled": on })
-                };
+                }
+                let Some(body) = auto_update_body(&a) else { return };
+                self.status_call(Call::AutoUpdate, "auto-update", Some(body));
+            }
+            Act::CheckHours(hours) => {
+                local.choose = None;
+                let u = &mut self.state.system.updates;
+                let current = u.status.as_ref().map(|s| s.check_hours);
+                if u.auto_disabled() || current == Some(hours) || !vo_status::CHECK_HOURS.contains(&hours) {
+                    return;
+                }
+                u.error.clear();
+                u.blocked_by.clear();
+                u.check_hours_request = Some(hours);
+                let Some(body) = auto_update_body(&a) else { return };
                 self.status_call(Call::AutoUpdate, "auto-update", Some(body));
             }
             Act::Uninstall => {
@@ -1423,10 +1451,14 @@ impl App {
                 let u = &mut self.state.system.updates;
                 u.auto_request = None;
                 u.experimental_request = None;
+                let check_hours = u.check_hours_request.take().is_some();
                 if answered {
                     if let Some(st) = r.result.as_ref().ok().and_then(|a| vo_status::parse(&a.body)) {
                         u.status = Some(st);
                     }
+                } else if check_hours {
+                    let (e, _) = refusal(&r.result);
+                    u.error = vo_status::check_hours_error(&e, language);
                 } else {
                     let (e, _) = refusal(&r.result);
                     u.error = match language {
@@ -2258,6 +2290,101 @@ mod tests {
         assert_eq!(views.len(), 5);
         assert!(views.iter().all(|v| v.tab == Tab::Settings));
         assert!(views.last().unwrap().settings.edit.is_some());
+    }
+
+    #[test]
+    fn updates_switches_and_how_often_to_check_post_what_vo_ui_posts() {
+        assert_eq!(auto_update_body(&Act::AutoUpdate(false)), Some(json!({"enabled": false})));
+        assert_eq!(auto_update_body(&Act::Experimental(true)), Some(json!({"experimental": true})));
+        assert_eq!(auto_update_body(&Act::CheckHours(168)), Some(json!({"check_hours": 168})));
+        assert_eq!(auto_update_body(&Act::CheckNow), None);
+    }
+
+    #[test]
+    fn how_often_to_check_is_saved_once_and_a_refusal_says_why() {
+        let mut app = app("tests/fixtures/settings-updates-check-hours.json");
+        assert_eq!(app.view.settings.choose, Some(settings::Choose::CheckHours));
+        let hours = |app: &App| app.state.system.updates.status.as_ref().map(|s| s.check_hours);
+        assert_eq!(hours(&app), Some(168));
+        // The one shown closes the list and sends nothing; hours not offered send nothing either.
+        let asked = app.sys.asked;
+        app.settings_act(Act::CheckHours(168));
+        assert_eq!(app.view.settings.choose, None);
+        app.settings_act(Act::CheckHours(5));
+        assert_eq!(app.sys.asked, asked);
+        app.settings_act(Act::CheckHours(24));
+        assert_eq!(app.sys.asked, asked + 1);
+        assert_eq!(app.state.system.updates.check_hours_request, Some(24));
+        assert!(app.state.system.updates.auto_disabled(), "the switches wait for the save");
+        app.settings_act(Act::CheckHours(720));
+        assert_eq!(app.sys.asked, asked + 1, "one save at a time");
+        let error = "Expected \"check_hours\" to be 1, 6, 12, 24, 168, or 720.";
+        let body = json!({ "error": error });
+        app.status_reply(Reply {
+            call: Call::AutoUpdate,
+            result: Ok(Answer { status: 400, body }),
+            read: app.sys.asked,
+        });
+        let u = &app.state.system.updates;
+        assert_eq!(u.check_hours_request, None);
+        assert_eq!(u.error, format!("Couldn't save how often to check: {error}"));
+        assert_eq!(hours(&app), Some(168));
+        // A switch's refusal keeps its own wording.
+        app.settings_act(Act::Experimental(true));
+        let body = json!({ "error": "No" });
+        app.status_reply(Reply {
+            call: Call::AutoUpdate,
+            result: Ok(Answer { status: 409, body }),
+            read: app.sys.asked,
+        });
+        assert_eq!(app.state.system.updates.error, "Automatic updates couldn't be changed: No");
+        // Saved: the answer's status shows it.
+        app.settings_act(Act::CheckHours(24));
+        let mut body: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/settings-updates-check-hours.json")).unwrap();
+        body["vo_status"]["auto_update"]["check_hours"] = json!(24);
+        let body = body["vo_status"].clone();
+        app.status_reply(Reply {
+            call: Call::AutoUpdate,
+            result: Ok(Answer { status: 200, body }),
+            read: app.sys.asked,
+        });
+        assert_eq!(hours(&app), Some(24));
+        assert!(app.state.system.updates.error.is_empty());
+    }
+
+    #[test]
+    fn dragging_updates_scrolls_whats_changed_only_when_it_overflows() {
+        let mut fits = app("tests/fixtures/settings-updates.json");
+        fits.screen_press();
+        fits.screen_drag((400.0, 300.0), (400.0, 0.0));
+        assert_eq!(fits.view.settings.pane_scroll, 0.0, "the switches fit");
+
+        let mut app = app("tests/fixtures/settings-updates-notes.json");
+        let (viewport, max) = settings::updates::scroll_area(
+            &crate::ui::frame::Ui::new(&app.renderer.fonts, &app.look.theme, None),
+            &app.state,
+        )
+        .unwrap();
+        assert!(max > 400.0, "five releases' changes: {max}");
+        app.screen_press();
+        app.screen_drag((400.0, viewport.center_y()), (400.0, viewport.center_y() - 200.0));
+        assert_eq!(app.view.settings.pane_scroll, 200.0);
+        app.screen_press();
+        app.screen_drag((400.0, viewport.center_y()), (400.0, -100000.0));
+        assert_eq!(app.view.settings.pane_scroll, max, "no further than the last line");
+        // A drag that starts on the first card or Uninstall doesn't scroll.
+        app.screen_press();
+        app.screen_drag((400.0, 120.0), (400.0, 460.0));
+        app.screen_press();
+        app.screen_drag((400.0, 440.0), (400.0, 460.0));
+        assert_eq!(app.view.settings.pane_scroll, max);
+        // The list of how often to check stops the page under it scrolling, and another tab starts at the top.
+        app.settings_act(Act::Choose(Some(settings::Choose::CheckHours)));
+        app.screen_press();
+        assert_eq!(app.view.settings.pane_drag_from, None);
+        app.settings_act(Act::Pane(Pane::Screen));
+        assert_eq!(app.view.settings.pane_scroll, 0.0);
     }
 }
 

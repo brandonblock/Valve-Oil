@@ -6,6 +6,7 @@
 //! [`build`]. The commands an action sends live in [`crate::app`], next to the Moonraker calls VO UI makes for them.
 
 pub mod bed_screws;
+pub mod blank_tag;
 pub mod calibration;
 pub mod control;
 pub mod dry;
@@ -91,6 +92,8 @@ pub struct View {
     pub toast: Option<crate::ui::toast::Toast>,
     /// The probe Z offset notice's acknowledgement, while the notice shows.
     pub probe_notice: probe_notice::Ack,
+    /// The blank spool tag questions put off or answered here.
+    pub blank_tag: blank_tag::Asked,
 }
 
 /// What a touch asks for.
@@ -143,8 +146,12 @@ pub enum Action {
     Settings(settings::Act),
     /// On the probe Z offset notice, over every screen.
     ProbeNotice(probe_notice::Act),
+    /// On the blank spool tag question, over the content.
+    BlankTag(blank_tag::Act),
     /// Home's resume of an interrupted print.
     PowerLoss(home::PowerLossAct),
+    /// Home's scheduled print and the notice of one that didn't start.
+    Schedule(home::ScheduleAct),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.
@@ -382,6 +389,7 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
             settings::Pane::Printer => {
                 settings::printer::draw(&mut ui, s, view.settings.pane_scroll, view.settings.quiet_hours)
             }
+            settings::Pane::Updates => settings::updates::draw(&mut ui, s, view.settings.pane_scroll),
             _ => settings::screen::draw(&mut ui, s, look, &view.settings),
         }
     }
@@ -535,6 +543,10 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
     }
     if home && view.dialog.is_none() {
         print_flow::overlay(&mut ui, s, &view.print);
+    }
+    // Over the content, under a toast, which may say Klipper refused the answer.
+    if let Some(question) = blank_tag::shown(s, view) {
+        blank_tag::draw(&mut ui, &question);
     }
     if let Some(toast) = &view.toast {
         // Over everything but the rail and the top bar, as VO UI's toasts are over its dialogs.

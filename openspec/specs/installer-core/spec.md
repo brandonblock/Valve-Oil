@@ -118,7 +118,10 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 
 #### Scenario: Mutation begins only after complete preflight
 - **WHEN** a mutating operation starts
-- **THEN** it validates printer state, prior state, targets, paths, bundle contents, and required storage before backup or writes
+- **THEN** it validates printer state, prior state, targets, paths, bundle contents, required storage, and, for an install or update, at least 120 MB of available memory, with free swap counted at half, before backup or writes
+- **AND** an install short of memory first stops OctoEverywhere and Obico where they run and counts again, and Tailscale and ZeroTier keep running
+- **AND** the add-ons it stopped start again when it ends, whether it installed, failed, or was refused, and when it was stopped partway, at the next install or the next update check with no print running or paused
+- **AND** an install still short of memory says how much is free and to restart the printer, and an update reports that as its result
 - **AND** printing, paused, unknown, malformed, concurrent, or recovery-blocked state fails closed
 - **AND** while Klipper is ready, any nonzero heater target, including the chamber and Box heaters, fails closed even with no print running, because restarting Klipper or rebooting the host while a heater is on leaves that heater's MCU shut down until a firmware restart
 
@@ -158,6 +161,11 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 - **WHEN** a guarded option patch's option, or its whole section, isn't in the patch's file, such as a hotend fan section moved to an include or left without its tachometer lines
 - **THEN** install and update go on and preserve the target as user-modified, and uninstall leaves it as it is
 - **AND** a section or option found twice in the file still refuses the install
+
+#### Scenario: A stock section Valve Oil replaces whatever it holds
+- **WHEN** a guarded section delete is marked to replace the section even if edited, such as QIDI's `BED_MESH_CALIBRATE`, and the operator has edited the section, put it in twice, removed it, or deleted its file
+- **THEN** install and update delete every copy and go on, rather than refusing as for another section that differs from QIDI's
+- **AND** uninstall puts back each copy as the operator left it, and leaves a removed section or file removed
 
 #### Scenario: A value an earlier release set is replaced
 - **WHEN** a guarded option holds the desired value an earlier release recorded in the ownership ledger, such as the print error macro `OPTIMIZED_CANCEL_PRINT_ON_ERROR` that became `VO_CANCEL_PRINT_ON_ERROR` in 26.11.18.2

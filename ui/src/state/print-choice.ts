@@ -34,13 +34,19 @@ export function printChoiceDefaults(variables: Record<string, unknown>, offered:
 }
 
 // Always quoted, so Klipper reads a name such as 1e5 or one with spaces as the text it is.
-const quoted = (value: string) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+export const quoted = (value: string) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 
-/** VO_PRINT_CHOICE for what `chosen` changes from `defaults`, for the print of `filename`, or null if nothing. */
-export function printChoiceCommand(filename: string, chosen: PrintChoice, defaults: PrintChoice): string | null {
+/** The MESH_PROFILE and POLAR_COOLER words for what `chosen` changes from `defaults`; none for nothing. */
+export function printChoiceWords(chosen: PrintChoice, defaults: PrintChoice): string[] {
   const words: string[] = []
   if (chosen.mesh !== defaults.mesh) words.push(`MESH_PROFILE=${quoted(chosen.mesh)}`)
   if (chosen.polarCooler != null && chosen.polarCooler !== defaults.polarCooler) words.push(`POLAR_COOLER=${chosen.polarCooler ? 1 : 0}`)
+  return words
+}
+
+/** VO_PRINT_CHOICE for what `chosen` changes from `defaults`, for the print of `filename`, or null if nothing. */
+export function printChoiceCommand(filename: string, chosen: PrintChoice, defaults: PrintChoice): string | null {
+  const words = printChoiceWords(chosen, defaults)
   return words.length ? `VO_PRINT_CHOICE FILE=${quoted(filename)} ${words.join(' ')}` : null
 }
 

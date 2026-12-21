@@ -159,7 +159,15 @@
     "mesh_load": "{{name}} betöltése",
     "mesh_missing": "{{name}} betöltése (nincs mentve)",
     "polar_cooler": "Polár hűtő",
-    "drying": "Szál szárad az asztalon. Nyomtatás előtt állítsd le a szárítást."
+    "drying": "Szál szárad az asztalon. Nyomtatás előtt állítsd le a szárítást.",
+    "start_when": "Indítás",
+    "now": "Most",
+    "later": "Később",
+    "date": "Dátum",
+    "time": "Időpont",
+    "schedule": "Ütemezés",
+    "replaces": "Ez felváltja a(z) {{file}} nyomtatást, amely {{time}} időpontra van ütemezve.",
+    "scheduled": "A(z) {{file}} nyomtatása {{time}} időpontban indul."
   },
   "upload": {
     "progress": "Feltöltés {{pct}}%",

@@ -1,7 +1,7 @@
 //! Valve Oil's status (`GET api/status` on the status service), read as VO UI's `qidi/vo-status.ts` reads it, for the
 //! parts the VO screen shows: the release and firmware, what's waiting, Update now and Check now with the printer's
-//! reasons when they can't start, automatic and experimental updates, the install's steps, the last update's result,
-//! and uninstall. Missing or unreadable fields read as unknown, as VO UI's do.
+//! reasons when they can't start, automatic and experimental updates and how often the check runs, what's changed in a
+//! waiting release, the install's steps, the last update's result, and uninstall. Missing or unreadable fields read as unknown, as VO UI's do.
 //!
 //! The wording is VO UI's English (`ui/src/i18n/locales/en/updates.json` and `settings.json`).
 
@@ -19,6 +19,10 @@ pub const POLL_RECONNECT_SECS: f64 = 3.0;
 pub const FAILURES_BEFORE_UNAVAILABLE: u32 = 3;
 /// How long a finished update's success is shown.
 pub const SUCCESS_SHOWN_SECS: f64 = 24.0 * 3600.0;
+/// How often the update check may ask GitHub for a new release, in hours, in VO UI's order, and the default, which a
+/// missing or unknown `auto_update.check_hours` reads as.
+pub const CHECK_HOURS: [u32; 6] = [1, 6, 12, 24, 168, 720];
+pub const DEFAULT_CHECK_HOURS: u32 = 6;
 
 /// A reason the printer gives for refusing an action.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -42,6 +46,17 @@ pub struct Pending {
     pub current: Option<String>,
     pub board: Option<String>,
     pub reinstall: bool,
+    /// A release's changes since the installed one, newest release first.
+    pub notes: Vec<ReleaseNote>,
+    /// A page with the changes the notes leave out, when they stop short of the installed release.
+    pub notes_url: Option<String>,
+}
+
+/// One release's changes, by title. Their links aren't kept, since the screen can't open them.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ReleaseNote {
+    pub version: String,
+    pub changes: Vec<String>,
 }
 
 /// An update run as the status records it.
@@ -159,6 +174,8 @@ pub struct Status {
     pub experimental: Option<bool>,
     pub source_checked: Option<bool>,
     pub window: Option<Window>,
+    /// One of [`CHECK_HOURS`].
+    pub check_hours: u32,
     pub checked_at: Option<f64>,
     pub check_result: Option<String>,
     pub check_message: String,
@@ -249,12 +266,33 @@ pub fn parse_job(v: &Value) -> Option<Job> {
     })
 }
 
+/// A waiting release's notes: entries without a version or a titled change are skipped, as are changes without a
+/// title.
+fn parse_notes(v: &Value) -> Vec<ReleaseNote> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| {
+            let version = opt_text(&n["version"])?;
+            let changes: Vec<String> =
+                n["changes"].as_array().into_iter().flatten().filter_map(|c| opt_text(&c["title"])).collect();
+            (!changes.is_empty()).then_some(ReleaseNote { version, changes })
+        })
+        .collect()
+}
+
+/// `auto_update.check_hours`, or the default when it's missing or not one of [`CHECK_HOURS`].
+fn parse_check_hours(v: &Value) -> u32 {
+    v.as_u64().and_then(|h| CHECK_HOURS.into_iter().find(|c| u64::from(*c) == h)).unwrap_or(DEFAULT_CHECK_HOURS)
+}
+
 fn parse_progress(v: &Value) -> Option<Progress> {
     let state =
         v["state"].as_str().filter(|s| ["running", "succeeded", "failed", "interrupted", "handed_off"].contains(s))?;
     let steps: Vec<String> = v["steps"].as_array().into_iter().flatten().filter_map(opt_text).collect::<Vec<_>>();
     let index = v["index"].as_u64().map(|i| i as usize).filter(|i| *i <= steps.len()).unwrap_or(0);
-    let origin = v["origin"].as_str().filter(|o| ["ssh", "usb", "automatic", "firmware_update"].contains(o));
+    let origin =
+        v["origin"].as_str().filter(|o| ["ssh", "usb", "automatic", "update_now", "firmware_update"].contains(o));
     Some(Progress {
         state: state.into(),
         origin: origin.map(String::from),
@@ -305,6 +343,7 @@ pub fn parse(v: &Value) -> Option<Status> {
         experimental: opt_bool(&auto["experimental"]),
         source_checked: opt_bool(&auto["source_checked"]),
         window,
+        check_hours: parse_check_hours(&auto["check_hours"]),
         checked_at: opt_time(&check["at"]),
         check_at_text: opt_text(&check["at"]),
         check_result: opt_text(&check["result"]),
@@ -325,6 +364,8 @@ pub fn parse(v: &Value) -> Option<Status> {
                     current: opt_text(&p["current"]),
                     board: opt_text(&p["board"]),
                     reinstall: p["reinstall"] == Value::Bool(true),
+                    notes: if kind == "release" { parse_notes(&p["notes"]) } else { Vec::new() },
+                    notes_url: if kind == "release" { opt_text(&p["notes_url"]) } else { None },
                 })
             })
             .collect(),
@@ -528,6 +569,13 @@ impl Status {
         let dev = self.channel.as_deref() == Some("dev");
         (self.check_result.as_deref() == Some("failed") && (!dev || self.experimental.is_some()))
             .then(|| self.check_message.clone())
+    }
+
+    /// What's changed in the waiting release, newest release first, and the page with the changes they leave out.
+    /// None when no release waits or its notes are unknown.
+    pub fn release_notes(&self) -> Option<(&[ReleaseNote], Option<&str>)> {
+        let release = self.pending.iter().find(|p| p.kind == "release" && !p.notes.is_empty())?;
+        Some((&release.notes, release.notes_url.as_deref()))
     }
 
     /// What's waiting, one line each, as VO UI's `waitingText`.
@@ -954,6 +1002,30 @@ fn reasons(
         .join(" ")
 }
 
+/// How often the update check asks GitHub, as Settings → Updates' choice names it. Hours not offered read as the
+/// default's.
+pub fn check_hours_label(hours: u32, language: Language) -> &'static str {
+    match hours {
+        1 => language.select("Every hour", "Каждый час"),
+        12 => language.select("Every 12 hours", "Каждые 12 часов"),
+        24 => language.select("Once a day", "Раз в день"),
+        168 => language.select("Once a week", "Раз в неделю"),
+        720 => language.select("Once a month", "Раз в месяц"),
+        _ => language.select("Every 6 hours", "Каждые 6 часов"),
+    }
+}
+
+/// A refused or failed save of how often to check, with the service's reason.
+pub fn check_hours_error(error: &str, language: Language) -> String {
+    match language {
+        Language::English => format!("Couldn't save how often to check: {error}"),
+        Language::Hungarian => format!("Nem sikerült menteni a keresés gyakoriságát: {error}"),
+        Language::Russian => format!("Не удалось сохранить частоту проверки: {error}"),
+        Language::Chinese => format!("无法保存检查频率：{error}"),
+        Language::Japanese => format!("確認間隔を保存できませんでした: {error}"),
+    }
+}
+
 /// A failed request's text: the service's `error`, else its status.
 pub fn error_text(status: u16, body: &Value) -> String {
     opt_text(&body["error"]).unwrap_or_else(|| if status == 0 { "No answer".into() } else { format!("{status}") })
@@ -1141,6 +1213,9 @@ pub fn origin_text(origin: Option<&str>, language: Language) -> &'static str {
         (Language::Hungarian, Some("automatic")) => "Automatikusan indult",
         (Language::English, Some("automatic")) => "Started by automatic updates",
         (Language::Russian, Some("automatic")) => "Запущено автоматическим обновлением",
+        (Language::Hungarian, Some("update_now")) => "A Frissítés most gombbal indítva",
+        (Language::English, Some("update_now")) => "Started from Update now",
+        (Language::Russian, Some("update_now")) => "Запущено кнопкой «Обновить сейчас»",
         (Language::Hungarian, Some("firmware_update")) => "Folytatás a QIDI firmware-frissítés után",
         (Language::English, Some("firmware_update")) => "Continuing after the QIDI firmware update",
         (Language::Russian, Some("firmware_update")) => "Продолжение после обновления прошивки QIDI",
@@ -1150,6 +1225,8 @@ pub fn origin_text(origin: Option<&str>, language: Language) -> &'static str {
         (Language::Japanese, Some("usb")) => "USB ドライブから開始",
         (Language::Chinese, Some("automatic")) => "由自动更新启动",
         (Language::Japanese, Some("automatic")) => "自動アップデートで開始",
+        (Language::Chinese, Some("update_now")) => "通过“立即更新”启动",
+        (Language::Japanese, Some("update_now")) => "「今すぐアップデート」から開始",
         (Language::Chinese, Some("firmware_update")) => "在 QIDI 固件更新后继续",
         (Language::Japanese, Some("firmware_update")) => "QIDI ファームウェアのアップデート後に続行",
         (Language::Hungarian, _) => "Valve Oil telepítő",
@@ -1312,6 +1389,60 @@ mod tests {
         assert_eq!(s.checked_at, Some(1796551200.0));
         assert!(!s.update_now_view().offered);
         assert!(parse(&json!({"schema": 2})).is_none());
+    }
+
+    #[test]
+    fn how_often_to_check_reads_unknown_hours_as_six() {
+        assert_eq!(status(json!({})).check_hours, DEFAULT_CHECK_HOURS, "missing, from an older status service");
+        for (hours, read) in [(json!(1), 1), (json!(168), 168), (json!(720), 720), (json!(5), 6), (json!("24"), 6)] {
+            let auto = json!({"enabled": true, "experimental": false, "check_hours": hours});
+            assert_eq!(status(json!({ "auto_update": auto })).check_hours, read, "{hours}");
+        }
+        assert_eq!(check_hours_label(24, Language::English), "Once a day");
+        assert_eq!(check_hours_label(0, Language::English), "Every 6 hours");
+        assert_eq!(check_hours_label(168, Language::Russian), "Раз в неделю");
+        assert_eq!(check_hours_label(720, Language::Hungarian), "Havonta");
+        assert_eq!(check_hours_label(12, Language::Chinese), "每 12 小时");
+        assert_eq!(check_hours_label(1, Language::Japanese), "1時間ごと");
+    }
+
+    #[test]
+    fn a_waiting_releases_notes_read_newest_first_without_their_links() {
+        let url = "https://github.com/thelegendtubaguy/valve-oil/compare/v26.12.06.1...v26.12.22.1";
+        let s = status(json!({"pending": [
+            {"kind": "firmware", "version": "01.01.08.01", "notes": [{"version": "x", "changes": [{"title": "y"}]}],
+             "notes_url": url},
+            {"kind": "release", "version": "26.12.22.1", "current": "26.12.06.1", "notes_url": url, "notes": [
+                {"version": "26.12.22.1", "changes": [
+                    {"title": "Lower the install memory floor",
+                     "url": "https://github.com/thelegendtubaguy/valve-oil/pull/851"},
+                    {"title": "A hand-written line", "url": null},
+                    {"title": "", "url": null},
+                    {"url": "https://github.com/thelegendtubaguy/valve-oil/pull/1"}]},
+                {"version": "26.12.21.1", "changes": []},
+                {"changes": [{"title": "No version"}]},
+                {"version": "26.12.20.1", "changes": [{"title": "Older"}]}]}]}));
+        assert_eq!(s.pending[0].notes, Vec::new(), "only a release has notes");
+        assert_eq!(s.pending[0].notes_url, None);
+        let (notes, more) = s.release_notes().unwrap();
+        assert_eq!(
+            notes,
+            [
+                ReleaseNote {
+                    version: "26.12.22.1".into(),
+                    changes: vec!["Lower the install memory floor".into(), "A hand-written line".into()],
+                },
+                ReleaseNote { version: "26.12.20.1".into(), changes: vec!["Older".into()] },
+            ]
+        );
+        assert_eq!(more, Some(url));
+
+        // From an older status service, unknown, or none: nothing to show.
+        let release = json!({"kind": "release", "version": "26.12.22.1"});
+        assert_eq!(status(json!({ "pending": [release] })).release_notes(), None);
+        let release = json!({"kind": "release", "version": "26.12.22.1", "notes": [], "notes_url": null});
+        assert_eq!(status(json!({ "pending": [release] })).release_notes(), None);
+        assert_eq!(status(json!({})).release_notes(), None);
     }
 
     #[test]

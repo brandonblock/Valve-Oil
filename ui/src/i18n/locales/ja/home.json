@@ -114,6 +114,14 @@
     "discard_title": "この印刷を破棄しますか？",
     "discard_body": "ここでもプリンター画面でも、この印刷の再開は今後提案されなくなります。"
   },
+  "schedule": {
+    "title": "予約印刷",
+    "starts": "{{time}} に開始",
+    "cancel": "予約をキャンセル",
+    "not_started": "{{file}} は {{time}} に開始されませんでした。",
+    "print_started": "先に別の印刷が開始されました。",
+    "missed": "その時刻にプリンターの電源が切れていたか、Klipper が停止していました。"
+  },
   "recent": {
     "title": "最近のファイル",
     "all": "すべてのファイル",

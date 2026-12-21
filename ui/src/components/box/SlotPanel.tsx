@@ -9,11 +9,12 @@ import { Notice } from '../ui'
 import { SLOT_SPOOL } from './BoxUnits'
 import { send } from '../control/common'
 import { WriteTagIcon } from '../WriteTagIcon'
-import { boxCommands, externalIdle, externalSpoolLoads, qidiBoxSlotLabel, runoutText, shownButtons, slotActions, slotOverline, QIDI_BOX_EXTERNAL_SLOT, type BoxState, type QidiBoxSlot } from '../../state/box'
+import { boxCommands, externalIdle, externalSpoolLoads, qidiBoxSlotLabel, runoutText, shownButtons, slotActions, slotOverline, slotTagLabel, QIDI_BOX_EXTERNAL_SLOT, type BoxState, type QidiBoxSlot } from '../../state/box'
 import { usePrinter } from '../../state/printer'
 import { backupSource } from '../../state/runout'
 import { BackupButton } from './BackupDialog'
 import { FilamentDialog } from './FilamentDialog'
+import { TagChip } from './TagChip'
 import { t } from '../../i18n'
 import { record } from '../../lib/json'
 
@@ -162,11 +163,13 @@ export function SlotPanel({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
   const filament = !slot.present ? t('box.empty') : name ? (slot.vendor && !name.toLowerCase().startsWith(slot.vendor.toLowerCase()) ? `${slot.vendor} ${name}` : name) : t('box.unknown_filament')
   // A saved backup order comes before the runout setting, Pause included. Without one, Pause shows no line.
   const runout = backups ?? runoutText(box, slot)
+  // The format of the NFC tag the spool was read from, which a gold chip beside its name marks and its line names.
+  const tag = box.slotTags[slot.index]
   const details: { key: string; icon?: React.ReactNode; text: string; cls?: string }[] = [
     ...(slot.present && slot.minTemp != null && slot.maxTemp != null ? [{ key: 'nozzle', text: t('box.slot.nozzle_temps', { min: slot.minTemp, max: slot.maxTemp }) }] : []),
     ...(slot.present && slot.boxMaxTemp != null && slot.boxMaxTemp > 0 ? [{ key: 'heat', icon: <Flame size={12} />, text: t('box.slot.heat_up_to', { temp: slot.boxMaxTemp }) }] : []),
     ...(slot.reading ? [{ key: 'rfid', icon: <Nfc size={12} />, text: t('box.slot.reading'), cls: 'text-accent-ink' }] : []),
-    ...(box.fromTag[slot.index] && !slot.reading ? [{ key: 'tag', icon: <Tag size={12} />, text: t('box.slot.from_tag'), cls: 'text-accent-ink' }] : []),
+    ...(slot.reading ? [] : tag ? [{ key: 'tag', text: slotTagLabel(tag), cls: 'text-accent-ink' }] : box.fromTag[slot.index] ? [{ key: 'tag', icon: <Tag size={12} />, text: t('box.slot.from_tag'), cls: 'text-accent-ink' }] : []),
     ...(slot.present && isBox && runout ? [{ key: 'runout', icon: <RefreshCw size={12} />, text: runout }] : []),
   ]
   return (
@@ -176,15 +179,19 @@ export function SlotPanel({ box, slot }: { box: BoxState; slot: QidiBoxSlot }) {
         <Spool slot={idle ? { ...slot, present: false } : slot} size={SLOT_SPOOL} label={false} loaded={box.loadedSlot === slot.index} />
         <div className="min-w-0 flex-1">
           <div className="section-label truncate">{slotOverline(box, slot)}</div>
-          {/* The filament's name is its edit button: material, brand, and color. */}
-          {box.canEditFilament && slot.present ? (
-            <button type="button" className="sp-edit" disabled={!slotActions(box, slot).edit} onClick={() => setEditOpen(true)} title={t('box.slot.change_filament')}>
-              <span className={`truncate ${idle ? 'text-ink-3' : ''}`}>{filament}</span>
-              <Pencil size={15} />
-            </button>
-          ) : (
-            <div className={`truncate text-[18px] font-bold ${slot.present && name && !idle ? '' : 'text-ink-3'}`}>{filament}</div>
-          )}
+          {/* The filament's name is its edit button: material, brand, and color. The tag chip follows it, outside the
+              button, which hides its own icons while it's disabled. */}
+          <div className="flex min-w-0 items-center gap-2">
+            {box.canEditFilament && slot.present ? (
+              <button type="button" className="sp-edit min-w-0" disabled={!slotActions(box, slot).edit} onClick={() => setEditOpen(true)} title={t('box.slot.change_filament')}>
+                <span className={`truncate ${idle ? 'text-ink-3' : ''}`}>{filament}</span>
+                <Pencil size={15} />
+              </button>
+            ) : (
+              <div className={`min-w-0 truncate text-[18px] font-bold ${slot.present && name && !idle ? '' : 'text-ink-3'}`}>{filament}</div>
+            )}
+            {tag && <TagChip format={tag} size={16} />}
+          </div>
         </div>
         <TagButtons box={box} slot={slot} onWrite={() => setTagOpen(true)} />
       </div>

@@ -17,7 +17,7 @@ import time
 import urllib.request
 from dataclasses import dataclass, field, replace
 
-from . import board_firmware, firmware_update, qidi_package, valve_oil_status
+from . import board_firmware, firmware_update, qidi_package, release_notes, valve_oil_status
 from .auto_update import installed_release, newer_release, older_release
 from .board_firmware import (
     CURRENT,
@@ -114,8 +114,9 @@ def discover(paths, *, enrolled: bool, latest_version: str | None, reconciliatio
     release_changed = release_changed and not older
     reconciliation_required = reconciliation_required and not older
     if newer:
+        notes, notes_url = release_notes.notes_for(paths, installed=installed_version or bundle, latest=latest_version)
         item = PendingItem(kind=valve_oil_status.RELEASE, version=latest_version, current=installed_version,
-                           source_change=source_change)
+                           source_change=source_change, notes=notes, notes_url=notes_url)
     elif reconciliation_required:
         # Valve Oil is no longer installed as this release installs it, such as after QIDI's package cleaned the config:
         # this release is installed again. Marked, so readers don't take it for a release the printer already runs.
@@ -157,7 +158,7 @@ def _assess_boards(paths, *, manifest, printer, firmware, urlopen, resolve_usb):
     kinds = {name: "box" if name.startswith("box") else name for name in names}
     manifests = {kind: load_board_manifest(paths.bundle_root, kind, printer) for kind in set(kinds.values())}
     pinned = {kind: pinned_board_image(paths.bundle_root, printer, kind) for kind in manifests}
-    versions = board_firmware.reported_versions(paths, names, urlopen)
+    versions = board_firmware.klipper_versions(paths, names, urlopen, boxes)
     previous = load_board_admission(paths)
     held = held_boxes(paths, manifest.package.version)
     findings = []
@@ -181,6 +182,13 @@ def _assess_boards(paths, *, manifest, printer, firmware, urlopen, resolve_usb):
             if state not in UNADMITTED_STATES:
                 status = replace(status, report=None, issue_url=None)
             need = NONE if state in UNADMITTED_STATES else _flash_or_wait(status, printer, firmware, paths)
+        elif version is None and box is not None and box.left_out:
+            # Left out of box.cfg, since Klipper can't use its firmware. Read it, as a Box on another version is, to see
+            # whether this release can flash it.
+            status = BoardStatus(name, UNREAD, detail=f"{box.label} is left out of box.cfg, since its firmware isn't "
+                                                      "one Klipper can use on this printer. It is read before it is "
+                                                      "updated.")
+            need = READ
         elif version is None:
             # Klipper isn't ready or doesn't see the board: what was known stays.
             status, need = prior or BoardStatus(name, UNREAD, detail="Klipper doesn't report this board."), NONE
@@ -311,14 +319,16 @@ def _printer_info(found: Findings) -> valve_oil_status.PrinterInfo:
         ethernet_port=printer.ethernet_port if printer is not None else None)
 
 
-def publish(paths, found: Findings, *, urlopen=urllib.request.urlopen) -> None:
+def publish(paths, found: Findings, *, urlopen=urllib.request.urlopen, checked_at: str | None = None) -> None:
     """Write what the check found to the status file, replacing what the last check found; drop Boxes no longer in
-    box.cfg, with their unsupported-board warnings."""
+    box.cfg, with their unsupported-board warnings. `checked_at` is when GitHub last answered, for a check that reused
+    that answer."""
     from .box_firmware import prune_unsupported
 
     valve_oil_status.record_check(paths, enrolled=found.enrolled, printer=_printer_info(found),
                                   installed_release=found.installed_release, pending=pending_items(found),
-                                  boards=status_boards(found) if found.printer is not None else None)
+                                  boards=status_boards(found) if found.printer is not None else None,
+                                  checked_at=checked_at)
     configured = {board.id for board in found.boards}
     gone = [board.id for board in valve_oil_status.load_status(paths).boards
             if board.id.startswith("box") and found.printer is not None and board.id not in configured]
@@ -361,7 +371,7 @@ def mark_failed(paths, kind: str, message: str, *, board: str | None = None) -> 
 def _refresh_closed_loop(paths, found: Findings, *, urlopen) -> None:
     """The Max 4's closed-loop drivers in the status, from the versions Klipper reports (nothing is sent to them).
     Both on the target package's version: current, which also ends a "held" a firmware update recorded once they
-    were updated from the touchscreen's firmware page. On another version with the printer already on the target
+    report it. On another version with the printer already on the target
     firmware: held, since only a firmware update sends them an image. While a firmware update is still to come they
     are left out until it has run."""
     from .closed_loop_firmware import reported_versions

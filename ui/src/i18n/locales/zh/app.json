@@ -159,7 +159,15 @@
     "mesh_load": "加载 {{name}}",
     "mesh_missing": "加载 {{name}}（未保存）",
     "polar_cooler": "Polar 冷却器",
-    "drying": "耗材正在热床上烘干。请停止烘干以进行打印。"
+    "drying": "耗材正在热床上烘干。请停止烘干以进行打印。",
+    "start_when": "开始",
+    "now": "立即",
+    "later": "稍后",
+    "date": "日期",
+    "time": "时间",
+    "schedule": "预约",
+    "replaces": "将替换已预约在 {{time}} 开始的 {{file}}。",
+    "scheduled": "{{file}} 将于 {{time}} 开始打印。"
   },
   "upload": {
     "progress": "正在上传 {{pct}}%",

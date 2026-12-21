@@ -1,5 +1,6 @@
 //! Automatic updates: the enrollment marker the update check reads, experimental updates, the update window, read in
-//! the printer's time zone (installer/runtime/update_window.py owns that file), and the builds the last check recorded.
+//! the printer's time zone, how often the check asks GitHub for a new release (installer/runtime/update_window.py owns
+//! that file), and the builds the last check recorded.
 
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -17,6 +18,9 @@ pub const SETTINGS_FILE: &str = "/home/qidi/printer_data/.vo_auto_update_setting
 pub const STATE_FILE: &str = "/home/qidi/printer_data/config/vo_auto_update_state.json";
 pub const EXPERIMENTAL_FILE: &str = "/home/qidi/printer_data/.vo_experimental_updates";
 const OUTSIDE_WINDOW: &str = "it's outside the update window";
+/// How often the update check may ask GitHub for a new release, in hours (update_window.CHECK_HOURS), and the default.
+pub const CHECK_HOURS: [i64; 6] = [1, 6, 12, 24, 168, 720];
+pub const DEFAULT_CHECK_HOURS: i64 = 6;
 /// The update feeds, and how the support issue names an install from each.
 pub const INSTALL_SOURCES: [(&str, &str); 2] = [
     ("release", "Release install command from the README"),
@@ -115,12 +119,21 @@ pub fn window_from(value: Option<&Value>) -> Result<Option<(i64, i64)>, &'static
     Ok(Some((start, end)))
 }
 
-/// The window, and the printer's time zone it is read in with where that came from.
+/// A posted `check_hours`, one of CHECK_HOURS; Err for anything else.
+pub fn check_hours_from(value: Option<&Value>) -> Result<i64, &'static str> {
+    value
+        .and_then(Value::as_i64)
+        .filter(|hours| CHECK_HOURS.contains(hours))
+        .ok_or("Expected \"check_hours\" to be 1, 6, 12, 24, 168, or 720.")
+}
+
+/// The window, the printer's time zone it is read in with where that came from, and how often the check asks GitHub.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdateSettings {
     pub window: Option<(i64, i64)>,
     pub timezone: Option<String>,
     pub timezone_source: Option<String>,
+    pub check_hours: i64,
 }
 
 impl UpdateSettings {
@@ -130,11 +143,13 @@ impl UpdateSettings {
             _ => Object::new(),
         };
         let window = window_from(data.get("window")).unwrap_or(None);
+        let check_hours = check_hours_from(data.get("check_hours")).unwrap_or(DEFAULT_CHECK_HOURS);
         let timezone = time_zone::current();
         UpdateSettings {
             window,
             timezone_source: time_zone::source(&timezone),
             timezone: Some(timezone),
+            check_hours,
         }
     }
 
@@ -151,12 +166,15 @@ impl UpdateSettings {
         map.insert("window".into(), self.window_value());
         map.insert("timezone".into(), json!(self.timezone));
         map.insert("timezone_source".into(), json!(self.timezone_source));
+        map.insert("check_hours".into(), json!(self.check_hours));
         map
     }
 
-    /// Save the window for the update check, sorted and indented as update_window.py writes the file.
+    /// Save the window and how often to ask GitHub for the update check, sorted and indented as update_window.py writes
+    /// the file.
     pub fn save(&self) -> io::Result<()> {
-        let text = pyjson::dumps_indented(&json!({"window": self.window_value()}), 2, true) + "\n";
+        let saved = json!({"window": self.window_value(), "check_hours": self.check_hours});
+        let text = pyjson::dumps_indented(&saved, 2, true) + "\n";
         replace_file(&host(SETTINGS_FILE), &text, 0o644)
     }
 
@@ -221,11 +239,21 @@ mod tests {
     }
 
     #[test]
+    fn check_hours_are_one_of_the_choices() {
+        assert_eq!(check_hours_from(Some(&json!(168))), Ok(168));
+        for value in [json!(2), json!(6.0), json!("6"), json!(true), Value::Null] {
+            assert!(check_hours_from(Some(&value)).is_err(), "{value}");
+        }
+        assert!(check_hours_from(None).is_err());
+    }
+
+    #[test]
     fn the_blocker_names_the_window_and_zone() {
         let settings = UpdateSettings {
             window: Some((2, 5)),
             timezone: None,
             timezone_source: None,
+            check_hours: DEFAULT_CHECK_HOURS,
         };
         assert_eq!(
             settings.blocker()["message"],

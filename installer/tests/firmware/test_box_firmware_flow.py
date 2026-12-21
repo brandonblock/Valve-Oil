@@ -592,6 +592,84 @@ class BoxFirmwareFlowTests(UsbBoardFlowCases, unittest.TestCase):
                 self.assertEqual(box_config.monitor().load_record(str(paths.printer_data_root)) or {},
                                  {after: 1} if appears else {})
 
+    def test_box_firmware_reads_and_flashes_a_box_left_out_of_box_cfg(self):
+        # Issue #836: the Box monitor leaves a Box whose firmware Klipper can't use out of box.cfg, so Klipper reports
+        # no version for it. box-firmware.sh still finds it, reads it with Klipper stopped, and flashes it when this
+        # release admits what it runs; then box.cfg lists it before Klipper starts again.
+        monitor = box_config.monitor()
+        by_id = temp_path("box-by-id-")
+        box1 = str(by_id / "usb-Klipper_QIDI_BOX_V2_1.2.1_B0X1-if00")
+        # A Box on QIDI's Q2 image 02.03.01.13, which lacks the auto-feed commands a Max 4's box.cfg configures.
+        before, after = (str(by_id / f"usb-Klipper_QIDI_BOX_V2_{product}_B0X2-if00") for product in ("1.1.3", "1.2.1"))
+        for path in (box1, before):
+            Path(path).write_text("")
+        paths, printer, reporter = self.fixture({"mcu_box1": "patched", "mcu_box2": "carried"},
+                                                serials={"mcu_box1": box1, "mcu_box2": before})
+        box_cfg = paths.config_root / "box.cfg"
+        box_cfg.write_text(monitor.generate([box1]))
+        bundled = paths.bundle_root / box_firmware.BUNDLED_STOCK.format(version="02.03.01.21")
+        bundled.parent.mkdir(parents=True)
+        bundled.write_bytes(printer.stock)
+        printer.seams = lambda: harness.seams(printer, resolve_usb=lambda serial: USB["mcu_box2" if "B0X2" in serial
+                                                                                     else "mcu_box1"],
+                                              usb_state=printer.usb_state)
+        boxes = box_firmware.discover_boxes(paths, resolve_usb=printer.seams()["resolve_usb"], by_id=str(by_id))
+        self.assertEqual([(box.number, box.name, box.left_out) for box in boxes],
+                         [(1, "mcu_box1", False), (2, "mcu_box2", True)])
+
+        self.assertEqual(self.execute(paths, printer, reporter, "status", by_id=str(by_id)), 0)
+        output = reporter.stream.getvalue()
+        self.assertIn("Box 2 (mcu_box2): left out of box.cfg", output)
+        self.assertIn("QIDI_BOX_V2_1.1.3", output)
+        self.assertIn("./box-firmware.sh install --box 2", output)
+        self.assertNotIn("firmware page", output)
+
+        def renamed(kwargs):  # the flash gives the Box the Valve Oil build's USB name
+            if Path(before).exists():
+                Path(before).unlink()
+                Path(after).write_text("")
+
+        printer.on_transfer = renamed
+        start, seen = printer.run, []
+
+        def run(command, **kwargs):
+            if command[-2:] == ["start", "klipper.service"]:
+                seen.append(box_cfg.read_text())
+            return start(command, **kwargs)
+
+        printer.run = run
+        # Moonraker's version under the name is never the left-out Box's. Here it would say it is current.
+        self.assertEqual(self.execute(paths, printer, reporter, "install", boxes=[2], by_id=str(by_id)), 0)
+        self.assertEqual((printer.transfers, printer.identity("mcu_box2")), ([("mcu_box2", False)], "patched"))
+        self.assertEqual(printer.states, printer.original)
+        self.assertEqual(seen, [monitor.generate([box1, after])])
+
+    def test_a_box_left_out_on_firmware_no_release_admits_gets_its_support_issue(self):
+        monitor = box_config.monitor()
+        by_id = temp_path("box-by-id-")
+        box1, box2 = (str(by_id / name) for name in ("usb-Klipper_QIDI_BOX_V2_1.2.1_B0X1-if00",
+                                                     "usb-Klipper_QIDI_BOX_V1_1.1.1_B0X2-if00"))
+        for path in (box1, box2):
+            Path(path).write_text("")
+        # "modified": an application no manifest names.
+        paths, printer, reporter = self.fixture({"mcu_box1": "patched", "mcu_box2": "modified"},
+                                                serials={"mcu_box1": box1, "mcu_box2": box2})
+        (paths.config_root / "box.cfg").write_text(monitor.generate([box1]))
+        printer.seams = lambda: harness.seams(printer, resolve_usb=lambda serial: USB["mcu_box2" if "B0X2" in serial
+                                                                                     else "mcu_box1"],
+                                              usb_state=printer.usb_state)
+        self.assertEqual(self.execute(paths, printer, reporter, "install", boxes=[2], by_id=str(by_id)), 0)
+        self.assertEqual((printer.transfers, printer.states), ([], printer.original))
+        output = reporter.stream.getvalue()
+        self.assertIn("Box 2: not changed", output)
+        self.assertIn("/issues/new?template=printer-support.yml", output.split()[-1])
+        # Fluidd's and Valve Oil UI's warning for it stays while it is connected and left out, as for a Box in box.cfg.
+        report = paths.printer_data_root / "logs/vo_box_firmware_box2.json"
+        self.assertTrue(report.exists())
+        with patch.object(monitor, "SERIAL_BY_ID", str(by_id)):
+            box_firmware.prune_unsupported(paths, box_firmware.discover_boxes(paths))
+        self.assertTrue(report.exists())
+
     def test_box_firmware_script_arguments(self):
         self.assertEqual(parse_args(["box-firmware", "install", "--box", "1"]).box, [1])
         for argv in (["box-firmware"], ["box-firmware", "install", "--yes"], ["install", "--box", "1"], ["install", "install"]):
@@ -1206,7 +1284,9 @@ class BoardAdmissionTests(unittest.TestCase):
         self.assertEqual([call[0] for call in calls], ["thr"])
         warning = json.loads((paths.printer_data_root / "logs/vo_box_firmware_box1.json").read_text())
         self.assertTrue(warning["issue_url"].startswith(board_firmware.ISSUE_FORM))
-        self.assertIn("touchscreen's firmware page", warning["note"])
+        # QIDI's touchscreen app, whose firmware page would update it, doesn't run while Valve Oil is installed (#836).
+        self.assertIn("once a release supports what it runs", warning["note"])
+        self.assertNotIn("firmware page", warning["note"])
 
     def test_qidi_predecessor_is_admitted_and_replaced_only_once_the_printer_runs_the_target_firmware(self):
         # Max 4 01.01.06.03, and the first of QIDI's two 01.01.06.04 packages, carry mainboard 02.01.01.11.
@@ -1431,6 +1511,33 @@ class BoardAdmissionTests(unittest.TestCase):
         pending = {item.board: item for item in valve_oil_status.load_status(paths).pending}
         return flashed, pending
 
+    def test_update_check_reads_a_box_left_out_of_box_cfg_and_flashes_it_only_when_enrolled(self):
+        # Issue #836: Klipper has no Box the Box monitor left out of box.cfg, so the check can't go by the version
+        # Klipper reports. It reads the Box as it reads one on another version, and flashes it when this release can.
+        paths, printer, reporter = self.fixture({"thr": ("admitted", "patched"), "mcu": ("admitted", "patched"),
+                                                 "box1": ("admitted", "patched")}, existing=True)
+        self.deliver(paths, printer, reporter, *self.preflight(paths, printer, reporter))
+        monitor = box_config.monitor()
+        by_id = temp_path("box-by-id-")
+        box1 = str(by_id / "usb-Klipper_QIDI_BOX_V2_1.2.1_B0X1-if00")
+        # A Box on QIDI's Q2 image 02.03.01.13, which a Max 4's box.cfg can't list.
+        box2 = str(by_id / "usb-Klipper_QIDI_BOX_V2_1.1.3_B0X2-if00")
+        for path in (box1, box2):
+            Path(path).write_text("")
+        (paths.config_root / "box.cfg").write_text(monitor.generate([box1]))
+        printer.boards["box2"] = ("admitted", "02.03.01.13")
+        self.seams = lambda printer: harness.seams(printer, resolve_usb=lambda serial: BOARD_USB[
+            "box2" if "B0X2" in serial else "box1" if "B0X1" in serial else "mcu"])
+        with patch.object(monitor, "SERIAL_BY_ID", str(by_id)):
+            reads, stops = len(printer.snapshots), printer.stops
+            flashed, pending = self.update_check(paths, printer, reporter, enrolled=False)
+            self.assertEqual((flashed, len(printer.snapshots), printer.stops), ([], reads, stops))
+            self.assertEqual(set(pending), {"box2"})
+            box = next(board for board in valve_oil_status.load_status(paths).boards if board.id == "box2")
+            self.assertIn("left out of box.cfg", box.detail)
+            flashed, pending = self.update_check(paths, printer, reporter, enrolled=True)
+            self.assertEqual((flashed, printer.snapshots[reads:]), ([2], ["box2"]))
+
     def test_update_check_brings_boxes_connected_between_releases_to_their_firmware_only_when_enrolled(self):
         paths, printer, reporter = self.fixture({"thr": ("admitted", "patched"), "mcu": ("admitted", "patched"),
                                                  "box1": ("admitted", "patched")}, existing=True)
@@ -1550,7 +1657,9 @@ class BoardAdmissionTests(unittest.TestCase):
         self.assertEqual((printer.snapshots[reads:], printer.states), (["box1"], printer.original))
         output = reporter.stream.getvalue()
         self.assertNotIn("SECRETSERIAL", output)
-        self.assertIn("touchscreen's firmware page", output)
+        # QIDI's touchscreen app, whose firmware page would update it, doesn't run while Valve Oil is installed (#836).
+        self.assertIn("once a release supports what it runs", output)
+        self.assertNotIn("firmware page", output)
         link = output.split()[-1]
         self.assertLessEqual(len(link), board_firmware.MAX_ISSUE_URL)
         fields = parse_qs(urlsplit(link).query)
@@ -1562,17 +1671,17 @@ class BoardAdmissionTests(unittest.TestCase):
         # Box is no longer listed as waiting.
         warning = json.loads((paths.printer_data_root / "logs/vo_box_firmware_box1.json").read_text())
         self.assertEqual(warning["issue_url"], link)
-        self.assertIn("touchscreen's firmware page", warning["note"])
+        self.assertIn("once a release supports what it runs", warning["note"])
         status = valve_oil_status.load_status(paths)
         box = next(board for board in status.boards if board.id == "box1")
         self.assertEqual((box.state, box.issue_url), ("unrecognized_firmware", link))
-        self.assertIn("touchscreen's firmware page", box.detail)
+        self.assertIn("once a release supports what it runs", box.detail)
         self.assertNotIn("box1", {item.board for item in status.pending})
         # Update checks don't stop the printer to read it again.
         reads, stops = len(printer.snapshots), printer.stops
         flashed, pending = self.update_check(paths, printer, reporter, enrolled=True)
         self.assertEqual((flashed, pending, len(printer.snapshots), printer.stops), ([], {}, reads, stops))
-        # Updated from the touchscreen and flashed, it is current at once, and its warning goes.
+        # Once a release admits it and flashes it, it is current at once, and its warning goes.
         printer.boards["box1"] = ("admitted", "patched")
         box_firmware_sh("install")
         self.assertFalse((paths.printer_data_root / "logs/vo_box_firmware_box1.json").exists())

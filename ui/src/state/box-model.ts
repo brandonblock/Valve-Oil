@@ -74,6 +74,8 @@ export type BoxState = {
   canWriteTag: boolean
   /** Slots whose filament the Box set from the spool's RFID tag. */
   fromTag: Record<number, boolean>
+  /** The format of the NFC tag each slot's spool was read from (vo_box_rfid's slot_tags), keyed by slot with filament. */
+  slotTags: Record<number, SlotTagFormat>
   /** Tool names (T0…) mapped to each slot. */
   toolsBySlot: Record<number, string[]>
   /** QIDI defines T0–T15 whatever Boxes are connected, so tool buttons follow the Box instead. */
@@ -186,6 +188,9 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     const info = qidiBoxSlotFilament(st, slot.index)
     if (slot.present && Number(info?.info_from_rfid) === 1) fromTag[slot.index] = true
   }
+  const tagged = slotTags(st.vo_box_rfid)
+  const presentTags: Record<number, SlotTagFormat> = {}
+  for (const slot of slots) if (slot.present && tagged[slot.index]) presentTags[slot.index] = tagged[slot.index]
   return {
     boxCount,
     hasController,
@@ -222,6 +227,7 @@ export function deriveBox(s: PrinterState, lists: Lists): BoxState {
     canCut: hasCommand(commands, 'VO_CUT_FILAMENT'),
     canWriteTag: hasCommand(commands, 'VO_BOX_RFID_WRITE') && hasController && !!lists.database?.length,
     fromTag,
+    slotTags: presentTags,
     toolsBySlot,
     managesTools: variables.box_count != null || hasController,
     // T_MANAGER does nothing while the Box is off.
@@ -456,13 +462,102 @@ export function tagSets(format: TagFormat, written: string, result?: { reads_as?
   return result.reads_as ?? null
 }
 
+/**
+ * The format of the NFC tag a Box slot's spool was read from, as vo_box_rfid's slot_tags names it. A QIDI tag that also
+ * carries a filament name (`qidi+name`) is QIDI's, and a format this list doesn't know is a generic NFC tag (`nfc`).
+ */
+export type SlotTagFormat = 'qidi' | 'openspool' | 'bambu' | 'creality' | 'anycubic' | 'elegoo' | 'tigertag' | 'opentag3d' | 'nfc'
+
+// Each format's name, the same in every language.
+const SLOT_TAG_NAMES: Record<Exclude<SlotTagFormat, 'nfc'>, string> = {
+  qidi: 'QIDI',
+  openspool: 'OpenSpool',
+  bambu: 'Bambu Lab',
+  creality: 'Creality',
+  anycubic: 'Anycubic',
+  elegoo: 'Elegoo',
+  tigertag: 'TigerTag',
+  opentag3d: 'OpenTag3D',
+}
+
+/** A slot_tags value as a format, or null when it names none. */
+export function slotTagFormat(layout: unknown): SlotTagFormat | null {
+  if (typeof layout !== 'string' || !layout) return null
+  if (layout === 'qidi+name') return 'qidi'
+  return Object.hasOwn(SLOT_TAG_NAMES, layout) ? (layout as SlotTagFormat) : 'nfc'
+}
+
+/** The format of each slot's tag in vo_box_rfid's slot_tags (`"slot<N>"`, N from 0 to 15), keyed by slot. */
+export function slotTags(rfid: unknown): Record<number, SlotTagFormat> {
+  const out: Record<number, SlotTagFormat> = {}
+  for (const [key, layout] of Object.entries(record(record(rfid).slot_tags))) {
+    const slot = /^slot(\d{1,2})$/.exec(key)
+    const format = slotTagFormat(layout)
+    if (slot && Number(slot[1]) < 16 && format) out[Number(slot[1])] = format
+  }
+  return out
+}
+
+/** A tag format's name, or null for a generic NFC tag. */
+export const slotTagName = (format: SlotTagFormat): string | null => (format === 'nfc' ? null : SLOT_TAG_NAMES[format])
+
+/** What a slot's tag mark says: that its filament was set from the spool's tag, and the tag's format when it has one. */
+export function slotTagLabel(format: SlotTagFormat): string {
+  const name = slotTagName(format)
+  return name ? t('box.slot_tag.read', { format: name }) : t('box.slot.from_tag')
+}
+
+/**
+ * A QIDI Box spool whose blank tag Valve Oil asks about (vo_box_rfid's blank_tags): QIDI's read of the slot found no
+ * tag it accepts while a blank tag came past the reader. `tag` names the tag. A question is open until the operator
+ * answers it with a filament or asks never to be asked about that tag again.
+ */
+export type BlankTagQuestion = { slot: number; label: string; tag: string }
+
+/** The Box's blank tag questions not yet answered, in slot order. An answered one names its filament. */
+export function blankTagQuestions(rfid: unknown): BlankTagQuestion[] {
+  const entries = record(rfid).blank_tags
+  const out: BlankTagQuestion[] = []
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const { slot, label, tag, filament } = record(entry)
+    if (typeof filament === 'string' && filament) continue
+    if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot > 15 || typeof tag !== 'string' || !tag) continue
+    out.push({ slot, label: typeof label === 'string' && label ? label : qidiBoxSlotLabel(slot), tag })
+  }
+  return out.sort((a, b) => a.slot - b.slot)
+}
+
+/** A blank tag question's key among those put off for now: its slot and tag, so another spool in the slot asks again. */
+export const blankTagKey = (q: Pick<BlankTagQuestion, 'slot' | 'tag'>) => `${q.slot}:${q.tag}`
+
+/**
+ * The blank tag question to ask now: the first open one not put off in this browser session (`notNow`, by
+ * blankTagKey), once Klipper is ready and has VO_BOX_RFID_BLANK_TAG to answer it with, on a slot whose filament can be
+ * set now, as the VO screen asks: with the Box free, or a spare slot while printing. Null when there's none.
+ */
+export function blankTagQuestion(
+  s: Pick<PrinterState, 'conn' | 'klippy' | 'commands' | 'status'>,
+  notNow: readonly string[],
+  box: Pick<BoxState, 'busy' | 'spareSlots' | 'hasController'>,
+): BlankTagQuestion | null {
+  if (s.conn !== 'open' || s.klippy !== 'ready' || !hasCommand(s.commands, 'VO_BOX_RFID_BLANK_TAG') || !box.hasController) return null
+  return blankTagQuestions(s.status.vo_box_rfid).find((q) => !notNow.includes(blankTagKey(q)) && (!box.busy || box.spareSlots.includes(q.slot))) ?? null
+}
+
+// A tag's colors as box_rfid.py's COLORS takes them: RRGGBB, upper case, comma separated.
+const tagColors = (colors: string[]) => colors.map((c) => c.replace('#', '').toUpperCase()).join(',')
+
 export const boxCommands = {
   load: (box: BoxState, slot: number) => (box.hasController ? gcode`LOAD_FILAMENT_CONTROL SLOT=${slot}` : gcode`E_LOAD slot=${slot}`),
   unload: (box: BoxState, slot: number) => (box.hasController ? gcode`UNLOAD_FILAMENT_CONTROL SLOT=${slot}${cold(box)}` : gcode`E_UNLOAD slot=${slot}`),
   eject: (box: BoxState, slot: number) => (box.spareSlots.includes(slot) ? gcode`VO_BOX_SLOT_EJECT SLOT=${slot}` : box.hasController ? gcode`EJECT_FILAMENT_CONTROL SLOT=${slot}${cold(box)}` : gcode`E_BOX slot=${slot}`),
   rfid: (box: BoxState, slot: number) => (box.hasController ? gcode`READ_RFID SLOT=${slot}` : gcode`RFID_READ SLOT=slot${slot}`),
   writeTag: (slot: number, filamentId: string, colors: string[], format: TagFormat = 'qidi') =>
-    gcode`VO_BOX_RFID_WRITE SLOT=${slot} FILAMENT=${filamentId} COLORS=${colors.map((c) => c.replace('#', '').toUpperCase()).join(',')}` + (format === 'openspool' ? ' FORMAT=OPENSPOOL' : ''),
+    gcode`VO_BOX_RFID_WRITE SLOT=${slot} FILAMENT=${filamentId} COLORS=${tagColors(colors)}` + (format === 'openspool' ? ' FORMAT=OPENSPOOL' : ''),
+  /** Answers a slot's blank tag question: sets the slot now, and writes the tag the next time it comes past the reader. */
+  blankTag: (slot: number, filamentId: string, colors: string[]) => gcode`VO_BOX_RFID_BLANK_TAG SLOT=${slot} FILAMENT=${filamentId} COLORS=${tagColors(colors)}`,
+  /** Never asks about the slot's blank tag again. */
+  ignoreBlankTag: (slot: number) => gcode`VO_BOX_RFID_BLANK_TAG SLOT=${slot} IGNORE=1`,
   cut: () => 'VO_CUT_FILAMENT',
   jog: (slot: number, mm: number) => gcode`VO_BOX_SLOT_JOG SLOT=${slot} DISTANCE=${mm}`,
   retry: () => 'FLOW_RETRY',

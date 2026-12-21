@@ -156,7 +156,6 @@
       "unrecognized_firmware": "Ismeretlen firmware",
       "unrecognized_bootloader": "Még nem támogatott",
       "held": "QIDI firmware maradt",
-      "touchscreen": "Frissítés az érintőkijelzőről",
       "unknown": "Nincs ellenőrizve"
     },
     "note": {
@@ -165,7 +164,7 @@
       "unrecognized_firmware": "A vezérlőn ismeretlen firmware fut, ezért a Valve Oil változatlanul hagyja. Nyiss hibajegyet a későbbi támogatáshoz.",
       "unknown": "A Valve Oil még nem tudta kiolvasni a vezérlő firmware-ét.",
       "held_box": "Ez a Box visszakapta a QIDI firmware-ét. A következő Valve Oil-kiadás telepítéséig így marad.",
-      "held_closed_loop": "A Valve Oil változatlanul hagyta a zárt hurkú motorvezérlőket. Frissítsd őket a kijelző firmware-lapján.",
+      "held_closed_loop": "A Valve Oil változatlanul hagyta a zárt hurkú motorvezérlőket. Ha frissülniük kellett volna, nyiss hibajegyet.",
       "held": "A Valve Oil ezt a vezérlőfirmware-t változatlanul hagyja.",
       "after_firmware": "A Valve Oil ugyanebben a frissítésben, közvetlenül a QIDI firmware után frissíti a vezérlőt.",
       "after_firmware_version": "A Valve Oil ugyanebben a frissítésben, közvetlenül a QIDI {{version}} firmware után frissíti a vezérlőt."
@@ -185,12 +184,14 @@
       "ssh": "SSH-ról indítva",
       "usb": "USB-ről indítva",
       "automatic": "Automatikusan indult",
+      "update_now": "A Frissítés most gombbal indítva",
       "firmware_update": "Folytatás a QIDI firmware-frissítés után"
     },
     "origin_short": {
       "ssh": "SSH-n keresztül",
       "usb": "USB-meghajtóról",
       "automatic": "automatikus frissítéssel",
+      "update_now": "a Frissítés most gombbal",
       "firmware_update": "a QIDI firmware frissítése után"
     },
     "installer": "Valve Oil telepítő",
@@ -207,6 +208,7 @@
     "ran": "Futási idő: {{time}}",
     "dont_turn_off": "Ne kapcsold ki a nyomtatót! A Klipper és a Moonraker telepítés közben újraindul, így a kapcsolat rövid időre megszakadhat.",
     "interrupted_body": "A telepítő idő előtt leállt, például az SSH-kapcsolat megszakadása miatt. Futtasd újra a befejezéshez.",
+    "interrupted_finish": "A telepítő idő előtt leállt. Befejezéshez válaszd a Frissítés most gombot vagy futtasd a Valve Oil telepítőjét.",
     "failed_body": "A naplóban megtalálod a hiba okát és a nyomtató állapotát.",
     "view_log": "Napló megtekintése"
   },
@@ -263,5 +265,20 @@
     "attach": "Beküldés előtt húzd a ZIP-et a <b>Logs and files</b> mezőbe.",
     "reminder": "A csomag csatolásáig automatikus emlékeztető érkezik.",
     "open": "Hibajegy megnyitása a GitHubon"
+  },
+  "check_hours": {
+    "title": "Frissítések keresése",
+    "every_hour": "Óránként",
+    "every_6_hours": "6 óránként",
+    "every_12_hours": "12 óránként",
+    "once_a_day": "Naponta",
+    "once_a_week": "Hetente",
+    "once_a_month": "Havonta",
+    "error": "Nem sikerült menteni a keresés gyakoriságát: {{error}}"
+  },
+  "notes": {
+    "title": "Változások",
+    "release": "Valve Oil {{version}}",
+    "more": "Az összes változás a GitHubon"
   }
 }

@@ -66,6 +66,8 @@ T4 not run: QIDI's tool change runs only during a print. To load a slot, use Loa
 
 Box heater targets go up to 65 °C, the Box's advertised maximum. A higher target from the console, a macro, or a print file heats to 65 °C, and the console says so.
 
+The heater's plate runs much hotter than the Box air, and Klipper stops the printer, and any print, if the plate passes 130 °C. Above 110 °C the heater runs at reduced power until the plate cools, so the Box takes longer to heat, and a printer warning says so. This can happen heating to 65 °C. If it happens at a lower temperature, check that the Box fan runs and nothing covers its vents.
+
 ### Drying
 
 Drying is Box heat that turns off after a time. Open the Box heater from the Box card in Valve Oil UI or the VO screen's Box tab, set the temperature, and pick how long under **Turn off after**. While it heats you can change the temperature, change the time, or clear it so the heat stays on. Every screen shows the time left, Fluidd's Box card included.
@@ -314,9 +316,21 @@ With the [Valve Oil Box firmware](firmware.md#qidi-box-firmware), which the inst
 - A tag sets the slot to that brand's filament in QIDI's list, such as **Anycubic PLA High Speed**, **Elegoo Rapid PLA+**, **Bambu PLA Basic**, or **Creality Hyper PLA**. If the list has no such filament, the slot gets the brand's plain filament of that type, then Generic's, then QIDI's. A two-color Bambu Lab spool sets both colors. TigerTag, OpenTag3D, and OpenSpool tags name their brand, so a TigerTag spool from Polymaker sets the Polymaker filament. An OpenSpool tag with no brand sets Generic's filament of its type. A filament you added yourself with the same name is used instead of this project's.
 - Creality, TigerTag, OpenTag3D, and OpenSpool support follows their published formats and hasn't been tried on real spools yet. If one doesn't read, [send a report](#spools-that-dont-read).
 - Tags the Box can't read, such as OpenPrintTag, leave the slot's filament as it was.
+- A slot whose spool was read from its tag shows a gold chip in Valve Oil UI and on the VO screen, and the slot's details name the tag's format. The chip goes when the slot's filament comes out, or a read of the slot finds no tag it can use. A spool read on an empty slot's rollers keeps it until filament you feed into the slot comes out again. If you change a spool with the printer off and the Box setting **Detection on startup** is off, the chip stays until the slot is read again or its filament comes out.
 - Each reader serves two slots, 1A with 1B and 1C with 1D. A spool may need a full turn before it reads.
+- At each Klipper start the Box reads every slot with filament. A slot whose last two reads found no tag is left out while its filament stays in, and the console names it. Pulling the filament out, or a read of the slot that finds a tag, puts it back. If you change that spool with the printer off, read the slot with **Read RFID**.
 - With [Spoolman](spoolman.md#spools-with-tags), a tag also brings its spool to the slot.
 - The external spool's tag can be read on a [USB tag reader](usb-tag-reader.md).
+
+### Finding a spool's tag
+
+A slot reads a tag only while it passes the reader, and when you insert filament the spool turns only as far as the filament feeds. To find the tag of a spool that didn't read, take its filament out of the slot, leave the spool on the rollers, and run:
+
+```gcode
+VO_BOX_RFID_SCAN SLOT=6
+```
+
+Slots are numbered from 0, so 2C is slot 6. The Box turns the spool backward, up to a little over one full turn, stops when the tag comes past, and reads it as it would on insert. If no tag comes past, the tag is on the side away from the reader. Turn the spool over, or put a tag on that side. A blank tag stops the turn too, and [Writing spool tags](#writing-spool-tags) can write the slot's filament to it.
 
 <a id="anycubic-elegoo-and-bambu-lab-filaments"></a>
 
@@ -357,6 +371,19 @@ VO_BOX_RFID_WRITE SLOT=2 FORMAT=OPENSPOOL
 ```
 
 Without `FILAMENT=` and `COLORS=` it writes the slot's saved filament and color. `FORMAT=OPENSPOOL` writes an OpenSpool tag instead of QIDI's layout. `NAME=0` leaves the name off, and `SECONDS=` (5 to 300, default 60) sets how long it waits when you turn the spool by hand. `VO_BOX_RFID_TEST SLOT= ACTION=SCAN` lists every tag a slot's reader sees, for diagnosing.
+
+### Blank tags
+
+When the Box reads a slot, on insert or at start-up, and a blank tag comes past the reader, Valve Oil UI and the VO screen ask which filament the spool is. Pick the filament and color, as for writing a tag, and the slot is set to it at once. The tag is written the next time it comes past the reader: right away, in a read of the slot that feeds its filament toward the hub, unless a print is running, filament is loaded from the Box or sits at its hub, or the Box is busy, and otherwise in the slot's next read. If that read ends before the written tag comes past again, Valve Oil reads the slot once more. After that the spool reads like any tagged spool.
+
+Each reader serves two slots, so a blank tag counts for the slot being read only when it moved while that slot's spool turned. A tag that stays at the reader is the other slot's spool and asks nothing. **Not now** asks again later, and **Don't ask for this spool** never asks about that tag again. Pulling the slot's filament out ends the question. While a print runs, only a slot the print doesn't use is asked about. A tag that can't be written, such as a locked one, ends the question, and the console says so. The slot keeps your answer.
+
+The command behind it, for macros:
+
+```gcode
+VO_BOX_RFID_BLANK_TAG SLOT=0 FILAMENT=QFA00 COLORS=E5484D
+VO_BOX_RFID_BLANK_TAG SLOT=0 IGNORE=1
+```
 
 ### Spools that don't read
 
@@ -523,6 +550,7 @@ With Valve Oil:
 - **`box.cfg` changes only when the Boxes do.** Boxes dropping off USB and coming back leave it as it is.
 - **A new Box** gets the lowest free number. While a Box is disconnected, the Boxes after it move up, and they get their numbers back when it returns.
 - **Klipper restarts only while the printer is idle,** and the heaters are never turned off for it. Otherwise a printer warning says `A USB Box was connected or disconnected.`, and Klipper restarts once the printer is idle.
+- **A Box whose firmware Klipper can't use is left out,** so Klipper still starts with your other Boxes. Klipper doesn't start with a Box whose firmware lacks a command it needs, such as a Box that shipped with its board maker's firmware or, on a Max 4, Plus 5, or Smart 5, with QIDI's Q2 Box firmware `02.03.01.13`. Valve Oil UI shows `Box N is left out because of its firmware.`, numbered after your other Boxes, and the VO screen's Box tab shows it on a tab of its own. Run `./box-firmware.sh install --box N` over SSH from `~/valve-oil`. It reads that Box and flashes the [Valve Oil Box firmware](firmware.md#qidi-box-firmware) if this release supports what it runs, and the Box is then added. If not, it gives you a prefilled support issue to open. With [automatic updates](install.md#automatic-updates) on, the update check does the same while the printer is idle.
 
 This applies to the touchscreen apps of Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, Smart 5 firmware `01.01.02.01`, and Q2 firmware `01.01.03.04`, with QIDI's app or the VO screen on the touchscreen. On the Q2, `box.cfg` is written in the layout the Q2's app writes, with the buffer's pin in `[box_extras]`. A `box.cfg` you've edited out of QIDI's layout is left as it is. RS-485 Boxes aren't affected.
 

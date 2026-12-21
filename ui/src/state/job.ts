@@ -9,6 +9,7 @@ import { startSpoolChoicePending } from './start-spool-choice'
 import { runoutStatus } from './runout'
 import { pauseReason } from './pause-reason'
 import { autoCancelled } from './step-loss'
+import { PRINT_SCHEDULE_OBJECT, printSchedule, scheduleNotice } from './print-schedule'
 
 /** The step-loss monitor cancelled this job at its start. */
 export function useAutoCancelled(job: HistoryJob | undefined) {
@@ -130,6 +131,16 @@ export function useJobActive() {
 /** The dry on the bed while one runs (vo_bed_dry), else null. */
 export function useBedDry() {
   return usePrinter((s) => bedDry(s.status))
+}
+
+/** The print scheduled to start later (vo_print_schedule), else null. */
+export function usePrintSchedule() {
+  return usePrinter((s) => printSchedule(s.status[PRINT_SCHEDULE_OBJECT]))
+}
+
+/** Why the printer dropped a scheduled print, until the operator dismisses it, else null. */
+export function useScheduleNotice() {
+  return usePrinter((s) => scheduleNotice(s.status[PRINT_SCHEDULE_OBJECT]))
 }
 
 /** What Home offers around a dry on the bed: Dry itself, and Preheat, Move, and print starts, hidden while one runs. */

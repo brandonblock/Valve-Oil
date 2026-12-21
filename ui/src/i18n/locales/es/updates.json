@@ -156,7 +156,6 @@
       "unrecognized_firmware": "Firmware no reconocido",
       "unrecognized_bootloader": "Aún no compatible",
       "held": "Con el firmware de QIDI",
-      "touchscreen": "Actualizar desde la pantalla táctil",
       "unknown": "Sin comprobar"
     },
     "note": {
@@ -165,7 +164,7 @@
       "unrecognized_firmware": "Esta placa tiene un firmware que Valve Oil no reconoce, así que Valve Oil la deja como está. Abre una incidencia de soporte para que una versión futura sea compatible.",
       "unknown": "Valve Oil aún no ha podido leer el firmware de esta placa.",
       "held_box": "Este Box volvió al firmware de QIDI. Valve Oil lo deja así hasta que instales la próxima versión de Valve Oil.",
-      "held_closed_loop": "Valve Oil dejó los drivers de motor de lazo cerrado con su firmware. Actualízalos desde la página de firmware de la pantalla táctil.",
+      "held_closed_loop": "Valve Oil dejó los drivers de motor de lazo cerrado con su firmware. Si debían actualizarse, abre una incidencia de soporte.",
       "held": "Valve Oil deja el firmware de esta placa como está.",
       "after_firmware": "Valve Oil actualiza esta placa en la misma actualización, justo después de instalar la actualización del firmware de QIDI.",
       "after_firmware_version": "Valve Oil actualiza esta placa en la misma actualización, justo después de instalar el firmware de QIDI {{version}}."
@@ -185,12 +184,14 @@
       "ssh": "Iniciado por SSH",
       "usb": "Iniciado desde una memoria USB",
       "automatic": "Iniciado por las actualizaciones automáticas",
+      "update_now": "Iniciado desde Actualizar ahora",
       "firmware_update": "Continúa tras la actualización del firmware de QIDI"
     },
     "origin_short": {
       "ssh": "por SSH",
       "usb": "desde una memoria USB",
       "automatic": "por las actualizaciones automáticas",
+      "update_now": "desde Actualizar ahora",
       "firmware_update": "tras la actualización del firmware de QIDI"
     },
     "installer": "Instalador de Valve Oil",
@@ -207,6 +208,7 @@
     "ran": "Duró {{time}}",
     "dont_turn_off": "No apagues la impresora. Klipper y Moonraker se reinician durante la instalación, así que esta página puede perder el contacto un momento.",
     "interrupted_body": "El instalador dejó de ejecutarse a medias, por ejemplo porque se cerró su sesión SSH. Vuelve a ejecutar el instalador para terminar.",
+    "interrupted_finish": "El instalador dejó de ejecutarse a medias. Termina la instalación con Actualizar ahora o ejecutando el instalador de Valve Oil.",
     "failed_body": "Su registro dice qué salió mal y en qué estado quedó la impresora.",
     "view_log": "Ver registro"
   },
@@ -263,5 +265,20 @@
     "attach": "Arrastra el zip a <b>Logs and files</b> antes de enviar la incidencia.",
     "reminder": "Los informes sin él reciben un recordatorio automático hasta que se adjunta.",
     "open": "Abrir la incidencia en GitHub"
+  },
+  "check_hours": {
+    "title": "Buscar actualizaciones",
+    "every_hour": "Cada hora",
+    "every_6_hours": "Cada 6 horas",
+    "every_12_hours": "Cada 12 horas",
+    "once_a_day": "Una vez al día",
+    "once_a_week": "Una vez a la semana",
+    "once_a_month": "Una vez al mes",
+    "error": "No se pudo guardar la frecuencia de búsqueda: {{error}}"
+  },
+  "notes": {
+    "title": "Novedades",
+    "release": "Valve Oil {{version}}",
+    "more": "Ver todos los cambios en GitHub"
   }
 }

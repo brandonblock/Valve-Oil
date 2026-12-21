@@ -155,7 +155,6 @@
       "unrecognized_firmware": "認識できないファームウェア",
       "unrecognized_bootloader": "未対応",
       "held": "QIDI のファームウェアを維持",
-      "touchscreen": "タッチスクリーンからアップデート",
       "unknown": "未確認"
     },
     "note": {
@@ -164,7 +163,7 @@
       "unrecognized_firmware": "このボードは Valve Oil が認識できないファームウェアで動作しているため、Valve Oil はそのままにします。今後のリリースで対応できるよう、サポート Issue を作成してください。",
       "unknown": "Valve Oil はまだこのボードのファームウェアを読み取れていません。",
       "held_box": "この Box は QIDI のファームウェアに戻されています。次の Valve Oil リリースをインストールするまで、Valve Oil はそのままにします。",
-      "held_closed_loop": "Valve Oil はクローズドループのモータードライバーを現在のファームウェアのままにしました。タッチスクリーンのファームウェアページからアップデートしてください。",
+      "held_closed_loop": "Valve Oil はクローズドループのモータードライバーを現在のファームウェアのままにしました。アップデートされるはずだった場合は、サポート Issue を作成してください。",
       "held": "Valve Oil はこのボードのファームウェアをそのままにします。",
       "after_firmware": "Valve Oil は QIDI ファームウェアのアップデートをインストールした直後に、同じアップデートの中でこのボードをアップデートします。",
       "after_firmware_version": "Valve Oil は QIDI ファームウェア {{version}} をインストールした直後に、同じアップデートの中でこのボードをアップデートします。"
@@ -184,12 +183,14 @@
       "ssh": "SSH から開始",
       "usb": "USB ドライブから開始",
       "automatic": "自動アップデートで開始",
+      "update_now": "「今すぐアップデート」から開始",
       "firmware_update": "QIDI ファームウェアのアップデート後に続行"
     },
     "origin_short": {
       "ssh": "SSH 経由",
       "usb": "USB ドライブから",
       "automatic": "自動アップデートで",
+      "update_now": "「今すぐアップデート」から",
       "firmware_update": "QIDI ファームウェアのアップデート後"
     },
     "installer": "Valve Oil インストーラー",
@@ -206,6 +207,7 @@
     "ran": "実行 {{time}}",
     "dont_turn_off": "プリンターの電源を切らないでください。インストール中は Klipper と Moonraker が再起動するため、このページの接続が一時的に切れることがあります。",
     "interrupted_body": "SSH セッションが閉じられたなどの理由で、インストーラーが途中で止まりました。完了させるにはインストーラーをもう一度実行してください。",
+    "interrupted_finish": "インストーラーが途中で止まりました。「今すぐアップデート」を押すか、Valve Oil インストーラーを実行して完了させてください。",
     "failed_body": "ログに、何が問題だったか、プリンターがどの状態で残されたかが記録されています。",
     "view_log": "ログを表示"
   },
@@ -262,5 +264,20 @@
     "attach": "Issue を送信する前に、zip を <b>Logs and files</b> にドラッグしてください。",
     "reminder": "添付されていない報告には、添付されるまで自動でリマインダーが届きます。",
     "open": "GitHub で Issue を作成"
+  },
+  "check_hours": {
+    "title": "アップデートを確認",
+    "every_hour": "1時間ごと",
+    "every_6_hours": "6時間ごと",
+    "every_12_hours": "12時間ごと",
+    "once_a_day": "1日1回",
+    "once_a_week": "週1回",
+    "once_a_month": "月1回",
+    "error": "確認間隔を保存できませんでした: {{error}}"
+  },
+  "notes": {
+    "title": "変更内容",
+    "release": "Valve Oil {{version}}",
+    "more": "すべての変更をGitHubで見る"
   }
 }

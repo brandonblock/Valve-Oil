@@ -140,7 +140,7 @@
     "not_saved": "sin guardar",
     "no_profiles": "No hay mallas de la cama guardadas.",
     "save_as": "Guardar como",
-    "help_calibrate": "<b>Calibrar</b> sondea toda la cama y la guarda como el perfil default, reemplazándolo. El BED_MESH_CALIBRATE de QIDI revisa primero el área de la malla.",
+    "help_calibrate": "<b>Calibrar</b> sondea toda la cama y la guarda como el perfil default, reemplazándolo.",
     "help_clear": "<b>Borrar</b> descarga la malla; los perfiles no cambian.",
     "help_save_as": "<b>Guardar como</b> guarda la malla cargada con un nombre nuevo. Los perfiles llegan a printer.cfg con Guardar config.",
     "profile_name": "Nombre del perfil",

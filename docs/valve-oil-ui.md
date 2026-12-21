@@ -129,9 +129,11 @@ Corrections and new languages are welcome as pull requests. See [`ui/README.md`]
 
 ## Updates
 
-The **Updates** screen has everything the **Valve Oil** section of Fluidd's Settings has, plus each install's steps as it runs, the installer's logs, and **Check now**. It shows the installed release, the QIDI firmware, each board's firmware, and what's waiting, with **Update now**, the **Automatic updates** and **Receive experimental updates** switches, and the **Update window**. See [Updating](install.md#updating) for how updates work.
+The **Updates** screen has everything the **Valve Oil** section of Fluidd's Settings has, plus each install's steps as it runs, the installer's logs, and **Check now**. It shows the installed release, the QIDI firmware, each board's firmware, and what's waiting, with **Update now**, the **Automatic updates** and **Receive experimental updates** switches, **Check for updates**, and the **Update window**. See [Updating](install.md#updating) for how updates work.
 
 - **Check now** checks for updates straight away and installs nothing, whether or not automatic updates are on. See [Automatic updates](install.md#automatic-updates).
+- **Check for updates** sets how often the printer asks GitHub for a new release, every 6 hours unless you change it.
+- A waiting release lists what changed in each release since the one installed, with a link to each change on GitHub.
 
 - While an update runs, a banner on every screen says not to turn the printer off. The page reconnects by itself when the printer's services come back.
 - **Report a problem** has **Download support bundle**, and **Open an issue**, which has you download the bundle before it opens a GitHub bug report. See [Reporting a problem](troubleshooting.md#reporting-a-problem).

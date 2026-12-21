@@ -282,6 +282,23 @@ Valve Oil's configuration SHALL fade the bed mesh from 1 mm to the height in the
 - **WHEN** `vo_bed_mesh_fade_end` is `2` and a print start loads a mesh with a point 1.5 mm below Z0
 - **THEN** the mesh fades out by 5 mm and loads, where Klipper would refuse a mesh with a point further from Z0 than the fade distance
 
+### Requirement: One adaptive bed mesh on every printer
+`BED_MESH_CALIBRATE` SHALL work the same way on every printer. During a running or paused print, unless given its own area or probe count, it SHALL probe the parts the file defines plus 5 mm, inside the mesh area and at least 20 mm a side, with points no farther apart than the whole-bed mesh's and at least 3 a side, and SHALL save the mesh under the profile it is given. Otherwise it SHALL probe the whole mesh area.
+
+#### Scenario: Small print on a Q2
+- **WHEN** a print whose parts cover a small area near the front of the bed starts with a fresh adaptive mesh, on a Q2 or any other printer
+- **THEN** the mesh probes those parts plus 5 mm along both X and Y, not the bed's whole depth
+- **AND** it is saved as `kamp`, which QIDI's power-loss resume loads
+
+#### Scenario: Calibrate between prints
+- **WHEN** the operator sends `BED_MESH_CALIBRATE` after a print, with that print's parts still defined
+- **THEN** the mesh probes the whole configured area
+
+#### Scenario: The operator's own macro
+- **WHEN** the operator's config defines its own `BED_MESH_CALIBRATE` that Klipper reads after Valve Oil's, such as in `printer.cfg`
+- **THEN** the operator's runs, and the install leaves it alone
+- **AND** a printer warning names the file it's in
+
 ### Requirement: Bed mesh area and probe points
 Valve Oil's configuration SHALL set `[bed_mesh]`'s `mesh_min`, `mesh_max`, and `probe_count` from the saved variables `vo_bed_mesh_min`, `vo_bed_mesh_max`, and `vo_bed_mesh_probe_count`, each an X and a Y, before Klipper builds the bed mesh. An unset or `None` value SHALL leave `printer.cfg`'s. A change SHALL take effect when Klipper next restarts. Valve Oil UI and the VO screen SHALL offer them in Settings → Printer, with a way back to `printer.cfg`'s.
 
@@ -344,6 +361,44 @@ VO UI's print dialog SHALL offer each Box slot that suits a filament and the ext
 #### Scenario: Use QIDI Box is off
 - **WHEN** the print dialog opens with Use QIDI Box off and a Box attached
 - **THEN** every filament shows the external spool, the dialog says the Box is off and where to turn it on, and starting the print saves no tool's slot and leaves Use QIDI Box off
+
+### Requirement: A print scheduled for a set time
+Valve Oil UI's print dialog and the VO screen's print options SHALL offer to start the file later, at a date and time up to 7 days ahead, wherever they offer to start it now. The printer SHALL hold one scheduled print, which a new schedule replaces, with the choices made for it, and SHALL start it at its time as the print dialog starts a print. It SHALL refuse a schedule while a print runs or is paused. Any print that starts before the time SHALL drop the schedule.
+
+#### Scenario: Scheduled print starts
+- **WHEN** an operator schedules a file with Box slots, a mesh, and the polar cooler chosen, and its time comes with the printer idle
+- **THEN** the print starts with those choices, as it would from Start
+
+#### Scenario: Another print starts first
+- **WHEN** a print starts before the scheduled time, from a slicer, either UI, or the power-loss resume
+- **THEN** the scheduled print doesn't start
+
+#### Scenario: Scheduling during a print
+- **WHEN** a print runs or is paused
+- **THEN** neither UI offers Later, and the printer refuses a schedule
+
+### Requirement: A scheduled print through restarts and on Home
+A scheduled print SHALL survive a Klipper restart and a power cut, and SHALL start no later than 10 minutes after its time. While a print is scheduled, Home SHALL show it with Cancel schedule. A schedule dropped without the operator SHALL leave a notice on Home saying why, until the operator dismisses it, schedules again, or a print starts.
+
+#### Scenario: Klipper restarts before the time
+- **WHEN** Klipper restarts or the printer loses power and is back before the scheduled time
+- **THEN** the print starts at its time
+
+#### Scenario: Printer off at the time
+- **WHEN** the printer is off or Klipper is stopped from the scheduled time until 10 minutes after it
+- **THEN** the print never starts, and Home says the printer was off or Klipper was stopped at that time
+
+#### Scenario: Start refused at the time
+- **WHEN** the start is refused at its time, such as while filament dries on the bed or the installer runs
+- **THEN** the printer tries again until 10 minutes after the time, and if the start is still refused, Home shows Klipper's reason
+
+#### Scenario: Another print started first
+- **WHEN** a print started before the scheduled time and dropped the schedule
+- **THEN** Home says another print started first
+
+#### Scenario: Cancelled
+- **WHEN** the operator touches Cancel schedule
+- **THEN** the print doesn't start, and nothing is shown in its place
 
 ### Requirement: Leveling steps run only on printers that have them
 Valve Oil's macros SHALL run `Z_TILT_ADJUST` only when Klipper has a `z_tilt` object, and the bed screw check only when screw positions are configured.

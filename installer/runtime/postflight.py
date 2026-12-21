@@ -164,7 +164,8 @@ def verify_uninstall_postflight(
         try:
             text = klipper_cfg.read_text(path)
             if result.option == "__section__":
-                current = klipper_cfg.resolve_unique_section(text, result.section).text
+                # Every copy, as uninstall puts back each copy an install deleted.
+                current = klipper_cfg.section_copies(text, result.section) or SECTION_DELETED
             else:
                 current = klipper_cfg.option_value(
                     text, result.section, result.option, absent_ok=expects_absent(result)

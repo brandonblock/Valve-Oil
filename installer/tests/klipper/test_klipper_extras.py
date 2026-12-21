@@ -183,6 +183,59 @@ class PrinterWarningsTest(unittest.TestCase):
         (log_dir / "vo_box_firmware_box2.json").unlink()
         self.assertEqual(self.warnings(calibrated, log_dir=log_dir), [])
 
+    def test_a_box_left_out_of_box_cfg_is_named_with_what_to_do(self) -> None:
+        # Issue #836: the Box monitor leaves out a Box whose firmware Klipper can't use, so Klipper starts with the
+        # others. Valve Oil UI, the VO screen, and Fluidd show the warning. It says which Box and why, while Klipper runs.
+        root = temp_path("printer-warnings-left-out-")
+        data, logs = root / "printer_data", root / "printer_data/logs"
+        logs.mkdir(parents=True)
+        handlers = {}
+
+        class Printer:
+            def get_printer(self):
+                return self
+
+            def get_start_args(self):
+                return {"config_file": str(data / "config/printer.cfg"), "log_file": str(logs / "klippy.log")}
+
+            def register_event_handler(self, event, handler):
+                handlers[event] = handler
+
+            def lookup_object(self, name, default=None):
+                return default
+
+        warnings = printer_warnings.PrinterWarnings(Printer())
+        handlers["klippy:ready"]()
+        clock = [100.]
+
+        def left_out():
+            clock[0] += printer_warnings.PENDING_POLL
+            return [w for w in warnings.get_status(clock[0])["warnings"] if w["id"].startswith("box_left_out_")]
+
+        state = data / printer_warnings.BOX_CHANGE_FILE
+        state.write_text(json.dumps({"schema": 1, "left_out": [{"number": 2, "product": "QIDI_BOX_V1_1.1.1"}]}))
+        box, = left_out()
+        self.assertEqual((box["id"], box["level"]), ("box_left_out_box2", "warning"))
+        self.assertIn("Box 2", box["title"])
+        self.assertIn("QIDI_BOX_V1_1.1.1", box["message"])
+        self.assertIn("./box-firmware.sh install --box 2", box["message"])
+        # The VO screen writes its own text, in the operator's language, from the product.
+        self.assertEqual(box["product"], "QIDI_BOX_V1_1.1.1")
+        # Once a read found firmware Valve Oil can't flash yet, the Box's own warning carries the support issue.
+        (logs / "vo_box_firmware_box2.json").write_text("{}")
+        handlers["klippy:ready"]()
+        box, = left_out()
+        self.assertNotIn("box-firmware.sh", box["message"])
+        self.assertIn("support issue", box["message"])
+        # Entries the monitor didn't write are dropped, and the warning goes with the file, without a restart.
+        state.write_text(json.dumps({"schema": 1, "left_out": [{"number": True, "product": "X"}, {"number": 3},
+                                                                 "box", {"number": 0, "product": "X"}]}))
+        self.assertEqual(left_out(), [])
+        state.write_text(json.dumps({"schema": 1, "left_out": [{"number": 1, "product": "02.03.00.11"}]}))
+        self.assertEqual([w["id"] for w in left_out()], ["box_left_out_box1"])
+        state.unlink()
+        self.assertEqual(left_out(), [])
+
     def test_a_slot_whose_filament_the_printer_cannot_resolve_is_named(self) -> None:
         # Guards the Plus 5 case of 2026-11-25: Polymaker ASA saved as QFL23, which QIDI's list lacks, so QIDI's
         # print-start flush on 01.01.02.02 / 01.01.07.02 purged it at 240 C.

@@ -59,7 +59,7 @@ const BOARD_STATES: [&str; 6] = [
 ];
 const RUN_STATES: [&str; 4] = ["running", "succeeded", "failed", "interrupted"];
 const PROGRESS_STATES: [&str; 5] = ["running", "succeeded", "failed", "interrupted", "handed_off"];
-const PROGRESS_ORIGINS: [&str; 4] = ["ssh", "usb", "automatic", "firmware_update"];
+const PROGRESS_ORIGINS: [&str; 5] = ["ssh", "usb", "automatic", "update_now", "firmware_update"];
 const MAX_PROGRESS_STEPS: usize = 40;
 
 pub const INSTALLER_MISSING: &str = "Valve Oil's installer is not in /home/qidi/valve-oil";
@@ -382,7 +382,35 @@ fn pending_item(item: &Object) -> Option<Object> {
         json!(release && item.get("source_change") == Some(&json!(true))),
     );
     out.insert("blocked_by".into(), Value::Array(blocked));
+    if release {
+        out.insert("notes".into(), Value::Array(release_notes(item.get("notes"))));
+        out.insert("notes_url".into(), opt(github_page(item.get("notes_url"))));
+    }
     Some(out)
+}
+
+/// A page on GitHub, the only links the notes carry.
+fn github_page(value: Option<&Value>) -> Option<String> {
+    text(value).filter(|url| url.starts_with("https://github.com/"))
+}
+
+/// A waiting release's What's Changed lines, as the check wrote them (installer/runtime/release_notes.py): each release
+/// after the installed one, newest first, with its changes' titles and pull request pages.
+fn release_notes(notes: Option<&Value>) -> Vec<Value> {
+    records(notes)
+        .iter()
+        .filter_map(|note| {
+            let version = text(note.get("version"))?;
+            let changes: Vec<Value> = records(note.get("changes"))
+                .iter()
+                .filter_map(|change| {
+                    let title = text(change.get("title"))?;
+                    Some(json!({"title": title, "url": opt(github_page(change.get("url")))}))
+                })
+                .collect();
+            (!changes.is_empty()).then(|| json!({"version": version, "changes": changes}))
+        })
+        .collect()
 }
 
 /// A manual install of the waiting release, or of a later one, ends the wait before the next check rewrites the file.

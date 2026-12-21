@@ -150,7 +150,7 @@ describe('parseVoStatus', () => {
       updated_at: null,
       release: { installed: null, channel: null, commit: null },
       printer: { id: null, name: null, firmware: null, target_firmware: null },
-      auto_update: { enabled: null, experimental: null, installed_build: null, available_build: null, source_checked: null, scheduled: null, window: null },
+      auto_update: { enabled: null, experimental: null, installed_build: null, available_build: null, source_checked: null, scheduled: null, window: null, check_hours: null },
       check: { at: null, result: null, message: '', next_at: null, running: false },
       check_now: null,
       pending: [],
@@ -181,6 +181,8 @@ describe('parseVoStatus', () => {
     expect(status?.pending).toEqual([{
       ...firmware,
       source_change: false,
+      notes: [],
+      notes_url: null,
       blocked_by: [heaters, { code: 'free_space', message: 'free_space' }]
     }])
   })
@@ -216,6 +218,37 @@ describe('parseVoStatus', () => {
     ['a firmware update the service names, and whether it can be continued', { run: { ...firmwareFailed, firmware_update: true, can_continue: false } }, { run: { firmware_update: true, can_continue: false } }],
     ['a run from a service that does not say whether it is a firmware update', { run }, { run: { firmware_update: null, can_continue: null } }],
     ['a release to install again', { pending: [reinstall] }, { pending: [{ reinstall: true }] }],
+    ['how often the check asks GitHub', { auto_update: { ...base.auto_update, check_hours: 168 } }, { auto_update: { check_hours: 168 } }],
+    ['an interval that is not a choice as not sent', { auto_update: { ...base.auto_update, check_hours: 5 } }, { auto_update: { check_hours: null } }],
+    ['a service without the interval', {}, { auto_update: { check_hours: null } }],
+    [
+      "a waiting release's notes, with links only to GitHub, leaving out releases without changes",
+      {
+        pending: [{
+          ...release,
+          notes: [
+            { version: '26.11.12.1', changes: [
+              { title: 'Show what changed', url: 'https://github.com/thelegendtubaguy/valve-oil/pull/853' },
+              { title: 'Elsewhere', url: 'javascript:alert(1)' },
+              { title: '' }
+            ] },
+            { version: '26.11.12.0', changes: [] },
+            { changes: [{ title: 'No version' }] }
+          ],
+          notes_url: 'https://github.com/thelegendtubaguy/valve-oil/compare/v1...v2'
+        }]
+      },
+      {
+        pending: [{
+          notes: [{ version: '26.11.12.1', changes: [
+            { title: 'Show what changed', url: 'https://github.com/thelegendtubaguy/valve-oil/pull/853' },
+            { title: 'Elsewhere', url: null }
+          ] }],
+          notes_url: 'https://github.com/thelegendtubaguy/valve-oil/compare/v1...v2'
+        }]
+      }
+    ],
+    ['notes only on a release', { pending: [{ ...firmware, notes: [{ version: '1', changes: [{ title: 'x' }] }] }] }, { pending: [{ notes: [], notes_url: null }] }],
     ['only a release as one to install again', { pending: [{ ...firmware, reinstall: true }] }, { pending: [{ reinstall: false }] }],
     ['a board waiting for the QIDI firmware update', { boards: [{ id: 'thr', state: 'needs_image', waiting_for_firmware_update: true }] }, { boards: [{ waiting_for_firmware_update: true }] }],
     ['a board from a service that does not say whether it waits', {}, { boards: [{ waiting_for_firmware_update: null }] }],
@@ -328,7 +361,7 @@ describe('voStatusView', () => {
       auto_update: { ...base.auto_update, experimental: false, source_checked: true } })!
     expect(voStatusView(status).leavingDev).toBe(true)
     status.pending = [{ kind: 'release', version: '26.11.30.1', current: '26.11.30.1', board: null, reinstall: false,
-      source_change: true, blocked_by: [] }]
+      source_change: true, notes: [], notes_url: null, blocked_by: [] }]
     expect(voStatusView(status).leavingDev).toBe(false)
     expect(voStatusView(status).updateNow.offered).toBe(true)
   })
@@ -497,8 +530,8 @@ describe('voStatusView updateNow', () => {
 
 describe('voStatusView boards', () => {
   const board = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ id, state, firmware: '1.0.2', ...extra })
-  const closedLoopDetail = 'The closed-loop motor drivers were not updated: Valve Oil doesn\'t update them yet, so they keep their firmware (X 03.01.01, Y 03.01.01). Update the motor drivers from the touchscreen\'s firmware page to install it.'
-  const boxNote = "QIDI firmware 01.01.08.01 carries Box firmware 1.0.5; update this Box from the touchscreen's firmware page."
+  const closedLoopDetail = 'The closed-loop motor drivers were not updated: Valve Oil doesn\'t update them yet, so they keep their firmware (X 03.01.01, Y 03.01.01).'
+  const boxNote = 'QIDI firmware 01.01.08.01 carries Box firmware 1.0.5, and this Box runs other firmware, 1.0.2. Valve Oil can update it once a release supports what it runs.'
   const thrItem = { kind: 'board', version: '1.0.4', current: '1.0.2', board: 'thr', blocked_by: [] }
 
   const waitingDetail = 'will be updated after the QIDI firmware update to 01.01.08.01'
@@ -528,9 +561,9 @@ describe('voStatusView boards', () => {
       'the closed-loop drivers kept on their firmware, in the printer\'s words',
       board('closed_loop', 'held', { detail: closedLoopDetail, issue_url: issue }),
       {},
-      { name: 'Closed-loop drivers', badge: 'touchscreen', note: null, shownDetail: closedLoopDetail, reportUrl: issue }
+      { name: 'Closed-loop drivers', badge: 'held', note: null, shownDetail: closedLoopDetail, reportUrl: issue }
     ],
-    ['the closed-loop drivers kept on their firmware, without a detail', board('closed_loop', 'held'), {}, { badge: 'touchscreen', note: 'held_closed_loop', shownDetail: null }],
+    ['the closed-loop drivers kept on their firmware, without a detail', board('closed_loop', 'held'), {}, { badge: 'held', note: 'held_closed_loop', shownDetail: null }],
     ['another board kept as it is', board('thr', 'held'), {}, { badge: 'held', note: 'held' }],
     [
       'a THR waiting for the QIDI firmware update, from a service that does not say',

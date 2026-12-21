@@ -4,7 +4,7 @@
 // it uses, but nothing meshes or cools.
 
 // Klipper's parameters, quoted and escaped as its G-code parser (shlex) reads them.
-function params(line) {
+export function params(line) {
   const out = {}
   const words = line.trim().match(/(?:[^\s"\\]+|"(?:[^"\\]|\\.)*"|\\.)+/g) ?? []
   for (const word of words.slice(1)) {

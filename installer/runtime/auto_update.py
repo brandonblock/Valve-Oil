@@ -9,9 +9,14 @@ flashes the boards that need it. Switching writes or removes the marker, without
 check. An update window (update_window.py) limits the hours an enrolled run acts in; outside it the run only checks and
 publishes, and the work waits for the window. A run about to change the printer while the chamber light is off keeps it
 off through the Klipper starts that follow.
+
+A run asks GitHub for the latest release only as often as the operator chose (update_window.CHECK_HOURS), and otherwise
+reuses GitHub's last answer, kept in a cache file (release_check_due). An enrolled printer that could install a waiting
+release now asks every run, so it installs the latest release rather than the one an earlier run saw.
 """
 from __future__ import annotations
 
+import calendar
 import hashlib
 import json
 import os
@@ -21,6 +26,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -35,7 +41,8 @@ from .box_enablement import (
     maybe_repair_saved_variables,
     verify_pending_saved_variable_expectations,
 )
-from . import bundle_swap, earlier_names, messages, printer_disruption, safety, update_folder, update_window
+from . import bundle_swap, earlier_names, host_memory, messages, printer_disruption, safety, update_folder, update_window
+from .addons_cli import start_addons_stopped_for_memory
 from .bootstrap import INSTALL_NICE_ENV, restore_install_priority
 from .errors import (
     ActivePrintError,
@@ -318,6 +325,10 @@ def disable_auto_updates(*, paths: RuntimePaths, reporter, environ: dict[str, st
         reporter.line(line)
 
 
+CHECK_HOURS_WORDS = {1: "every hour", 6: "every 6 hours", 12: "every 12 hours", 24: "once a day", 168: "once a week",
+                     720: "once a month"}
+
+
 def auto_update_status_lines(paths: RuntimePaths, environ: dict[str, str] | None = None) -> list[str]:
     """What is true now: whether automatic updates are on, whether the check is scheduled, and what it last found."""
     from . import valve_oil_status
@@ -329,6 +340,7 @@ def auto_update_status_lines(paths: RuntimePaths, environ: dict[str, str] | None
     else:
         lines.append(f"Update window: {settings.window_label()}"
                      + ("" if settings.in_window() else ", outside it now") + ".")
+    lines.append(f"Checks GitHub for a new release {CHECK_HOURS_WORDS[settings.check_hours]}.")
     if not check_scheduled(environ):
         lines.append(messages.AUTO_UPDATE_NOT_SCHEDULED)
     status = valve_oil_status.load_status(paths)
@@ -361,6 +373,7 @@ def run_auto_update_check(
     enrolled: bool | None = None,
     recovery_required: bool = False,
     latest: tuple[str, str | None] | AutoUpdateError | None = None,
+    checked_at: str | None = None,
     act: bool = True,
     **seams,
 ) -> AutoUpdateRunResult:
@@ -371,7 +384,8 @@ def run_auto_update_check(
     printer is only checked too, publishing why the waiting work hasn't run, and its checksum state is left for its
     next automatic run, which decides from it. `recovery_required` publishes and stops. `seams` reach
     update_check (firmware update start and board tools). `latest` is prefetch_latest_release's answer when the caller
-    fetched it before taking the installer lock.
+    fetched it before taking the installer lock, or GitHub's answer at `checked_at` that an earlier run kept
+    (cached_latest_release).
     """
     from . import update_check, valve_oil_status
 
@@ -400,6 +414,8 @@ def run_auto_update_check(
         if isinstance(latest, AutoUpdateError):
             raise latest
         checksum, latest_version = latest
+        if checked_at is None:
+            record_fetched_release(paths, channel, checksum, latest_version)
     except AutoUpdateError:
         reporter.line(messages.AUTO_UPDATE_SKIPPED_CHECKSUM_UNAVAILABLE)
         update_check.publish_failed(paths, enrolled=enrolled, message=messages.AUTO_UPDATE_CHECKSUM_FETCH_FAILED)
@@ -433,7 +449,10 @@ def run_auto_update_check(
         source_change=installed_channel is not None and installed_channel != channel.value,
         urlopen=urlopen, recovery_required=recovery_required,
         outside_window=None if in_window else settings.window_label(), **seams)
-    update_check.publish(paths, found, urlopen=urlopen)
+    update_check.publish(paths, found, urlopen=urlopen, checked_at=checked_at)
+    if not any(blocker.code == "printing" for blocker in found.printer_blockers):
+        # An install the kernel stopped partway leaves the add-ons it stopped for memory stopped.
+        start_addons_stopped_for_memory(paths=paths, reporter=reporter, input_stream=None, environ=dict(env), run=run)
 
     if not enrolled:
         write_state(paths, checksum, channel=channel)
@@ -452,6 +471,12 @@ def run_auto_update_check(
         repair = _repairs_failed_update(paths, found, urlopen=urlopen)
         if found.printer_blockers and not repair:
             return _skipped(reporter, found, checksum)
+        if checked_at is not None:
+            # GitHub's answer is from an earlier run, and a release published since would fail the download's check
+            # against its checksum: ask again before installing. The printer is idle, so the lock held meanwhile stops
+            # no print.
+            return run_auto_update_check(paths=paths, reporter=reporter, environ=environ, urlopen=urlopen, run=run,
+                                         enrolled=enrolled, recovery_required=recovery_required, act=act, **seams)
         restore_install_priority(env)
         update_window.hold_lights_if_off(paths, urlopen=urlopen)
         # A new build or release, or the current one installed again: drifted installation state.
@@ -657,6 +682,67 @@ def prefetch_latest_release(environ: Mapping[str, str], *, channel: UpdateChanne
         return exc
 
 
+# A run this long before the chosen interval is up still asks GitHub, since the hourly timer's runs drift by seconds and
+# a check every 6 hours would otherwise wait 7.
+DUE_SLACK_SECONDS = 10 * 60
+# GitHub's last answer, under the printer user's home: only a cache, so losing it means the next run asks.
+LATEST_RELEASE_CACHE = f"{CACHE_DIRECTORY}/latest-release.json"
+_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def latest_release_path(paths: RuntimePaths) -> Path:
+    return paths.printer_data_root.parent / LATEST_RELEASE_CACHE
+
+
+def record_fetched_release(paths: RuntimePaths, channel: UpdateChannel, checksum: str, version: str | None) -> None:
+    """GitHub's answer for the feed's latest release, and when, for the runs before the next one that asks."""
+    payload = {"channel": UpdateChannel(channel).value, "checksum": checksum, "version": version,
+               "at": time.strftime(_TIME_FORMAT, time.gmtime())}
+    path = latest_release_path(paths)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(path, json.dumps(payload, sort_keys=True) + "\n", mode=0o644)
+    except OSError:
+        pass  # the next run asks again
+
+
+def cached_latest_release(paths: RuntimePaths, channel: UpdateChannel) -> tuple[tuple[str, str | None], str] | None:
+    """The feed's latest release as GitHub last answered, and when (as the status file writes times), or None."""
+    try:
+        path = latest_release_path(paths)
+        fetched = None if path.is_symlink() else json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(fetched, dict) or fetched.get("channel") != UpdateChannel(channel).value:
+        return None
+    checksum, version, at = fetched.get("checksum"), fetched.get("version"), fetched.get("at")
+    if not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-f]{64}", checksum) or not isinstance(at, str):
+        return None
+    if version is not None and version_key(version) is None:
+        return None
+    try:
+        time.strptime(at, _TIME_FORMAT)
+    except ValueError:
+        return None
+    return (checksum, version), at
+
+
+def release_check_due(paths: RuntimePaths, channel: UpdateChannel, *, enrolled: bool, clock=time.time) -> bool:
+    """Whether a timer run asks GitHub for the latest release: once the chosen interval is up, when it has no answer
+    for the selected feed, and on an enrolled printer inside its update window while a release waits."""
+    from . import valve_oil_status
+
+    cached = cached_latest_release(paths, channel)
+    if cached is None:
+        return True
+    settings = update_window.load_settings(paths)
+    age = clock() - calendar.timegm(time.strptime(cached[1], _TIME_FORMAT))
+    if age < 0 or age >= settings.check_hours * 3600 - DUE_SLACK_SECONDS:
+        return True
+    return enrolled and settings.in_window() and any(
+        item.kind == valve_oil_status.RELEASE for item in valve_oil_status.load_status(paths).pending)
+
+
 def fetch_latest_checksum(checksum_url: str, *, urlopen: UrlOpenFn = urllib.request.urlopen) -> str:
     return fetch_latest_release(checksum_url, urlopen=urlopen)[0]
 
@@ -726,6 +812,7 @@ def run_latest_installer(
                                                                               installed=installed_version))
         previous_bundle = _replace_bundle(staged_bundle, paths.bundle_root)
         archive_path.unlink()
+        started = time.monotonic()
         result = run_installer(
             ["/bin/sh", str(paths.bundle_root / "install.sh"), "--yes", "--plain"],
             run=run,
@@ -735,7 +822,10 @@ def run_latest_installer(
                  FAILURE_FILE_ENV: str(stage / FAILURE_FILE)},
         )
         if result.returncode != 0:
-            raise AutoUpdateError(_installer_failure(stage / FAILURE_FILE) or messages.AUTO_UPDATE_INSTALLER_FAILED)
+            # An installer the kernel stopped for memory leaves nothing to say why (#837).
+            raise AutoUpdateError(_installer_failure(stage / FAILURE_FILE)
+                                  or (messages.AUTO_UPDATE_OUT_OF_MEMORY if host_memory.killed_for_memory_since(started)
+                                      else messages.AUTO_UPDATE_INSTALLER_FAILED))
     except BaseException:
         # Only an installer that failed before it changed the installed state gets the previous bundle back; one that
         # failed after leaves the installed release's own bundle in place for the next check.

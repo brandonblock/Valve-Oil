@@ -61,6 +61,9 @@ class Box:
     name: str
     serial: str | None
     usb: str | None
+    # Connected but left out of box.cfg by the Box monitor, since Klipper can't use its firmware: Klipper doesn't have
+    # it, so it reports no version for it, and the Box is read to see what it runs.
+    left_out: bool = False
 
     @property
     def label(self) -> str:
@@ -78,12 +81,12 @@ def usb_path_for_serial(serial: str | None) -> str | None:
     return usb if re.match(r"^\d+-\d+(\.\d+)*$", usb) else None
 
 
-def discover_boxes(paths, *, resolve_usb=usb_path_for_serial) -> list[Box]:
+def discover_boxes(paths, *, resolve_usb=usb_path_for_serial, by_id=None) -> list[Box]:
+    """The USB Boxes in box.cfg, then each connected Box the Box monitor leaves out of it (box_config.left_out)."""
     box_cfg = paths.config_root / "box.cfg"
-    if not box_cfg.is_file():
-        return []
+    text = box_cfg.read_text(encoding="utf-8", errors="replace") if box_cfg.is_file() else ""
     boxes, current = [], None
-    for line in box_cfg.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in text.splitlines():
         stripped = line.strip()
         match = BOX_SECTION.match(stripped)
         if match:
@@ -96,7 +99,14 @@ def discover_boxes(paths, *, resolve_usb=usb_path_for_serial) -> list[Box]:
             serial = SERIAL_LINE.match(stripped)
             if serial:
                 current[2] = serial.group(1)
-    return [Box(number, name, serial, resolve_usb(serial)) for number, name, serial in sorted(boxes)]
+    configured = [Box(number, name, serial, resolve_usb(serial)) for number, name, serial in sorted(boxes)]
+    from .box_config import left_out
+    try:
+        left = left_out(paths, [box.number for box in configured], by_id=by_id)
+    except (OSError, ValueError):
+        left = []
+    return configured + [Box(number, f"mcu_box{number}", serial, resolve_usb(serial), left_out=True)
+                         for number, serial in left]
 
 
 def _versions(paths, boxes, urlopen) -> dict[str, str | None]:
@@ -157,12 +167,21 @@ def _describe(version: str | None, manifest: dict) -> str:
     return "firmware Valve Oil doesn't know (" + version + ")"
 
 
+def _usb_product(box: Box) -> str:
+    from .box_config import monitor
+    return (monitor().usb_product(box.serial) if box.serial else None) or "unknown firmware"
+
+
+def left_out_description(box: Box) -> str:
+    return ("left out of box.cfg, since its firmware (" + _usb_product(box) + " over USB) isn't one Klipper can use "
+            "on this printer")
+
+
 def unknown_version_hint(box: Box) -> str:
-    """For `status`: what to do about a Box reporting a version no image in the manifest has."""
-    return (f"{box.label}: if the touchscreen's firmware page offers a Box update, install it first; QIDI's update "
-            f"replaces firmware the Box may have shipped with. Then run ./box-firmware.sh install --box {box.number}. "
-            "It reads the Box first and flashes it only if this release supports what it finds; if not, it leaves the "
-            "Box as it is and gives you a prefilled support issue to open.")
+    """For `status`: what to do about a Box reporting a version no image in the manifest has, or left out of box.cfg."""
+    return (f"{box.label}: run ./box-firmware.sh install --box {box.number}. It reads the Box first and flashes it "
+            "only if this release supports what it finds. If not, it leaves the Box as it is and gives you a "
+            "prefilled support issue to open.")
 
 
 def _log_report(paths, number: int) -> Path:
@@ -430,17 +449,19 @@ def run_box_firmware(
     manifest = build_box_firmware.load_manifest(paths.bundle_root / MANIFEST)
     if firmware is None:
         firmware = _refuse_unmanaged(paths)
-    configured = discover_boxes(paths, resolve_usb=resolve_usb)
+    configured = discover_boxes(paths, resolve_usb=resolve_usb, by_id=by_id)
     marker = paths.printer_data_root / BOX_RECOVERY_MARKER
 
     if action == "status":
         versions = _versions(paths, configured, urlopen)
+        versions.update({box.name: None for box in configured if box.left_out})
         if not configured:
             reporter.line("No USB QIDI Box is configured in box.cfg.")
         for box in configured:
-            reporter.line(f"{box.label} ({box.name}): {_describe(versions[box.name], manifest)}")
+            reporter.line(f"{box.label} ({box.name}): " + (left_out_description(box) if box.left_out else
+                                                             _describe(versions[box.name], manifest)))
         for box in configured:
-            if versions[box.name] is not None and versions[box.name] not in _known_versions(manifest):
+            if box.left_out or (versions[box.name] is not None and versions[box.name] not in _known_versions(manifest)):
                 reporter.line(unknown_version_hint(box))
         if marker.exists():
             reporter.line("A Box firmware operation did not finish; run ./box-firmware.sh rescue --box N. Record: " + str(marker))
@@ -453,6 +474,12 @@ def run_box_firmware(
     if paths.restart_marker_path.exists():
         raise BoxFirmwareError("Complete pending Klipper source activation before Box firmware programming.")
     ensure_no_pending_firmware(paths.recovery_sentinel_path, allow_box=action == "rescue")
+    if action == "rescue":
+        # A Box left out of box.cfg is on no /dev/serial/by-id link while its flash is unfinished; the record names it.
+        unfinished = pending_record(marker).get("box")
+        match = re.match(r"^mcu_box(\d+)$", unfinished) if isinstance(unfinished, str) else None
+        if match and all(box.name != unfinished for box in configured):
+            configured.append(Box(int(match.group(1)), unfinished, None, None, left_out=True))
     selected = _select(configured, boxes)
     if action == "rescue" and len(selected) != 1:
         raise BoxFirmwareError("rescue needs exactly one --box.")
@@ -514,9 +541,11 @@ def run_box_firmware(
         versions = {} if services_stopped else _versions(paths, selected, urlopen)
         plan = []
         for box in selected:
-            version = versions.get(box.name)
+            # Klipper has no Box left out of box.cfg; a version under its name would be another Box's.
+            version = None if box.left_out else versions.get(box.name)
             if not services_stopped:
-                reporter.line(f"{box.label} ({box.name}): {_describe(version, manifest)}")
+                reporter.line(f"{box.label} ({box.name}): " + (left_out_description(box) if box.left_out else
+                                                                 _describe(version, manifest)))
             wanted = manifest["box"]["patched_version"] if target == "patched" else restore["reports"]
             if is_held(box, held):
                 previous[box.name], kinds[box.name] = HELD, "held"
@@ -524,7 +553,7 @@ def run_box_firmware(
                 previous[box.name], kinds[box.name] = "already " + ("installed" if target == "patched" else "stock"), "current"
                 if target == "patched":
                     _clear_unsupported(paths, [box.number])
-            elif box.usb is None or (version is None and not services_stopped):
+            elif box.usb is None or (version is None and not services_stopped and not box.left_out):
                 previous[box.name], kinds[box.name] = "skipped: not connected", "skipped"
             # A Box reporting a version this release doesn't know is read like any other: admission is by hash, and a
             # Box it can't flash gets its support issue from what the read found.
@@ -797,7 +826,7 @@ def flash_box_firmware_after_install(*, paths, reporter, dry_run=False, environ=
     """
     env = {} if environ is None else environ
     resolve_usb = seams.get("resolve_usb", usb_path_for_serial)
-    if not discover_boxes(paths, resolve_usb=resolve_usb):
+    if not discover_boxes(paths, resolve_usb=resolve_usb, by_id=seams.get("by_id")):
         return
     if dry_run:
         reporter.line("Box firmware dry-run: would flash the Valve Oil Box firmware to each USB Box that needs it.")

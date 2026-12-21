@@ -21,6 +21,10 @@ Printers a restore by a release before 26.12.06.1 already left that way need the
 a host file that is byte for byte what some Valve Oil build wrote there is Valve Oil's again, recorded as it is and
 replaced by the installing build's, and uninstall then puts QIDI's originals back. A file that matches no build stays
 the operator's. The stale record cases check both.
+
+On 2026-12-20 a Plus 5 whose kernel had held about 250 MB for days ran out of memory twice during an update, and the
+kernel stopped the installer partway through System changes (#837). An update on a printer short of memory must not
+start, and one the kernel stopped must say why.
 """
 from __future__ import annotations
 
@@ -39,13 +43,14 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest import mock
 
-from installer.runtime import (auto_update, filament_library, host_file_versions, klipper_tree, moonraker_file_manager,
-                               safety, status_service, system_optimizations, vo_services)
+from installer.runtime import (addons, auto_update, filament_library, host_file_versions, host_memory, klipper_tree,
+                               messages, moonraker_file_manager, safety, status_service, system_optimizations,
+                               vo_services)
 from installer.runtime.auto_update import LOCK_HELD_ENV
 from installer.runtime.backup import list_installer_backups
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import load_supported_upgrade_sources
-from installer.runtime.errors import InstallerError
+from installer.runtime.errors import InstallerError, NotEnoughMemoryError
 from installer.runtime.manifest import load_manifest
 from installer.runtime.models import ExtraModuleSpec
 from installer.runtime.reporter import PlainReporter
@@ -570,6 +575,93 @@ class FailedRunOneReleaseTests(unittest.TestCase):
         self.assertEqual(self._records_disagreeing(paths, root), [klipper_tree.LAUNCHER_FILE])
         self._uninstall(paths, env, root)
         self.assertEqual(launcher.read_text(encoding="utf-8"), edited)
+
+    def test_an_update_short_of_memory_changes_nothing_and_says_to_restart(self):
+        """#837's printer had 41 MB of available memory and 152 MB of free swap when its update was stopped partway by
+        the kernel. An install there stops before it changes anything and tells the operator to restart."""
+        paths, env, root, earlier, later, klipper = self._printer()
+        self._install(paths, env, root, earlier, klipper)
+        klipper.start()
+        before = self._release(paths, root)
+        meminfo = temp_path("vo-meminfo-") / "meminfo"
+        meminfo.write_text("MemTotal: 498620 kB\nMemAvailable: 41500 kB\nSwapTotal: 262140 kB\nSwapFree: 152500 kB\n",
+                           encoding="utf-8")
+        with mock.patch.object(host_memory, "MEMINFO", meminfo):
+            with self.assertRaises(NotEnoughMemoryError) as refused:
+                self._install(paths, {**env, LOCK_HELD_ENV: "1"}, root, later, klipper)
+            self.assertEqual(self._auto_update(paths, env, root, later, klipper, fake_host_run(root)), ["the install"])
+        self.assertEqual(refused.exception.message, messages.NOT_ENOUGH_MEMORY.format(free=114, required=120))
+        after = self._release(paths, root)
+        self.assertEqual(sorted(name for name in {*before, *after} if before.get(name) != after.get(name)), [])
+        self.assertEqual(klipper.state, "ready")
+
+    def test_an_update_short_of_memory_stops_octoeverywhere_until_it_ends(self):
+        """#848's Q2 has no swap, and its update was refused at 192 MB free with OctoEverywhere and OctoApp holding about
+        70 MB, although earlier updates on it had gone through. That much now goes through. With less, the install
+        stops OctoEverywhere to make room and starts it again when it ends, also when it is refused after all, and an
+        install the kernel stopped partway leaves it for the next run to start. Tailscale stays up, as the operator may
+        follow the update over it."""
+        paths, env, root, earlier, later, klipper = self._printer()
+        self._install(paths, env, root, earlier, klipper)
+        klipper.start()
+        host = fake_host_run(root)
+        for addon in (addons.OCTOEVERYWHERE, addons.TAILSCALE):
+            code = root / addons.addon_paths(addon.id).code.lstrip("/")
+            code.mkdir(parents=True)
+            (code / addons.MARKER).write_text(json.dumps({"id": addon.id}), encoding="utf-8")
+            host.write_service_state(addon.unit, {"exists": True, "enabled": "enabled", "active": "active"})
+        record = root / addons.ROOT.lstrip("/") / addons.STOPPED_FOR_MEMORY
+        meminfo = temp_path("vo-meminfo-") / "meminfo"
+
+        def free(mb):
+            meminfo.write_text(f"MemTotal: 498620 kB\nMemAvailable: {mb * 1024} kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n",
+                               encoding="utf-8")
+
+        def states():
+            return [host.service_state(addon.unit)["active"] for addon in (addons.OCTOEVERYWHERE, addons.TAILSCALE)]
+
+        stops = []
+
+        def run(command, **kwargs):
+            result = host(command, **kwargs)
+            if "stop" in command and addons.OCTOEVERYWHERE.unit in command:
+                stops.append(states())
+                free(freed_to)
+            return result
+
+        lock_held = {**env, LOCK_HELD_ENV: "1"}
+        # The add-ons here are only markers, which an install would otherwise try to update to the package's builds.
+        with mock.patch.object(host_memory, "MEMINFO", meminfo), \
+                mock.patch("installer.runtime.runner.maybe_update_installed_addons"):
+            free(192)
+            freed_to = 192
+            self._install(paths, lock_held, root, later, klipper, run=run)
+            self.assertEqual(stops, [])
+            # Short even with OctoEverywhere stopped: refused, and OctoEverywhere is started again.
+            free(100)
+            freed_to = 110
+            with self.assertRaises(NotEnoughMemoryError) as refused:
+                self._install(paths, lock_held, root, later, klipper, run=run)
+            self.assertEqual(refused.exception.message, messages.NOT_ENOUGH_MEMORY.format(free=110, required=120))
+            self.assertEqual(stops, [["inactive", "active"]])
+            self.assertEqual(states(), ["active", "active"])
+            self.assertFalse(record.exists())
+            # Enough once it's stopped: the install goes through and starts it again.
+            free(100)
+            freed_to = 160
+            self._install(paths, lock_held, root, later, klipper, run=run)
+            self.assertEqual(len(stops), 2)
+            self.assertEqual(states(), ["active", "active"])
+            self.assertFalse(record.exists())
+            # A run the kernel stopped after it stopped OctoEverywhere: the next run starts it.
+            free(192)
+            host.write_service_state(addons.OCTOEVERYWHERE.unit, {"exists": True, "enabled": "enabled",
+                                                                  "active": "inactive"})
+            record.write_text(json.dumps({"stopped": [addons.OCTOEVERYWHERE.id]}), encoding="utf-8")
+            self._install(paths, lock_held, root, later, klipper, run=run)
+            self.assertEqual(len(stops), 2)
+            self.assertEqual(states(), ["active", "active"])
+            self.assertFalse(record.exists())
 
     def test_the_list_of_builds_recognizes_the_smart_5s_files(self):
         """Both the earlier release's file each stale record on the Smart 5 named and the dev build's file that was

@@ -418,6 +418,11 @@ DEFINITIONS: dict[str, AddonDefinition] = {
     TAILSCALE.id: TAILSCALE,
     ZEROTIER.id: ZEROTIER,
 }
+# The add-ons an install short of memory stops until it ends (host_memory.py), the Python ones. OctoEverywhere held 44
+# to 87 MB on #848's Q2. Tailscale and ZeroTier hold little and may carry the connection the operator follows the update over.
+MEMORY_STOPPABLE = (OCTOEVERYWHERE.id, OBICO.id)
+# Under ROOT: the add-ons an install stopped for memory, which it, the next install, or an update check starts again.
+STOPPED_FOR_MEMORY = ".stopped-for-memory"
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -897,6 +902,56 @@ def remove_all_addons(
 
 def installed_addon_ids(*, root: Path = Path("/")) -> list[str]:
     return [addon_id for addon_id in DEFINITIONS if read_marker(addon_id, root=root) is not None]
+
+
+def stop_for_memory(*, root: Path = Path("/"), sudo_password: str | None, run: RunFn = subprocess.run,
+                    status: Callable[[str], None] = lambda message: None) -> list[str]:
+    """Stop the running add-ons in MEMORY_STOPPABLE for an install short of memory, and record them for
+    start_stopped_for_memory. Returns the ids stopped."""
+    running = [addon_id for addon_id in MEMORY_STOPPABLE if read_marker(addon_id, root=root) is not None
+               and service_active(DEFINITIONS[addon_id].unit, run=run) == "active"]
+    if not running:
+        return []
+    # Recorded before anything stops, so an install the kernel stops partway still leaves the record.
+    _write_json(_map(root, f"{ROOT}/{STOPPED_FOR_MEMORY}"),
+                {"stopped": sorted({*running, *stopped_for_memory(root=root)})})
+    for addon_id in running:
+        status(f"Stopping {DEFINITIONS[addon_id].name} until the update ends")
+        _systemctl(["stop", DEFINITIONS[addon_id].unit], root=root, sudo_password=sudo_password, run=run, check=False)
+    return running
+
+
+def start_stopped_for_memory(*, root: Path = Path("/"), sudo_password: str | None, run: RunFn = subprocess.run,
+                             status: Callable[[str], None] = lambda message: None) -> list[str]:
+    """Start the add-ons stop_for_memory stopped that are still installed. Returns failure messages."""
+    record = _map(root, f"{ROOT}/{STOPPED_FOR_MEMORY}")
+    if not record.is_file():
+        return []
+    failures = []
+    for addon_id in stopped_for_memory(root=root):
+        if read_marker(addon_id, root=root) is None:
+            continue
+        definition = DEFINITIONS[addon_id]
+        status(f"Starting {definition.name}")
+        try:
+            _systemctl(["start", definition.unit], root=root, sudo_password=sudo_password, run=run)
+        except AddonError as exc:
+            failures.append(f"{definition.name}: {exc}")
+    if not failures:
+        record.unlink(missing_ok=True)
+    return failures
+
+
+def stopped_for_memory(*, root: Path = Path("/")) -> list[str]:
+    """The add-ons an install stopped for memory and recorded, not yet started again."""
+    try:
+        stopped = json.loads(_map(root, f"{ROOT}/{STOPPED_FOR_MEMORY}").read_text(encoding="utf-8")).get("stopped")
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, AttributeError):
+        # An unreadable record: every add-on it could name is started again.
+        return list(MEMORY_STOPPABLE)
+    return [addon_id for addon_id in MEMORY_STOPPABLE if isinstance(stopped, list) and addon_id in stopped]
 
 
 def earlier_addon_ids(*, root: Path = Path("/")) -> list[str]:

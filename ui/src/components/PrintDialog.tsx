@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Clock, Layers, Play, Trash2 } from 'lucide-react'
-import { Dialog, HoldButton, Notice, Toggle } from './ui'
+import { CalendarClock, Clock, Layers, Play, Trash2 } from 'lucide-react'
+import { Dialog, HoldButton, Notice, Segmented, Toggle } from './ui'
 import { attempt, toast } from './toast'
 import { Spool } from './Spool'
 import { client, runGcode, usePrinter } from '../state/printer'
 import { PRINT_CHOICE_CLEAR, polarCoolerOffered, printChoiceCommand, printChoiceDefaults, type PrintChoice } from '../state/print-choice'
 import { deleteItem, fetchMeta, thumbnailUrl, type FileMeta } from '../state/files'
 import { useBox, QIDI_BOX_EXTERNAL_SLOT } from '../state/box'
-import { chooseSource, externalChosen, sourceCommands, sourcesOk, type PrintSources } from '../state/print-sources'
+import { chooseSource, externalChosen, sourceCommands, sourceSlots, sourcesOk, type PrintSources } from '../state/print-sources'
+import { PRINT_SCHEDULE_OBJECT, dateInputValue, defaultScheduleAt, printScheduleCommand, scheduleAt, scheduleAtOk, scheduleDateRange, timeInputValue } from '../state/print-schedule'
 import { matchQidiBoxSlots, qidiBoxFileTools, qidiBoxSlotsForTool, normalizeQidiColor, qidiTextColor, type QidiBoxFileMetadata } from '../qidi/qidi-box'
-import { displayName, fmtSize, fmtDuration, fmtAgo } from '../lib/format'
-import { useBedDryHome, useJobActive } from '../state/job'
+import { displayName, fmtSize, fmtDuration, fmtAgo, fmtDayTime } from '../lib/format'
+import { useTicking } from '../lib/browser'
+import { useBedDryHome, useJobActive, usePrintSchedule } from '../state/job'
 import { t } from '../i18n'
 import { isRecord } from '../lib/json'
 
@@ -26,7 +28,7 @@ const rescanned = new Set<string>()
 /**
  * File details and Start print. With a QIDI Box connected and on, each filament in the file is matched to a loaded slot
  * first, or the external spool prints every filament for this print. With the Box off, every filament prints from the
- * external spool.
+ * external spool. Later schedules the print, with the same choices, for a date and time up to 7 days ahead.
  */
 const NO_VARIABLES: Record<string, unknown> = {}
 
@@ -52,6 +54,26 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
   // The operator's changes; anything not changed follows the printer's settings as they are when the print starts.
   const [changes, setChanges] = useState<Partial<PrintChoice>>({})
   const chosen: PrintChoice = { ...defaults, ...changes }
+  // Later is offered where Start is, on a printer with vo_print_schedule, and not while a print runs or is paused.
+  const scheduleOffered = usePrinter((s) => s.objects.includes(PRINT_SCHEDULE_OBJECT)) && printStart && !busy
+  const [when, setWhen] = useState<'now' | 'later'>('now')
+  const [day, setDay] = useState('')
+  const [time, setTime] = useState('')
+  const later = scheduleOffered && when === 'later'
+  const scheduled = usePrintSchedule()
+  // A time that passes while the dialog is open turns Schedule off.
+  useTicking(later, 15_000)
+  const atMs = later ? scheduleAt(day, time) : null
+  const nowMs = Date.now()
+  const atOk = scheduleAtOk(atMs, nowMs)
+  const chooseWhen = (next: 'now' | 'later') => {
+    if (next === 'later' && !day) {
+      const at = defaultScheduleAt(Date.now())
+      setDay(dateInputValue(at))
+      setTime(timeInputValue(at))
+    }
+    setWhen(next)
+  }
 
   useEffect(() => {
     let live = true
@@ -110,6 +132,21 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
     setStarting(false)
   }
 
+  // One line, with the Box's sources and the print's choices, which the printer sends itself at the time.
+  const schedule = async () => {
+    if (!scheduleAtOk(atMs, Date.now())) return
+    setStarting(true)
+    try {
+      await runGcode(printScheduleCommand(filename, atMs, sourceSlots(sources), chosen, defaults))
+      toast(t('app.print.scheduled', { file: displayName(filename), time: fmtDayTime(atMs / 1000) }))
+      location.hash = '#/home'
+      onClose()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'error')
+    }
+    setStarting(false)
+  }
+
   // The file leaves the lists at once; it comes back, with the error, if Moonraker can't delete it.
   const remove = () => {
     onClose()
@@ -130,10 +167,16 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
           <button className="btn" onClick={onClose}>
             {t('common.close')}
           </button>
-          {printStart && (
-            <button className="btn btn-primary" disabled={busy || !mappingOk || starting || !meta} onClick={start}>
-              <Play size={14} /> {t('app.print.start')}
+          {later ? (
+            <button className="btn btn-primary" disabled={!mappingOk || starting || !meta || !atOk} onClick={schedule}>
+              <CalendarClock size={14} /> {t('app.print.schedule')}
             </button>
+          ) : (
+            printStart && (
+              <button className="btn btn-primary" disabled={busy || !mappingOk || starting || !meta} onClick={start}>
+                <Play size={14} /> {t('app.print.start')}
+              </button>
+            )
           )}
         </>
       }
@@ -159,6 +202,36 @@ export function PrintDialog({ filename, onClose }: { filename: string; onClose: 
           {!printStart && <div className="text-warn">{t('app.print.drying')}</div>}
         </div>
       </div>
+
+      {scheduleOffered && (
+        <div className="mt-4 grid gap-2.5 rounded-xl well px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <div className="min-w-0 flex-1 font-semibold">{t('app.print.start_when')}</div>
+            <Segmented
+              value={when}
+              label={t('app.print.start_when')}
+              onChange={chooseWhen}
+              options={[
+                { value: 'now', label: t('app.print.now') },
+                { value: 'later', label: t('app.print.later') },
+              ]}
+            />
+          </div>
+          {later && (
+            <>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <div className="min-w-0 flex-1 font-semibold">{t('app.print.date')}</div>
+                <input type="date" className="field" aria-label={t('app.print.date')} required {...scheduleDateRange(nowMs)} value={day} onChange={(e) => setDay(e.target.value)} />
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <div className="min-w-0 flex-1 font-semibold">{t('app.print.time')}</div>
+                <input type="time" className="field" aria-label={t('app.print.time')} required value={time} onChange={(e) => setTime(e.target.value)} />
+              </div>
+              {scheduled && <div className="text-[12.5px] text-ink-3">{t('app.print.replaces', { file: displayName(scheduled.file), time: fmtDayTime(scheduled.at) })}</div>}
+            </>
+          )}
+        </div>
+      )}
 
       <PrintOptions
         chosen={chosen}

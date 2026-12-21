@@ -14,10 +14,11 @@ import { StartSpoolChoice } from '../components/printing/StartSpoolChoice'
 import { DryRunning } from '../components/home-deck/BedDry'
 import { attempt } from '../components/toast'
 import { client, useKlippyReady, usePrinter } from '../state/printer'
-import { jobProgress, remainingSeconds, useAutoCancelled, useBedDry, useBedDryHome, useJob, usePauseReason, useResuming, useRunout, useStartSpoolChoice, useStartStages } from '../state/job'
+import { jobProgress, remainingSeconds, useAutoCancelled, useBedDry, useBedDryHome, useJob, usePauseReason, usePrintSchedule, useResuming, useRunout, useScheduleNotice, useStartSpoolChoice, useStartStages } from '../state/job'
+import { PRINT_SCHEDULE_CANCEL, PRINT_SCHEDULE_DISMISS, type PrintSchedule, type ScheduleNotice } from '../state/print-schedule'
 import { printedFileGone, thumbnailUrl, useFileMeta, useGcodesFile, useHistory, type HistoryJob } from '../state/files'
 import { discardPowerLoss, resumeAllowedNow, resumePowerLoss, useNeedsFilament, usePowerLossOffer, type PowerLossOffer } from '../state/power-loss'
-import { displayName, fmtAgo, fmtDuration, fmtEta } from '../lib/format'
+import { displayName, fmtAgo, fmtDayTime, fmtDuration, fmtEta } from '../lib/format'
 import { normalizeQidiColor } from '../qidi/qidi-box'
 import { HomeLayout, hasSpoolman } from '../dashboard/home/layout'
 import { HomeSession, homeSize } from '../dashboard/home/model'
@@ -249,9 +250,13 @@ export function ReadyCard({ jobs, offer }: { jobs: HistoryJob[] | null; offer: P
   const autoCancelled = useAutoCancelled(last)
   // While filament dries on the bed, the dry stands in for the last print and the interrupted one, which can't start.
   const drying = useBedDry() != null
+  // A scheduled print, or why one didn't start, stands in for the last print, and shows below a dry or an interrupted one.
+  const schedule = usePrintSchedule()
+  const notice = useScheduleNotice()
+  const scheduled = schedule || notice ? <ScheduledPrint schedule={schedule} notice={notice} /> : null
   return (
     <section className="card grid grid-cols-1 content-start gap-3">
-      <div>
+      {scheduled && !drying && !offer ? null : <div>
         <div className={`lbl ${offer && !drying ? 'text-warn!' : ''}`}>{drying ? t('home.dry.drying') : offer ? t('home.power_loss.title') : t('home.ready.title')}</div>
         {drying ? (
           <DryRunning />
@@ -284,7 +289,8 @@ export function ReadyCard({ jobs, offer }: { jobs: HistoryJob[] | null; offer: P
         ) : (
           <div className="mt-1 text-ink-2">{t('home.ready.empty')}</div>
         )}
-      </div>
+      </div>}
+      {scheduled}
       <DropZone className="py-3!" />
     </section>
   )
@@ -337,6 +343,58 @@ function PowerLossResume({ offer }: { offer: PowerLossOffer }) {
         </button>
         <button className="btn flex-auto" disabled={busy} onClick={discard}>
           <X size={14} /> {t('home.power_loss.discard')}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// The print scheduled to start later, with Cancel schedule, or why the printer dropped one, until dismissed.
+function ScheduledPrint({ schedule, notice }: { schedule: PrintSchedule | null; notice: ScheduleNotice | null }) {
+  const [busy, setBusy] = useState(false)
+  const ready = useKlippyReady()
+  // Busy from the click until Klipper answers, so a double click sends one command.
+  const run = async (command: string) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await send(command)
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (schedule) {
+    return (
+      <div>
+        <div className="lbl">{t('home.schedule.title')}</div>
+        <div className="mt-1 flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-semibold" title={schedule.file}>
+              {displayName(schedule.file)}
+            </div>
+            <div className="text-[12.5px] text-ink-3">{t('home.schedule.starts', { time: fmtDayTime(schedule.at) })}</div>
+          </div>
+          <button className="btn btn-sm" disabled={busy || !ready} onClick={() => run(PRINT_SCHEDULE_CANCEL)}>
+            <X size={13} /> {t('home.schedule.cancel')}
+          </button>
+        </div>
+      </div>
+    )
+  }
+  if (!notice) return null
+  const reason = notice.reason === 'print_started' ? t('home.schedule.print_started') : notice.reason === 'missed' ? t('home.schedule.missed') : notice.message
+  return (
+    <div>
+      <div className="lbl text-warn!">{t('home.schedule.title')}</div>
+      <div className="mt-1 flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold break-words" title={notice.file}>
+            {t('home.schedule.not_started', { file: displayName(notice.file), time: fmtDayTime(notice.at) })}
+          </div>
+          {reason && <div className="text-[12.5px] text-ink-3">{reason}</div>}
+        </div>
+        <button className="btn btn-sm" disabled={busy || !ready} onClick={() => run(PRINT_SCHEDULE_DISMISS)}>
+          {t('common.ok')}
         </button>
       </div>
     </div>
