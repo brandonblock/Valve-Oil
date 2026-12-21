@@ -100,6 +100,7 @@ pub fn title(label: &str, language: Language) -> String {
         Language::Hungarian => format!("Üres tekercscímke · {label}"),
         Language::Chinese => format!("{label} 的料盘标签是空白的"),
         Language::Japanese => format!("{label}のスプールのタグは空です"),
+        Language::French => format!("L’étiquette de la bobine {label} est vierge"),
     }
 }
 
@@ -281,7 +282,9 @@ mod tests {
     #[test]
     fn titles_name_the_slot() {
         assert_eq!(title("2B", Language::English), "2B’s spool has a blank tag");
-        for language in [Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+        for language in
+            [Language::French, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese]
+        {
             assert!(title("2B", language).contains("2B"), "{language:?}");
         }
     }

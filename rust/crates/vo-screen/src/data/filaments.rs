@@ -341,6 +341,7 @@ pub fn type_label(db: &[Filament], kind: &str, language: Language) -> String {
             (true, Language::Chinese) => format!("{prefix} 支撑"),
             (true, Language::Japanese) => format!("{prefix} サポート"),
             (true, Language::English) => format!("{prefix} Support"),
+            (true, Language::French) => format!("Support {prefix}"),
             (true, Language::Russian) => format!("Поддержка {prefix}"),
         };
     }

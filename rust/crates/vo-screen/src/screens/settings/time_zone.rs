@@ -115,6 +115,7 @@ pub fn clock_row(ui: &mut Ui<Action>, s: &State, r: Rect) {
         let error = match s.language() {
             crate::data::i18n::Language::Hungarian => format!("Nincs megadva · {}", tz.clock_error),
             crate::data::i18n::Language::English => format!("Not set: {}", tz.clock_error),
+            crate::data::i18n::Language::French => format!("Non défini : {}", tz.clock_error),
             crate::data::i18n::Language::Russian => format!("Не задано: {}", tz.clock_error),
             crate::data::i18n::Language::Chinese => format!("未设置：{}", tz.clock_error),
             crate::data::i18n::Language::Japanese => format!("未設定：{}", tz.clock_error),

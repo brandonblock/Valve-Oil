@@ -142,6 +142,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
                 match s.language() {
                     crate::data::i18n::Language::Hungarian => format!("{}/{}. lépés · {name}", p.index, p.steps.len()),
                     crate::data::i18n::Language::English => format!("Step {} of {}: {name}", p.index, p.steps.len()),
+                    crate::data::i18n::Language::French => format!("Étape {} sur {} : {name}", p.index, p.steps.len()),
                     crate::data::i18n::Language::Russian => format!("Шаг {} из {}: {name}", p.index, p.steps.len()),
                     crate::data::i18n::Language::Chinese => {
                         format!("第 {} 步，共 {} 步：{name}", p.index, p.steps.len())
@@ -155,6 +156,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State) {
             Some(step) => match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("A Valve Oil frissül. {step}"),
                 crate::data::i18n::Language::English => format!("Valve Oil is updating. {step}"),
+                crate::data::i18n::Language::French => format!("Valve Oil se met à jour. {step}"),
                 crate::data::i18n::Language::Russian => format!("Valve Oil обновляется. {step}"),
                 crate::data::i18n::Language::Chinese => format!("Valve Oil 正在更新。{step}"),
                 crate::data::i18n::Language::Japanese => format!("Valve Oil をアップデート中です。{step}"),

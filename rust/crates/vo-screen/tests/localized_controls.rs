@@ -71,9 +71,14 @@ fn full_calibration_actions_fit_in_every_language() {
         ("calibration-interrupted-ru", "I checked the saved mesh"),
         ("calibration-chopper-ru", "Run chopper tuning"),
     ] {
-        for language in
-            [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese]
-        {
+        for language in [
+            Language::English,
+            Language::Russian,
+            Language::Hungarian,
+            Language::Chinese,
+            Language::Japanese,
+            Language::French,
+        ] {
             let (mut state, view) = fixture::load(&path(name)).expect("fixture");
             state.system.prefs.language = language;
             let look = Look::new(&state.identity);
@@ -86,7 +91,14 @@ fn full_calibration_actions_fit_in_every_language() {
 #[test]
 fn tag_homing_and_repeat_buttons_keep_full_labels() {
     let renderer = Renderer::new();
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         for (name, labels) in [
             ("home", vec!["Print again"]),
             ("home-power-loss", vec!["Resume print", "Discard"]),
@@ -141,7 +153,14 @@ fn tag_homing_and_repeat_buttons_keep_full_labels() {
 #[test]
 fn print_actions_fit_while_printing_paused_and_resuming() {
     let renderer = Renderer::new();
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         for (name, resuming, key) in [
             ("printing", false, "Pause"),
             ("printing-paused-external", false, "Resume"),
@@ -168,7 +187,14 @@ fn print_actions_fit_while_printing_paused_and_resuming() {
 #[test]
 fn current_object_status_does_not_touch_exclusion_button() {
     let renderer = Renderer::new();
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         let (mut state, view) = fixture::load(&path("objects")).expect("fixture");
         state.system.prefs.language = language;
         let look = Look::new(&state.identity);
@@ -191,7 +217,14 @@ fn current_object_status_does_not_touch_exclusion_button() {
 #[test]
 fn fan_tile_keeps_full_heading_and_auxiliary_reading() {
     let renderer = Renderer::new();
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         for speed in [0.0, 0.4, 1.0] {
             let (mut state, view) = fixture::load(&path("printing")).expect("fixture");
             state.system.prefs.language = language;
@@ -220,7 +253,14 @@ fn fan_tile_keeps_full_heading_and_auxiliary_reading() {
 #[test]
 fn print_action_transitions_redraw_exactly() {
     use vo_screen::ui::frame::MemoryPanel;
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         let (mut state, view) = fixture::load(&path("printing")).expect("fixture");
         state.system.prefs.language = language;
         let look = Look::new(&state.identity);
@@ -250,9 +290,14 @@ fn all_fixtures_build_in_every_language() {
         if file.extension().is_none_or(|ext| ext != "json") {
             continue;
         }
-        for language in
-            [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese]
-        {
+        for language in [
+            Language::English,
+            Language::Russian,
+            Language::Hungarian,
+            Language::Chinese,
+            Language::Japanese,
+            Language::French,
+        ] {
             let (mut state, view) = fixture::load(&file).expect("fixture");
             state.system.prefs.language = language;
             let look = Look::new(&state.identity);
@@ -267,7 +312,14 @@ fn all_fixtures_build_in_every_language() {
 #[test]
 fn resume_confirm_shows_the_whole_safety_check_inside_its_card() {
     let renderer = Renderer::new();
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         let (mut state, view) = fixture::load(&path("power-loss-resume")).expect("fixture");
         state.system.prefs.language = language;
         let look = Look::new(&state.identity);
@@ -319,7 +371,14 @@ fn resume_confirm_shows_the_whole_safety_check_inside_its_card() {
 #[test]
 fn chopper_tuning_shows_its_motor_stage_and_progress_in_every_language() {
     let renderer = Renderer::new();
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         let (mut state, view) = fixture::load(&path("calibration-chopper-running")).expect("fixture");
         state.system.prefs.language = language;
         let look = Look::new(&state.identity);

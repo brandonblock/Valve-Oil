@@ -157,11 +157,13 @@ pub fn title(slot: usize, language: Language) -> String {
     match (slot == EXTERNAL_SLOT, language) {
         (true, Language::Hungarian) => "Külső tekercs · Spoolman".into(),
         (true, Language::English) => "External spool · Spoolman".into(),
+        (true, Language::French) => "Bobine externe · Spoolman".into(),
         (true, Language::Chinese) => "外部料盘 · Spoolman".into(),
         (true, Language::Japanese) => "外部スプール · Spoolman".into(),
         (true, Language::Russian) => "Внешняя катушка · Spoolman".into(),
         (false, Language::Hungarian) => format!("Box {} · {} tekercs", slot / 4 + 1, slot_label(slot)),
         (false, Language::English) => format!("Box {} · {} spool", slot / 4 + 1, slot_label(slot)),
+        (false, Language::French) => format!("Box {} · bobine {}", slot / 4 + 1, slot_label(slot)),
         (false, Language::Chinese) => format!("Box {} · {} 料盘", slot / 4 + 1, slot_label(slot)),
         (false, Language::Japanese) => format!("Box {} · {} のスプール", slot / 4 + 1, slot_label(slot)),
         (false, Language::Russian) => format!("Box {} · катушка {}", slot / 4 + 1, slot_label(slot)),
@@ -437,6 +439,7 @@ fn amounts(sp: &Spool, language: Language) -> (String, Option<String>) {
     let of = sp.initial_weight.map(|w| match language {
         Language::Hungarian => format!("/ {}", format::weight(w, language)),
         Language::English => format!("of {}", format::weight(w, language)),
+        Language::French => format!("sur {}", format::weight(w, language)),
         Language::Chinese => format!("/ {}", format::weight(w, language)),
         Language::Japanese => format!("/ {}", format::weight(w, language)),
         Language::Russian => format!("из {}", format::weight(w, language)),
@@ -569,6 +572,7 @@ fn registration_picker(ui: &mut Ui<Action>, s: &State, screen: Rect) {
             (_, Language::Russian) => format!("{grams} г"),
             (_, Language::Hungarian) => format!("{grams} g"),
             (_, Language::English) => format!("{grams} g"),
+            (_, Language::French) => format!("{grams} g"),
             (_, Language::Chinese) => format!("{grams} g"),
             (_, Language::Japanese) => format!("{grams} g"),
         };
@@ -780,6 +784,7 @@ fn row(ui: &mut Ui<Action>, s: &State, r: Rect, sp: &Spool, here: bool, slot: Op
     let used = match (sp.last_used, language) {
         (Some(at), Language::Hungarian) => format!("Utoljára használva {}", format::ago(at, s.now, language)),
         (Some(at), Language::English) => format!("Last used {}", format::ago(at, s.now, language)),
+        (Some(at), Language::French) => format!("Utilisée {}", format::ago(at, s.now, language)),
         (Some(at), Language::Chinese) => format!("上次使用于 {}", format::ago(at, s.now, language)),
         (Some(at), Language::Japanese) => format!("最終使用 {}", format::ago(at, s.now, language)),
         (Some(at), Language::Russian) => format!("Использована {}", format::ago(at, s.now, language)),
@@ -887,6 +892,9 @@ pub fn over(ui: &mut Ui<Action>, s: &State, p: &SpoolPage) {
             }
             (Weight::Remaining(id), Language::English) => {
                 (format!("Filament left on spool #{id}"), format!("0 to {max} g"))
+            }
+            (Weight::Remaining(id), Language::French) => {
+                (format!("Filament restant sur la bobine n° {id}"), format!("0 à {max} g"))
             }
             (Weight::Remaining(id), Language::Chinese) => (format!("料盘 #{id} 的剩余耗材"), format!("0 到 {max} g")),
             (Weight::Remaining(id), Language::Japanese) => {

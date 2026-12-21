@@ -1,0 +1,140 @@
+{
+  "title": "Mouvement",
+  "tools": "Outils de mouvement",
+  "tool": {
+    "live": "En direct"
+  },
+  "results": "Résultats",
+  "mode": {
+    "live": "En direct",
+    "connecting": "Connexion",
+    "offline": "Hors ligne",
+    "printing": "Impression",
+    "idle": "En pause",
+    "unavailable": "Indisponible",
+    "analyzing": "Analyse",
+    "calibrating": "Calibration",
+    "measuring": "Mesure",
+    "holding": "Maintien",
+    "tap": "Test de frappe"
+  },
+  "scope": {
+    "now": "maintenant",
+    "seconds_ago": "−{{seconds}} s",
+    "sum": "Somme",
+    "overflows_one": "<b>{{count}}</b> dépassement",
+    "overflows_other": "<b>{{count}}</b> dépassements",
+    "read_errors_one": "<b>{{count}}</b> erreur de lecture",
+    "read_errors_other": "<b>{{count}}</b> erreurs de lecture",
+    "dropped_one": "<b>{{count}}</b> perdu",
+    "dropped_other": "<b>{{count}}</b> perdus",
+    "peak_hold": "Maintien des crêtes",
+    "freeze": "Figer",
+    "unfreeze": "Reprendre",
+    "spectrum": "Spectre",
+    "waterfall": "Cascade",
+    "traces": "Signal par axe",
+    "strongest": "Plus fort",
+    "holding": "Maintien sur {{axis}}",
+    "holding_at": "Maintien sur {{axis}} à {{freq}} Hz"
+  },
+  "live": {
+    "level": "Niveau",
+    "shake": "Secouer",
+    "hz": "{{value}} Hz",
+    "stop": "Arrêter",
+    "hold": "Maintenir",
+    "tap": "Test de frappe",
+    "tap_armed": "Tapotez la tête d’impression",
+    "tap_recording": "Enregistrement",
+    "tap_none": "Aucun choc détecté",
+    "no_peaks": "Aucun pic",
+    "rms_unit": "mm/s² RMS",
+    "hold_title": "Secouer {{axis}}",
+    "hold_body": "La tête d’impression va au point de test et vibre le long de {{axis}} à {{freq}} Hz jusqu’à ce que vous l’arrêtiez, 2 minutes au maximum."
+  },
+  "block": {
+    "printing": "Une impression est en cours",
+    "paused": "Une impression est en pause",
+    "busy": "L’imprimante est occupée",
+    "running": "Un test est en cours",
+    "not_homed": "Faites d’abord la prise d’origine",
+    "offline": "La vue en direct ne tourne pas"
+  },
+  "run": {
+    "measuring": "Mesure",
+    "shaking": "Vibration sur {{axis}}",
+    "belt": "Courroie {{belt}}",
+    "speed": "{{angle}}° · {{speed}} mm/s",
+    "moving": "Déplacement sur {{axis}}",
+    "analyzing": "Analyse",
+    "seconds_left": "{{seconds}} s restantes",
+    "step_of": "{{step}} sur {{steps}}"
+  },
+  "tool_options": {
+    "axes_both": "X et Y",
+    "both": "Les deux",
+    "confirm_title": "Lancer {{tool}}",
+    "confirm_empty": "Videz d’abord le plateau. Retirez toute impression et tout objet libre.",
+    "calibrate": "Calibrer",
+    "run": "Lancer",
+    "advanced": "Avancé"
+  },
+  "saved": {
+    "title": "Enregistré"
+  },
+  "rail": {
+    "stronger": "{{belt}} plus forte",
+    "stronger_range": "{{belt}} plus forte {{from}}–{{to}}",
+    "smoothest": "Plus doux {{from}}–{{to}} mm/s",
+    "no_smooth_range": "Aucune plage douce",
+    "axes_matches": "{{map}} · correspond",
+    "axes_differs": "{{map}} · diffère",
+    "strongest": "{{freq}} Hz · {{axis}}"
+  },
+  "veil": {
+    "connecting": "Connexion",
+    "reconnecting": "Reconnexion",
+    "paused": "Vue en direct en pause",
+    "resume": "Reprendre",
+    "printing": "La vue en direct attend la fin de l’impression",
+    "printing_reason": "Une impression est en cours ou en pause.",
+    "unavailable": "Vue en direct indisponible"
+  },
+  "result": {
+    "title": "{{tool}} · {{label}}",
+    "stronger": "Courroie {{belt}} plus forte",
+    "range_hz": "{{from}}–{{to}} Hz",
+    "no_motion": "Aucun mouvement détecté",
+    "from_gravity": "déduit de la gravité",
+    "run": "{{time}} · {{axes}}",
+    "axes_both": "Axes X et Y",
+    "axis_label": "Axe {{axis}}"
+  },
+  "shaper": {
+    "value": "{{type}} {{freq}} Hz",
+    "in_use": "Utilisé",
+    "not_saved": "non enregistré",
+    "done": "Votre imprimante utilise ces filtres, enregistrés dans printer.cfg. Il n’y a rien d’autre à faire.",
+    "unsaved": "Votre imprimante utilise ces filtres, mais ils ne sont pas encore enregistrés dans printer.cfg.",
+    "not_used": "Votre imprimante n’utilise pas les filtres de cette calibration. Choisissez-en un pour chaque axe ci-dessous pour l’utiliser.",
+    "details": "Détails",
+    "low_hint": "parois les plus nettes",
+    "perf_hint": "impression plus rapide, un peu plus d’ondulations",
+    "resonance": "résonance {{freq}} Hz",
+    "damping": "amortissement {{zeta}}",
+    "recommended": "Recommandé",
+    "max_accel": "jusqu’à {{accel}} mm/s²",
+    "in_use_badge": "Utilisé",
+    "use": "Utiliser",
+    "now_using": "{{value}} est maintenant utilisé"
+  },
+  "empty": {
+    "input_shaper": "Pas encore de calibration. Calibrer mesure X et Y, puis utilise et enregistre le meilleur filtre pour chacun.",
+    "belts": "Pas encore de comparaison des courroies. Lancez-la pour comparer la réponse des deux courroies.",
+    "vibrations": "Pas encore de profil de vibrations. Lancez-le après l’input shaper pour trouver les vitesses d’impression les plus douces.",
+    "axes_map": "Pas encore de correspondance des axes. Lancez-la après avoir changé la carte de la tête ou l’accéléromètre.",
+    "phase": "Calibrez pour mesurer l’ondulation de chaque moteur et activer la correction. Son rapport s’affiche ici.",
+    "chopper": "Lancez le réglage pour trouver les réglages de chopper les plus silencieux de chaque moteur à sa vitesse de résonance. Son rapport s’affiche ici."
+  }
+}

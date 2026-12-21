@@ -2,11 +2,14 @@
 taken away, and an unplugged reader fails its next transfer as gone, so vo_usb_tag_reader lets it go."""
 from __future__ import annotations
 
+import ctypes
 import shutil
 import struct
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from installer.tests.klipper.test_box_rfid import Tag
 from installer.tests.klipper_fakes import load_extra
@@ -191,11 +194,24 @@ class SlowReplies(FakeCcid):
         return reply
 
 
-class Wedged(FakeCcid):
-    """The reader as it answered while wedged on 2026-12-18, measured live on the printer: every frame got one
-    instant canned reply, ten all-zero bytes (bMessageType 0x00, bSeq 0x00), whatever was sent and whatever
-    sequence it carried, and a read with no reply pending timed out. No sequence scheme matches a canned bSeq of
-    zero, so no host-side retry connects to this reader."""
+class WithSam(FakeCcid):
+    """An ACR1552U's second CCID interface, its SAM slot: a contact card is always present there and inactive, and
+    the interface numbers its slot 0 as the first one does."""
+
+    def bulk_write(self, endpoint, data, timeout_ms=1000):
+        if endpoint != 0x03:
+            return super().bulk_write(endpoint, data, timeout_ms)
+        self.writes += 1
+        kind, _, slot, seq = struct.unpack_from("<BIBB", data)
+        answers = {0x65: (1, b"", 0x81), 0x62: (0, b"\x3b\x00", 0x80), 0x63: (1, b"", 0x81)}
+        status, payload, reply_kind = answers.get(kind, (0x40, b"", 0x80))  # anything else: a refused command
+        self.reply = struct.pack("<BIBBBBB", reply_kind, len(payload), slot, seq, status, 0, 0) + payload
+        return len(data)
+
+
+class ZeroFrames(FakeCcid):
+    """A reader that answers every frame with ten zero bytes (bMessageType 0x00, bSeq 0x00), whatever was sent and
+    whatever sequence it carried, and then has nothing to send."""
 
     def bulk_write(self, endpoint, data, timeout_ms=1000):
         self.writes += 1
@@ -210,9 +226,8 @@ class Wedged(FakeCcid):
 
 
 class WrongKind(FakeCcid):
-    """A reader that answers a slot status with a DataBlock frame, as the wedged reader's echo answered a request
-    it was never sent: a frame that carries our bSeq but is not of the kind the request's answer takes must never
-    be acted on, since the sequence alone matched an all-zero frame in under a millisecond."""
+    """A reader that answers a slot status with a DataBlock frame: the frame carries our bSeq but is not of the
+    kind the request's answer takes."""
 
     def __init__(self):
         super().__init__()
@@ -231,6 +246,25 @@ class WrongKind(FakeCcid):
         if self.reads > 2:
             raise usb_ccid.UsbTimeout("endpoint 0x82: Connection timed out")
         return self.reply
+
+
+class HandleTest(unittest.TestCase):
+    def test_a_read_returns_what_the_transfer_received(self):
+        """bulk_read returns the bytes the kernel wrote into the transfer's buffer. Read from a snapshot of the
+        buffer taken before the transfer (buf.raw[:self._bulk(...)]) it returns the zero bytes that were there
+        instead, so every reply from the reader read as all zeros and matched no request."""
+        reply = b"\x81\x00\x00\x00\x00\x00\x01\x02\x00\x00"  # an ACR1552U's slot status with no card on it
+        device = types.SimpleNamespace(node="/dev/bus/usb/002/003")
+
+        def ioctl(fd, request, transfer):
+            ctypes.memmove(transfer.data, reply, len(reply))
+            return len(reply)
+        with mock.patch.object(usb_ccid.os, "open", return_value=99), \
+                mock.patch.object(usb_ccid.os, "close"), \
+                mock.patch.object(usb_ccid.fcntl, "ioctl", ioctl):
+            handle = usb_ccid.UsbHandle(device)
+            handle.open()
+            self.assertEqual(handle.bulk_read(0x81, 576), reply)
 
 
 class SysfsTest(unittest.TestCase):
@@ -283,6 +317,20 @@ class ReaderTest(unittest.TestCase):
         reader.finish(reader.poll(), False)
         self.assertIsNotNone(reader.poll())
 
+    def test_a_card_taken_off_is_read_again_beside_a_slot_that_always_has_one(self):
+        """An ACR1552U's two CCID interfaces each number their slot 0, and its SAM slot always reports a card. The
+        first slot's polls alone must count a card as taken away, or the next one put on is never read."""
+        self.device.interfaces.append(
+            usb_ccid.UsbInterface(1, usb_ccid.CCID_CLASS, [(0x03, "bulk", 64), (0x83, "bulk", 64)], []))
+        fake = WithSam(Tag("ntag", bytes(range(64))))
+        reader = self.reader(fake)
+        reader.finish(reader.poll(), True)
+        tag, fake.tag = fake.tag, None
+        self.assertIsNone(reader.poll())
+        self.assertIsNone(reader.poll())  # two polls without it: taken away
+        fake.tag = tag
+        self.assertIsNotNone(reader.poll())
+
     def test_every_open_probes_at_sequence_one(self):
         """An open, a reopen, a Klipper restart, and a second process must all work the same, and none can know
         where some shared count stands: each open starts the sequence over at one and climbs from there, as
@@ -296,11 +344,10 @@ class ReaderTest(unittest.TestCase):
             reader.close()
         self.assertEqual(probes, [1, 1, 1])
 
-    def test_a_wedged_reader_fails_one_open_on_one_probe(self):
-        """The wedged reader answers nothing that matches what it was sent, so the open must fail on its first
-        probe and tear the handle down, leaving retries to the search: probing again on the same open cannot
-        connect to a canned reply, and it only stretches every failed open."""
-        fake = Wedged()
+    def test_a_reader_answering_in_zero_frames_fails_its_open_at_once(self):
+        """Nothing it sends matches a request, so the open fails on its first probe and lets the reader go,
+        leaving retries to the search."""
+        fake = ZeroFrames()
         with self.assertRaises(usb_ccid.UsbError) as raised:
             usb_ccid.CcidReader(self.device, fake).open()
         self.assertIsInstance(raised.exception, usb_ccid.UsbTimeout)
@@ -308,9 +355,7 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(fake.closed, 1)
 
     def test_a_frame_answering_another_request_is_not_taken_for_ours(self):
-        """The sequence alone is not proof that a frame is a reply: the same bSeq rode on the wedged reader's
-        canned answer to a request nobody sent, so a reply must be of the kind the request's answer takes before
-        it is acted on."""
+        """A frame that carries our bSeq but is not of the kind the request's answer takes is never acted on."""
         fake = WrongKind()
         slot = usb_ccid.CcidSlot(fake, self.device.interfaces[0], 0)
         with self.assertRaises(usb_ccid.UsbTimeout):
