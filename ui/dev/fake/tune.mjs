@@ -90,6 +90,13 @@ const SETTINGS = {
   resonance_tester: { move_speed: 50, min_freq: 5, max_freq: 133.33, accel_per_hz: 150, hz_per_sec: 1, probe_points: [[195, 195, 10]], accel_chip: 'lis2dw', max_smoothing: 0.25 },
 }
 
+// How far apart the bed's two sides are on each pass of a Z tilt adjust, and the pass as Klipper's z_tilt reports it.
+const TILT_PASSES = [0.312, 0.061, 0.021]
+const tiltPass = (off) => ({
+  probed_points: [[15, 202.5, off / 2, 0], [375, 202.5, -off / 2, 0]],
+  adjustments: { stepper_z: off * 0.5875, stepper_z1: -off * 0.5875 },
+})
+
 const COMMANDS = {
   BED_MESH_CALIBRATE: 'Adaptive mesh calibration with intelligent probe density optimization.',
   BED_MESH_PROFILE: 'Bed Mesh Persistent Storage management',
@@ -221,11 +228,16 @@ export function install(fake) {
   }
   async function zTilt() {
     requireHomed()
+    set('z_tilt', { applied: false, iterations: [] })
     await busy(0, async () => {
-      await sleep(2500)
-      pushConsole('// Making the following Z adjustments:\n// stepper_z = 0.013420\n// stepper_z1 = -0.013420\n// Retries: 0/4 Probed points range: 0.026840 tolerance: 0.050000')
-      await sleep(1500)
-      pushConsole('// Retries: 1/4 Probed points range: 0.004100 tolerance: 0.050000')
+      for (const [retry, off] of TILT_PASSES.entries()) {
+        await sleep(2500)
+        set('z_tilt', { iterations: TILT_PASSES.slice(0, retry + 1).map(tiltPass) })
+        const [a, b] = Object.values(tiltPass(off).adjustments)
+        pushConsole(`// Making the following Z adjustments:\n// stepper_z = ${a.toFixed(6)}\n// stepper_z1 = ${b.toFixed(6)}`)
+        await sleep(500)
+        pushConsole(`// Retries: ${retry}/4 Probed points range: ${off.toFixed(6)} tolerance: 0.050000`)
+      }
       set('z_tilt', { applied: true })
     })
   }
@@ -878,7 +890,7 @@ export function install(fake) {
       vo_probe_test: { active: false, result: null, metrics: {} },
       vo_bed_soak: soak,
       screws_tilt_adjust: { error: false, max_deviation: null, results: [] },
-      z_tilt: { applied: scenario === 'printing' },
+      z_tilt: { applied: scenario === 'printing', retry_tolerance: 0.05, iterations: scenario === 'printing' ? TILT_PASSES.map(tiltPass) : [] },
       query_endstops: { last_query: {} },
       probe: { name: 'probe_air', last_query: false, last_z_result: 0 },
       probe_air: { name: 'probe_air', last_query: false, last_z_result: 0 },

@@ -228,9 +228,9 @@ const SUBSCRIBE_CALIBRATION: &[(&str, &[&str])] = &[
     // Chopper tuning's step: whether it applies, each motor's state, and a session's motor, stage and progress.
     ("vo_chopper_tuning", &["supported", "phase", "stage", "motor", "progress", "motors"]),
     ("bed_mesh", &["profiles"]),
-    // Bed screws' results, and whether its check runs Z tilt.
+    // Bed screws' results, whether its check runs Z tilt, and what Z tilt measured on each pass.
     ("screws_tilt_adjust", &["results"]),
-    ("z_tilt", &["applied"]),
+    ("z_tilt", &["applied", "retry_tolerance", "iterations"]),
 ];
 
 /// Whether a heater object's history is kept: the heaters the screens list and chart.
