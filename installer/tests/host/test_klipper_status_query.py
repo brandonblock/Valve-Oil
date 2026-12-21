@@ -1,8 +1,9 @@
 """Valve Oil's Klipper answers a plain `objects/query` at once (klipper/klippy/webhooks.py QueryStatusHelper). Klipper
 sent each query's answer from its subscription pass, which QIDI runs once a second, so every client that asks Klipper's
 state through Moonraker (vo-status, Valve Oil UI, the VO screen's one-shot reads) waited up to a second per query.
-Subscriptions stay on the pass, and a query leaves what they were last sent alone. These run the tree's own reactor
-and QueryStatusHelper."""
+Subscriptions stay on the pass, and a query leaves what they were last sent alone. A subscription to a whole object
+also gets the fields the object gains later, which Klipper left out until upstream's c8d9a79e5. These run the tree's own
+reactor and QueryStatusHelper."""
 from __future__ import annotations
 
 import sys
@@ -19,7 +20,7 @@ import webhooks  # noqa: E402  (Valve Oil's Klipper's)
 
 class Reactor:
     """Klipper's reactor as QueryStatusHelper uses it, with a clock the test sets. A request that waits for the
-    subscription pass fails, as nothing runs the pass until the test does."""
+    subscription pass runs `on_wait`, and fails without one, as nothing runs the pass until the test does."""
 
     NOW = 0.0
     NEVER = 9999999999999999.0
@@ -27,6 +28,7 @@ class Reactor:
     def __init__(self) -> None:
         self.clock = 100.0
         self.timers = []
+        self.on_wait = None
 
     def monotonic(self) -> float:
         return self.clock
@@ -39,12 +41,17 @@ class Reactor:
         self.timers.remove(timer)
 
     def completion(self):
+        reactor = self
+
         class Completion:
             def complete(self, result) -> None:
-                pass
+                self.result = result
 
             def wait(self):
-                raise AssertionError("the request waited for the subscription pass")
+                if reactor.on_wait is None:
+                    raise AssertionError("the request waited for the subscription pass")
+                reactor.on_wait()
+                return self.result
 
         return Completion()
 
@@ -201,6 +208,85 @@ class StatusQueryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "broken"):
             self.status_pass()
         self.assertIsNone(webhooks.status_pass)
+
+    def joins(self, objects: dict) -> tuple[dict, Connection]:
+        """A client that subscribes between passes, as Klipper's API socket takes it: its answer and connection."""
+        connection = Connection()
+        request = Request(objects, connection)
+        self.reactor.on_wait = self.status_pass
+        try:
+            self.helper._handle_subscribe(request)
+        finally:
+            self.reactor.on_wait = None
+        return request.answer["status"], connection
+
+    def updates(self, *connections: Connection) -> list:
+        """Run a pass and give what it sent each connection, None for nothing."""
+        before = [len(connection.sent) for connection in connections]
+        self.status_pass()
+        return [connection.sent[-1]["params"]["status"] if len(connection.sent) > count else None
+                for connection, count in zip(connections, before)]
+
+    def test_a_whole_object_subscription_follows_fields_that_come_and_go(self) -> None:
+        """Clients of every kind at once: whole objects, some fields, and a field that isn't there yet."""
+        thing = self.printer.objects["thing"] = Thing({"a": 1, "b": 2})
+        answer, whole = self.joins({"thing": None})
+        self.assertEqual(answer, {"thing": {"a": 1, "b": 2}})
+        answer, some = self.joins({"thing": ["a", "late"]})
+        self.assertEqual(answer, {"thing": {"a": 1, "late": None}})
+        clients = (whole, some, self.moonraker)
+        self.assertEqual(self.updates(*clients), [None, None, None])
+
+        thing.status = {"a": 1, "b": 2, "late": 3, "empty": None}
+        self.assertEqual(self.updates(*clients), [{"thing": {"late": 3, "empty": None}}, {"thing": {"late": 3}}, None])
+        thing.status = {"a": 1, "b": 2, "late": 4, "empty": None}
+        self.assertEqual(self.updates(*clients), [{"thing": {"late": 4}}, {"thing": {"late": 4}}, None])
+        # A field goes as another comes, so the object has as many as before.
+        thing.status = {"a": 1, "b": 2, "empty": None, "other": 5}
+        self.assertEqual(self.updates(*clients), [{"thing": {"late": None, "other": 5}}, {"thing": {"late": None}}, None])
+        self.assertEqual(self.updates(*clients), [None, None, None])
+
+    def test_a_client_that_subscribes_between_passes_misses_nothing(self) -> None:
+        thing = self.printer.objects["thing"] = Thing({"a": 1})
+        _, first = self.joins({"thing": None})
+        thing.status = {"a": 1, "b": 2}
+        answer, second = self.joins({"thing": None})
+        # The pass that answers the new client tells the first one what changed.
+        self.assertEqual(answer, {"thing": {"a": 1, "b": 2}})
+        self.assertEqual(first.sent[-1]["params"]["status"], {"thing": {"b": 2}})
+        self.assertEqual(second.sent, [])
+        thing.status = {"b": 2, "c": 3}
+        self.assertEqual(self.updates(first, second), [{"thing": {"a": None, "c": 3}}] * 2)
+
+    def test_an_object_with_no_status_at_first_is_followed(self) -> None:
+        thing = self.printer.objects["thing"] = Thing({})
+        answer, whole = self.joins({"thing": None})
+        self.assertEqual(answer, {"thing": {}})
+        thing.status = {"a": 1}
+        self.assertEqual(self.updates(whole), [{"thing": {"a": 1}}])
+        thing.status = {}
+        self.assertEqual(self.updates(whole), [{"thing": {"a": None}}])
+
+    def test_the_box_controller_sends_nested_changes_and_late_fields(self) -> None:
+        """QIDI's Klipper sends only what changed inside multi_color_controller's fields, as its clients merge it."""
+        box = self.printer.objects["multi_color_controller"] = Thing(
+            {"box": {"slots": {"a": 1, "b": 2}, "count": 1}, "task": {"step": "idle"}})
+        _, whole = self.joins({"multi_color_controller": None})
+        _, some = self.joins({"multi_color_controller": ["box"]})
+        box.status = {"box": {"slots": {"a": 1, "b": 3}, "count": 1}, "task": {"step": "idle"}, "extra": {"id": "Q"}}
+        changed = {"box": {"slots": {"b": 3}}}
+        self.assertEqual(self.updates(whole, some), [{"multi_color_controller": {**changed, "extra": {"id": "Q"}}},
+                                                     {"multi_color_controller": changed}])
+        box.status = {"box": {"slots": {"a": 1, "b": 3}, "count": 1}, "extra": {"id": "Q"}}
+        self.assertEqual(self.updates(whole, some), [{"multi_color_controller": {"task": None}}, None])
+
+    def test_each_object_is_read_once_a_pass_whoever_asks(self) -> None:
+        thing = self.printer.objects["thing"] = CountedThing({"a": 1})
+        clients = [self.joins({"thing": fields})[1] for fields in (None, ["a"], None)]
+        thing.calls = 0
+        thing.status = {"a": 2, "late": 1}
+        self.updates(*clients)
+        self.assertEqual(thing.calls, 1)
 
 
 class CountedThing(Thing):
