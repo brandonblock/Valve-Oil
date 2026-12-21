@@ -37,6 +37,7 @@ from .box_enablement import (
     verify_pending_saved_variable_expectations,
 )
 from . import bundle_swap, earlier_names, host_memory, messages, printer_disruption, safety, update_folder, update_window
+from .addons_cli import start_addons_stopped_for_memory
 from .bootstrap import INSTALL_NICE_ENV, restore_install_priority
 from .errors import (
     ActivePrintError,
@@ -435,6 +436,9 @@ def run_auto_update_check(
         urlopen=urlopen, recovery_required=recovery_required,
         outside_window=None if in_window else settings.window_label(), **seams)
     update_check.publish(paths, found, urlopen=urlopen)
+    if not any(blocker.code == "printing" for blocker in found.printer_blockers):
+        # An install the kernel stopped partway leaves the add-ons it stopped for memory stopped.
+        start_addons_stopped_for_memory(paths=paths, reporter=reporter, input_stream=None, environ=dict(env), run=run)
 
     if not enrolled:
         write_state(paths, checksum, channel=channel)

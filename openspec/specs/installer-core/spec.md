@@ -118,8 +118,10 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 
 #### Scenario: Mutation begins only after complete preflight
 - **WHEN** a mutating operation starts
-- **THEN** it validates printer state, prior state, targets, paths, bundle contents, required storage, and, for an install or update, at least 200 MB of available memory and free swap before backup or writes
-- **AND** an install short of memory says how much is free and to restart the printer, and an update reports that as its result
+- **THEN** it validates printer state, prior state, targets, paths, bundle contents, required storage, and, for an install or update, at least 120 MB of available memory, with free swap counted at half, before backup or writes
+- **AND** an install short of memory first stops OctoEverywhere and Obico where they run and counts again, and Tailscale and ZeroTier keep running
+- **AND** the add-ons it stopped start again when it ends, whether it installed, failed, or was refused, and when it was stopped partway, at the next install or the next update check with no print running or paused
+- **AND** an install still short of memory says how much is free and to restart the printer, and an update reports that as its result
 - **AND** printing, paused, unknown, malformed, concurrent, or recovery-blocked state fails closed
 - **AND** while Klipper is ready, any nonzero heater target, including the chamber and Box heaters, fails closed even with no print running, because restarting Klipper or rebooting the host while a heater is on leaves that heater's MCU shut down until a firmware restart
 
