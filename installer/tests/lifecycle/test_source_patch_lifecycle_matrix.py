@@ -656,6 +656,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             "filament_switch_sensor": (printer_cfg, "filament_switch_sensor filament_switch_sensor"),
             "output_pin_beeper": (printer_cfg, "output_pin beeper"),
             "timelapse_test_stream_delay": ("timelapse.cfg", "gcode_macro TEST_STREAM_DELAY"),
+            "kamp_settings_bed_mesh_calibrate": ("klipper-macros-qd/KAMP_Settings.cfg", "gcode_macro BED_MESH_CALIBRATE"),
             **{patch_id: ("klipper-macros-qd/gcode_macro.cfg", section) for patch_id, section in (
                 ("gcode_macro_resume", "gcode_macro RESUME"),
                 ("gcode_macro_cut_filament_1", "gcode_macro CUT_FILAMENT_1"),
@@ -821,6 +822,70 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                 self.assertEqual([(item.section, item.reason) for item in raised.exception.report.patch_target_issues],
                                  [(section, "user_modified")])
                 self.assertEqual(snapshot_tree(printer_root / "config"), before)
+
+    def test_an_edited_qidi_adaptive_mesh_is_replaced_and_uninstall_puts_the_edit_back(self):
+        # Operators edited QIDI's BED_MESH_CALIBRATE, such as the Q2's, which probed the bed's whole depth. Valve Oil's
+        # adaptive mesh replaces it whatever it holds, so the install goes on, and uninstall puts the edited one back.
+        for firmware, name in (("01.01.07.02", "bed_mesh.cfg"), ("q2-01.01.03.04", "KAMP_Settings.cfg")):
+            with self.subTest(firmware=firmware):
+                printer_root, paths, _ = self._fixture(firmware)
+                macros = printer_root / "config/klipper-macros-qd" / name
+                text = macros.read_text(encoding="utf-8")
+                body = klipper_cfg.resolve_unique_section(text, "gcode_macro BED_MESH_CALIBRATE").text
+                edited = body.replace("gcode:", "variable_mine: 1\ngcode:", 1)
+                macros.write_text(text.replace(body, edited, 1), encoding="utf-8")
+
+                result = self._run_install(paths)
+
+                classification = {item.id: item.classification for item in result.patch_results}
+                self.assertEqual(classification[next(item.id for item in result.patch_results
+                                                     if item.file.endswith(name))], "applied")
+                self.assertFalse(klipper_cfg.has_section(macros.read_text(encoding="utf-8"),
+                                                         "gcode_macro BED_MESH_CALIBRATE"))
+
+                run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                              input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
+                restored = macros.read_text(encoding="utf-8")
+                self.assertEqual(klipper_cfg.resolve_unique_section(restored, "gcode_macro BED_MESH_CALIBRATE").text,
+                                 edited)
+
+    def test_a_missing_or_doubled_qidi_adaptive_mesh_does_not_stop_the_install(self):
+        # An operator may have deleted QIDI's file, removed the macro from it, or pasted it in twice. The install goes
+        # on, leaves no copy behind, and uninstall puts back what was there.
+        section = "gcode_macro BED_MESH_CALIBRATE"
+        for firmware, name in (("01.01.07.02", "bed_mesh.cfg"), ("q2-01.01.03.04", "KAMP_Settings.cfg")):
+            for case in ("file deleted", "macro removed", "macro twice"):
+                with self.subTest(firmware=firmware, case=case):
+                    printer_root, paths, _ = self._fixture(firmware)
+                    macros = printer_root / "config/klipper-macros-qd" / name
+                    text = macros.read_text(encoding="utf-8")
+                    body = klipper_cfg.resolve_unique_section(text, section).text
+                    if case == "file deleted":
+                        macros.unlink()
+                    elif case == "macro removed":
+                        macros.write_text(text.replace(body, "", 1), encoding="utf-8")
+                    else:
+                        macros.write_text(text + "\n" + body, encoding="utf-8")
+                    before = macros.read_text(encoding="utf-8") if macros.exists() else None
+
+                    self._run_install(paths)
+
+                    if before is None:
+                        self.assertFalse(macros.exists())
+                    else:
+                        self.assertFalse(klipper_cfg.has_section(macros.read_text(encoding="utf-8"), section))
+
+                    run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                                  input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
+                    if before is None:
+                        self.assertFalse(macros.exists())
+                        continue
+                    restored = macros.read_text(encoding="utf-8")
+                    copies = before.count("[%s]" % section)
+                    self.assertEqual(restored.count("[%s]" % section), copies)
+                    if copies:
+                        self.assertEqual(klipper_cfg.section_copies(restored, section),
+                                         klipper_cfg.section_copies(before, section))
 
     def test_q2_install_keeps_a_hotend_fan_the_operator_rewired_or_moved(self):
         # Issue #827: a 2510 or 3010 hotend fan swap drops the tachometer lines or moves [heater_fan hotend_fan] to

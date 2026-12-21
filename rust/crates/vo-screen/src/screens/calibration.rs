@@ -68,7 +68,7 @@ const PHASE_OBJECT: &str = "vo_phase_correction";
 pub(crate) const CHOPPER_OBJECT: &str = "vo_chopper_tuning";
 
 /// After the page's home: Z tilt where the printer has it and Z homed again, as print start does, then a full bed mesh
-/// saved as "default". Klipper's own mesh command where QIDI's adaptive `BED_MESH_CALIBRATE` wraps it.
+/// saved as "default". Klipper's own mesh command where Valve Oil's adaptive `BED_MESH_CALIBRATE` wraps it.
 fn bed_script(s: &State) -> String {
     let mesh = if has_command(s, "_BED_MESH_CALIBRATE") { "_BED_MESH_CALIBRATE" } else { "BED_MESH_CALIBRATE" };
     let tilt = if s.printer.has("z_tilt") { "Z_TILT_ADJUST\nG28 Z\n" } else { "" };

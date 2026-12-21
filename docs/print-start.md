@@ -34,7 +34,9 @@ The last stage, **Heating and prime line**, covers heating the nozzle to the fir
 
 ## Reuse a saved bed mesh
 
-By default, each print start measures a fresh adaptive mesh over the area being printed. To load a saved Klipper bed-mesh profile instead, save its exact name:
+By default, each print start measures a fresh adaptive mesh over the area being printed. Every printer does this the same way. It probes the parts the file defines plus 5 mm around them, no farther apart than a whole-bed mesh's points, with at least 3 points a side. A file that defines no parts gets a whole-bed mesh. `BED_MESH_CALIBRATE` sent between prints, such as from Valve Oil UI's **Calibrate**, probes the whole bed. A `BED_MESH_CALIBRATE` of your own in another config file, such as `printer.cfg`, runs instead, and a printer warning names that file. Remove it and restart Klipper to use Valve Oil's.
+
+To load a saved Klipper bed-mesh profile instead, save its exact name:
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_start_bed_mesh_profile VALUE='"default"'

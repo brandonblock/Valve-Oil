@@ -242,8 +242,12 @@ def parse_manifest(raw: Any) -> Manifest:
         if patch_id in seen_patch_ids:
             raise ManifestValidationError(f"Duplicate patch id: {patch_id}")
         seen_patch_ids.add(patch_id)
+        even_if_edited = item.get("even_if_edited", False)
+        if not isinstance(even_if_edited, bool):
+            raise ManifestValidationError(f"Expected a boolean at patches.delete_sections.{patch_id}.even_if_edited.")
         patch = SectionPatchSpec(
             id=patch_id,
+            even_if_edited=even_if_edited,
             file=_validate_relative_path(
                 _require_str(item, "file"), allowed_roots=("config",)
             ),

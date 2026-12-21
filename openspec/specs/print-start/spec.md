@@ -282,6 +282,23 @@ Valve Oil's configuration SHALL fade the bed mesh from 1 mm to the height in the
 - **WHEN** `vo_bed_mesh_fade_end` is `2` and a print start loads a mesh with a point 1.5 mm below Z0
 - **THEN** the mesh fades out by 5 mm and loads, where Klipper would refuse a mesh with a point further from Z0 than the fade distance
 
+### Requirement: One adaptive bed mesh on every printer
+`BED_MESH_CALIBRATE` SHALL work the same way on every printer. During a running or paused print, unless given its own area or probe count, it SHALL probe the parts the file defines plus 5 mm, inside the mesh area and at least 20 mm a side, with points no farther apart than the whole-bed mesh's and at least 3 a side, and SHALL save the mesh under the profile it is given. Otherwise it SHALL probe the whole mesh area.
+
+#### Scenario: Small print on a Q2
+- **WHEN** a print whose parts cover a small area near the front of the bed starts with a fresh adaptive mesh, on a Q2 or any other printer
+- **THEN** the mesh probes those parts plus 5 mm along both X and Y, not the bed's whole depth
+- **AND** it is saved as `kamp`, which QIDI's power-loss resume loads
+
+#### Scenario: Calibrate between prints
+- **WHEN** the operator sends `BED_MESH_CALIBRATE` after a print, with that print's parts still defined
+- **THEN** the mesh probes the whole configured area
+
+#### Scenario: The operator's own macro
+- **WHEN** the operator's config defines its own `BED_MESH_CALIBRATE` that Klipper reads after Valve Oil's, such as in `printer.cfg`
+- **THEN** the operator's runs, and the install leaves it alone
+- **AND** a printer warning names the file it's in
+
 ### Requirement: Bed mesh area and probe points
 Valve Oil's configuration SHALL set `[bed_mesh]`'s `mesh_min`, `mesh_max`, and `probe_count` from the saved variables `vo_bed_mesh_min`, `vo_bed_mesh_max`, and `vo_bed_mesh_probe_count`, each an X and a Y, before Klipper builds the bed mesh. An unset or `None` value SHALL leave `printer.cfg`'s. A change SHALL take effect when Klipper next restarts. Valve Oil UI and the VO screen SHALL offer them in Settings → Printer, with a way back to `printer.cfg`'s.
 

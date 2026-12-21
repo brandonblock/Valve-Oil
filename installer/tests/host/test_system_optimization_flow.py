@@ -2304,7 +2304,9 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 "outcomes": {name: {"status": "applied", "desired": f"{name} on"}
                              for name, kind in held.items() if kind in ("both", "outcome")},
             }
-            document = {"schema_version": 1, "note": " ".join(operations), "system_ledger": ledger}
+            # A Jinja power and a "*" ending a line, as in a QIDI macro a section delete keeps, which are no alias.
+            note = " ".join(operations) + " {% set d = (x - a)**2 + y**2 *\n 2 %}"
+            document = {"schema_version": 1, "note": note, "system_ledger": ledger}
             # One mapping as both the preimages and the outcomes, which YAML writes once and then as an alias.
             shared = copy.deepcopy(document)
             both = {name: {**preimage, "status": "applied"} for name, kind in held.items() if kind == "both"}
