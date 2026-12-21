@@ -159,6 +159,7 @@ fn idle_tile(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
         Some(Trend::Eta(secs)) => match s.language() {
             crate::data::i18n::Language::Hungarian => format!("Fűtés · {}", format::duration(secs, s.language())),
             crate::data::i18n::Language::English => format!("Heating · {}", format::duration(secs, s.language())),
+            crate::data::i18n::Language::French => format!("Chauffe · {}", format::duration(secs, s.language())),
             crate::data::i18n::Language::Russian => format!("Нагрев · {}", format::duration(secs, s.language())),
             crate::data::i18n::Language::Chinese => format!("加热中 · {}", format::duration(secs, s.language())),
             crate::data::i18n::Language::Japanese => format!("加熱中 · {}", format::duration(secs, s.language())),
@@ -267,6 +268,7 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
         facts.push(match s.language() {
             crate::data::i18n::Language::Hungarian => format!("{lh:.2} mm"),
             crate::data::i18n::Language::English => format!("{lh:.2} mm"),
+            crate::data::i18n::Language::French => format!("{lh:.2} mm"),
             crate::data::i18n::Language::Russian => format!("{lh:.2} мм"),
             crate::data::i18n::Language::Chinese => format!("{lh:.2} mm"),
             crate::data::i18n::Language::Japanese => format!("{lh:.2} mm"),
@@ -343,6 +345,7 @@ fn power_loss_card(ui: &mut Ui<Action>, r: Rect, s: &State, offer: &power_loss::
     let stopped = match s.language() {
         crate::data::i18n::Language::Hungarian => format!("Leállt a(z) {}. rétegnél", offer.layer),
         crate::data::i18n::Language::English => format!("Stopped at layer {}", offer.layer),
+        crate::data::i18n::Language::French => format!("Arrêtée à la couche {}", offer.layer),
         crate::data::i18n::Language::Russian => format!("Остановлена на слое {}", offer.layer),
         crate::data::i18n::Language::Chinese => format!("停在第 {} 层", offer.layer),
         crate::data::i18n::Language::Japanese => format!("レイヤー {} で停止", offer.layer),
@@ -533,6 +536,7 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
                 &match s.language() {
                     crate::data::i18n::Language::Hungarian => format!("Még {}", format::weight(left, s.language())),
                     crate::data::i18n::Language::English => format!("{} left", format::weight(left, s.language())),
+                    crate::data::i18n::Language::French => format!("{} restants", format::weight(left, s.language())),
                     crate::data::i18n::Language::Russian => format!("Осталось {}", format::weight(left, s.language())),
                     crate::data::i18n::Language::Chinese => format!("剩余 {}", format::weight(left, s.language())),
                     crate::data::i18n::Language::Japanese => format!("残り {}", format::weight(left, s.language())),
@@ -549,6 +553,7 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
                     &match s.language() {
                         crate::data::i18n::Language::Hungarian => format!("/ {}", format::weight(total, s.language())),
                         crate::data::i18n::Language::English => format!("of {}", format::weight(total, s.language())),
+                        crate::data::i18n::Language::French => format!("sur {}", format::weight(total, s.language())),
                         crate::data::i18n::Language::Russian => format!("из {}", format::weight(total, s.language())),
                         crate::data::i18n::Language::Chinese => format!("共 {}", format::weight(total, s.language())),
                         crate::data::i18n::Language::Japanese => format!("/ {}", format::weight(total, s.language())),
@@ -638,6 +643,7 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
             let what = match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("Fűtés {target:.0}°-ra"),
                 crate::data::i18n::Language::English => format!("Heating {target:.0}°"),
+                crate::data::i18n::Language::French => format!("Chauffe {target:.0}°"),
                 crate::data::i18n::Language::Russian => format!("Нагрев до {target:.0}°"),
                 crate::data::i18n::Language::Chinese => format!("加热至 {target:.0}°"),
                 crate::data::i18n::Language::Japanese => format!("{target:.0}° に加熱中"),
@@ -657,6 +663,7 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
             let what = match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("{} Box fűt", heating.len()),
                 crate::data::i18n::Language::English => format!("{} Boxes heating", heating.len()),
+                crate::data::i18n::Language::French => format!("{} Box en chauffe", heating.len()),
                 crate::data::i18n::Language::Russian => format!("Box с нагревом: {}", heating.len()),
                 crate::data::i18n::Language::Chinese => format!("{} 个 Box 加热中", heating.len()),
                 crate::data::i18n::Language::Japanese => format!("{} 台の Box を加熱中", heating.len()),

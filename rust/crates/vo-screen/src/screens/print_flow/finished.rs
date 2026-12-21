@@ -40,6 +40,7 @@ pub fn stats(s: &State, job: &Job) -> [(String, String, String); 2] {
                 format!("Szeletelő szerint {}", format::duration(e, s.language()))
             }
             crate::data::i18n::Language::English => format!("Slicer said {}", format::duration(e, s.language())),
+            crate::data::i18n::Language::French => format!("Trancheur : {}", format::duration(e, s.language())),
             crate::data::i18n::Language::Russian => {
                 format!("По оценке слайсера: {}", format::duration(e, s.language()))
             }
@@ -57,6 +58,7 @@ pub fn stats(s: &State, job: &Job) -> [(String, String, String); 2] {
             match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("{mm:.0} mm"),
                 crate::data::i18n::Language::English => format!("{mm:.0} mm"),
+                crate::data::i18n::Language::French => format!("{mm:.0} mm"),
                 crate::data::i18n::Language::Russian => format!("{mm:.0} мм"),
                 crate::data::i18n::Language::Chinese => format!("{mm:.0} mm"),
                 crate::data::i18n::Language::Japanese => format!("{mm:.0} mm"),
@@ -65,6 +67,7 @@ pub fn stats(s: &State, job: &Job) -> [(String, String, String); 2] {
             match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("{:.1} m", mm / 1000.0),
                 crate::data::i18n::Language::English => format!("{:.1} m", mm / 1000.0),
+                crate::data::i18n::Language::French => format!("{:.1} m", mm / 1000.0),
                 crate::data::i18n::Language::Russian => format!("{:.1} м", mm / 1000.0),
                 crate::data::i18n::Language::Chinese => format!("{:.1} m", mm / 1000.0),
                 crate::data::i18n::Language::Japanese => format!("{:.1} m", mm / 1000.0),
@@ -189,6 +192,7 @@ impl Slip {
         match s.language() {
             Language::Hungarian => format!("{} motor lépésvesztése", self.motor),
             Language::English => format!("{} motor lost steps", self.motor),
+            Language::French => format!("Le moteur {} a perdu des pas", self.motor),
             Language::Russian => format!("Двигатель {} пропустил шаги", self.motor),
             Language::Chinese => format!("{} 电机丢步", self.motor),
             Language::Japanese => format!("{} モーターが脱調しました", self.motor),
@@ -257,6 +261,7 @@ impl Slip {
                 let belt = match lang {
                     Language::Hungarian => format!("Szíjelmozdulás: {mm:.1} mm"),
                     Language::English => format!("Equivalent belt travel: {mm:.1} mm"),
+                    Language::French => format!("Déplacement de courroie équivalent : {mm:.1} mm"),
                     Language::Russian => format!("Ход ремня: {mm:.1} мм").replace('.', ","),
                     Language::Chinese => format!("等效皮带行程：{mm:.1} mm"),
                     Language::Japanese => format!("ベルトの移動量に換算：{mm:.1} mm"),
@@ -397,6 +402,7 @@ fn idle_row(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
         Some(Trend::Eta(secs)) => match s.language() {
             crate::data::i18n::Language::Hungarian => format!("Fűtés · {}", format::duration(secs, s.language())),
             crate::data::i18n::Language::English => format!("Heating · {}", format::duration(secs, s.language())),
+            crate::data::i18n::Language::French => format!("Chauffe · {}", format::duration(secs, s.language())),
             crate::data::i18n::Language::Russian => format!("Нагрев · {}", format::duration(secs, s.language())),
             crate::data::i18n::Language::Chinese => format!("加热 · {}", format::duration(secs, s.language())),
             crate::data::i18n::Language::Japanese => format!("加熱 · {}", format::duration(secs, s.language())),

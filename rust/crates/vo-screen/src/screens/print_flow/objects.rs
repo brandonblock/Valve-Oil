@@ -287,6 +287,7 @@ pub fn ask_dialog(ui: &mut Ui<Action>, screen: Rect, name: &str) {
         &match ui.locale() {
             crate::data::i18n::Language::Hungarian => format!("Kihagyod a nyomtatásból? {}", label(name)),
             crate::data::i18n::Language::English => format!("Leave {} out of the print?", label(name)),
+            crate::data::i18n::Language::French => format!("Exclure {} de l’impression ?", label(name)),
             crate::data::i18n::Language::Russian => format!("Исключить {} из печати?", label(name)),
             crate::data::i18n::Language::Chinese => format!("将 {} 排除在打印之外吗？", label(name)),
             crate::data::i18n::Language::Japanese => format!("{} を印刷から除外しますか？", label(name)),

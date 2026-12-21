@@ -229,6 +229,7 @@ pub fn weekday_letter(day: i64, language: Language) -> &'static str {
         Language::Chinese => ["四", "五", "六", "日", "一", "二", "三"],
         Language::Japanese => ["木", "金", "土", "日", "月", "火", "水"],
         Language::English => ["T", "F", "S", "S", "M", "T", "W"],
+        Language::French => ["J", "V", "S", "D", "L", "M", "M"],
         Language::Russian => ["Ч", "П", "С", "В", "П", "В", "С"],
     })[day.rem_euclid(7) as usize]
 }
@@ -298,6 +299,20 @@ pub fn month_year(epoch: f64, language: Language) -> String {
             "december",
         ],
         Language::English => ENGLISH,
+        Language::French => [
+            "janvier",
+            "février",
+            "mars",
+            "avril",
+            "mai",
+            "juin",
+            "juillet",
+            "août",
+            "septembre",
+            "octobre",
+            "novembre",
+            "décembre",
+        ],
         Language::Russian => RUSSIAN,
     };
     format!("{} {y}", months[(m.clamp(1, 12) - 1) as usize])

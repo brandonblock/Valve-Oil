@@ -15,6 +15,7 @@ pub fn duration(seconds: f64, language: Language) -> String {
             Language::Chinese => format!("{h} 小时 {m:02} 分钟"),
             Language::Japanese => format!("{h} 時間 {m:02} 分"),
             Language::English => format!("{h} h {m:02} m"),
+            Language::French => format!("{h} h {m:02}"),
             Language::Russian => format!("{h} ч {m:02} мин"),
         }
     } else if m > 0 {
@@ -23,6 +24,7 @@ pub fn duration(seconds: f64, language: Language) -> String {
             Language::Chinese => format!("{m} 分钟"),
             Language::Japanese => format!("{m} 分"),
             Language::English => format!("{m} min"),
+            Language::French => format!("{m} min"),
             Language::Russian => format!("{m} мин"),
         }
     } else {
@@ -31,6 +33,7 @@ pub fn duration(seconds: f64, language: Language) -> String {
             Language::Chinese => format!("{s} 秒"),
             Language::Japanese => format!("{s} 秒"),
             Language::English => format!("{s} s"),
+            Language::French => format!("{s} s"),
             Language::Russian => format!("{s} с"),
         }
     }
@@ -52,6 +55,7 @@ pub fn ago(epoch: f64, now: f64, language: Language) -> String {
             Language::Chinese => format!("{n} 分钟前"),
             Language::Japanese => format!("{n} 分前"),
             Language::English => format!("{n} min ago"),
+            Language::French => format!("il y a {n} min"),
             Language::Russian => format!("{n} {} назад", plural(n, "минуту", "минуты", "минут")),
         }
     } else if d < 86400.0 {
@@ -61,6 +65,7 @@ pub fn ago(epoch: f64, now: f64, language: Language) -> String {
             Language::Chinese => format!("{n} 小时前"),
             Language::Japanese => format!("{n} 時間前"),
             Language::English => format!("{n} h ago"),
+            Language::French => format!("il y a {n} h"),
             Language::Russian => format!("{n} {} назад", plural(n, "час", "часа", "часов")),
         }
     } else if d < 86400.0 * 14.0 {
@@ -68,10 +73,12 @@ pub fn ago(epoch: f64, now: f64, language: Language) -> String {
         match language {
             Language::Hungarian if n == 1 => "1 napja".into(),
             Language::English if n == 1 => "1 day ago".into(),
+            Language::French if n == 1 => "il y a 1 jour".into(),
             Language::Hungarian => format!("{n} napja"),
             Language::Chinese => format!("{n} 天前"),
             Language::Japanese => format!("{n} 日前"),
             Language::English => format!("{n} days ago"),
+            Language::French => format!("il y a {n} jours"),
             Language::Russian => format!("{n} {} назад", plural(n, "день", "дня", "дней")),
         }
     } else {
@@ -81,6 +88,7 @@ pub fn ago(epoch: f64, now: f64, language: Language) -> String {
             Language::Chinese => format!("{y}/{mo:02}/{day:02}"),
             Language::Japanese => format!("{y}/{mo:02}/{day:02}"),
             Language::English => format!("{mo}/{day}/{y}"),
+            Language::French => format!("{day:02}/{mo:02}/{y}"),
             Language::Russian => format!("{day:02}.{mo:02}.{y}"),
         }
     }
@@ -105,6 +113,7 @@ pub fn weight(grams: f64, language: Language) -> String {
         Language::Chinese => ("g", "kg"),
         Language::Japanese => ("g", "kg"),
         Language::English => ("g", "kg"),
+        Language::French => ("g", "kg"),
         Language::Russian => ("г", "кг"),
     };
     if grams >= 1000.0 {
