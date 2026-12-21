@@ -656,6 +656,7 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             "filament_switch_sensor": (printer_cfg, "filament_switch_sensor filament_switch_sensor"),
             "output_pin_beeper": (printer_cfg, "output_pin beeper"),
             "timelapse_test_stream_delay": ("timelapse.cfg", "gcode_macro TEST_STREAM_DELAY"),
+            "kamp_settings_bed_mesh_calibrate": ("klipper-macros-qd/KAMP_Settings.cfg", "gcode_macro BED_MESH_CALIBRATE"),
             **{patch_id: ("klipper-macros-qd/gcode_macro.cfg", section) for patch_id, section in (
                 ("gcode_macro_resume", "gcode_macro RESUME"),
                 ("gcode_macro_cut_filament_1", "gcode_macro CUT_FILAMENT_1"),

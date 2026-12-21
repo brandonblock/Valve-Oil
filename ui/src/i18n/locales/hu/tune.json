@@ -140,7 +140,7 @@
     "not_saved": "nincs mentve",
     "no_profiles": "Nincs mentett asztaltérkép.",
     "save_as": "Mentés másként",
-    "help_calibrate": "A <b>Kalibrálás</b> megméri a teljes asztalt, majd felülírja a default profilt. A QIDI BED_MESH_CALIBRATE előbb ellenőrzi a mérési területet.",
+    "help_calibrate": "A <b>Kalibrálás</b> megméri a teljes asztalt, majd felülírja a default profilt.",
     "help_clear": "A <b>Törlés</b> kiveszi a térképet a használatból. A profilok megmaradnak.",
     "help_save_as": "A <b>Mentés másként</b> új néven tárolja az aktuális térképet. A profilokat a beállítások mentése írja a printer.cfg fájlba.",
     "profile_name": "Profilnév",

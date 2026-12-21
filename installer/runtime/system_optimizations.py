@@ -2296,9 +2296,11 @@ class _EarlierLedger:
 
 
 # What lets a YAML document hold a key that its text doesn't write on one line before its colon: an alias, which
-# repeats a mapping, and an explicit key ("? "), which may span lines. Text that is neither may match too, which only
-# means that state gets parsed.
-_YAML_ALIAS_OR_EXPLICIT_KEY = re.compile(r"(?<!\w)(?:\*[^\s,\[\]{}]|\?)")
+# repeats a mapping, and an explicit key ("? "), which may span lines. An alias starts a node, after the line's start,
+# a space, or one of [{,:, and PyYAML, which wrote these states, names it as a word (*id001). So a Jinja power (x**2)
+# or a "*" before an escaped line break in a QIDI macro the ledger keeps isn't one. Text that is neither may match
+# too, which only means that state gets parsed.
+_YAML_ALIAS_OR_EXPLICIT_KEY = re.compile(r"(?<![^\s\[{,:])\*[^\s,\[\]{}\\]|(?<!\w)\?")
 # A double-quoted key with a \x, \u, or \U escape in it, which may write an operation's name without its letters.
 _ESCAPED_KEY = re.compile(r'"((?:[^"\\\n]|\\.)*\\[xuU](?:[^"\\\n]|\\.)*)"\s*:')
 _ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|.)")

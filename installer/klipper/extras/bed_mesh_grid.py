@@ -31,7 +31,9 @@
 #
 # Its status is the configured values, the probe count limits, and the
 # smallest side of the area, which Valve Oil UI and the VO screen offer the
-# settings within, or empty when the settings can't apply.
+# settings within, and under "mesh" the mesh_min, mesh_max, and probe_count
+# Klipper uses, which the adaptive mesh (vo-macros/bed_mesh.cfg) adapts. It is
+# empty when the settings can't apply.
 
 import logging
 import math
@@ -185,6 +187,8 @@ class BedMeshGrid:
             logging.info("vo_bed_mesh_grid: [%s] %s: %s (%s in the config)",
                          SECTION, option, _text(pair),
                          _text(configured[option]))
+        self.status["mesh"] = {option: saved.get(option, configured[option])
+                               for option in VARIABLES}
 
 
 def load_config(config):

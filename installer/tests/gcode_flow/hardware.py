@@ -1370,7 +1370,7 @@ def probe_points(printer, points, speed, move_z):
 
 class BedMesh:
     """bed_mesh. BED_MESH_CALIBRATE probes a zigzag grid from mesh_min to mesh_max, or from the MESH_MIN, MESH_MAX,
-    and PROBE_COUNT QIDI's BED_MESH_CALIBRATE macro passes for the printed area, as QIDI's bed_mesh.py does. The
+    and PROBE_COUNT Valve Oil's BED_MESH_CALIBRATE macro passes for the printed area, as QIDI's bed_mesh.py does. The
     saved meshes it reports are the [bed_mesh <name>] sections SAVE_CONFIG wrote and the ones calibrated since."""
 
     def __init__(self, printer, config):

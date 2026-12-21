@@ -180,6 +180,12 @@ allowed_patch_targets:
 - file: config/crowsnest.conf
   section: cam 1
   option: custom_flags
+- file: config/klipper-macros-qd/bed_mesh.cfg
+  section: gcode_macro BED_MESH_CALIBRATE
+  option: __section__
+- file: config/klipper-macros-qd/KAMP_Settings.cfg
+  section: gcode_macro BED_MESH_CALIBRATE
+  option: __section__
 source_patches:
 - id: qidi_homing
   destination: klippy/extras/homing.py

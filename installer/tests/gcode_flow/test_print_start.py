@@ -302,6 +302,49 @@ class PrintStartTests(checks.FlowTestCase):
                 self.assertIn("!! Probe triggered prior to movement", printer.responses.errors)
                 self.assertEqual(printer.status("vo_start_stages")["stages"], [])
 
+    def test_the_mesh_covers_the_printed_parts_on_every_printer_and_the_whole_bed_between_prints(self):
+        """An operator saw the Q2's mesh run the bed's whole depth for a small print. QIDI's Q2 macro always probed
+        the whole area along Y; every printer now probes the parts the file defines plus a margin, and saves the mesh
+        as kamp, which QIDI's power-loss resume loads, with its points no farther apart than the whole bed's. From
+        the console after the print, with its parts still defined, the mesh covers the whole configured area again."""
+        parts = ("EXCLUDE_OBJECT_DEFINE NAME=a CENTER=60,60 POLYGON=[[50,50],[70,50],[70,70],[50,70]]\n"
+                 "EXCLUDE_OBJECT_DEFINE NAME=b CENTER=179,70 POLYGON=[[174,65],[184,65],[184,75],[174,75]]\n")
+
+        def widest_gap(values):
+            values = sorted(set(round(v, 1) for v in values))
+            return max(b - a for a, b in zip(values, values[1:]))
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, box=BoxSetup())
+                printer.set_filament_detected(True)
+                touches = []
+
+                def touched(_):
+                    status = printer.status("vo_start_stages")
+                    if status["current"] < 0 or status["stages"][status["current"]] == "mesh":
+                        touches.append(tuple(printer.toolhead.get_position()[:2]))
+                printer.lookup_object("homing").on_probing_move = touched
+                job = slicer.print_from_start("orca", printer_id, filaments=[slicer.Filament()], tool=0)
+                printer.print_file(parts + job.text)
+                checks.assert_no_errors(self, printer)
+                self.assertGreaterEqual(len(touches), 9)
+                mesh = printer.status("configfile")["settings"]["bed_mesh"]
+                xs, ys = zip(*touches)
+                self.assertEqual((min(xs), min(ys), max(ys)), (45., 45., 80.))
+                self.assertAlmostEqual(max(xs), min(189., mesh["mesh_max"][0]), delta=.1)
+                self.assertIn("kamp", printer.status("bed_mesh")["profiles"])
+                gaps = widest_gap(xs), widest_gap(ys)
+
+                touches.clear()
+                printer.operator("BED_MESH_CALIBRATE")
+                checks.assert_no_errors(self, printer)
+                xs, ys = zip(*touches)
+                self.assertEqual((min(xs), min(ys)), tuple(mesh["mesh_min"]))
+                self.assertAlmostEqual(max(xs), mesh["mesh_max"][0], delta=.1)
+                self.assertAlmostEqual(max(ys), mesh["mesh_max"][1], delta=.1)
+                self.assertLessEqual(gaps[0], widest_gap(xs) + .1)
+                self.assertLessEqual(gaps[1], widest_gap(ys) + .1)
+
     def test_a_print_on_a_tool_with_no_box_slot_prints_from_the_external_spool(self):
         """QIDI's BOX_PRINT_START looks up the start tool's slot with no default, so a print starting on T4 with one
         Box shut Klipper down with "Unknown config object 'box_stepper slot4'" (three OrcaSlicer prints, operator
