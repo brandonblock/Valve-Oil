@@ -984,6 +984,14 @@ impl App {
             Action::ProbeNotice(a) => self.probe_notice_act(a),
             Action::BlankTag(a) => self.blank_tag_act(a),
             Action::PowerLoss(a) => self.power_loss_act(a),
+            // As VO UI's `attempt`: a refusal shows as a toast.
+            Action::Schedule(a) => self.send(Call::gcode(
+                match a {
+                    crate::screens::home::ScheduleAct::Cancel => commands::PRINT_SCHEDULE_CANCEL,
+                    crate::screens::home::ScheduleAct::Dismiss => commands::PRINT_SCHEDULE_DISMISS,
+                }
+                .into(),
+            )),
         }
         self.spool_page_left();
     }

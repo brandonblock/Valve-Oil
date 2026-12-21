@@ -145,6 +145,14 @@ pub fn local_time(epoch: f64) -> (i32, u32, u32, u32, u32) {
     (year as i32, month, day, hour, minute)
 }
 
+/// The epoch time of a local day (days since 1970-01-01), hour, and minute on the printer's clock. A time a clock change
+/// skips comes out an hour off, as the offset before or after it gives.
+pub fn local_epoch(day: i64, hour: u32, minute: u32) -> f64 {
+    let local = day * 86400 + hour as i64 * 3600 + minute as i64 * 60;
+    let guess = local - local_offset(local);
+    (local - local_offset(guess)) as f64
+}
+
 /// The clock: "14:32" on a 24-hour printer, as the mockups show it, and "2:32 PM" on a 12-hour one.
 pub fn clock(epoch: f64, twelve: bool, language: Language) -> String {
     let (_, _, _, h, m) = local_time(epoch);

@@ -24,6 +24,8 @@ export function fmtHour(hour: number): string {
 
 /** A date and time from epoch milliseconds, in the locale's medium date and short time. */
 export const fmtDateTime = (ms: number) => new Date(ms).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' })
+/** A day and time from epoch seconds, such as a scheduled print's start: Dec 21, 3:00 PM, in the printer's clock. */
+export const fmtDayTime = (epochSeconds: number) => dateTimeFormat({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(epochSeconds * 1000)
 /** A time from epoch milliseconds, in the locale's short time. */
 export const fmtTime = (ms: number) => new Date(ms).toLocaleTimeString(locale(), { timeStyle: 'short' })
 

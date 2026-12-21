@@ -759,6 +759,15 @@ pub fn japanese(source: &str) -> &str {
         "Re-measuring" => "再測定中",
         "Final rounds" => "最終ラウンド",
         "Verifying" => "検証中",
+        "Now" => "今すぐ",
+        "Later" => "後で",
+        "Date" => "日付",
+        "Schedule" => "予約",
+        "Scheduled print" => "予約印刷",
+        "Cancel schedule" => "予約を取り消す",
+        "Another print started first." => "先に別の印刷が始まりました。",
+        "The printer was off or Klipper was stopped at that time." => "その時刻、プリンターの電源が切れていたか、Klipper が停止していました。",
+        "OK" => "OK",
         _ => source,
     }
 }
