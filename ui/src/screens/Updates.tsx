@@ -14,12 +14,14 @@ import { href } from '../lib/router'
 import { useMedia } from '../lib/browser'
 import { UTC_ZONE, zoneLabel } from '../components/settings/time-zone'
 import {
+  VO_CHECK_HOURS,
   voBrowserTimezone,
   voHourLabel,
   voUpdateWindowLabel,
   voUpdateWindowValid,
   type VoBoardBadge,
   type VoBoardView,
+  type VoCheckHours,
   type VoStatusBoard,
   type VoStatusPending,
   type VoStatusUpdateWindow,
@@ -32,6 +34,7 @@ import {
   checkNow,
   checkNowDisabled,
   clearAutoUpdateError,
+  clearCheckHoursError,
   clearCheckNowError,
   clearExperimentalError,
   clearUpdateNowError,
@@ -40,6 +43,7 @@ import {
   reconnecting,
   reconnectingLongMinutes,
   setAutoUpdate,
+  setCheckHours,
   setExperimentalUpdates,
   setUpdateWindow,
   shownUpdate,
@@ -293,6 +297,7 @@ function ValveOilCard({ s, view }: { s: ValveOilState; view: VoStatusView }) {
   const notice = view.notice !== 'none' && !view.updating ? noticeText(view) : ''
   const actionLabel = view.updateNow.action === 'continue' ? t('updates.card.continue') : t('updates.card.update_now')
   const recoveryRequired = view.updateNow.blockedBy.some((b) => b.code === 'recovery_required')
+  const releaseNotes = view.waiting.find((item) => item.kind === 'release' && item.notes.length > 0)
 
   return (
     <Card>
@@ -334,6 +339,7 @@ function ValveOilCard({ s, view }: { s: ValveOilState; view: VoStatusView }) {
       <div className="mt-2" />
       <PendingToggleRow title={t('updates.card.auto')} pending={s.autoUpdateRequest != null} checked={s.autoUpdateRequest ?? s.status?.auto_update.enabled === true} disabled={autoUpdateDisabled(s)} onChange={setAutoUpdate} />
       <PendingToggleRow title={t('updates.card.experimental')} pending={s.experimentalRequest != null} checked={s.experimentalRequest ?? s.status?.auto_update.experimental === true} disabled={autoUpdateDisabled(s) || s.status?.auto_update.experimental == null} onChange={setExperimentalUpdates} />
+      <CheckHoursRow s={s} />
       {view.updateWindow && <UpdateWindow window={view.updateWindow} disabled={autoUpdateDisabled(s)} pending={s.windowPending} error={s.windowError} />}
 
       <CardRow
@@ -359,6 +365,7 @@ function ValveOilCard({ s, view }: { s: ValveOilState; view: VoStatusView }) {
         }
         note={!view.updateNow.allowed && blockedText(view.updateNow.blockedBy)}
       />
+      {s.fresh && releaseNotes && <WhatsChanged item={releaseNotes} />}
 
       <div className="mt-1 grid gap-2 empty:hidden">
         {notice && <Notice tone={view.notice === 'next_check' || view.notice === 'window' ? 'info' : 'warn'}>{notice}</Notice>}
@@ -423,6 +430,82 @@ function ValveOilCard({ s, view }: { s: ValveOilState; view: VoStatusView }) {
         )}
       </Dialog>
     </Card>
+  )
+}
+
+const CHECK_HOURS_LABEL: Record<VoCheckHours, MessageKey> = {
+  1: 'updates.check_hours.every_hour',
+  6: 'updates.check_hours.every_6_hours',
+  12: 'updates.check_hours.every_12_hours',
+  24: 'updates.check_hours.once_a_day',
+  168: 'updates.check_hours.once_a_week',
+  720: 'updates.check_hours.once_a_month',
+}
+
+/** How often the update check asks GitHub for a new release, whether automatic updates are on or off. */
+function CheckHoursRow({ s }: { s: ValveOilState }) {
+  const saved = s.status?.auto_update.check_hours
+  if (saved == null) return null
+  const pending = s.checkHoursRequest != null
+  return (
+    <div className="grid gap-2 py-1">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1 font-medium">{t('updates.check_hours.title')}</div>
+        {pending && <LoaderCircle size={15} className="spin flex-none text-ink-3" />}
+        <select
+          className="field w-auto"
+          aria-label={t('updates.check_hours.title')}
+          value={s.checkHoursRequest ?? saved}
+          disabled={autoUpdateDisabled(s)}
+          onChange={(e) => void setCheckHours(Number(e.target.value) as VoCheckHours)}
+        >
+          {VO_CHECK_HOURS.map((hours) => (
+            <option key={hours} value={hours}>
+              {t(CHECK_HOURS_LABEL[hours])}
+            </option>
+          ))}
+        </select>
+      </div>
+      {s.checkHoursError && (
+        <Notice tone="bad" onClose={clearCheckHoursError}>
+          {t('updates.check_hours.error', { error: s.checkHoursError })}
+        </Notice>
+      )}
+    </div>
+  )
+}
+
+/** The waiting release's What's Changed lines from GitHub, for each release after the installed one. */
+function WhatsChanged({ item }: { item: VoStatusPending }) {
+  return (
+    <div className="mt-2 rounded-xl well px-3.5 py-2.5">
+      <div className="section-label">{t('updates.notes.title')}</div>
+      <div className="mt-1.5 grid max-h-80 gap-3 overflow-y-auto pr-1">
+        {item.notes.map((note) => (
+          <div key={note.version}>
+            <div className="font-medium">{t('updates.notes.release', { version: note.version })}</div>
+            <ul className="mt-1 grid list-disc gap-0.5 pl-5 text-ink-2">
+              {note.changes.map((change, i) => (
+                <li key={i} className="[overflow-wrap:anywhere]">
+                  {change.url ? (
+                    <a className="hover:text-accent-ink hover:underline" href={change.url} target="_blank" rel="noopener noreferrer">
+                      {change.title}
+                    </a>
+                  ) : (
+                    change.title
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+      {item.notes_url && (
+        <a className="btn btn-sm mt-2" href={item.notes_url} target="_blank" rel="noopener noreferrer">
+          {t('updates.notes.more')} <ExternalLink size={13} />
+        </a>
+      )}
+    </div>
   )
 }
 

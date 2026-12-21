@@ -11,12 +11,14 @@ from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
 
-from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, safety, startup_rfid_skip, thr_firmware, touchscreen, update_folder, update_window, valve_oil_status, vo_screen_service
+from . import addons_cli, boot_path, earlier_names, firmware_update, install_flow, install_screen, messages, progress, release_notes, safety, startup_rfid_skip, thr_firmware, touchscreen, update_folder, update_window, valve_oil_status, vo_screen_service
 from .auto_update import (
     KIND_ENV,
     LOCK_HELD_ENV,
+    DEFAULT_CHECKSUM_URL,
     AutoUpdateError,
     auto_update_enrolled,
+    cached_latest_release,
     auto_update_status_lines,
     current_auto_update_checksum,
     disable_auto_updates,
@@ -25,6 +27,8 @@ from .auto_update import (
     prefetch_latest_release,
     newer_release,
     record_installer_failure,
+    release_check_due,
+    release_checksum_url,
     run_auto_update_check,
 )
 from .box_enablement import maybe_reconcile_tool_slots_after_box_count_change
@@ -338,12 +342,20 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
             return 0
 
         if args.mode == "auto-update-check":
-            # Fetched before the lock: an exclusive hold stops print starts, and the network may be slow.
+            # Fetched before the lock: an exclusive hold stops print starts, and the network may be slow. A timer run
+            # before the chosen interval is up reuses GitHub's last answer instead; Check now always asks.
             channel = selected_update_channel(paths)
-            latest = prefetch_latest_release(env, channel=channel)
+            cached = None if args.check_only or release_check_due(
+                paths, channel, enrolled=auto_update_enrolled(paths)) else cached_latest_release(paths, channel)
+            latest, checked_at = (prefetch_latest_release(env, channel=channel), None) if cached is None else cached
             # Parsed before the lock too; the loads inside it reuse the parse while package.yaml is unchanged.
+            manifest = None
             with suppress(ValueError):
-                load_manifest(paths.installer_root / "package.yaml")
+                manifest = load_manifest(paths.installer_root / "package.yaml")
+            # The notes are GitHub's, so a check pointed at another release feed reads none.
+            if (checked_at is None and manifest is not None and not isinstance(latest, AutoUpdateError)
+                    and release_checksum_url(env, channel) == DEFAULT_CHECKSUM_URL):
+                release_notes.prefetch(paths, installed=manifest.package.version, latest=latest[1])
             with ExitStack() as held:
                 try:
                     held.enter_context(acquire_shared(paths.lock_path) if checking_only else acquire(paths.lock_path))
@@ -370,7 +382,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     enrolled = enrolled and checking_only
                     result = run_auto_update_check(
                         paths=paths, reporter=reporter, environ=env, enrolled=enrolled, act=False,
-                        recovery_required=enrolled and paths.recovery_sentinel_path.exists(), latest=latest)
+                        recovery_required=enrolled and paths.recovery_sentinel_path.exists(), latest=latest,
+                        checked_at=checked_at)
                     reporter.debug(event="cli.complete", mode=args.mode, return_code=0, action=result.action)
                     return 0
                 try:
@@ -379,7 +392,7 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                     # What is waiting is still shown, with recovery as the reason it doesn't run.
                     try:
                         run_auto_update_check(paths=paths, reporter=reporter, environ=env, enrolled=True,
-                                              recovery_required=True, latest=latest)
+                                              recovery_required=True, latest=latest, checked_at=checked_at)
                     except InstallerError:
                         pass
                     raise
@@ -427,7 +440,8 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                         action="pending-host-reboot",
                     )
                     return 0
-                result = run_auto_update_check(paths=paths, reporter=reporter, environ=env, enrolled=True, latest=latest)
+                result = run_auto_update_check(paths=paths, reporter=reporter, environ=env, enrolled=True, latest=latest,
+                                               checked_at=checked_at)
                 if result.action == "firmware-update-started":
                     # The firmware update runs on its own and stops the services; nothing else runs beside it.
                     reporter.debug(event="cli.complete", mode=args.mode, return_code=0, action=result.action)

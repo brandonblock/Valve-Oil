@@ -264,5 +264,20 @@
     "attach": "Issue を送信する前に、zip を <b>Logs and files</b> にドラッグしてください。",
     "reminder": "添付されていない報告には、添付されるまで自動でリマインダーが届きます。",
     "open": "GitHub で Issue を作成"
+  },
+  "check_hours": {
+    "title": "アップデートを確認",
+    "every_hour": "1時間ごと",
+    "every_6_hours": "6時間ごと",
+    "every_12_hours": "12時間ごと",
+    "once_a_day": "1日1回",
+    "once_a_week": "週1回",
+    "once_a_month": "月1回",
+    "error": "確認間隔を保存できませんでした: {{error}}"
+  },
+  "notes": {
+    "title": "変更内容",
+    "release": "Valve Oil {{version}}",
+    "more": "すべての変更をGitHubで見る"
   }
 }

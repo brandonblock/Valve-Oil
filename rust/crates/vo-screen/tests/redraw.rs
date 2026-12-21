@@ -149,6 +149,8 @@ fn scrolling_screen_settings_keeps_navigation_unchanged() {
         "settings-printer-ru",
         "settings-screen-hu",
         "settings-printer-hu",
+        "settings-updates-notes",
+        "settings-updates-notes-ja",
     ] {
         let (state, mut view) = fixture::load(&fixture_path(name)).expect("fixture");
         let look = Look::new(&state.identity);
@@ -428,8 +430,15 @@ fn screensavers_move_exactly_and_redraw_little() {
 #[test]
 fn scrolling_redraws_exactly() {
     use vo_screen::screens::qbox::Page;
-    let names =
-        ["print-setup", "print-setup-external", "files-grid", "files-list", "spoolman-pick", "settings-printer"];
+    let names = [
+        "print-setup",
+        "print-setup-external",
+        "files-grid",
+        "files-list",
+        "spoolman-pick",
+        "settings-printer",
+        "settings-updates-notes",
+    ];
     for scale in PANELS {
         for name in names {
             let (state, mut view) = fixture::load(&fixture_path(name)).expect("fixture");
@@ -441,7 +450,7 @@ fn scrolling_redraws_exactly() {
                 match (view.setup.as_mut(), &mut view.qbox.page) {
                     (Some(setup), _) => setup.scroll = scroll,
                     (None, Page::Spool(p)) => p.list_y = scroll,
-                    _ if name == "settings-printer" => view.settings.pane_scroll = scroll,
+                    _ if name.starts_with("settings-") => view.settings.pane_scroll = scroll,
                     _ => view.files.scroll = scroll,
                 }
                 let frame = screens::build(&state, &look, &view, &partial.fonts, None);

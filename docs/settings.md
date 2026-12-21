@@ -106,13 +106,13 @@ Valve Oil's earlier `TLTG_` command names, and the earlier `OPTIMIZED_` names of
 
 ## Updates
 
-Fluidd's Settings page has a **Valve Oil** section, and Valve Oil UI an [Updates](valve-oil-ui.md#updates) screen, with the **Automatic updates** switch, the **Update window**, and **Update now**. Valve Oil UI also has **Receive experimental updates**, off by default, which installs development builds instead of releases. See [Experimental updates](install.md#experimental-updates). Over SSH:
+Fluidd's Settings page has a **Valve Oil** section, and Valve Oil UI an [Updates](valve-oil-ui.md#updates) screen, with the **Automatic updates** switch, the **Update window**, and **Update now**. Valve Oil UI and the VO screen also have **Check for updates**, how often the printer asks GitHub for a new release, every 6 hours unless you change it. Valve Oil UI also has **Receive experimental updates**, off by default, which installs development builds instead of releases. See [Experimental updates](install.md#experimental-updates). Over SSH:
 
 | Command | What it does |
 |---|---|
 | [`~/valve-oil/install.sh`](install.md#updating) | Installs or updates Valve Oil, with the [QIDI firmware update](install.md#qidi-firmware-updates) when one is waiting, and follows, continues, or reports a firmware update already started. `--dry-run` shows what it would do; `--yes` runs without questions, and starts a waiting firmware update without asking. |
 | [`~/valve-oil/auto-update.sh --enable`, `--disable`](install.md#automatic-updates) | Turns automatic updates on or off, without a password. The hourly update check runs either way. |
-| [`~/valve-oil/auto-update.sh --status`](install.md#automatic-updates) | Says whether automatic updates are on, the update window, when the last check ran, and what's waiting. |
+| [`~/valve-oil/auto-update.sh --status`](install.md#automatic-updates) | Says whether automatic updates are on, the update window, how often the check asks GitHub for a new release, when it last asked, and what's waiting. |
 | [`~/valve-oil/auto-update.sh --window 2-5`, `--window any`](install.md#update-window) | Sets the hours automatic updates start in, or any hour. |
 | [`~/valve-oil/auto-update.sh --timezone America/Chicago`](#time-zone) | Sets the printer's time zone, which the update window is read in. |
 | [`~/valve-oil/auto-update.sh --run`](install.md#automatic-updates) | Runs the update check now. It installs only with automatic updates on. |

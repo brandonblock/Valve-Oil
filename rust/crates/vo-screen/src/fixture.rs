@@ -44,8 +44,9 @@
 //! `status.vo_box_rfid.blank_tags`, and `view.box` `{"page": "edit", "slot": 0, "blank": true}` answers it.
 //!
 //! `view` may also hold Settings' `pane` (`screen`, `updates`, `network`, `printer`, `about`), Printer's Timelapse page
-//! (`timelapse`: `{"group": "parking", "top": 2}`), Settings → Screen's scroll position (`screen`: `{"scroll": 40}`),
-//! a list open over Printer or Timelapse (`choose`: `tune`, `camera`, or `park_position`), About's Time zone page
+//! (`timelapse`: `{"group": "parking", "top": 2}`), Settings → Screen's, Printer's, or Updates' scroll position (`screen`:
+//! `{"scroll": 40}`), a list open over Printer, Timelapse, or Updates (`choose`: `tune`, `camera`, `park_position`, or
+//! `check_hours`), About's Time zone page
 //! (`time_zone`: `{"region": "America", "top": 32}`), an `edit` on the keyboard
 //! (`{"what": "name"}` or `{"what": "password", "ssid": "..."}`, with `text`, `show`, and `message`), an `ask`
 //! (`update_now`, `uninstall`, `usb_install`), and `standby`. As JSON, the fields above look like:

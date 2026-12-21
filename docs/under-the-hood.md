@@ -131,7 +131,7 @@ The services listen only on the printer itself, and Moonraker checks every reque
 | `/etc/systemd/system/vo-auto-update.{service,timer}` | The [update check](install.md#automatic-updates), hourly, at low priority on CPUs 0 and 3, away from Klipper. It installs anything only with automatic updates on, and an install or board update it starts runs at normal priority on every CPU. |
 | `~/printer_data/.vo_auto_update_enrolled` | There while automatic updates are on. |
 | `~/printer_data/.vo_experimental_updates` | There while [experimental updates](install.md#experimental-updates) are on. |
-| `~/printer_data/.vo_auto_update_settings.json` | The [update window](install.md#update-window). |
+| `~/printer_data/.vo_auto_update_settings.json` | The [update window](install.md#update-window), and how often the update check asks GitHub for a new release. |
 | `/etc/localtime` and `/etc/timezone`, set with `timedatectl`, and `~/printer_data/.vo_time_zone.json` | The printer's [time zone](settings.md#time-zone), which the first install sets while the printer is on UTC. The record keeps the zone the printer had before, which uninstall puts back, and its presence stops installs from setting the zone again. |
 | `~/printer_data/.vo_clock.json`, and `uiSettings.general.timeFormat` in Moonraker's `fluidd` database namespace | The printer's [clock](settings.md#clock). Fluidd's own time format holds it, and Valve Oil sets it to 12-hour where the time zone's country uses a 12-hour clock. The record says whether the clock still follows the time zone and what Valve Oil set, which uninstall takes back. |
 | `~/printer_data/config/vo_state.json` and `vo_state.yaml` | What Valve Oil installed and changed, which updates, uninstall, and `restore.sh` read. Both hold the same record, and `vo_state.yaml` is the one earlier releases read. Uninstall removes both. |
@@ -154,6 +154,8 @@ The services listen only on the printer itself, and Moonraker checks every reque
 | `~/update/` and QIDI's system package (`qd-max4-system`, `qd-plus5-system`, `qd-q2-system`, `qd-q2c-system`) | Replaced and installed by a QIDI firmware update, as QIDI's updater does. A backup of the config folder is saved first, and your config changes, saved calibration, and `saved_variables.cfg` go back afterwards. |
 | `~/printer_data/logs/valve-oil-<run>-<time>.log` | The [log](install.md#logs) of each install, update, uninstall, backup restore, and USB installer session. The newest 10 are kept. |
 | `~/.cache/valve-oil/auto-update/` | A Valve Oil release while it downloads. |
+| `~/.cache/valve-oil/latest-release.json` | The latest release GitHub last named, for the update checks before the next one that asks. |
+| `~/.cache/valve-oil/release-notes.json` | What changed in the releases after the installed one, from their notes on GitHub, for the Updates screens. |
 
 ## USB installer
 

@@ -98,6 +98,10 @@ class PendingItem:
     # RELEASE only: from the other update feed than the installed build's, as after experimental updates were turned on
     # or off; `version` can then be the installed release's version.
     source_change: bool = False
+    # RELEASE only: the What's Changed lines of each release after `current` up to `version`, newest first, as
+    # {"version", "changes": [{"title", "url"}]} (release_notes.py), and GitHub's compare page when they stop short.
+    notes: tuple[dict, ...] = ()
+    notes_url: str | None = None
     # Empty when the work can run at the next check, or when automatic updates are off.
     blocked_by: tuple[Blocker, ...] = ()
 
@@ -239,11 +243,13 @@ def record_check(
     pending: Iterable[PendingItem],
     boards: Iterable[BoardStatus] | None = None,
     failed: str | None = None,
+    checked_at: str | None = None,
 ) -> ValveOilStatus:
     """Publish an update check's findings: everything waiting, replacing what the last check found.
 
     `boards` replaces the board list when given (merged by id with what an install recorded); `failed` records a
-    check that couldn't finish, keeping the previous pending list.
+    check that couldn't finish, keeping the previous pending list. `checked_at` is when GitHub was last asked for the
+    latest release, for a check that reused that answer.
     """
     pending = tuple(pending)
 
@@ -252,7 +258,7 @@ def record_check(
             status,
             printer=printer,
             installed_release=installed_release,
-            check=CheckInfo(at=now(), enrolled=enrolled, result="failed" if failed else "ok", message=failed or ""),
+            check=CheckInfo(at=checked_at or now(), enrolled=enrolled, result="failed" if failed else "ok", message=failed or ""),
         )
         if not failed:
             result = replace(result, pending=pending)
@@ -531,7 +537,9 @@ def _pending(data: dict) -> PendingItem:
         Blocker.of(str(item.get("code")), _text(item.get("message"))) for item in _items(data.get("blocked_by")) if item.get("code")
     )
     item = _build(PendingItem, {key: value for key, value in data.items() if key != "blocked_by"})
-    return replace(item, reinstall=item.reinstall is True, blocked_by=blockers)
+    notes = tuple(note for note in item.notes if isinstance(note, dict)) if isinstance(item.notes, list) else ()
+    return replace(item, reinstall=item.reinstall is True, blocked_by=blockers, notes=notes,
+                   notes_url=_text(item.notes_url))
 
 
 def _items(value: Any) -> list[dict]:

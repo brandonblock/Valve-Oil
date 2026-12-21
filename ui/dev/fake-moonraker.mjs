@@ -892,6 +892,18 @@ const FIRMWARE_RESCUE = {
   resumed: true,
   message: "A board firmware write could not be verified (mainboard: no answer from the bootloader after writing 02.01.01.12-valve-oil.2). Don't turn the printer off; run ./mainboard-firmware.sh rescue, then run ./install.sh to finish the update.",
 }
+// installer/runtime/release_notes.py: the What's Changed lines of each release after the installed one, newest first.
+const RELEASE_NOTES = [
+  { version: '26.11.12.1', changes: [
+    { title: 'Show what changed in a waiting update on the Updates page', url: 'https://github.com/thelegendtubaguy/valve-oil/pull/853' },
+    { title: 'Lower the install memory floor and stop add-ons when memory is short', url: 'https://github.com/thelegendtubaguy/valve-oil/pull/851' },
+  ] },
+  { version: '26.11.11.4', changes: [
+    { title: 'Leave a Box whose firmware Klipper cannot use out of box.cfg', url: 'https://github.com/thelegendtubaguy/valve-oil/pull/846' },
+    { title: 'Turn a blank NFC tag into a tagged spool: Valve Oil asks which filament it is and writes the tag', url: 'https://github.com/thelegendtubaguy/valve-oil/pull/843' },
+  ] },
+]
+
 let vo = null
 let voGeneration = 0
 let outage = false
@@ -910,6 +922,8 @@ function applyUpdates(name) {
     checkedExperimental: false,
     // status/time_zone.rs: the printer's time zone, as the install looked it up; the update window is read in it.
     window: null,
+    // status/settings.rs: how often the update check asks GitHub for a new release, in hours.
+    checkHours: 6,
     timezone: 'America/Chicago',
     timezoneSource: 'lookup',
     // status/clock.rs: whether the clock follows the zone, and the time format it last wrote.
@@ -942,7 +956,7 @@ function applyUpdates(name) {
     checkFinds: name === 'check-finds',
     checkFails: name === 'check-fails',
   }
-  const release = { kind: 'release', version: '26.11.12.1', current: '26.11.11.3', board: null, reinstall: false }
+  const release = { kind: 'release', version: '26.11.12.1', current: '26.11.11.3', board: null, reinstall: false, notes: RELEASE_NOTES, notes_url: null }
   const firmware = { kind: 'firmware', version: '01.01.07.01', current: '01.01.06.02', board: null, reinstall: false }
   const thr = { kind: 'board', version: '1.0.4', current: '1.0.2', board: 'thr', reinstall: false }
   if (name === 'release-off') {
@@ -1101,7 +1115,7 @@ function voStatusBody() {
     updated_at: iso(60),
     release: { installed: vo.release, channel: vo.channel, commit: vo.commit },
     printer: { id: 'max4', name: 'QIDI Max 4', firmware: vo.firmware, target_firmware: vo.target },
-    auto_update: { enabled: vo.auto, experimental: vo.experimental, installed_build: 'a'.repeat(64), available_build: vo.experimental === vo.checkedExperimental ? (vo.experimental ? 'b' : 'a').repeat(64) : null, source_checked: vo.experimental == null ? null : vo.experimental === vo.checkedExperimental, scheduled: true, window: vo.window, timezone: vo.timezone, timezone_source: vo.timezoneSource, in_window: !outside },
+    auto_update: { enabled: vo.auto, experimental: vo.experimental, installed_build: 'a'.repeat(64), available_build: vo.experimental === vo.checkedExperimental ? (vo.experimental ? 'b' : 'a').repeat(64) : null, source_checked: vo.experimental == null ? null : vo.experimental === vo.checkedExperimental, scheduled: true, window: vo.window, timezone: vo.timezone, timezone_source: vo.timezoneSource, check_hours: vo.checkHours, in_window: !outside },
     check: { ...vo.check, next_at: nextCheck(), running: checking },
     check_now: { allowed: checkRefusal.length === 0, blocked_by: checkRefusal.map((code) => ({ code, message: BLOCKERS[code] })), last: vo.checkNow },
     pending: vo.pending.map((item) => ({ ...item, blocked_by: vo.auto ? [...blockers.map((code) => ({ code, message: BLOCKERS[code] })), ...(outside ? [voWindowBlocker()] : [])] : [] })),
@@ -1139,7 +1153,7 @@ function startCheck() {
       Object.assign(vo.checkNow, { state: 'failed', finished_at: iso(), error: 'Update check skipped because another installer run is in progress; the next check runs after it.' })
       return
     }
-    if (vo.checkFinds && !vo.pending.some((item) => item.kind === 'release')) vo.pending = [...vo.pending, { kind: 'release', version: '26.11.12.1', current: vo.release, board: null, reinstall: false }]
+    if (vo.checkFinds && !vo.pending.some((item) => item.kind === 'release')) vo.pending = [...vo.pending, { kind: 'release', version: '26.11.12.1', current: vo.release, board: null, reinstall: false, notes: RELEASE_NOTES.slice(0, 1), notes_url: null }]
     vo.check = { at: iso(), result: 'ok', message: '' }
     vo.checkedExperimental = vo.experimental
     Object.assign(vo.checkNow, { state: 'done', finished_at: iso() })
@@ -1377,10 +1391,12 @@ async function statusApi(req, res, path) {
   if (body === undefined) return
   await sleep(400)
   if (route === 'auto-update') {
-    // status/mod.rs auto_update: any of enabled, experimental, window, and timezone.
+    // status/mod.rs auto_update: any of enabled, experimental, window, timezone, and check_hours.
     const keys = Object.keys(body)
-    if (!keys.length || keys.some((key) => !['enabled', 'experimental', 'window', 'timezone'].includes(key)))
-      return send(400, { error: 'Expected any of "enabled", "experimental", "window", and "timezone", such as {"enabled": true}.' })
+    if (!keys.length || keys.some((key) => !['enabled', 'experimental', 'window', 'timezone', 'check_hours'].includes(key)))
+      return send(400, { error: 'Expected any of "enabled", "experimental", "window", "timezone", and "check_hours", such as {"enabled": true}.' })
+    if ('check_hours' in body && ![1, 6, 12, 24, 168, 720].includes(body.check_hours))
+      return send(400, { error: 'Expected "check_hours" to be 1, 6, 12, 24, 168, or 720.' })
     if ('experimental' in body && typeof body.experimental !== 'boolean') return send(400, { error: 'Expected a boolean experimental setting.' })
     if ('enabled' in body && typeof body.enabled !== 'boolean') return send(400, { error: 'Expected {"enabled": true} or {"enabled": false}.' })
     if ('window' in body && body.window !== null) {
@@ -1401,6 +1417,7 @@ async function statusApi(req, res, path) {
       [vo.timezone, vo.timezoneSource] = [body.timezone, 'browser']
     if ('enabled' in body) vo.auto = body.enabled
     if ('experimental' in body) vo.experimental = body.experimental
+    if ('check_hours' in body) vo.checkHours = body.check_hours
     return send(200, voStatus())
   }
   if (route === 'time-zone') {

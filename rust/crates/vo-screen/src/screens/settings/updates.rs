@@ -1,11 +1,12 @@
 //! Settings → Updates (mockup `SettingsUpdates`): Valve Oil's release and whether it's up to date, Check now and
 //! Update now (Continue for an interrupted firmware update) with the printer's reasons when they can't start,
-//! automatic and experimental updates, an install's steps while one runs, the last update's result, and Uninstall.
+//! automatic and experimental updates, how often to check, what's changed in a waiting release, an install's steps
+//! while one runs, the last update's result, and Uninstall.
 //! Everything goes through the status service as VO UI's Updates screen does. With a USB drive holding Valve Oil in
 //! the printer, a card above Uninstall offers its installer (mockups `usb-*`, OpenSpec change
 //! `vo-screen-usb-install`), which VO UI doesn't, since the installer asks its questions on the touchscreen.
 
-use super::{para, row, Act};
+use super::{open_button, para, row, Act, Choose};
 use crate::data::format;
 use crate::data::state::State;
 use crate::data::system::Updates;
@@ -13,9 +14,10 @@ use crate::data::vo_status::{self, Progress, Status, UpdateAction};
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
 use crate::gfx::text::TextStyle;
-use crate::screens::frame::CONTENT;
-use crate::screens::Action;
+use crate::screens::frame::{CONTENT, RAIL};
+use crate::screens::{scroll, Action};
 use crate::ui::frame::Ui;
+use crate::ui::picker::{self, Choice};
 use crate::ui::step::Step;
 use crate::ui::toggle;
 use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, SEMIBOLD};
@@ -23,18 +25,58 @@ use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, SEMIBOLD};
 const GAP: f32 = 12.0;
 const DONT_POWER_OFF: &str = "Don't turn the printer off until it finishes.";
 
-pub fn draw(ui: &mut Ui<Action>, s: &State) {
-    body(ui, s);
+/// The page, under the frame, so what scrolls above the middle goes under the top bar.
+pub fn draw(ui: &mut Ui<Action>, s: &State, scroll: f32) {
+    body(ui, s, scroll);
+}
+
+/// The USB installer's start over the page and the frame, while it shows.
+pub fn usb_sheet(ui: &mut Ui<Action>, s: &State) {
     if let Some(job) = s.system.updates.usb(s.now) {
-        usb_sheet(ui, s, &job);
+        usb_job_sheet(ui, s, &job);
     }
 }
 
-fn body(ui: &mut Ui<Action>, s: &State) {
+/// Where Updates' middle scrolls and how far it can, while it shows.
+pub fn scroll_area(ui: &Ui<Action>, s: &State) -> Option<(Rect, f32)> {
+    let mut measure = Ui::new(ui.fonts, ui.theme, None).language(ui.locale());
+    body(&mut measure, s, 0.0)
+}
+
+/// The list of how often to check, over the page.
+pub fn choices(ui: &mut Ui<Action>, s: &State, choose: Option<Choose>) {
+    if choose != Some(Choose::CheckHours) {
+        return;
+    }
+    let shown = check_hours(&s.system.updates);
+    let list: Vec<Choice<Action>> = vo_status::CHECK_HOURS
+        .iter()
+        .map(|hours| Choice {
+            label: vo_status::check_hours_label(*hours, ui.locale()),
+            action: Action::Settings(Act::CheckHours(*hours)),
+            chosen: *hours == shown,
+        })
+        .collect();
+    let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
+    picker::picker(ui, screen, ui.tr(CHECK_HOURS_TITLE), &list, Action::Settings(Act::Choose(None)));
+}
+
+const CHECK_HOURS_TITLE: &str = "Check for updates";
+
+/// How often to check as shown: the choice being saved, else the printer's.
+fn check_hours(u: &Updates) -> u32 {
+    let hours = u.check_hours_request.or(u.status.as_ref().map(|st| st.check_hours));
+    hours.filter(|h| vo_status::CHECK_HOURS.contains(h)).unwrap_or(vo_status::DEFAULT_CHECK_HOURS)
+}
+
+/// The page: the first card at the top, Uninstall at the bottom, and between them what's changed in a waiting release
+/// and the switches, which scroll under the first card when they overflow, and the USB drive. Returns the middle's
+/// viewport and how far it scrolls, while it shows.
+fn body(ui: &mut Ui<Action>, s: &State, scroll: f32) -> Option<(Rect, f32)> {
     let u = &s.system.updates;
     if let Some(job) = u.uninstall() {
         uninstall_card(ui, s, &job);
-        return;
+        return None;
     }
     let c = CONTENT;
     let drive = u.status.as_ref().and_then(|st| st.usb_drive.as_ref().map(|d| (st, d)));
@@ -43,42 +85,174 @@ fn body(ui: &mut Ui<Action>, s: &State) {
     let usb_h = if usb_h > USB_ROOM { drive.map(|(st, d)| usb_height(ui, st, d, 2)).unwrap_or(0.0) } else { usb_h };
     let usb_h = if usb_h > USB_ROOM { drive.map(|(st, d)| usb_height(ui, st, d, 1)).unwrap_or(0.0) } else { usb_h };
     let usb_room = if usb_h > 0.0 { usb_h + GAP } else { 0.0 };
-    let card = valve_oil_card(ui, s, u, usb_room);
+    // Recorded apart and put back after the middle, so the middle scrolls under it.
+    let mut first = Ui::new(ui.fonts, ui.theme, ui.pressed.clone()).language(ui.locale());
+    let card = valve_oil_card(&mut first, s, u, usb_room);
+    let first = first.finish();
+    let put_back = |ui: &mut Ui<Action>, first: crate::ui::frame::Frame<Action>| {
+        for item in first.items {
+            ui.push_item(item);
+        }
+        for (r, action) in first.hits {
+            ui.hit(r, action);
+        }
+    };
     let y = card.bottom() + GAP;
     let progress = u.status.as_ref().and_then(|st| st.progress.as_ref()).filter(|p| p.state == "running");
     let update = u.status.as_ref().and_then(|st| st.update()).filter(|up| up.state == "running");
     if let Some(p) = progress {
+        put_back(ui, first);
         progress_card(ui, Rect::new(c.x, y, c.w, c.bottom() - y), p, s.now, s.language());
-        return;
+        return None;
     }
     if let Some(up) = update {
+        put_back(ui, first);
         running_card(ui, Rect::new(c.x, y, c.w, 0.0), &up.kind, &up.step_label, up.resumed, s.language());
-        return;
+        return None;
     }
-    // The mockup's 68 px rows, or 60 when the first card has grown into their room.
-    let button = Rect::new(c.x, c.bottom() - 52.0, c.w, 52.0);
-    let row_h = if y + 137.0 + GAP + usb_room <= button.y { 68.0 } else { 55.0 };
-    let toggles = toggles_card(ui, Rect::new(c.x, y, c.w, row_h), u);
-    let above = match drive {
-        Some((st, d)) => usb_card(ui, Rect::new(c.x, toggles.bottom() + GAP, c.w, usb_h), st, d, u),
-        None => toggles,
-    };
 
-    // Uninstall, at the bottom, with why it can't start now above it where there's room.
-    let Some(offer) = u.status.as_ref().and_then(|st| st.uninstall.clone()) else { return };
-    let ink_3 = ui.theme.ink_3;
-    if !offer.allowed {
-        let text = vo_status::uninstall_blocked_text(&offer.blocked_by, s.language());
-        let style = TextStyle::new(13.0, 400);
-        let lines = widgets::wrap(ui, &text, &style, c.w, 2);
-        let room = ((button.y - 8.0 - above.bottom() - 8.0) / lh(13.0)).floor().max(0.0) as usize;
-        let n = lines.len().min(room);
-        let top = button.y - 8.0 - n as f32 * lh(13.0);
-        para(ui, c.x, top, c.w, &text, style, ink_3, n);
+    // From the bottom up, fixed: Uninstall, why it can't start where there's room, and the USB drive's card. The
+    // middle keeps at least two of the switches' rows.
+    let button = Rect::new(c.x, c.bottom() - 52.0, c.w, 52.0);
+    let offer = u.status.as_ref().and_then(|st| st.uninstall.clone());
+    let blocked_style = TextStyle::new(13.0, 400);
+    let blocked = offer
+        .as_ref()
+        .filter(|o| !o.allowed)
+        .map(|o| vo_status::uninstall_blocked_text(&o.blocked_by, s.language()))
+        .map(|text| {
+            let room = ((button.y - 8.0 - 8.0 - y - MIDDLE_MIN - usb_room) / lh(13.0)).floor().max(0.0) as usize;
+            (widgets::wrap(ui, &text, &blocked_style, c.w, 2).len().min(room), text)
+        })
+        .filter(|(n, _)| *n > 0);
+    let (mut floor, mut gap) = if offer.is_some() { (button.y, GAP) } else { (c.bottom(), 0.0) };
+    if let Some((n, _)) = &blocked {
+        (floor, gap) = (button.y - 8.0 - *n as f32 * lh(13.0), 8.0);
     }
-    let label = Label::new(ui.tr("Uninstall Valve Oil"), 15.0);
-    let enabled = !u.uninstall_disabled();
-    widgets::button(ui, button, ButtonKind::Danger, label, Action::Settings(Act::Uninstall), enabled);
+    if drive.is_some() {
+        (floor, gap) = (floor - gap - usb_h, GAP);
+    }
+    let viewport = Rect::new(c.x, y, c.w, (floor - gap - y).max(0.0));
+
+    let notes = u
+        .status
+        .as_ref()
+        .filter(|st| u.fresh && !st.busy)
+        .and_then(|st| st.release_notes())
+        .map(|(notes, url)| notes_layout(ui, notes, url.is_some()));
+    // The mockup's 68 px rows, or 55 when the first card has grown into their room.
+    let row_h = if 3.0 * 68.0 + 2.0 <= viewport.h { 68.0 } else { 55.0 };
+    let content_h = 3.0 * row_h + 2.0 + notes.as_ref().map(|n| GAP + n.h).unwrap_or(0.0);
+    let max = scroll::overflow(content_h, viewport.h);
+    let scroll = scroll.clamp(0.0, max);
+    let hits = ui.hit_count();
+    // What's changed comes first while it shows: the page is about the waiting release.
+    let mut top = viewport.y - scroll;
+    if let Some(notes) = &notes {
+        top = notes_card(ui, Rect::new(c.x, top, c.w, notes.h), notes, viewport).bottom() + GAP;
+    }
+    toggles_card(ui, Rect::new(c.x, top, c.w, row_h), u);
+    if max > 0.0 {
+        scroll::clip(ui, viewport, hits, RAIL);
+    }
+    put_back(ui, first);
+
+    if let Some((st, d)) = drive {
+        // Under the middle's rows when they end above its place.
+        let top = floor.min(viewport.y + content_h + GAP);
+        usb_card(ui, Rect::new(c.x, top, c.w, usb_h), st, d, u);
+    }
+    if offer.is_some() {
+        if let Some((n, text)) = blocked {
+            let ink_3 = ui.theme.ink_3;
+            let top = button.y - 8.0 - n as f32 * lh(13.0);
+            para(ui, c.x, top, c.w, &text, blocked_style, ink_3, n);
+        }
+        let label = Label::new(ui.tr("Uninstall Valve Oil"), 15.0);
+        let enabled = !u.uninstall_disabled();
+        widgets::button(ui, button, ButtonKind::Danger, label, Action::Settings(Act::Uninstall), enabled);
+    }
+    Some((viewport, max))
+}
+
+/// What's changed, laid out: the lines from the card's top, and its height.
+struct Notes {
+    lines: Vec<(f32, NoteLine)>,
+    h: f32,
+}
+
+enum NoteLine {
+    Release(String),
+    /// A line of a change's title, the first with the bullet.
+    Change(String, bool),
+    More,
+}
+
+const NOTE_TITLE: &str = "What's changed";
+const NOTE_MORE: &str = "More changes are on GitHub.";
+const RELEASE_STYLE: TextStyle = TextStyle::new(15.0, SEMIBOLD);
+const CHANGE_STYLE: TextStyle = TextStyle::new(14.0, 400);
+const MORE_STYLE: TextStyle = TextStyle::new(13.0, 400);
+/// Room for the bullet before a change's lines.
+const BULLET_W: f32 = 16.0;
+
+/// Each release's heading and its changes' titles, wrapped to the card, and the line saying GitHub has the rest.
+fn notes_layout(ui: &Ui<Action>, notes: &[vo_status::ReleaseNote], more: bool) -> Notes {
+    let w = CONTENT.w - 32.0 - BULLET_W;
+    let mut lines = Vec::new();
+    let mut y = 16.0 + lh(11.0);
+    for (i, note) in notes.iter().enumerate() {
+        y += if i == 0 { 6.0 } else { 12.0 };
+        lines.push((y, NoteLine::Release(format!("Valve Oil {}", note.version))));
+        y += lh(15.0) + 2.0;
+        for change in &note.changes {
+            for (j, line) in widgets::wrap(ui, change, &CHANGE_STYLE, w, 4).into_iter().enumerate() {
+                lines.push((y, NoteLine::Change(line, j == 0)));
+                y += lh(14.0);
+            }
+        }
+    }
+    if more {
+        y += 10.0;
+        lines.push((y, NoteLine::More));
+        y += lh(13.0);
+    }
+    Notes { lines, h: y + 16.0 }
+}
+
+/// What's changed in the waiting release (VO UI's What's changed), drawn only where it shows in `viewport`.
+fn notes_card(ui: &mut Ui<Action>, r: Rect, notes: &Notes, viewport: Rect) -> Rect {
+    let t = ui.theme;
+    let (ink, ink_2, ink_3) = (t.ink, t.ink_2, t.ink_3);
+    widgets::card(ui, r);
+    let x = r.x + 16.0;
+    widgets::section_label(ui, x, r.y + 16.0, ui.tr(NOTE_TITLE));
+    for (dy, line) in &notes.lines {
+        let y = r.y + dy;
+        let h = match line {
+            NoteLine::Release(_) => lh(15.0),
+            NoteLine::Change(..) => lh(14.0),
+            NoteLine::More => lh(13.0),
+        };
+        if y + h < viewport.y || y > viewport.bottom() {
+            continue;
+        }
+        match line {
+            NoteLine::Release(text) => {
+                widgets::text(ui, x, y, h, text, RELEASE_STYLE, ink);
+            }
+            NoteLine::Change(text, first) => {
+                if *first {
+                    widgets::text(ui, x + 2.0, y, h, "•", CHANGE_STYLE, ink_3);
+                }
+                widgets::text(ui, x + BULLET_W, y, h, text, CHANGE_STYLE, ink_2);
+            }
+            NoteLine::More => {
+                widgets::text(ui, x, y, h, ui.tr(NOTE_MORE), MORE_STYLE, ink_3);
+            }
+        }
+    }
+    r
 }
 
 /// The headline and its color: updating, checking, waiting, or up to date.
@@ -356,6 +530,9 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
     r
 }
 
+/// The least the middle of the page keeps for the switches: two rows.
+const MIDDLE_MIN: f32 = 2.0 * 55.0 + 1.0;
+
 const USB_BUTTON: &str = "Install from USB drive";
 const USB_CHECKING: &str = "Checking the drive…";
 /// The USB card's room on the page: under the first card at its smallest and the toggles' 60 px rows, above
@@ -450,7 +627,7 @@ fn usb_card(ui: &mut Ui<Action>, r: Rect, st: &Status, d: &vo_status::UsbDrive, 
 
 /// Over Updates while the USB installer starts, until the VO screen is stopped for it (mockup `usb-starting`), or
 /// when it didn't start, with why (`usb-failed`).
-fn usb_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
+fn usb_job_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
     let screen = Rect::new(0.0, 0.0, 800.0, 480.0);
     let t = ui.theme;
     let (ink, ink_2, accent_ink, bad) = (t.ink, t.ink_2, t.accent_ink, t.bad);
@@ -525,7 +702,7 @@ fn usb_sheet(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
     widgets::text_fit(ui, r.center_x() - lw / 2.0, y, lh(15.0), &line, body_style, ink_2, inner.w);
 }
 
-/// Automatic and experimental updates.
+/// Automatic and experimental updates, and how often to check, which runs either way.
 fn toggles_card(ui: &mut Ui<Action>, at: Rect, u: &Updates) -> Rect {
     // Read in place: the status holds the jobs, steps and lists, too much to copy every frame.
     let none;
@@ -544,7 +721,7 @@ fn toggles_card(ui: &mut Ui<Action>, at: Rect, u: &Updates) -> Rect {
         crate::data::i18n::Language::Japanese => format!("{:02}:00〜{:02}:00", w.start, w.end),
     });
     let h = at.h;
-    let r = Rect::new(at.x, at.y, at.w, 2.0 * h + 1.0);
+    let r = Rect::new(at.x, at.y, at.w, 3.0 * h + 2.0);
     widgets::card(ui, r);
     let disabled = u.auto_disabled();
     let auto = u.auto_request.unwrap_or(st.auto_update == Some(true));
@@ -572,6 +749,10 @@ fn toggles_card(ui: &mut Ui<Action>, at: Rect, u: &Updates) -> Rect {
         Action::Settings(Act::Experimental(!exp)),
         enabled,
     );
+    let row3 = row(ui, Rect::new(r.x, r.y + 2.0 * h + 1.0, r.w, h + 1.0), CHECK_HOURS_TITLE, None, false);
+    let label = vo_status::check_hours_label(check_hours(u), ui.locale());
+    let action = Action::Settings(Act::Choose(Some(Choose::CheckHours)));
+    open_button(ui, row3.right(), row3.center_y(), label, action, !disabled);
     r
 }
 
@@ -774,6 +955,114 @@ fn uninstall_card(ui: &mut Ui<Action>, s: &State, job: &vo_status::Job) {
                 let message = vo_status::job_message(&job.message, s.language());
                 para(ui, inner.x, y, inner.w, message, TextStyle::new(13.0, 400), ink_2, 3);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::i18n::Language;
+    use crate::screens::Look;
+
+    fn frame(name: &str, language: Language, scroll: f32) -> crate::ui::frame::Frame<Action> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.json"));
+        let (mut s, _) = crate::fixture::load(&path).unwrap();
+        s.system.prefs.language = language;
+        let look = Look::new(&s.identity);
+        let fonts = crate::gfx::text::Fonts::new();
+        let mut ui = Ui::new(&fonts, &look.theme, None).language(language);
+        draw(&mut ui, &s, scroll);
+        ui.finish()
+    }
+
+    fn hit(frame: &crate::ui::frame::Frame<Action>, action: &Act) -> Option<Rect> {
+        frame.hits.iter().find(|(_, a)| *a == Action::Settings(action.clone())).map(|(r, _)| *r)
+    }
+
+    #[test]
+    fn whats_changed_scrolls_between_update_now_and_uninstall() {
+        for language in
+            [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese]
+        {
+            let top = frame("settings-updates-notes", language, 0.0);
+            let (update, uninstall) = (hit(&top, &Act::UpdateNow).unwrap(), hit(&top, &Act::Uninstall).unwrap());
+            for scroll in [0.0, 120.0, 900.0, f32::MAX] {
+                let f = frame("settings-updates-notes", language, scroll);
+                assert_eq!(hit(&f, &Act::UpdateNow), Some(update), "{language:?} at {scroll}");
+                assert_eq!(hit(&f, &Act::Uninstall), Some(uninstall), "{language:?} at {scroll}");
+                // The switches can't be tapped through the first card or Uninstall.
+                for act in [Act::AutoUpdate(false), Act::Choose(Some(Choose::CheckHours))] {
+                    if let Some(r) = hit(&f, &act) {
+                        assert!(r.y >= update.bottom() && r.bottom() <= uninstall.y, "{language:?} {act:?} at {r:?}");
+                    }
+                }
+            }
+            let text = |f: &crate::ui::frame::Frame<Action>| {
+                f.items
+                    .iter()
+                    .filter_map(|i| match &i.step {
+                        Step::Text { text, .. } => Some(text.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            // At the top: the section, the newest release, and its first changes, above the switches.
+            let first = text(&top);
+            let label = crate::data::i18n::text(language, NOTE_TITLE).to_uppercase();
+            for line in [
+                label.as_str(),
+                "Valve Oil 26.12.22.1",
+                "Lower the install memory floor and stop add-ons when memory is short",
+            ] {
+                assert!(first.iter().any(|t| t == line), "{language:?}: {line:?} in {first:?}");
+            }
+            // Scrolled through, every release and the line about GitHub show, and the switches at the end.
+            let mut seen = Vec::new();
+            let mut scroll = 0.0;
+            while scroll < 2000.0 {
+                seen.extend(text(&frame("settings-updates-notes", language, scroll)));
+                scroll += 100.0;
+            }
+            assert!(seen.iter().any(|t| t == "Valve Oil 26.12.19.1"), "{language:?}");
+            assert!(seen.iter().any(|t| t == "Fix the Box drying timer on the VO screen after a Klipper restart"));
+            assert!(seen.iter().any(|t| t == crate::data::i18n::text(language, NOTE_MORE)), "{language:?}");
+            let end = frame("settings-updates-notes", language, f32::MAX);
+            assert!(hit(&end, &Act::Choose(Some(Choose::CheckHours))).is_some(), "{language:?}");
+            assert!(hit(&top, &Act::Choose(Some(Choose::CheckHours))).is_none(), "{language:?}: under the notes");
+            assert!(!text(&top).iter().any(|t| t == "Valve Oil 26.12.19.1"), "lines out of view aren't drawn");
+        }
+    }
+
+    #[test]
+    fn whats_changed_shows_only_for_a_release_with_notes() {
+        let titles = |name: &str| {
+            frame(name, Language::English, f32::MAX)
+                .items
+                .iter()
+                .any(|i| matches!(&i.step, Step::Text { text, .. } if text == "WHAT'S CHANGED"))
+        };
+        assert!(titles("settings-updates-notes"));
+        assert!(titles("settings-updates-notes-short"));
+        assert!(!titles("settings-updates"), "nothing waits");
+        assert!(!titles("settings-updates-check-hours"), "a release waits without notes");
+        let short = frame("settings-updates-notes-short", Language::English, 0.0);
+        assert!(!short.items.iter().any(|i| matches!(&i.step, Step::Text { text, .. } if text == NOTE_MORE)));
+    }
+
+    #[test]
+    fn how_often_to_check_shows_whether_automatic_updates_are_on_or_off() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/settings-updates.json");
+        let (mut s, _) = crate::fixture::load(&path).unwrap();
+        for on in [true, false] {
+            s.system.updates.status.as_mut().unwrap().auto_update = Some(on);
+            let look = Look::new(&s.identity);
+            let fonts = crate::gfx::text::Fonts::new();
+            let mut ui = Ui::new(&fonts, &look.theme, None);
+            draw(&mut ui, &s, 0.0);
+            let f = ui.finish();
+            assert!(hit(&f, &Act::Choose(Some(Choose::CheckHours))).is_some(), "automatic updates {on}");
+            assert!(f.items.iter().any(|i| matches!(&i.step, Step::Text { text, .. } if text == "Every 6 hours")));
         }
     }
 }

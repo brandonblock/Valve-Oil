@@ -27,6 +27,7 @@ import {
   voShownUpdate,
   voSupportBundle,
   VO_STATUS_RECONNECT_PATIENCE_MS,
+  type VoCheckHours,
   type VoStatus,
   type VoStatusBlocker,
   type VoStatusView,
@@ -53,6 +54,9 @@ export type ValveOilState = {
   /** A change to the update window or its timezone is being saved. */
   windowPending: boolean
   windowError: string
+  /** How often to check, being saved. */
+  checkHoursRequest: VoCheckHours | null
+  checkHoursError: string
   updateNowPending: boolean
   updateNowError: string
   /** Why the printer refused Update now, when it said. */
@@ -119,6 +123,8 @@ export const valveOil = createStore<ValveOilState>({
   experimentalError: '',
   windowPending: false,
   windowError: '',
+  checkHoursRequest: null,
+  checkHoursError: '',
   updateNowPending: false,
   updateNowError: '',
   updateNowBlockedBy: [],
@@ -363,7 +369,7 @@ export function readValveOilOnce() {
 // the action's answer shows. The action reads the status again or schedules the next read when it ends.
 
 /** Posts to api/auto-update, with `busy` set while it's saving and a failure kept in `error`. */
-async function postAutoUpdate(body: Record<string, unknown>, busy: Partial<ValveOilState>, done: Partial<ValveOilState>, error: 'autoUpdateError' | 'experimentalError' | 'windowError') {
+async function postAutoUpdate(body: Record<string, unknown>, busy: Partial<ValveOilState>, done: Partial<ValveOilState>, error: 'autoUpdateError' | 'experimentalError' | 'windowError' | 'checkHoursError') {
   stop()
   patch({ ...busy, [error]: '' })
   let answered = false
@@ -398,6 +404,14 @@ export async function setUpdateWindow(body: { window?: VoUpdateWindowHours | nul
   await postAutoUpdate(body, { windowPending: true }, { windowPending: false }, 'windowError')
 }
 
+/** Saves how often the update check asks GitHub for a new release. */
+export async function setCheckHours(hours: VoCheckHours) {
+  const s = valveOil.get()
+  if (autoUpdateDisabled(s) || hours === s.status?.auto_update.check_hours) return
+  await postAutoUpdate({ check_hours: hours }, { checkHoursRequest: hours }, { checkHoursRequest: null }, 'checkHoursError')
+}
+
+export const clearCheckHoursError = () => patch({ checkHoursError: '' })
 export const clearWindowError = () => patch({ windowError: '' })
 export const clearExperimentalError = () => patch({ experimentalError: '' })
 
@@ -516,7 +530,7 @@ export const clearUpdateNowError = () => patch({ updateNowError: '', updateNowBl
 // ---- derived ----
 export const reconnecting = (s: ValveOilState) => s.reconnectingSince != null
 
-export const autoUpdateDisabled = (s: ValveOilState) => s.status?.auto_update.enabled == null || s.autoUpdateRequest != null || s.experimentalRequest != null || s.windowPending || reconnecting(s)
+export const autoUpdateDisabled = (s: ValveOilState) => s.status?.auto_update.enabled == null || s.autoUpdateRequest != null || s.experimentalRequest != null || s.windowPending || s.checkHoursRequest != null || reconnecting(s)
 
 export const updateNowDisabled = (s: ValveOilState) => {
   const view = s.status ? viewOf(s.status) : null

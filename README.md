@@ -57,7 +57,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 
 ### Updates
 - Valve Oil delivers QIDI's firmware updates, once a release supports them, with its own board firmware in the same run.
-- An hourly check shows what's waiting in Fluidd's Settings and Valve Oil UI, and with automatic updates on, installs it while the printer is idle.
+- A check every 6 hours, or as often as you choose, shows what's waiting and what changed in it in Valve Oil UI and on the VO screen, and with automatic updates on, installs it while the printer is idle.
 
 [QIDI firmware updates and automatic updates →](docs/install.md#updating)
 
