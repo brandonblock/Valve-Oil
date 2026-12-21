@@ -282,6 +282,7 @@ SCAN_PATCHED = tuple(r'''
             if match["matched_filament_id"] is not None or match.get("filament") or match.get("spool"):
                 return 0, " CHECK=1"
             for spool in await api("spool"):  # a failed list ends the read CHECK=1, never a second spool
+                # Stricter than _vo_extra, which never creates a spool. A spool without the field fails the read.
                 if spool["archived"] is False and self._vo_extra_uid(spool, uid):
                     return self._vo_id(spool), ""
             if link is None and weight is None:
@@ -379,31 +380,33 @@ SCAN_PATCHED = tuple(r'''
 
 '''.splitlines()[1:]) + FIND_STOCK
 SCAN_REMOTE = REMOTE_PATCHED + ("        self._vo_registration = asyncio.Lock()",)
-# The card_uids lookup this generation adds, which the one release 26.12.17.2 installed does not have: cut out of
-# the scan it is part of, so it cannot drift from it.
 _SCANS_LF = "\n".join(SCAN_PATCHED) + "\n"
-_LOOKUP_CARD_UIDS = _SCANS_LF[_SCANS_LF.index("    async def _vo_extra(self, uid):"):
-                             _SCANS_LF.index("    @staticmethod\n    def _vo_id(row):")]
-_SCAN_CARD_UIDS = _SCANS_LF[_SCANS_LF.index('            for spool in await api("spool"):')
-                           :_SCANS_LF.index("            if link is None and weight is None:")]
-# The lookup the merged reader PR installed asks _vo_extra for the list and lets its failures pass; this
-# generation reshaped both call sites, so each is swapped back to recognize it.
-_MERGED_SCAN_CALL = '''            spool = await self._vo_extra(uid)
+
+
+def _scan_region(start: str, end: str, after: str = "") -> str:
+    """The text of SCAN_PATCHED from START up to END, both searched for past AFTER."""
+    begin = _SCANS_LF.index(start, _SCANS_LF.index(after))
+    return _SCANS_LF[begin:_SCANS_LF.index(end, begin)]
+
+
+# This generation's card_uids lookup, which 26.12.17.2 and earlier releases did not install. Each region is cut out
+# of the scan rather than copied, so it stays in step with it.
+_LOOKUP_CARD_UIDS = _scan_region("    async def _vo_extra(self, uid):", "    @staticmethod\n    def _vo_id(row):")
+_SCAN_CARD_UIDS = _scan_region('            for spool in await api("spool"):', "            if link is None and weight is None:")
+_EXTRA_LIST = _scan_region("        response = ", "        for spool in rows", after="    async def _vo_extra(self, uid):")
+# Releases 26.12.19.1 and 26.12.20.1 checked card_uids through _vo_extra on a scan too, which let a failed spool
+# list pass as no match. These are their shipped lines, swapped in for this generation's to recognize them.
+_SCAN_CARD_UIDS_19_1 = '''            spool = await self._vo_extra(uid)
             if spool:
                 return spool, ""
 '''
-_MERGED_EXTRA_BODY = '''        try:
+_EXTRA_LIST_19_1 = '''        try:
             response = await self.http_client.get(
                 f"{self.spoolman_url}/v1/spool", connect_timeout=1., request_timeout=3., enable_cache=False
             )
             rows = [] if response is None or response.has_error() else response.json()
         except Exception:
             rows = []
-'''
-_THIS_EXTRA_BODY = '''        response = await self.http_client.get(
-            f"{self.spoolman_url}/v1/spool", connect_timeout=1., request_timeout=3., enable_cache=False
-        )
-        rows = [] if response.has_error() else response.json()
 '''
 # Patched by releases before 26.12.06.1, which had no tag lookup.
 EARLIER_BLOCKS = (
@@ -437,16 +440,16 @@ def patch_spoolman(text: str) -> str:
     # Normalize a current install to the previous version for the same exact checks.
     scans = newline.join(SCAN_PATCHED) + newline
     remote = newline.join(SCAN_REMOTE) + newline
-    # The scan generations earlier releases installed: the merged reader PR's own, then 26.12.17.2's, which
-    # still accepts slot 16, then 26.12.14.1 through 26.12.17.1's, which rejects it. Recognizing all three lets
-    # an install written by any of them upgrade instead of being refused.
-    scans_lf = "\n".join(SCAN_PATCHED) + "\n"
-    scans_merged_lf = (
-        scans_lf.replace(_SCAN_CARD_UIDS, _MERGED_SCAN_CALL, 1)
-        .replace(_THIS_EXTRA_BODY, _MERGED_EXTRA_BODY, 1)
+    # The scan generations earlier releases installed. 26.12.19.1 and 26.12.20.1 installed one, 26.12.17.2 and
+    # 26.12.18.1 one without card_uids that still accepts slot 16, and 26.12.14.1 through 26.12.17.1 one that
+    # rejects it. Recognizing all three lets an install written by any of them upgrade instead of being refused.
+    # The fixtures in installer/tests/fixtures pin each one's shipped text.
+    scans_19_1_lf = (
+        _SCANS_LF.replace(_SCAN_CARD_UIDS, _SCAN_CARD_UIDS_19_1, 1)
+        .replace(_EXTRA_LIST, _EXTRA_LIST_19_1, 1)
     )
     scans_17_2_lf = (
-        scans_lf.replace(_LOOKUP_CARD_UIDS, "", 1)
+        _SCANS_LF.replace(_LOOKUP_CARD_UIDS, "", 1)
         .replace("        return await self._vo_extra(uid)\n", "        return 0\n", 1)
         .replace(_SCAN_CARD_UIDS, "", 1)
     )
@@ -462,7 +465,7 @@ def patch_spoolman(text: str) -> str:
     )
     earlier_scans = (
         (scans, remote),
-        (scans_merged_lf[:-1].replace("\n", newline) + newline, remote),
+        (scans_19_1_lf[:-1].replace("\n", newline) + newline, remote),
         (scans_17_2_lf[:-1].replace("\n", newline) + newline, remote),
         (scans_pre_17_2_lf[:-1].replace("\n", newline) + newline, remote),
     )
