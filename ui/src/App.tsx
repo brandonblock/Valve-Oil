@@ -23,7 +23,7 @@ import { homeEditing } from './lib/home-interaction'
 import type { DashboardRoutes } from './dashboard/model'
 import { client, usePrinter } from './state/printer'
 import { useJobActive, useResuming, jobProgress } from './state/job'
-import { useBoxBusy } from './state/box'
+import { blankTagKey, useBlankTagQuestion, useBoxBusy } from './state/box'
 import { useWarnings } from './state/warnings'
 import { shaperWarning, supportsCalibration } from './components/tune/full-calibration'
 import { Toasts, attempt } from './components/toast'
@@ -65,6 +65,8 @@ const SettingsScreen = lazy(() => import('./screens/Settings').then((m) => ({ de
 // The SSH console's pop-out window and questions, once the console has opened on this page.
 const ConsoleHost = lazy(() => import('./components/ssh-console/Host'))
 const ScreenWindowHost = lazy(() => import('./components/system/ScreenWindow'))
+// The question about a QIDI Box spool with a blank tag, once there is one.
+const BlankTagDialog = lazy(() => import('./components/box/BlankTagDialog').then((m) => ({ default: m.BlankTagDialog })))
 
 // Labels are message keys, looked up while rendering.
 type NavItem = { route: Route; labelKey: MessageKey; icon: ReactNode; mobile?: boolean }
@@ -159,6 +161,8 @@ export function App() {
       )}
       {/* A probe Z offset reset holds prints until someone acknowledges it, so it covers every screen. */}
       <ProbeOffsetNoticeDialog />
+      {/* A spool with a blank tag asks which filament it is wherever the operator is. */}
+      <BlankTagHost />
       <AskHost />
       <SshConsoleHost />
       <ScreenHost />
@@ -185,6 +189,19 @@ function SshConsoleHost() {
     <LoadBoundary quiet>
       <Suspense fallback={null}>
         <ConsoleHost />
+      </Suspense>
+    </LoadBoundary>
+  )
+}
+
+/** The question about a Box spool with a blank tag, one slot at a time; each spool's starts fresh. */
+function BlankTagHost() {
+  const question = useBlankTagQuestion()
+  if (!question) return null
+  return (
+    <LoadBoundary quiet>
+      <Suspense fallback={null}>
+        <BlankTagDialog key={blankTagKey(question)} question={question} />
       </Suspense>
     </LoadBoundary>
   )

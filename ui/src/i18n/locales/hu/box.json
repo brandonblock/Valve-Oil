@@ -359,6 +359,13 @@
     "written_no_match_toast": "A(z) {{slot}} tekercscímkéjének írása sikerült, de nincs egyezés a száltárban.",
     "failed_toast": "A(z) {{slot}} tekercscímkéjének írása sikertelen."
   },
+  "blank_tag": {
+    "title": "Üres tekercscímke · {{slot}}",
+    "intro": "Melyik filament van a tekercsen? A hely most beállítódik rá, a címke pedig akkor íródik meg, amikor legközelebb az olvasó elé kerül.",
+    "set": "Beállítás és címkeírás",
+    "not_now": "Most nem",
+    "ignore": "Ne kérdezz rá erre a tekercsre"
+  },
   "scene": {
     "sketch_ab": "Nyitott QIDI Box rajza. A(z) {{slot}} rekesz olvasója az A és B közötti válaszfalon van. A tekercs olvasó felőli oldalára kerüljön a címke.",
     "sketch_cd": "Nyitott QIDI Box rajza. A(z) {{slot}} rekesz olvasója a C és D közötti válaszfalon van. A tekercs olvasó felőli oldalára kerüljön a címke.",

@@ -359,6 +359,13 @@
     "written_no_match_toast": "{{slot}}’s spool tag was written, but no filament in the library matches it.",
     "failed_toast": "{{slot}}’s spool tag wasn’t written."
   },
+  "blank_tag": {
+    "title": "{{slot}}’s spool has a blank tag",
+    "intro": "Which filament is it? The slot is set to it now, and the tag is written the next time it comes past the reader.",
+    "set": "Set and write tag",
+    "not_now": "Not now",
+    "ignore": "Don’t ask for this spool"
+  },
   "scene": {
     "sketch_ab": "A sketch of a QIDI Box with its lid open. Slot {{slot}}'s reader is on the divider between slots A and B, and the tag goes on the side of the spool facing it.",
     "sketch_cd": "A sketch of a QIDI Box with its lid open. Slot {{slot}}'s reader is on the divider between slots C and D, and the tag goes on the side of the spool facing it.",

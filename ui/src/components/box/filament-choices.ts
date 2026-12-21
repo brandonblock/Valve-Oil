@@ -97,6 +97,17 @@ export function colorLabel(hex: string | null | undefined) {
   return named ? paletteName(named) : t('box.picker.custom_hex', { hex: hex.toUpperCase() })
 }
 
+/**
+ * The colors a spool tag starts on for a slot, as #RRGGBB: its saved color_slot variable (a list on a multicolor spool),
+ * or else the slot's color. Empty when neither is a color.
+ */
+export function savedTagColors(saved: unknown, color: string | null): string[] {
+  return (Array.isArray(saved) ? saved : [saved, color])
+    .map((c) => String(c ?? '').replace(/^#/, '').toUpperCase())
+    .filter((c) => /^[0-9A-F]{6}$/.test(c))
+    .map((c) => `#${c}`)
+}
+
 // ---- Same as and In use ----
 
 /** A slot holds filament: a Box slot with filament at its inlet, or the external spool with a saved filament. */

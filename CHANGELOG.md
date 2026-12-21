@@ -1,6 +1,7 @@
 # Changelog
 
 ## 26.12.19.1
+- When a QIDI Box reads a spool with a blank tag, on insert or at start-up, Valve Oil UI and the VO screen now ask which filament it is. The slot is set to your answer at once, and the tag is written the next time it comes past the reader, so the spool reads like a tagged one after that. **Don't ask for this spool** stops asking about that tag. Needs the Valve Oil Box firmware. See [Blank tags](docs/qidi-box.md#blank-tags).
 - A QIDI Box slot whose spool was read from its tag now shows a gold chip on the slot's tile and beside its filament, in Valve Oil UI and on the VO screen. The slot's details name the tag's format, such as QIDI, OpenSpool, or Bambu Lab. Needs the Valve Oil Box firmware. See [Spool tags](docs/qidi-box.md#spool-tags).
 - `VO_BOX_RFID_SCAN SLOT=` finds the tag of a spool sitting in an empty QIDI Box slot. An insert turns the spool only a little, so a tag outside that turn isn't read. The scan turns the spool backward, up to a little over one full turn, stops when the tag comes past, and reads it as on insert. With no tag in a full turn, the console says to turn the spool over. See [Finding a spool's tag](docs/qidi-box.md#finding-a-spools-tag).
 - A QIDI Box heating to a high temperature no longer risks stopping the printer and any print. Klipper stops the printer if the Box heater's plate passes 130 °C, so the heater now runs at reduced power once the plate passes 110 °C. The Box takes longer to heat instead, and a printer warning says so. See [Box heater](docs/qidi-box.md#box-heater).
