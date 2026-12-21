@@ -63,6 +63,7 @@ impl Language {
 pub fn estop(language: Language) -> &'static str {
     match language {
         Language::Hungarian => "Vészstop",
+        Language::French => "Arrêt",
         _ => text(language, "Stop"),
     }
 }

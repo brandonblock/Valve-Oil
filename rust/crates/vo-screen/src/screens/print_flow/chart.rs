@@ -204,7 +204,9 @@ pub fn keypad_state(s: &State, heater: &str, entry: &str) -> (String, String, bo
             crate::data::i18n::Language::English => {
                 format!("{:.0} to {:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
             }
-            crate::data::i18n::Language::French => format!("{:.0} à {:.0} °C", range.min.max(0.0).ceil(), range.max.floor()),
+            crate::data::i18n::Language::French => {
+                format!("{:.0} à {:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
+            }
             crate::data::i18n::Language::Russian => {
                 format!("{:.0}–{:.0} °C", range.min.max(0.0).ceil(), range.max.floor())
             }

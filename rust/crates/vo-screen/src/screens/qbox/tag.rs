@@ -172,7 +172,10 @@ fn refusal_for(layout: &str, reason: Option<&str>, language: crate::data::i18n::
         (crate::data::i18n::Language::English, "bambu", _) => {
             "It’s a Bambu Lab tag, which the Box already reads. Bambu tags can’t be rewritten.".into()
         }
-        (crate::data::i18n::Language::French, "bambu", _) => "C’est une étiquette Bambu Lab, que la Box lit déjà. Les étiquettes Bambu ne peuvent pas être réécrites.".into(),
+        (crate::data::i18n::Language::French, "bambu", _) => {
+            "C’est une étiquette Bambu Lab, que la Box lit déjà. Les étiquettes Bambu ne peuvent pas être réécrites."
+                .into()
+        }
         (crate::data::i18n::Language::Chinese, "bambu", _) => {
             "这是 Bambu Lab 标签，Box 已经可以读取。Bambu 标签无法重写。".into()
         }
@@ -194,7 +197,10 @@ fn refusal_for(layout: &str, reason: Option<&str>, language: crate::data::i18n::
         (crate::data::i18n::Language::English, "unsupported", _) => {
             "The Box can’t write this kind of tag. Use a MIFARE Classic 1K or NTAG213, 215, or 216 tag.".into()
         }
-        (crate::data::i18n::Language::French, "unsupported", _) => "La Box ne peut pas écrire ce type d’étiquette. Utilisez une MIFARE Classic 1K ou une NTAG213, 215 ou 216.".into(),
+        (crate::data::i18n::Language::French, "unsupported", _) => {
+            "La Box ne peut pas écrire ce type d’étiquette. Utilisez une MIFARE Classic 1K ou une NTAG213, 215 ou 216."
+                .into()
+        }
         (crate::data::i18n::Language::Chinese, "unsupported", _) => {
             "Box 无法写入这种标签。请使用 MIFARE Classic 1K 或 NTAG213、215、216 标签。".into()
         }
@@ -213,7 +219,9 @@ fn refusal_for(layout: &str, reason: Option<&str>, language: crate::data::i18n::
         (crate::data::i18n::Language::Russian, _, Some(r)) => format!("Метка: {r}."),
         (crate::data::i18n::Language::Hungarian, _, _) => "A címke adatait a Valve Oil nem írja felül.".into(),
         (crate::data::i18n::Language::English, _, _) => "The tag holds data Valve Oil doesn’t write over.".into(),
-        (crate::data::i18n::Language::French, _, _) => "L’étiquette contient des données que Valve Oil n’écrase pas.".into(),
+        (crate::data::i18n::Language::French, _, _) => {
+            "L’étiquette contient des données que Valve Oil n’écrase pas.".into()
+        }
         (crate::data::i18n::Language::Chinese, _, _) => "标签包含 Valve Oil 不会覆盖的数据。".into(),
         (crate::data::i18n::Language::Japanese, _, _) => {
             "タグには Valve Oil が上書きしないデータが入っています。".into()
@@ -335,7 +343,9 @@ pub fn draw(ui: &mut Ui<Action>, p: &Printer, run: &TagRun, can_write: bool, sto
         crate::data::i18n::Language::English => {
             format!("Write tag · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
         }
-        crate::data::i18n::Language::French => format!("Écrire l’étiquette · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot)),
+        crate::data::i18n::Language::French => {
+            format!("Écrire l’étiquette · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
+        }
         crate::data::i18n::Language::Chinese => {
             format!("写入标签 · Box {} · {}", run.slot / 4 + 1, crate::data::qbox::slot_label(run.slot))
         }

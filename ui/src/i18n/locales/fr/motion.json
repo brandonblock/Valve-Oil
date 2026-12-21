@@ -75,7 +75,7 @@
     "axes_both": "X et Y",
     "both": "Les deux",
     "confirm_title": "Lancer {{tool}}",
-    "confirm_empty": "Videz d’abord le plateau : retirez toute impression et tout objet libre.",
+    "confirm_empty": "Videz d’abord le plateau. Retirez toute impression et tout objet libre.",
     "calibrate": "Calibrer",
     "run": "Lancer",
     "advanced": "Avancé"

@@ -108,7 +108,9 @@ fn top_row(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, unit: usize, s
                 crate::data::i18n::Language::English => {
                     format!("Heating {} °C · {}", gnum(t), format::duration(left, s.language()))
                 }
-                crate::data::i18n::Language::French => format!("Chauffe {} °C · {}", gnum(t), format::duration(left, s.language())),
+                crate::data::i18n::Language::French => {
+                    format!("Chauffe {} °C · {}", gnum(t), format::duration(left, s.language()))
+                }
                 crate::data::i18n::Language::Chinese => {
                     format!("正在加热 {} °C · {}", gnum(t), format::duration(left, s.language()))
                 }

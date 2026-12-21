@@ -169,8 +169,8 @@
     "upload_failed_status": "Échec de l’envoi ({{status}})",
     "upload_failed": "Échec de l’envoi",
     "not_gcode_named": "{{name}} n’est ni du G-code ni un .gcode.3mf tranché.",
-    "not_gcode_files_one": "{{count}} fichier ignoré : ce n’est ni du G-code ni un .gcode.3mf tranché.",
-    "not_gcode_files_other": "{{count}} fichiers ignorés : ce ne sont ni du G-code ni des .gcode.3mf tranchés.",
+    "not_gcode_files_one": "{{count}} fichier ignoré, car ce n’est ni du G-code ni un .gcode.3mf tranché.",
+    "not_gcode_files_other": "{{count}} fichiers ignorés, car ce ne sont ni du G-code ni des .gcode.3mf tranchés.",
     "upload_locked": "fluidd.cfg est en lecture seule, il n’a donc pas été envoyé."
   },
   "screen": {

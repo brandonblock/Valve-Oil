@@ -297,7 +297,9 @@ pub fn title(v: &BoxView, language: crate::data::i18n::Language) -> Option<Strin
             crate::data::i18n::Language::English => {
                 format!("Write tag · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
             }
-            crate::data::i18n::Language::French => format!("Écrire l’étiquette · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot)),
+            crate::data::i18n::Language::French => {
+                format!("Écrire l’étiquette · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
+            }
             crate::data::i18n::Language::Chinese => {
                 format!("写入标签 · Box {} · {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
             }
@@ -318,7 +320,9 @@ pub fn title(v: &BoxView, language: crate::data::i18n::Language) -> Option<Strin
             crate::data::i18n::Language::English => {
                 format!("Box {} · {} filament", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
             }
-            crate::data::i18n::Language::French => format!("Box {} · filament {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot)),
+            crate::data::i18n::Language::French => {
+                format!("Box {} · filament {}", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
+            }
             crate::data::i18n::Language::Chinese => {
                 format!("Box {} · {} 耗材", e.slot / 4 + 1, crate::data::qbox::slot_label(e.slot))
             }

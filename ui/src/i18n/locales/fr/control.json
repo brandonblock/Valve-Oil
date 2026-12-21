@@ -241,7 +241,7 @@
     "not_loaded": "Cette macro ne s’est pas chargée. {{message}}",
     "name_digit_start": "Un nom ne peut pas commencer par un chiffre, ni par une lettre suivie d’un chiffre.",
     "name_digit_middle": "Mettez les chiffres seulement à la fin du nom.",
-    "pasted_ignored": "{{options}} laissé de côté : une macro ajoutée ici ne peut pas l’utiliser.",
+    "pasted_ignored": "{{options}} laissé de côté, car une macro ajoutée ici ne peut pas l’utiliser.",
     "delete_named": "Supprimer {{name}}",
     "printing": "Enregistrez et lancez vos macros une fois l’impression terminée.",
     "variable_name_n": "Nom de la variable {{n}}",

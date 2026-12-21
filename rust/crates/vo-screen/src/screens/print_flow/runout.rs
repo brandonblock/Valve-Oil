@@ -246,10 +246,18 @@ fn none_offered(r: &Runout, language: crate::data::i18n::Language) -> String {
         (crate::data::i18n::Language::Japanese, false, family) => {
             format!("ロード済みのスロットに {family} がありません。スプールをロードして再開してください。")
         }
-        (crate::data::i18n::Language::French, true, "") => "Aucun emplacement de la Box ne contient de filament. Chargez la bobine externe et reprenez.".into(),
-        (crate::data::i18n::Language::French, true, family) => format!("Aucun emplacement de la Box ne contient de {family}. Chargez la bobine externe et reprenez."),
-        (crate::data::i18n::Language::French, false, "") => "Aucun emplacement de la Box ne contient de filament. Chargez une bobine pour continuer.".into(),
-        (crate::data::i18n::Language::French, false, family) => format!("Aucun emplacement chargé ne contient de {family}. Chargez une bobine pour continuer."),
+        (crate::data::i18n::Language::French, true, "") => {
+            "Aucun emplacement de la Box ne contient de filament. Chargez la bobine externe et reprenez.".into()
+        }
+        (crate::data::i18n::Language::French, true, family) => {
+            format!("Aucun emplacement de la Box ne contient de {family}. Chargez la bobine externe et reprenez.")
+        }
+        (crate::data::i18n::Language::French, false, "") => {
+            "Aucun emplacement de la Box ne contient de filament. Chargez une bobine pour continuer.".into()
+        }
+        (crate::data::i18n::Language::French, false, family) => {
+            format!("Aucun emplacement chargé ne contient de {family}. Chargez une bobine pour continuer.")
+        }
         (_, true, "") => "No Box slot holds filament. Load the external spool and resume.".into(),
         (_, true, family) => format!("No Box slot holds {family}. Load the external spool and resume."),
         (_, false, "") => "No Box slot holds filament. Load a spool to continue.".into(),

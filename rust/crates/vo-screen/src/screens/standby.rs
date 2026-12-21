@@ -156,9 +156,14 @@ mod tests {
         use crate::gfx::text::Fonts;
         let fonts = Fonts::new();
         let look = Look::new(&Identity::default());
-        for language in
-            [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese, Language::French]
-        {
+        for language in [
+            Language::English,
+            Language::Russian,
+            Language::Hungarian,
+            Language::Chinese,
+            Language::Japanese,
+            Language::French,
+        ] {
             let mut s = State { now: 1796589120.0, twelve_hour: true, ..State::default() };
             s.system.prefs.language = language;
             let (digits, half) = format::clock_parts(s.now, true, language);

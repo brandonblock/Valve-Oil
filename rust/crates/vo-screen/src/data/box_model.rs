@@ -329,7 +329,7 @@ fn step_text(p: &Printer, t: &Task, language: crate::data::i18n::Language, targe
                     text += &format!(" pour {label}");
                 }
                 text
-            },
+            }
             crate::data::i18n::Language::Russian => {
                 let mut text = "Нагрев сопла".to_string();
                 if let Some(temp) = target {
@@ -411,7 +411,7 @@ fn step_text(p: &Printer, t: &Task, language: crate::data::i18n::Language, targe
                 } else {
                     noun.to_string()
                 }
-            },
+            }
             crate::data::i18n::Language::Russian => {
                 let (verb, noun) = match a {
                     "load" => ("Загрузка", "Загрузка филамента"),

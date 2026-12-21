@@ -98,7 +98,7 @@
     "main_thread": "Fil principal",
     "timers_title": "Minuteries de Klipper",
     "timers": "Minuteries",
-    "timers_hint": "Klipper parcourt chaque minuterie à chaque tour de sa boucle principale : un nombre qui ne cesse de grimper le ralentit",
+    "timers_hint": "Klipper parcourt chaque minuterie à chaque tour de sa boucle principale, donc un nombre qui ne cesse de grimper le ralentit",
     "moonraker_load": "Charge de Moonraker"
   },
   "services": {
@@ -106,7 +106,7 @@
     "none": "Moonraker n’a listé aucun service.",
     "locked": "Klipper et Moonraker ne peuvent pas être redémarrés pendant que Valve Oil met à jour l’imprimante.",
     "unchecked_title": "État de mise à jour de Valve Oil inconnu",
-    "unchecked_body": "Le service d’état de Valve Oil n’a pas répondu : on ne sait pas si une mise à jour est en cours. Interrompre une mise à jour peut laisser l’imprimante à moitié mise à jour. Continuez seulement si aucune mise à jour n’est en cours.",
+    "unchecked_body": "Le service d’état de Valve Oil n’a pas répondu, donc on ne sait pas si une mise à jour est en cours. Interrompre une mise à jour peut laisser l’imprimante à moitié mise à jour. Continuez seulement si aucune mise à jour n’est en cours.",
     "unchecked_confirm": "Continuer",
     "about": {
       "klipper": "Pilote l’imprimante",
@@ -257,9 +257,9 @@
       "found_one": "{{count}} problème connu trouvé.",
       "found_other": "{{count}} problèmes connus trouvés.",
       "reach": "Journaux vérifiés du {{from}} au {{to}}, à l’heure de l’imprimante.",
-      "reach_unknown": "La vérification n’a trouvé aucune ligne horodatée : elle ne peut pas dire jusqu’où elle a remonté.",
+      "reach_unknown": "La vérification n’a trouvé aucune ligne horodatée, donc elle ne peut pas dire jusqu’où elle a remonté.",
       "partial": "Elle n’a lu que la partie la plus récente du journal, dans la limite de taille de la vérification.",
-      "stopped_time": "Elle s’est arrêtée à sa limite de temps : elle n’a donc lu que la partie la plus récente du journal.",
+      "stopped_time": "Elle s’est arrêtée à sa limite de temps, donc elle n’a lu que la partie la plus récente du journal.",
       "finished": "Vérifié {{when}}.",
       "times_one": "Vu {{count}} fois",
       "times_other": "Vu {{count}} fois",

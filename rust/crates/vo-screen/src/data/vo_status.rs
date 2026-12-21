@@ -672,7 +672,7 @@ impl Status {
                 Some(Pending { reinstall: true, version: Some(v), .. }) => (match language {
                     Language::Hungarian => format!("Újratelepíted a Valve Oil {v} verziót? Fájlok hiányoznak vagy megváltoztak. A Klipper újraindul, a gép pár percig nem használható."),
                     Language::English => format!("Install Valve Oil {v} again now? Its files on the printer are missing or changed. Klipper restarts while it installs, so the printer can't be used for a few minutes."),
-                    Language::French => format!("Réinstaller Valve Oil {v} maintenant ? Ses fichiers sur l’imprimante sont absents ou modifiés. Klipper redémarre pendant l’installation : l’imprimante sera inutilisable quelques minutes."),
+                    Language::French => format!("Réinstaller Valve Oil {v} maintenant ? Ses fichiers sur l’imprimante sont absents ou modifiés. Klipper redémarre pendant l’installation, donc l’imprimante sera inutilisable quelques minutes."),
                     Language::Russian => format!("Установить Valve Oil {v} заново? Его файлы на принтере отсутствуют или изменены. Во время установки Klipper перезапустится, поэтому принтер будет недоступен несколько минут."),
                     Language::Chinese => format!("立即重新安装 Valve Oil {v} 吗？打印机上的文件缺失或被更改。安装期间 Klipper 会重启，因此打印机有几分钟无法使用。"),
                     Language::Japanese => format!("Valve Oil {v} を今すぐ再インストールしますか？プリンター上のファイルが見つからないか、変更されています。インストール中は Klipper が再起動するため、数分間プリンターを使えません。"),
@@ -680,7 +680,7 @@ impl Status {
                 Some(Pending { reinstall: false, version: Some(v), .. }) => (match language {
                     Language::Hungarian => format!("Telepíted a Valve Oil {v} verziót? A Klipper újraindul, a gép pár percig nem használható."),
                     Language::English => format!("Install Valve Oil {v} now? Klipper restarts while it installs, so the printer can't be used for a few minutes."),
-                    Language::French => format!("Installer Valve Oil {v} maintenant ? Klipper redémarre pendant l’installation : l’imprimante sera inutilisable quelques minutes."),
+                    Language::French => format!("Installer Valve Oil {v} maintenant ? Klipper redémarre pendant l’installation, donc l’imprimante sera inutilisable quelques minutes."),
                     Language::Russian => format!("Установить Valve Oil {v} сейчас? Во время установки Klipper перезапустится, поэтому принтер будет недоступен несколько минут."),
                     Language::Chinese => format!("立即安装 Valve Oil {v} 吗？安装期间 Klipper 会重启，因此打印机有几分钟无法使用。"),
                     Language::Japanese => format!("Valve Oil {v} を今すぐインストールしますか？インストール中は Klipper が再起動するため、数分間プリンターを使えません。"),
@@ -856,14 +856,21 @@ pub fn usb_reason(st: &Status, d: &UsbDrive, language: Language) -> Option<Strin
             }
             (Language::French, "printing") => "Une impression est en cours".to_string(),
             (Language::French, "heaters_on") => "Un chauffage est allumé".to_string(),
-            (Language::French, "run_in_progress" | "installer_busy") => "Une autre mise à jour est en cours".to_string(),
+            (Language::French, "run_in_progress" | "installer_busy") => {
+                "Une autre mise à jour est en cours".to_string()
+            }
             (Language::French, "check_running") => "Valve Oil recherche des mises à jour".to_string(),
             (Language::French, "usb_installer_running") => "L’installeur USB tourne déjà".to_string(),
             (Language::French, "firmware_update_pending") => {
-                "Une mise à jour du firmware QIDI n’est pas terminée. Terminez-la d’abord avec Mettre à jour".to_string()
+                "Une mise à jour du firmware QIDI n’est pas terminée. Terminez-la d’abord avec Mettre à jour"
+                    .to_string()
             }
-            (Language::French, "printer_state_unknown") => "Klipper n’a pas indiqué si l’imprimante est au repos".to_string(),
-            (Language::French, "installer_missing") => "L’installeur de Valve Oil est absent de l’imprimante".to_string(),
+            (Language::French, "printer_state_unknown") => {
+                "Klipper n’a pas indiqué si l’imprimante est au repos".to_string()
+            }
+            (Language::French, "installer_missing") => {
+                "L’installeur de Valve Oil est absent de l’imprimante".to_string()
+            }
             _ => sentence(&b.message).trim_end_matches('.').to_string(),
         })
         .collect();
@@ -989,8 +996,12 @@ pub fn uninstall_blocked_text(blocked_by: &[Blocker], language: Language) -> Str
         (Language::Japanese, "installer_missing") => {
             Some("プリンターに Valve Oil インストーラーがありません。SSH でアンインストールしてください。")
         }
-        (Language::French, "firmware_update_pending") => Some("Une mise à jour du firmware QIDI n’est pas terminée. Terminez-la d’abord avec Mettre à jour."),
-        (Language::French, "installer_missing") => Some("L’installeur de Valve Oil est absent de l’imprimante. Désinstallez plutôt par SSH."),
+        (Language::French, "firmware_update_pending") => {
+            Some("Une mise à jour du firmware QIDI n’est pas terminée. Terminez-la d’abord avec Mettre à jour.")
+        }
+        (Language::French, "installer_missing") => {
+            Some("L’installeur de Valve Oil est absent de l’imprimante. Désinstallez plutôt par SSH.")
+        }
         _ => None,
     };
     if blocked_by.is_empty() {
@@ -1025,6 +1036,7 @@ fn reasons(
             None => match language {
                 Language::Chinese => format!("{unknown}：{}。", b.message),
                 Language::Japanese => format!("{unknown}：{}。", b.message),
+                Language::French => format!("{unknown} : {}.", b.message),
                 _ => format!("{unknown}: {}.", b.message),
             },
         })
@@ -1271,6 +1283,7 @@ pub fn origin_text(origin: Option<&str>, language: Language) -> &'static str {
         (Language::Russian, Some("automatic")) => "Запущено автоматическим обновлением",
         (Language::Hungarian, Some("update_now")) => "A Frissítés most gombbal indítva",
         (Language::English, Some("update_now")) => "Started from Update now",
+        (Language::French, Some("update_now")) => "Lancée depuis Mettre à jour",
         (Language::Russian, Some("update_now")) => "Запущено кнопкой «Обновить сейчас»",
         (Language::Hungarian, Some("firmware_update")) => "Folytatás a QIDI firmware-frissítés után",
         (Language::English, Some("firmware_update")) => "Continuing after the QIDI firmware update",
@@ -1527,7 +1540,10 @@ mod tests {
         assert_eq!(progress_step("System changes", Language::English), "System changes");
         assert_eq!(progress_step("System changes", Language::Chinese), "系统更改");
         assert_eq!(progress_step("System changes", Language::French), "Modifications système");
-        assert_eq!(progress_step("Installing QIDI firmware 01.01.07.02", Language::French), "Installation du firmware QIDI 01.01.07.02");
+        assert_eq!(
+            progress_step("Installing QIDI firmware 01.01.07.02", Language::French),
+            "Installation du firmware QIDI 01.01.07.02"
+        );
         assert_eq!(progress_step("Unknown status", Language::French), "Unknown status");
         assert_eq!(
             progress_step("Installing QIDI firmware 01.01.07.02", Language::Chinese),

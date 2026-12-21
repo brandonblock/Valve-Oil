@@ -53,7 +53,7 @@
   "paused": "En pause",
   "printing": "Impression",
   "time": {
-    "hours_minutes": "{{h}} h {{mm}} min",
+    "hours_minutes": "{{h}} h {{mm}}",
     "minutes": "{{m}} min",
     "seconds": "{{s}} s",
     "just_now": "à l’instant",

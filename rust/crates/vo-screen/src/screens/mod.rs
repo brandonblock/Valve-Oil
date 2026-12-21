@@ -233,7 +233,9 @@ pub fn status_line(s: &State) -> String {
                     crate::data::i18n::Language::English => {
                         format!("Starting · {}", now.label(s.language()).to_lowercase())
                     }
-                    crate::data::i18n::Language::French => format!("Démarrage · {}", now.label(s.language()).to_lowercase()),
+                    crate::data::i18n::Language::French => {
+                        format!("Démarrage · {}", now.label(s.language()).to_lowercase())
+                    }
                     crate::data::i18n::Language::Russian => {
                         format!("Запуск · {}", now.label(s.language()).to_lowercase())
                     }
@@ -307,7 +309,9 @@ fn printing_line(s: &State, job: &Job, pct: f64) -> String {
                 crate::data::i18n::Language::English => {
                     format!("Printing · {pct}% · done at {}", format::clock(s.now + left, s.twelve_hour, s.language()))
                 }
-                crate::data::i18n::Language::French => format!("Impression · {pct} % · fin à {}", format::clock(s.now + left, s.twelve_hour, s.language())),
+                crate::data::i18n::Language::French => {
+                    format!("Impression · {pct} % · fin à {}", format::clock(s.now + left, s.twelve_hour, s.language()))
+                }
                 crate::data::i18n::Language::Russian => {
                     format!("Печать · {pct}% · до {}", format::clock(s.now + left, s.twelve_hour, s.language()))
                 }

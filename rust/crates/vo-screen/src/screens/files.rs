@@ -538,7 +538,9 @@ fn folder_line(s: &State, e: &Entry) -> String {
             crate::data::i18n::Language::English => {
                 format!("Folder · changed {}", format::ago(e.modified, s.now, s.language()))
             }
-            crate::data::i18n::Language::French => format!("Dossier · modifié {}", format::ago(e.modified, s.now, s.language())),
+            crate::data::i18n::Language::French => {
+                format!("Dossier · modifié {}", format::ago(e.modified, s.now, s.language()))
+            }
             crate::data::i18n::Language::Russian => {
                 format!("Папка · изменена {}", format::ago(e.modified, s.now, s.language()))
             }

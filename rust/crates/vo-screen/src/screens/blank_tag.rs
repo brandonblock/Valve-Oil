@@ -282,7 +282,9 @@ mod tests {
     #[test]
     fn titles_name_the_slot() {
         assert_eq!(title("2B", Language::English), "2B’s spool has a blank tag");
-        for language in [Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+        for language in
+            [Language::French, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese]
+        {
             assert!(title("2B", language).contains("2B"), "{language:?}");
         }
     }

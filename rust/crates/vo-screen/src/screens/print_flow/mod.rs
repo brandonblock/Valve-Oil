@@ -403,7 +403,9 @@ pub fn bar_for(s: &State, job: &Job, screen: Option<&Screen>) -> Option<Bar> {
                     crate::data::i18n::Language::English => {
                         format!(" at {}", format::clock(t, s.twelve_hour, s.language()))
                     }
-                    crate::data::i18n::Language::French => format!(" à {}", format::clock(t, s.twelve_hour, s.language())),
+                    crate::data::i18n::Language::French => {
+                        format!(" à {}", format::clock(t, s.twelve_hour, s.language()))
+                    }
                     crate::data::i18n::Language::Russian => {
                         format!(" в {}", format::clock(t, s.twelve_hour, s.language()))
                     }

@@ -380,7 +380,9 @@ pub fn pause_reason(s: &State) -> Option<PauseReason> {
             let body = match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("{step}. Javítsd a Box kártyán, majd folytasd."),
                 crate::data::i18n::Language::English => format!("{step}. Fix it on the Box card, then resume."),
-                crate::data::i18n::Language::French => format!("{step}. Corrigez-le depuis la carte de la Box, puis reprenez."),
+                crate::data::i18n::Language::French => {
+                    format!("{step}. Corrigez-le depuis la carte de la Box, puis reprenez.")
+                }
                 crate::data::i18n::Language::Russian => {
                     format!("{step}. Устраните проблему на карточке Box и продолжите печать.")
                 }

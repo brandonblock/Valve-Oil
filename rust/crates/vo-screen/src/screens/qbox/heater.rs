@@ -127,7 +127,9 @@ impl HeaterSetup {
                 format!("Fűtés {} °C-ra, {h} órán át", gnum(self.heat_to))
             }
             (crate::data::i18n::Language::English, Some(h)) => format!("Heat to {} °C for {h} h", gnum(self.heat_to)),
-            (crate::data::i18n::Language::French, Some(h)) => format!("Chauffer à {} °C pendant {h} h", gnum(self.heat_to)),
+            (crate::data::i18n::Language::French, Some(h)) => {
+                format!("Chauffer à {} °C pendant {h} h", gnum(self.heat_to))
+            }
             (crate::data::i18n::Language::Chinese, Some(h)) => {
                 format!("加热到 {} °C，持续 {h} 小时", gnum(self.heat_to))
             }
@@ -182,7 +184,7 @@ fn off(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Climat
             crate::data::i18n::Language::English => {
                 format!("QIDI's filament settings give {types} a Box heating limit of 0 °C, so Heat stays off while it's in {where_}.")
             }
-            crate::data::i18n::Language::French => format!("Les réglages de filament de QIDI donnent à {types} une limite de chauffe de la Box de 0 °C : Chauffer reste désactivé tant qu’il est {where_}."),
+            crate::data::i18n::Language::French => format!("Les réglages de filament de QIDI donnent à {types} une limite de chauffe de la Box de 0 °C, donc Chauffer reste désactivé tant qu’il est {where_}."),
             crate::data::i18n::Language::Chinese => {
                 format!(
                     "QIDI 的耗材设置将 {types} 的 Box 加热上限设为 0 °C，因此当它位于 {where_} 时，加热功能保持关闭。"
@@ -211,7 +213,9 @@ fn off(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Climat
             crate::data::i18n::Language::English => {
                 format!("Up to {} °C, QIDI's limit for {types} in {where_}.", gnum(max))
             }
-            crate::data::i18n::Language::French => format!("Jusqu’à {} °C, la limite de QIDI pour {types} {where_}.", gnum(max)),
+            crate::data::i18n::Language::French => {
+                format!("Jusqu’à {} °C, la limite de QIDI pour {types} {where_}.", gnum(max))
+            }
             crate::data::i18n::Language::Chinese => {
                 format!("最高 {} °C，这是 QIDI 为 {where_} 中的 {types} 设定的限制。", gnum(max))
             }
@@ -293,7 +297,9 @@ fn running(ui: &mut Ui<Action>, s: &State, b: &BoxModel, h: &HeaterSetup, c: &Cl
                 crate::data::i18n::Language::English => {
                     format!(" · ends {}", format::clock(s.now + l, s.twelve_hour, s.language()))
                 }
-                crate::data::i18n::Language::French => format!(" · fin {}", format::clock(s.now + l, s.twelve_hour, s.language())),
+                crate::data::i18n::Language::French => {
+                    format!(" · fin {}", format::clock(s.now + l, s.twelve_hour, s.language()))
+                }
                 crate::data::i18n::Language::Chinese => {
                     format!(" · {} 结束", format::clock(s.now + l, s.twelve_hour, s.language()))
                 }

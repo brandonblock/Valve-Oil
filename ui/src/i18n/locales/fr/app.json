@@ -49,7 +49,7 @@
     "chamber_exhaust": "Extraction du caisson"
   },
   "save_config": {
-    "waits": "Enregistrer la configuration redémarre Klipper : on attend donc la fin de l’impression.",
+    "waits": "Enregistrer la configuration redémarre Klipper, donc on attend la fin de l’impression.",
     "confirm_title": "Enregistrer la configuration et redémarrer Klipper ?",
     "confirm_body": "SAVE_CONFIG écrit les changements en attente de Klipper dans printer.cfg et redémarre Klipper.",
     "changed": "Modifié : {{sections}}",
@@ -110,8 +110,8 @@
     "mcu_load": "Charge des MCU",
     "mcu_load_hint": "Occupation de chaque microcontrôleur",
     "mainboard": "Carte mère",
-    "warn": "Santé de l’imprimante : une mesure est élevée",
-    "bad": "Santé de l’imprimante : une mesure est trop élevée"
+    "warn": "Santé de l’imprimante, une mesure est élevée",
+    "bad": "Santé de l’imprimante, une mesure est trop élevée"
   },
   "temps": {
     "off": "éteint"
@@ -146,7 +146,7 @@
     "busy": "Une impression est en cours. Lancez celle-ci quand elle sera terminée.",
     "box_off": "La QIDI Box est désactivée. Activez-la depuis la carte de la Box.",
     "choose_slots": "Choisissez l’emplacement de la Box pour chaque filament du fichier, ou la bobine externe pour tous. Seuls les emplacements chargés avec le même type de filament sont listés ; ils sont associés par couleur la plus proche.",
-    "unnamed": "Ce fichier n’indique pas les filaments qu’il utilise : tous les filaments de son projet de tranchage sont donc listés. Ceux laissés sans emplacement gardent le dernier emplacement attribué.",
+    "unnamed": "Ce fichier n’indique pas les filaments qu’il utilise, donc tous les filaments de son projet de tranchage sont listés. Ceux laissés sans emplacement gardent le dernier emplacement attribué.",
     "external_spool": "Bobine externe",
     "none_of_type": "Aucun filament {{type}} n’est chargé dans la Box.",
     "none_matching": "Aucun filament correspondant n’est chargé dans la Box.",
@@ -188,8 +188,8 @@
   },
   "probe_offset": {
     "title": "L’offset Z de votre sonde a été réinitialisé",
-    "changed_closer": "Valve Oil a remis l’offset Z de la sonde à la valeur QIDI de {{to}} mm. Il était de {{from}} mm : les impressions sortent donc {{shift}} mm plus près du plateau qu’avant.",
-    "changed_farther": "Valve Oil a remis l’offset Z de la sonde à la valeur QIDI de {{to}} mm. Il était de {{from}} mm : les impressions sortent donc {{shift}} mm plus loin du plateau qu’avant.",
+    "changed_closer": "Valve Oil a remis l’offset Z de la sonde à la valeur QIDI de {{to}} mm. Il était de {{from}} mm, donc les impressions sortent {{shift}} mm plus près du plateau qu’avant.",
+    "changed_farther": "Valve Oil a remis l’offset Z de la sonde à la valeur QIDI de {{to}} mm. Il était de {{from}} mm, donc les impressions sortent {{shift}} mm plus loin du plateau qu’avant.",
     "from_now_on": "Désormais, réglez l’offset Z uniquement avec l’offset Z d’impression, que l’imprimante garde d’une impression à l’autre.",
     "adjust": "Pour imprimer comme avant, modifiez-le de {{adjust}} mm.",
     "prints_wait": "Les impressions ne démarreront pas tant que vous n’aurez pas confirmé.",

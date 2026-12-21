@@ -1147,7 +1147,9 @@ fn draw_extruder(ui: &mut Ui<Action>, s: &State, view: &ControlView, r: Rect) {
             crate::data::i18n::Language::English => {
                 format!("Heat to {} °C", heaters::js_round(control::min_extrude_temp(p)))
             }
-            crate::data::i18n::Language::French => format!("Chauffez à {} °C", heaters::js_round(control::min_extrude_temp(p))),
+            crate::data::i18n::Language::French => {
+                format!("Chauffez à {} °C", heaters::js_round(control::min_extrude_temp(p)))
+            }
             crate::data::i18n::Language::Russian => {
                 format!("Нагреть до {} °C", heaters::js_round(control::min_extrude_temp(p)))
             }

@@ -3,7 +3,7 @@
   "tab_queue": "File d’attente",
   "tab_timelapse": "Timelapse",
   "sections": "Sections de l’historique",
-  "no_component": "Le composant d’historique de Moonraker n’est pas chargé : l’historique des impressions n’est pas enregistré.",
+  "no_component": "Le composant d’historique de Moonraker n’est pas chargé, donc l’historique des impressions n’est pas enregistré.",
   "status": {
     "completed": "Terminée",
     "cancelled": "Annulée",
@@ -16,7 +16,7 @@
     "server_exit": "Arrêt du serveur"
   },
   "format": {
-    "days_hours_minutes": "{{d}} j {{h}} h {{mm}} min",
+    "days_hours_minutes": "{{d}} j {{h}} h {{mm}}",
     "render_seconds": "{{s}} s",
     "render_minutes_seconds": "{{m}} min {{s}} s"
   },

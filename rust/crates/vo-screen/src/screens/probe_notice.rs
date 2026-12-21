@@ -89,7 +89,7 @@ pub fn paragraphs(n: &Notice, language: crate::data::i18n::Language) -> Vec<Stri
             crate::data::i18n::Language::French => {
                 let way = if adjust > 0.0 { "plus près du" } else { "plus loin du" };
                 format!(
-                    "Valve Oil a remis l’offset Z de la sonde à la valeur QIDI de {} mm. Il était de {} mm : les impressions sortent donc {} mm {way} plateau qu’avant.",
+                    "Valve Oil a remis l’offset Z de la sonde à la valeur QIDI de {} mm. Il était de {} mm, donc les impressions sortent {} mm {way} plateau qu’avant.",
                     mm(to), mm(from), mm(adjust.abs()),
                 )
             },
@@ -147,7 +147,7 @@ pub fn paragraphs(n: &Notice, language: crate::data::i18n::Language) -> Vec<Stri
             }
             crate::data::i18n::Language::French => {
                 how.push_str(&format!(" Pour imprimer comme avant, modifiez-le de {} mm.", signed(adjust)));
-            },
+            }
             crate::data::i18n::Language::Russian => {
                 how.push_str(&format!(" Чтобы печатать как раньше, измените его на {} мм.", signed(adjust)));
             }

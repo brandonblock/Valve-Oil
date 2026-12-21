@@ -1468,7 +1468,9 @@ impl App {
                         crate::data::i18n::Language::Chinese => format!("无法更改自动更新：{e}"),
                         crate::data::i18n::Language::Japanese => format!("自動アップデートを変更できませんでした：{e}"),
                         crate::data::i18n::Language::English => format!("Automatic updates couldn't be changed: {e}"),
-                        crate::data::i18n::Language::French => format!("Impossible de changer les mises à jour automatiques : {e}"),
+                        crate::data::i18n::Language::French => {
+                            format!("Impossible de changer les mises à jour automatiques : {e}")
+                        }
                         crate::data::i18n::Language::Russian => format!("Не удалось изменить автообновления: {e}"),
                     };
                 }
@@ -1502,7 +1504,9 @@ impl App {
                                 crate::data::i18n::Language::English => {
                                     format!("The uninstall couldn't be started: {e}")
                                 }
-                                crate::data::i18n::Language::French => format!("La désinstallation n’a pas pu être lancée : {e}"),
+                                crate::data::i18n::Language::French => {
+                                    format!("La désinstallation n’a pas pu être lancée : {e}")
+                                }
                                 crate::data::i18n::Language::Russian => format!("Не удалось начать удаление: {e}"),
                             }
                         } else {
@@ -1520,7 +1524,9 @@ impl App {
                                     format!("アンインストールを開始できませんでした。{reason}")
                                 }
                                 crate::data::i18n::Language::English => format!("Uninstall couldn't start. {reason}"),
-                                crate::data::i18n::Language::French => format!("La désinstallation n’a pas pu démarrer. {reason}"),
+                                crate::data::i18n::Language::French => {
+                                    format!("La désinstallation n’a pas pu démarrer. {reason}")
+                                }
                                 crate::data::i18n::Language::Russian => format!("Не удалось начать удаление. {reason}"),
                             };
                             u.blocked_by.clear();
@@ -1555,7 +1561,9 @@ impl App {
                                 crate::data::i18n::Language::English => {
                                     format!("The USB installer couldn't start: {e}")
                                 }
-                                crate::data::i18n::Language::French => format!("L’installeur USB n’a pas pu démarrer : {e}"),
+                                crate::data::i18n::Language::French => {
+                                    format!("L’installeur USB n’a pas pu démarrer : {e}")
+                                }
                                 crate::data::i18n::Language::Russian => {
                                     format!("Не удалось запустить установщик с USB-накопителя: {e}")
                                 }
@@ -1575,7 +1583,9 @@ impl App {
                                 crate::data::i18n::Language::English => {
                                     format!("The USB installer couldn't start. {}", reasons.join(" "))
                                 }
-                                crate::data::i18n::Language::French => format!("L’installeur USB n’a pas pu démarrer. {}", reasons.join(" ")),
+                                crate::data::i18n::Language::French => {
+                                    format!("L’installeur USB n’a pas pu démarrer. {}", reasons.join(" "))
+                                }
                                 crate::data::i18n::Language::Russian => {
                                     format!("Не удалось запустить установщик с USB-накопителя. {}", reasons.join(" "))
                                 }

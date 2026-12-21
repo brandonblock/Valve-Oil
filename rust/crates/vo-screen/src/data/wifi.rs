@@ -285,7 +285,9 @@ pub fn join_outcome(j: &Join, language: Language) -> (String, bool) {
         (Language::English, Some("wrong_password")) => {
             format!("{ssid} didn't accept the password. The printer stayed on its network.")
         }
-        (Language::French, Some("wrong_password")) => format!("{ssid} n’a pas accepté le mot de passe. L’imprimante est restée sur son réseau."),
+        (Language::French, Some("wrong_password")) => {
+            format!("{ssid} n’a pas accepté le mot de passe. L’imprimante est restée sur son réseau.")
+        }
         (Language::Russian, Some("wrong_password")) => {
             format!("Сеть {ssid} не приняла пароль. Принтер остался в прежней сети.")
         }
@@ -295,7 +297,9 @@ pub fn join_outcome(j: &Join, language: Language) -> (String, bool) {
         (Language::English, Some("not_found")) => {
             format!("The printer couldn't find {ssid}. It stayed on its network.")
         }
-        (Language::French, Some("not_found")) => format!("L’imprimante n’a pas trouvé {ssid}. Elle est restée sur son réseau."),
+        (Language::French, Some("not_found")) => {
+            format!("L’imprimante n’a pas trouvé {ssid}. Elle est restée sur son réseau.")
+        }
         (Language::Russian, Some("not_found")) => format!("Принтер не нашёл сеть {ssid} и остался в прежней сети."),
         (Language::Hungarian, Some("timed_out")) => {
             format!("A(z) {ssid} csatlakozási ideje lejárt. A korábbi hálózat maradt.")
@@ -303,7 +307,9 @@ pub fn join_outcome(j: &Join, language: Language) -> (String, bool) {
         (Language::English, Some("timed_out")) => {
             format!("The printer didn't connect to {ssid} in time. It stayed on its network.")
         }
-        (Language::French, Some("timed_out")) => format!("L’imprimante ne s’est pas connectée à {ssid} à temps. Elle est restée sur son réseau."),
+        (Language::French, Some("timed_out")) => {
+            format!("L’imprimante ne s’est pas connectée à {ssid} à temps. Elle est restée sur son réseau.")
+        }
         (Language::Russian, Some("timed_out")) => {
             format!("Принтер не успел подключиться к {ssid} и остался в прежней сети.")
         }
@@ -313,7 +319,9 @@ pub fn join_outcome(j: &Join, language: Language) -> (String, bool) {
         (Language::English, Some("no_address")) => {
             format!("{ssid} didn't give the printer an address. It stayed on its network.")
         }
-        (Language::French, Some("no_address")) => format!("{ssid} n’a pas donné d’adresse à l’imprimante. Elle est restée sur son réseau."),
+        (Language::French, Some("no_address")) => {
+            format!("{ssid} n’a pas donné d’adresse à l’imprimante. Elle est restée sur son réseau.")
+        }
         (Language::Russian, Some("no_address")) => {
             format!("Сеть {ssid} не выдала принтеру адрес. Принтер остался в прежней сети.")
         }
@@ -347,7 +355,9 @@ pub fn join_outcome(j: &Join, language: Language) -> (String, bool) {
         (Language::English, _) => {
             format!("{ssid} wasn't joined. {}", j.error.as_deref().unwrap_or("")).trim_end().to_string()
         }
-        (Language::French, _) => format!("Connexion à {ssid} échouée. {}", j.error.as_deref().unwrap_or("")).trim_end().to_string(),
+        (Language::French, _) => {
+            format!("Connexion à {ssid} échouée. {}", j.error.as_deref().unwrap_or("")).trim_end().to_string()
+        }
         (Language::Russian, _) => {
             format!("Не удалось подключиться к {ssid}. {}", j.error.as_deref().unwrap_or("")).trim_end().to_string()
         }

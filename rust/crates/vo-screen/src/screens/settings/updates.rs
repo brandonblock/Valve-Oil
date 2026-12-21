@@ -367,7 +367,9 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
                 match s.language() {
                     crate::data::i18n::Language::Hungarian => format!("A frissítéskeresés félbeszakadt. {f}"),
                     crate::data::i18n::Language::English => format!("The check for updates didn't finish: {f}"),
-                    crate::data::i18n::Language::French => format!("La recherche de mises à jour ne s’est pas terminée : {f}"),
+                    crate::data::i18n::Language::French => {
+                        format!("La recherche de mises à jour ne s’est pas terminée : {f}")
+                    }
                     crate::data::i18n::Language::Russian => format!("Проверка обновлений не завершена: {f}"),
                     crate::data::i18n::Language::Chinese => format!("检查更新未完成：{f}"),
                     crate::data::i18n::Language::Japanese => format!("アップデートの確認が完了しませんでした：{f}"),
@@ -404,7 +406,9 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
             crate::data::i18n::Language::English => {
                 format!("This Valve Oil release updates the QIDI firmware to {target}.")
             }
-            crate::data::i18n::Language::French => format!("Cette version de Valve Oil met le firmware QIDI à jour en {target}."),
+            crate::data::i18n::Language::French => {
+                format!("Cette version de Valve Oil met le firmware QIDI à jour en {target}.")
+            }
             crate::data::i18n::Language::Russian => {
                 format!("Эта версия Valve Oil обновляет прошивку QIDI до {target}.")
             }
@@ -482,7 +486,9 @@ fn valve_oil_card(ui: &mut Ui<Action>, s: &State, u: &Updates, usb_room: f32) ->
                 crate::data::i18n::Language::English => {
                     format!("{head} · checked {}", format::ago(at, s.now, s.language()))
                 }
-                crate::data::i18n::Language::French => format!("{head} · vérifié {}", format::ago(at, s.now, s.language())),
+                crate::data::i18n::Language::French => {
+                    format!("{head} · vérifié {}", format::ago(at, s.now, s.language()))
+                }
                 crate::data::i18n::Language::Russian => {
                     format!("{head} · проверено {}", format::ago(at, s.now, s.language()))
                 }
@@ -993,9 +999,14 @@ mod tests {
 
     #[test]
     fn whats_changed_scrolls_between_update_now_and_uninstall() {
-        for language in
-            [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese]
-        {
+        for language in [
+            Language::English,
+            Language::Russian,
+            Language::Hungarian,
+            Language::Chinese,
+            Language::Japanese,
+            Language::French,
+        ] {
             let top = frame("settings-updates-notes", language, 0.0);
             let (update, uninstall) = (hit(&top, &Act::UpdateNow).unwrap(), hit(&top, &Act::Uninstall).unwrap());
             for scroll in [0.0, 120.0, 900.0, f32::MAX] {

@@ -562,7 +562,9 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
                 crate::data::i18n::Language::English => {
                     format!("Valve Oil {release} from the drive. Nothing changes until you tap Install.")
                 }
-                crate::data::i18n::Language::French => format!("Valve Oil {release} sur la clé. Rien ne change tant que vous n’appuyez pas sur Installer."),
+                crate::data::i18n::Language::French => {
+                    format!("Valve Oil {release} sur la clé. Rien ne change tant que vous n’appuyez pas sur Installer.")
+                }
                 crate::data::i18n::Language::Russian => {
                     format!("На накопителе находится Valve Oil {release}. Ничего не изменится, пока вы не нажмёте «Установить».")
                 }

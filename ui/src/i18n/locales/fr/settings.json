@@ -347,7 +347,7 @@
     "website": "Site de {{name}}",
     "blocked": "Retirez d’abord {{names}}. Un seul module d’accès à distance peut être installé.",
     "printer_busy": "Disponible quand l’imprimante n’imprime pas et ne calibre pas",
-    "foreign_notice": "{{name}} a été installé hors de Valve Oil : il ne peut donc pas être mis à jour ni retiré ici.",
+    "foreign_notice": "{{name}} a été installé hors de Valve Oil, donc il ne peut pas être mis à jour ni retiré ici.",
     "show_log": "Afficher le journal",
     "hide_log": "Masquer le journal",
     "panel": {
@@ -447,7 +447,7 @@
   "touchscreen": {
     "title": "Écran tactile",
     "loading": "Interrogation de l’imprimante sur ce qu’affiche l’écran tactile…",
-    "unavailable": "Le service d’état de Valve Oil ne répond pas : on ne sait donc pas ce qu’affiche l’écran tactile.",
+    "unavailable": "Le service d’état de Valve Oil ne répond pas, donc on ne sait pas ce qu’affiche l’écran tactile.",
     "not_reported": "Le Valve Oil de cette imprimante n’a pas le VO screen. Mettre à jour Valve Oil l’installe.",
     "state": {
       "valve_oil": "L’écran tactile affiche le VO screen.",
@@ -457,12 +457,12 @@
       "retrying": "Redémarrage du VO screen…"
     },
     "fallback": {
-      "failed": "Le VO screen s’arrêtait sans cesse : l’écran tactile indique qu’il s’est arrêté jusqu’au redémarrage de l’imprimante ou jusqu’à ce que Réessayer fonctionne. Son dernier message :",
-      "unsupported_panel": "Le VO screen ne prend pas en charge l’écran tactile de cette imprimante : l’écran l’indique jusqu’au redémarrage de l’imprimante ou jusqu’à ce que Réessayer fonctionne. Son dernier message :"
+      "failed": "Le VO screen s’arrêtait sans cesse, donc l’écran tactile indique qu’il s’est arrêté jusqu’au redémarrage de l’imprimante ou jusqu’à ce que Réessayer fonctionne. Son dernier message :",
+      "unsupported_panel": "Le VO screen ne prend pas en charge l’écran tactile de cette imprimante, donc l’écran l’indique jusqu’au redémarrage de l’imprimante ou jusqu’à ce que Réessayer fonctionne. Son dernier message :"
     },
     "blocked": {
       "none": "Impossible de réessayer pour le moment.",
-      "other": "Impossible de réessayer maintenant : {{message}}.",
+      "other": "Impossible de réessayer maintenant, car {{message}}.",
       "code": {
         "printing": "Une impression est en cours, en pause ou en démarrage. Réessayez une fois terminée.",
         "printer_state_unknown": "L’imprimante n’a pas indiqué si une impression est en cours. Réessayez dans un instant.",
@@ -578,14 +578,14 @@
   },
   "password": {
     "title": "Mot de passe de l’imprimante",
-    "footer": "C’est le mot de passe de l’utilisateur qidi de l’imprimante, pour SSH et sudo. Les mises à jour, la désinstallation, les modules complémentaires et la recherche Wi-Fi de Valve Oil ne l’utilisent pas : ils continuent de fonctionner après le changement. Installer ou mettre à jour Valve Oil par SSH le demande.",
+    "footer": "C’est le mot de passe de l’utilisateur qidi de l’imprimante, pour SSH et sudo. Les mises à jour, la désinstallation, les modules complémentaires et la recherche Wi-Fi de Valve Oil ne l’utilisent pas, donc ils continuent de fonctionner après le changement. Installer ou mettre à jour Valve Oil par SSH le demande.",
     "current": "Mot de passe actuel",
     "new": "Nouveau mot de passe",
     "confirm": "Nouveau mot de passe, à nouveau",
     "rules": "Au moins {{min}} caractères, pas celui de QIDI par défaut, et sans deux-points.",
     "change": "Changer le mot de passe",
     "enter_current": "Entrez le mot de passe actuel.",
-    "wrong_current": "Le mot de passe actuel est incorrect : le mot de passe n’a pas été changé.",
+    "wrong_current": "Le mot de passe actuel est incorrect, donc le mot de passe n’a pas été changé.",
     "needs_newer": "Le Valve Oil de cette imprimante ne peut pas changer le mot de passe. Mettez Valve Oil à jour pour le changer ici.",
     "failed": "Le mot de passe n’a pas été changé. {{error}}",
     "changed": "Le mot de passe a été changé. Utilisez le nouveau pour SSH et sudo.",
@@ -638,9 +638,9 @@
     "vo_pause_timeout_hours_sub": "Une impression en pause aussi longtemps est annulée.",
     "vo_bed_mesh_fade_end": "Hauteur d’estompage du maillage",
     "vo_bed_mesh_fade_end_sub": "Le maillage est appliqué entièrement jusqu’à 1 mm et s’estompe d’ici cette hauteur. 0 l’applique à toutes les hauteurs.",
-    "vo_bed_mesh_min": "Maillage : minimum",
-    "vo_bed_mesh_max": "Maillage : maximum",
-    "vo_bed_mesh_probe_count": "Maillage : points de palpage",
+    "vo_bed_mesh_min": "Minimum du maillage",
+    "vo_bed_mesh_max": "Maximum du maillage",
+    "vo_bed_mesh_probe_count": "Points de palpage du maillage",
     "vo_keep_loaded_between_prints": "Garder le filament de la Box chargé après une impression",
     "vo_motors_off_minutes": "Couper les moteurs au repos",
     "vo_motors_off_minutes_sub": "Sauf si une impression est en cours ou en pause.",

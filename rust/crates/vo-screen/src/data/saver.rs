@@ -299,7 +299,20 @@ pub fn month_year(epoch: f64, language: Language) -> String {
             "december",
         ],
         Language::English => ENGLISH,
-        Language::French => ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
+        Language::French => [
+            "janvier",
+            "février",
+            "mars",
+            "avril",
+            "mai",
+            "juin",
+            "juillet",
+            "août",
+            "septembre",
+            "octobre",
+            "novembre",
+            "décembre",
+        ],
         Language::Russian => RUSSIAN,
     };
     format!("{} {y}", months[(m.clamp(1, 12) - 1) as usize])
