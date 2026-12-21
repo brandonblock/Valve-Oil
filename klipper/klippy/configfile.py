@@ -15,11 +15,12 @@ error = configparser.Error
 class sentinel:
     pass
 
-# Valve Oil: a NaN passes every limit an option is checked against
-def _finite_float(value):
+# Valve Oil: a NaN passes every limit an option is checked against. Infinity
+# doesn't, and loads where the option's limits allow it.
+def _float_not_nan(value):
     value = float(value)
-    if not math.isfinite(value):
-        raise ValueError("not a finite number")
+    if math.isnan(value):
+        raise ValueError("not a number")
     return value
 
 class ConfigWrapper:
@@ -75,7 +76,7 @@ class ConfigWrapper:
     def getfloat(self, option, default=sentinel, minval=None, maxval=None,
                  above=None, below=None, note_valid=True):
         def parse(section, option):
-            return _finite_float(self.fileconfig.get(section, option))
+            return _float_not_nan(self.fileconfig.get(section, option))
         return self._get_wrapper(parse, option, default,
                                  minval, maxval, above, below,
                                  note_valid=note_valid)
@@ -96,7 +97,7 @@ class ConfigWrapper:
     def getlists(self, option, default=sentinel, seps=(',',), count=None,
                  parser=str, note_valid=True):
         if parser is float:
-            parser = _finite_float
+            parser = _float_not_nan
         def lparser(value, pos):
             if len(value.strip()) == 0:
                 # Return an empty list instead of [''] for empty string

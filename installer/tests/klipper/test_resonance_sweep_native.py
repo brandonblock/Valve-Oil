@@ -186,8 +186,11 @@ class Gcode:
         command, *params = script.split()
         assert command == "SET_VELOCITY_LIMIT"
         params = dict(param.split("=") for param in params)
-        self.machine.toolhead.set_max_velocities(
-            float(params["VELOCITY"]), float(params["ACCEL"]), None, float(params["MINIMUM_CRUISE_RATIO"]))
+        values = {name: float(value) for name, value in params.items()}
+        if not all(map(math.isfinite, values.values())):
+            raise CommandError("unable to parse")
+        self.machine.toolhead.set_max_velocities(values.get("VELOCITY"), values.get("ACCEL"), None,
+                                                 values["MINIMUM_CRUISE_RATIO"])
 
 
 class GCmd:
@@ -642,6 +645,18 @@ class NativeRunTests(unittest.TestCase):
         self.assertEqual((th.max_velocity, th.max_accel, th.min_cruise_ratio), (500., 10000., .5))
         self.assertTrue(machine.input_shaper.enabled)
         self.assertIn("Re-enabled [input_shaper]", gcmd.responses)
+
+    def test_an_infinite_speed_limit_in_the_config_is_put_back(self):
+        """printer.cfg can set max_velocity to inf, which SET_VELOCITY_LIMIT refuses, so putting it back with the
+        command would end the test with an error and input shaping off."""
+        for native in (True, False):
+            with self.subTest(native=native):
+                machine = Machine()
+                machine.toolhead.max_velocity = math.inf
+                run(machine, sweep(5., 7.), FakeSweepLib(machine) if native else None)
+                th = machine.toolhead
+                self.assertEqual((th.max_velocity, th.max_accel, th.min_cruise_ratio), (math.inf, 10000., .5))
+                self.assertTrue(machine.input_shaper.enabled)
 
     def test_frequencies_are_marked_at_stocks_print_times(self):
         """The step-loss monitor places a slip by the print time each whole hertz starts at. The library path marks

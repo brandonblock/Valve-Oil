@@ -30,6 +30,7 @@ gcode_move = load_source("vo_test_heaters_gcode_move", KLIPPY / "extras/gcode_mo
 extruder = load_source("vo_test_heaters_extruder", KLIPPY / "kinematics/extruder.py",
                        stand_ins={"stepper": types.ModuleType("stepper"), "chelper": types.ModuleType("chelper")})
 heater_limits = load_extra("heater_limits", "vo_test_heaters_limits")
+accel_capture = load_extra("accel_capture", "vo_test_heaters_accel_capture")
 
 
 def command(line):
@@ -163,16 +164,51 @@ class NonFiniteTargetTest(unittest.TestCase):
         self.assertEqual(config.getfloat("limit", INF), INF)
         self.assertEqual(config.getfloatlist("limits", (INF,)), (INF,))
 
-    def test_a_config_value_that_is_not_finite_is_a_config_error(self) -> None:
+    def test_the_config_refuses_a_nan_and_takes_infinity_within_an_options_limits(self) -> None:
+        """An operator can have an option set to inf, so an update that refused it would stop a printer that starts.
+        A NaN is refused with its option named, and an option's own limits still refuse infinity."""
+        def config(text):
+            section = configparser.RawConfigParser()
+            section.read_dict({"part": {"one": text, "list": f"1.0, {text}"}})
+            return configfile.ConfigWrapper(None, section, {}, "part")
+
         for text in NOT_FINITE_TEXT:
             with self.subTest(text=text[:12]):
-                section = configparser.RawConfigParser()
-                section.read_dict({"part": {"one": text, "list": f"1.0, {text}"}})
-                config = configfile.ConfigWrapper(None, section, {}, "part")
-                with self.assertRaises(configparser.Error):
-                    config.getfloat("one", minval=0., maxval=100.)
-                with self.assertRaises(configparser.Error):
-                    config.getfloatlist("list")
+                part, value = config(text), float(text)
+                if math.isnan(value):
+                    for option, get in (("one", part.getfloat), ("list", part.getfloatlist)):
+                        with self.assertRaisesRegex(configparser.Error, f"'{option}' in section 'part'"):
+                            get(option)
+                    continue
+                self.assertEqual(part.getfloat("one"), value)
+                self.assertEqual(part.getfloat("one", **({"minval": 0.} if value > 0. else {"maxval": 0.})), value)
+                self.assertEqual(part.getfloatlist("list"), (1., value))
+                for limits in ({"minval": 0., "maxval": 100.}, {"above": 0., "below": 100.}):
+                    with self.assertRaisesRegex(configparser.Error, "'one' in section 'part' must"):
+                        part.getfloat("one", **limits)
+
+    def test_a_measurement_puts_back_an_infinite_speed_limit_from_the_config(self) -> None:
+        """SET_VELOCITY_LIMIT refuses infinity, and refusing it would lose the other limits sent with it."""
+        head = object.__new__(toolhead.ToolHead)
+        head.max_velocity, head.max_accel, head.max_accel_cap = INF, 10000., 20000.
+        head.square_corner_velocity, head.min_cruise_ratio = 5., .5
+        head.get_status = lambda eventtime: {"max_velocity": head.max_velocity, "max_accel": head.max_accel,
+                                             "minimum_cruise_ratio": head.min_cruise_ratio,
+                                             "square_corner_velocity": head.square_corner_velocity}
+
+        def run_script(script):
+            gcmd = command(script)
+            head.set_max_velocities(*[gcmd.get_float(name, None) for name in (
+                "VELOCITY", "ACCEL", "SQUARE_CORNER_VELOCITY", "MINIMUM_CRUISE_RATIO")])
+
+        printer = Printer()
+        printer.objects.update(toolhead=head, gcode=types.SimpleNamespace(run_script_from_command=run_script))
+        limits = accel_capture.Limits(printer, False, "test")
+        limits.set(500., scv=1.)
+        head.set_max_velocities(100., None, None, None)
+        limits.restore()
+        self.assertEqual((head.max_velocity, head.max_accel, head.square_corner_velocity, head.min_cruise_ratio),
+                         (INF, 10000., 5., .5))
 
     def test_code_setting_a_target_that_is_not_finite_is_refused(self) -> None:
         """QIDI's modules and Valve Oil's call set_temp themselves, through the limit when the heater has one."""

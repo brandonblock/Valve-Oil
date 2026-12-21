@@ -57,6 +57,11 @@ Valve Oil's configuration SHALL hold every heater's target, however it is set, t
 - **WHEN** a command sends `SET_HEATER_TEMPERATURE HEATER=extruder TARGET=nan`, as a macro whose arithmetic went wrong can
 - **THEN** the command fails with an error, the nozzle keeps its target, and Klipper keeps running
 
+#### Scenario: A setting that isn't a number
+- **WHEN** `printer.cfg` sets a numeric option to `nan`
+- **THEN** Klipper stops with an error that names the option
+- **AND** an option set to `inf` loads where the option's own limits allow it
+
 #### Scenario: A reading that isn't a number
 - **WHEN** a heated heater's sensor gives a reading that isn't a finite number
 - **THEN** the heater is off until the next good reading, and Klipper's heater check faults if none comes

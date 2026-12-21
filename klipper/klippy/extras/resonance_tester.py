@@ -373,10 +373,17 @@ class ResonanceTestExecutor:
             toolhead.move([X + decel_X, Y + decel_Y, Z + decel_Z] + tpos[3:],
                           abs(last_v))
         # Restore the original acceleration values
+        # Valve Oil: printer.cfg's limits can be infinite, which no command
+        # takes, so those are set on the toolhead
+        limits = (old_max_velocity, old_max_accel)
+        toolhead.set_max_velocities(
+            *[v if math.isinf(v) else None for v in limits], None, None)
+        script = "SET_VELOCITY_LIMIT" + "".join(
+            [" %s=%.3f" % (name, v)
+             for name, v in zip(("VELOCITY", "ACCEL"), limits)
+             if not math.isinf(v)])
         self.gcode.run_script_from_command(
-            ("SET_VELOCITY_LIMIT VELOCITY=%.3f ACCEL=%.3f"
-             + " MINIMUM_CRUISE_RATIO=%.3f") % (old_max_velocity, old_max_accel,
-                                                old_minimum_cruise_ratio))
+            script + " MINIMUM_CRUISE_RATIO=%.3f" % (old_minimum_cruise_ratio,))
         # Restore input shaper if it was disabled for resonance testing
         if input_shaper is not None:
             input_shaper.enable_shaping()
