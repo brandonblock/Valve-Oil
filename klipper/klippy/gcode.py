@@ -3,7 +3,7 @@
 # Copyright (C) 2016-2025  Kevin O'Connor <kevin@koconnor.net>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import os, re, logging, collections, shlex, operator
+import os, re, math, logging, collections, shlex, operator
 
 class CommandError(Exception):
     pass
@@ -90,6 +90,9 @@ class GCodeCommand:
             return default
         try:
             value = parser(value)
+            if parser is float and not math.isfinite(value):
+                # Valve Oil: a NaN passes every limit below
+                raise ValueError("not a finite number")
         except:
             raise self.error("Error on '%s': unable to parse %s"
                              % (self._commandline, value))

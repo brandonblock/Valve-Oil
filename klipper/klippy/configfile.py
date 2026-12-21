@@ -3,7 +3,7 @@
 # Copyright (C) 2016-2024  Kevin O'Connor <kevin@koconnor.net>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import sys, os, glob, re, time, logging, configparser, io
+import sys, os, glob, re, math, time, logging, configparser, io
 
 error = configparser.Error
 
@@ -14,6 +14,13 @@ error = configparser.Error
 
 class sentinel:
     pass
+
+# Valve Oil: a NaN passes every limit an option is checked against
+def _finite_float(value):
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError("not a finite number")
+    return value
 
 class ConfigWrapper:
     error = configparser.Error
@@ -67,7 +74,9 @@ class ConfigWrapper:
                                  minval, maxval, note_valid=note_valid)
     def getfloat(self, option, default=sentinel, minval=None, maxval=None,
                  above=None, below=None, note_valid=True):
-        return self._get_wrapper(self.fileconfig.getfloat, option, default,
+        def parse(section, option):
+            return _finite_float(self.fileconfig.get(section, option))
+        return self._get_wrapper(parse, option, default,
                                  minval, maxval, above, below,
                                  note_valid=note_valid)
     def getboolean(self, option, default=sentinel, note_valid=True):
@@ -86,6 +95,8 @@ class ConfigWrapper:
         return choices[c]
     def getlists(self, option, default=sentinel, seps=(',',), count=None,
                  parser=str, note_valid=True):
+        if parser is float:
+            parser = _finite_float
         def lparser(value, pos):
             if len(value.strip()) == 0:
                 # Return an empty list instead of [''] for empty string

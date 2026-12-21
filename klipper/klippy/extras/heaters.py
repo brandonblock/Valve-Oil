@@ -3,7 +3,7 @@
 # Copyright (C) 2016-2025  Kevin O'Connor <kevin@koconnor.net>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import os, logging, threading
+import os, logging, math, threading
 
 
 ######################################################################
@@ -17,6 +17,10 @@ PID_PARAM_BASE = 255.
 MAX_MAINTHREAD_TIME = 5.0
 QUELL_STALE_TIME = 7.0
 MIN_PWM_CHANGE_RATIO = 0.05
+# QIDI: how long a heater's soft start holds its power down, and the share of
+# its power the chamber heater gets meanwhile
+SOFT_START_TIME = 5.0
+CHAMBER_SOFT_START_POWER = 0.3
 
 class Heater:
     def __init__(self, config, sensor):
@@ -28,6 +32,10 @@ class Heater:
         self.target_min_temp = config.getfloat('target_min_temp', 0.)
         self.target_max_temp = config.getfloat('target_max_temp', 999.)
         self.z_max_limit = config.getfloat('z_max_limit', 999.)
+        # QIDI's Smart 5 option: a soft start each time the target leaves 0
+        self.open_5s_limit = config.getboolean('open_5s_limit', False)
+        self.open_5s_limit_power = config.getfloat(
+            'open_5s_limit_power', 0.5, above=0., maxval=1.)
         self.heat_with_heater_bed = config.getboolean("heat_with_heater_bed", False)
         self.heat_with_heater_bed_tem_add = config.getfloat('heat_with_heater_bed_tem_add', 0.)
         self.min_temp = config.getfloat('min_temp', minval=KELVIN_TO_CELSIUS)
@@ -85,7 +93,10 @@ class Heater:
         is_close = gcmd.get_int('S', 1)
         heater_chamber.heat_with_heater_bed = is_close
     def set_pwm(self, read_time, value):
-        if self.target_temp <= 0. or read_time > self.verify_mainthread_time:
+        # Valve Oil: "not above 0" rather than "0 or below", so a NaN target
+        # or value, for which every comparison is false, turns the heater off
+        if (not self.target_temp > 0. or not value > 0.
+            or read_time > self.verify_mainthread_time):
             value = 0.
         if ((read_time < self.next_pwm_time or not self.last_pwm_value)
             and abs(value - self.last_pwm_value) < self.min_pwm_change):
@@ -101,6 +112,12 @@ class Heater:
         #              self.last_temp, self.last_temp_time, self.target_temp)
     def temperature_callback(self, read_time, temp):
         with self.lock:
+            if not math.isfinite(temp):
+                # Valve Oil: not a reading. The heater stays off until the
+                # next one, and without any its temperature goes stale, which
+                # verify_heater reports.
+                self.set_pwm(read_time, 0.)
+                return
             time_diff = read_time - self.last_temp_time
             self.last_temp = temp
             self.last_temp_time = read_time
@@ -134,7 +151,7 @@ class Heater:
     def get_smooth_time(self):
         return self.smooth_time
     def set_temp(self, degrees):
-        if degrees and (degrees < self.min_temp or degrees > self.max_temp):
+        if degrees and not self.min_temp <= degrees <= self.max_temp:
             raise self.printer.command_error(
                 "Requested temperature (%.1f) out of range (%.1f:%.1f)"
                 % (degrees, self.min_temp, self.max_temp))
@@ -158,6 +175,8 @@ class Heater:
             self.target_temp = 0.
         return old_control
     def alter_target(self, target_temp):
+        if not math.isfinite(target_temp):
+            target_temp = 0.
         if target_temp:
             target_temp = max(self.min_temp, min(self.max_temp, target_temp))
         self.target_temp = target_temp
@@ -253,11 +272,27 @@ class ControlPID:
         self.prev_temp_time = 0.
         self.prev_temp_deriv = 0.
         self.prev_temp_integ = 0.
-        # === 新增：用于启动限流的变量 ===
-        self.last_bounded_co = 0.          # 上一次实际输出的功率
-        self.start_time = None              # 当前加热周期的启动时间（None 表示未加热）
-        # ==============================
-
+        # QIDI: the soft start. The chamber's begins each time its output
+        # leaves 0, and an open_5s_limit heater's each time its target does.
+        self.is_chamber = heater.name == "heater_generic chamber"
+        self.soft_start_power = None
+        if self.is_chamber:
+            self.soft_start_power = CHAMBER_SOFT_START_POWER
+        elif heater.open_5s_limit:
+            self.soft_start_power = heater.open_5s_limit_power
+        self.was_on = False
+        self.start_time = None
+    def _soft_start(self, read_time, target_temp, bounded_co):
+        is_on = (bounded_co if self.is_chamber else target_temp) > 0.
+        if not is_on:
+            self.start_time = None
+        elif not self.was_on:
+            self.start_time = read_time
+        self.was_on = is_on
+        if is_on and read_time - self.start_time < SOFT_START_TIME:
+            return min(bounded_co,
+                       self.heater_max_power * self.soft_start_power)
+        return bounded_co
     def temperature_update(self, read_time, temp, target_temp):
         heater_bed = self.printer.lookup_object('heater_bed')
         time_diff = read_time - self.prev_temp_time
@@ -274,28 +309,13 @@ class ControlPID:
         temp_integ = max(0., min(self.temp_integ_max, temp_integ))
         # Calculate output
         co = self.Kp*temp_err + self.Ki*temp_integ - self.Kd*temp_deriv
-        bounded_co = max(0., min(self.heater_max_power, co))
+        # Valve Oil: co comes first in min(), so a NaN gives 0 and not full
+        # power
+        bounded_co = max(0., min(co, self.heater_max_power))
+        if self.soft_start_power is not None:
+            bounded_co = self._soft_start(read_time, target_temp, bounded_co)
 
-        # === 新增：腔室加热器启动限流（前5秒限制为30%功率） ===
-        if self.heater.name == "heater_generic chamber":
-            now = read_time
-            # 检测是否开始加热（输出功率从0变为正）
-            if bounded_co > 0 and self.last_bounded_co <= 0:
-                self.start_time = now
-            elif bounded_co <= 0:
-                # 加热器关闭，重置启动时间
-                self.start_time = None
-
-            # 如果在启动后的5秒内，限制最大功率
-            if self.start_time is not None and (now - self.start_time) < 5.0:
-                limit_power = self.heater_max_power * 0.3   # 30% 限制
-                if bounded_co > limit_power:
-                    bounded_co = limit_power
-        # 保存本次输出值，供下次判断使用
-        self.last_bounded_co = bounded_co
-        # ==================================================
-
-        if self.heater.name == "heater_generic chamber" and heater_bed.heater_bed_state != 2 and self.heater.heat_with_heater_bed == 1:
+        if self.is_chamber and heater_bed.heater_bed_state != 2 and self.heater.heat_with_heater_bed == 1:
             self.heater.set_pwm(read_time, 0.)
         else:
             self.heater.set_pwm(read_time, bounded_co)

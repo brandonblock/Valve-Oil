@@ -38,7 +38,7 @@ The installer SHALL deploy firmware-scoped Klipper source only from validated pr
 - **AND** while Klipper is halted on an error, install retains the expectations and verifies them after it restarts Klipper
 
 ### Requirement: Heater targets stay within the printer's limits
-Valve Oil's configuration SHALL hold every heater's target, however it is set, to the lowest of the temperature QIDI advertises for that heater (`printer_profile.cfg`), its `target_max_temp`, and its `max_temp`. A higher target SHALL heat to that limit and the console SHALL say so, once for a repeated request. Klipper's `max_temp` and shutdown checks SHALL be unchanged. A macro waiting for a requested temperature above the limit SHALL wait for the limit.
+Valve Oil's configuration SHALL hold every heater's target, however it is set, to the lowest of the temperature QIDI advertises for that heater (`printer_profile.cfg`), its `target_max_temp`, and its `max_temp`. A higher target SHALL heat to that limit and the console SHALL say so, once for a repeated request. A target that isn't a finite number SHALL be refused with an error, leaving the heater's target as it was and Klipper running. A heater whose target or reading isn't a finite number SHALL be off, and Klipper's heater check SHALL fault when that lasts while the heater has a target. Klipper's `max_temp` and shutdown checks SHALL otherwise be unchanged. A macro waiting for a requested temperature above the limit SHALL wait for the limit.
 
 #### Scenario: A print file asks for a hotter bed
 - **WHEN** a print file sends `M140 S125` twice on a Q2, whose bed QIDI advertises up to 120 °C and whose bed `max_temp` is 125 °C
@@ -52,6 +52,10 @@ Valve Oil's configuration SHALL hold every heater's target, however it is set, t
 #### Scenario: A Box heater above its limit
 - **WHEN** any command sets a QIDI Box heater's target to 70 °C, with its `target_max_temp` of 65 °C
 - **THEN** the Box heats to 65 °C and the console says so
+
+#### Scenario: A target that isn't a number
+- **WHEN** a command sends `SET_HEATER_TEMPERATURE HEATER=extruder TARGET=nan`, as a macro whose arithmetic went wrong can
+- **THEN** the command fails with an error, the nozzle keeps its target, and Klipper keeps running
 
 #### Scenario: A filament change for a hotter filament
 - **WHEN** the slicer's filament change sends `M104 S395` and `M109.0 S395` on a printer whose nozzle QIDI advertises up to 370 °C

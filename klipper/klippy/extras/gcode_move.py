@@ -3,7 +3,10 @@
 # Copyright (C) 2016-2025  Kevin O'Connor <kevin@koconnor.net>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import logging
+import logging, math
+
+INFINITY = float('inf')
+isfinite = math.isfinite
 
 class GCodeMove:
     def __init__(self, config):
@@ -174,9 +177,13 @@ class GCodeMove:
                 else:
                     # value relative to base coordinate position
                     last_position[pos] = v + self.base_position[pos]
+            if moves and not isfinite(sum(last_position)):
+                # Valve Oil: checked once a move, rather than for each axis.
+                # The error puts last_position back at the toolhead's.
+                raise ValueError("not a finite position")
             if gcode_speed is not None:
                 gcode_speed = float(gcode_speed)
-                if gcode_speed <= 0.:
+                if not 0. < gcode_speed < INFINITY:
                     raise gcmd.error("Invalid speed in '%s'"
                                      % (gcmd.get_commandline(),))
                 self.speed = gcode_speed * self.speed_factor
