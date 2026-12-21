@@ -53,6 +53,22 @@ Valve Oil's configuration SHALL hold every heater's target, however it is set, t
 - **WHEN** any command sets a QIDI Box heater's target to 70 °C, with its `target_max_temp` of 65 °C
 - **THEN** the Box heats to 65 °C and the console says so
 
+#### Scenario: A target that isn't a number
+- **WHEN** a command sends `SET_HEATER_TEMPERATURE HEATER=extruder TARGET=nan`, as a macro whose arithmetic went wrong can
+- **THEN** the command fails with an error, the nozzle keeps its target, and Klipper keeps running
+
+#### Scenario: A setting that isn't a number
+- **WHEN** `printer.cfg` sets a numeric option to `nan`
+- **THEN** Klipper stops with an error that names the option
+
+#### Scenario: An infinite value
+- **WHEN** a command or `printer.cfg` gives a number as `inf`, such as `SET_VELOCITY_LIMIT ACCEL=inf`
+- **THEN** it meets the same limits as any other number, and is taken where they allow it
+
+#### Scenario: A reading that isn't a number
+- **WHEN** a heated heater's sensor gives a reading that isn't a finite number
+- **THEN** the heater is off until the next good reading, and Klipper's heater check faults if none comes
+
 #### Scenario: A filament change for a hotter filament
 - **WHEN** the slicer's filament change sends `M104 S395` and `M109.0 S395` on a printer whose nozzle QIDI advertises up to 370 °C
 - **THEN** the nozzle heats to 370 °C and the change waits for 369 °C before it carries on

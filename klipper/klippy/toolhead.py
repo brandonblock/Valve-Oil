@@ -41,8 +41,11 @@ class Move:
             dz = ez - sz
             de = ee - se
             self.move_d = move_d = math.sqrt(dx*dx + dy*dy + dz*dz)
-            if move_d < .000000001:
+            if not move_d >= .000000001:
                 # Extrude only move
+                # Valve Oil: or a NaN, which no limit check would refuse
+                if move_d != move_d or de != de:
+                    raise self.move_error("Move to an invalid position")
                 self.end_pos = (sx, sy, sz, ee)
                 self.axes_d = [0., 0., 0., de]
                 self.move_d = move_d = abs(de)
@@ -63,8 +66,10 @@ class Move:
             self.axes_d = axes_d = [ep - sp
                                     for sp, ep in zip(start_pos, end_pos)]
             self.move_d = move_d = math.sqrt(sum([d*d for d in axes_d[:3]]))
-            if move_d < .000000001:
+            if not move_d >= .000000001:
                 # Extrude only move
+                if math.isnan(sum(axes_d)):
+                    raise self.move_error("Move to an invalid position")
                 self.end_pos = ((start_pos[0], start_pos[1], start_pos[2])
                                 + self.end_pos[3:])
                 axes_d[0] = axes_d[1] = axes_d[2] = 0.

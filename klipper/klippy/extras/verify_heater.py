@@ -3,7 +3,7 @@
 # Copyright (C) 2018  Kevin O'Connor <kevin@koconnor.net>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import logging
+import logging, math
 
 HINT_THERMAL = """
 See the 'verify_heater' section in docs/Config_Reference.md
@@ -49,6 +49,13 @@ class HeaterCheck:
     def check_event(self, eventtime):
         heater_bed = self.printer.lookup_object('heater_bed')
         temp, target = self.heater.get_temp(eventtime)
+        if math.isnan(temp) or math.isnan(target):
+            # Valve Oil: every check below compares with one of these, and a
+            # NaN would keep each from ever failing
+            if self.is_box_heater:
+                self.box_heater_fault()
+                return eventtime + 1.
+            return self.heater_fault("has an invalid temperature or target")
         if temp >= target - self.hysteresis or target <= 0.:
             # Temperature near target - reset checks
             if self.approaching_target and target:
@@ -99,8 +106,8 @@ class HeaterCheck:
             self.goal_temp = min(self.goal_temp, temp + self.heating_gain)
         self.last_target = target
         return eventtime + 1.
-    def heater_fault(self):
-        msg = "Heater %s not heating at expected rate" % (self.heater_name,)
+    def heater_fault(self, reason="not heating at expected rate"):
+        msg = "Heater %s %s" % (self.heater_name, reason)
         logging.error(msg)
         self.printer.invoke_shutdown(msg + HINT_THERMAL)
         return self.printer.get_reactor().NEVER
