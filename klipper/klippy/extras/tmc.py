@@ -13,6 +13,8 @@ from . import bulk_sensor
 ######################################################################
 
 TMC_ERROR_COUNT=30
+# Valve Oil: how long a shutdown waits to read what a driver fault was
+DRV_STATUS_READ_TIME = 0.250
 
 # Return the position of the first bit set in a mask
 def ffs(mask):
@@ -132,6 +134,26 @@ class TMCErrorCheck:
         if self.adc_temp_reg is not None:
             pheaters = self.printer.load_object(config, 'heaters')
             pheaters.register_monitor(config)
+    # Valve Oil, from upstream PR 7326: GSTAT's drv_err only says the driver
+    # switched itself off. DRV_STATUS says why.
+    def _describe_drv_err(self):
+        reg_name = self.drv_status_reg_info[1]
+        def read(eventtime):
+            try:
+                return self.mcu_tmc.get_register(reg_name)
+            except self.printer.command_error as e:
+                logging.info("TMC '%s' %s not read after drv_err: %s",
+                             self.stepper_name, reg_name, e)
+                return None
+        # The shutdown waits for this read, which a lost board can hold for
+        # seconds, so it runs on its own and is given up on after a moment.
+        reactor = self.printer.get_reactor()
+        completion = reactor.register_callback(read)
+        val = completion.wait(reactor.monotonic() + DRV_STATUS_READ_TIME)
+        if val is None:
+            return ""
+        return "\nTMC '%s' reports %s" % (
+            self.stepper_name, self.fields.pretty_format(reg_name, val))
     def _query_register(self, reg_info, try_clear=False):
         last_value, reg_name, mask, err_mask, cs_actual_mask = reg_info
         cleared_flags = 0
@@ -165,8 +187,11 @@ class TMCErrorCheck:
             count += 1
             if count >= TMC_ERROR_COUNT:
                 fmt = self.fields.pretty_format(reg_name, val)
-                raise self.printer.command_error("TMC '%s' reports error: %s"
-                                                 % (self.stepper_name, fmt))
+                msg = "TMC '%s' reports error: %s" % (self.stepper_name, fmt)
+                if (reg_info is self.gstat_reg_info
+                    and self.fields.get_field("drv_err", val)):
+                    msg += self._describe_drv_err()
+                raise self.printer.command_error(msg)
             if try_clear and val & err_mask:
                 try_clear = False
                 cleared_flags |= val & err_mask

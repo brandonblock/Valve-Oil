@@ -54,7 +54,12 @@ def _parse_axis(gcmd, raw_axis):
     except ValueError:
         raise gcmd.error(
                 "Unable to parse axis direction '%s'" % (raw_axis,))
-    return TestAxis(vib_dir=(dir_x, dir_y, dir_z))
+    axis = TestAxis(vib_dir=(dir_x, dir_y, dir_z))
+    if any(map(math.isnan, axis.get_dir())):
+        # Valve Oil: a NaN, or an infinity, whose unit vector is one
+        raise gcmd.error(
+                "Unable to parse axis direction '%s'" % (raw_axis,))
+    return axis
 
 class VibrationPulseTestGenerator:
     def __init__(self, config):

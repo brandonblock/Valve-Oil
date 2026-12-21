@@ -2502,6 +2502,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
 
             with self.subTest("a later package replaces the tree; a failure puts the earlier one back"):
                 (source / "klippy/klippy.py").write_text("# a later klippy.py\n", encoding="utf-8")
+                # It also has the Plus 5 on the common heaters.py, so the Plus 5's own goes.
+                (source / "printers/plus5/klippy/extras/heaters.py").unlink()
                 dropin.unlink()
                 with self.assertRaises(SystemOptimizationApplyError) as failed:
                     apply(ledger, run=failing_reload)
@@ -2519,6 +2521,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
 
                 ledger = apply(failed.exception.ledger, run=reconcile_run, source="auto_update_reconcile")
                 self.assertEqual((tree / "klippy/klippy.py").read_text(encoding="utf-8"), "# a later klippy.py\n")
+                self.assertEqual((tree / "klippy/extras/heaters.py").read_text(encoding="utf-8"), "# heaters\n")
                 self.assertFalse(root.joinpath(klipper_tree.PREVIOUS.lstrip("/")).exists())
                 self.assertIn("klipper.service", restarted)
                 self.assertEqual(ledger["restore_preimages"][klipper_tree.OPERATION], klipper_tree.PREIMAGE)

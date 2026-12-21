@@ -218,6 +218,22 @@ class SameCutOnEveryPrinterTests(checks.FlowTestCase):
                     self.assert_diagonal_to_the_chute(printer, -1)
                     checks.assert_rear_moves_around_the_chute(self, printer)
 
+    def test_an_infinite_max_accel_survives_the_macros_that_save_and_restore_it(self):
+        """printer.cfg can set max_accel to inf, and these macros then send SET_VELOCITY_LIMIT ACCEL=inf mid-print."""
+        for printer_id in (*FIRMWARE, "q2"):
+            for macro in ("_VO_CHUTE_APPROACH", "VO_CUT_FILAMENT"):
+                with self.subTest(printer=printer_id, macro=macro):
+                    printer = FlowPrinter(printer_id, box=BoxSetup())
+                    printer.idle(at=(150., 150., 20.))
+                    printer.toolhead.max_accel = printer.toolhead.max_accel_cap = float("inf")
+                    limits, set_limits = [], printer.toolhead.set_max_velocities
+                    printer.toolhead.set_max_velocities = lambda velocity, accel, *rest: (
+                        limits.append(accel), set_limits(velocity, accel, *rest))[1]
+                    printer.command(macro)
+                    checks.assert_no_errors(self, printer)
+                    self.assertIn(float("inf"), limits)
+                    self.assertEqual(printer.toolhead.max_accel, float("inf"))
+
 
 class HumidBoxFilamentChangeTests(checks.FlowTestCase):
     def test_a_change_to_moisture_sensitive_filament_in_a_humid_box_warns_and_changes_as_usual(self):
