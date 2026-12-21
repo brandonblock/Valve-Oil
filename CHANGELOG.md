@@ -1,5 +1,8 @@
 # Changelog
 
+## 26.12.20.1
+- An install or update no longer refuses to start on a QIDI Q2 that has enough memory for it. It needed 200 MB of available memory and free swap, a figure set on printers with zram swap. The Q2's kernel has no swap, so a Q2 running an add-on or two couldn't update, even right after a restart. It now needs 120 MB, counting free swap at half, which still stops the update on a printer as short as [issue #837](https://github.com/thelegendtubaguy/valve-oil/issues/837)'s. When memory is short, the install first stops the OctoEverywhere or Obico add-on and starts it again once it's done. Tailscale and ZeroTier keep running. See [issue #848](https://github.com/thelegendtubaguy/valve-oil/issues/848).
+
 ## 26.12.19.1
 - When a QIDI Box reads a spool with a blank tag, on insert or at start-up, Valve Oil UI and the VO screen now ask which filament it is. The slot is set to your answer at once, and the tag is written the next time it comes past the reader, so the spool reads like a tagged one after that. **Don't ask for this spool** stops asking about that tag. Needs the Valve Oil Box firmware. See [Blank tags](docs/qidi-box.md#blank-tags).
 - A QIDI Box slot whose spool was read from its tag now shows a gold chip on the slot's tile and beside its filament, in Valve Oil UI and on the VO screen. The slot's details name the tag's format, such as QIDI, OpenSpool, or Bambu Lab. Needs the Valve Oil Box firmware. See [Spool tags](docs/qidi-box.md#spool-tags).

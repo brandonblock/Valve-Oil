@@ -10,7 +10,7 @@ import urllib.request
 from dataclasses import replace
 
 from . import earlier_names, filament_library, filaments_service
-from .addons_cli import maybe_update_installed_addons
+from .addons_cli import maybe_update_installed_addons, start_addons_stopped_for_memory, stop_addons_for_memory
 from . import (boot_logo, boot_path, camera, errors, klipper_cfg, klipper_tree, messages, patches, printer_disruption,
                probe_offset_reset,
                printer_time_zone, progress, safety, shaketune_takeover, touchscreen, vo_screen_service)
@@ -176,7 +176,19 @@ def _replace_legacy_system_ledger(state, ledger):
     return replace(state, system_ledger=ledger)
 
 
-def run_install(
+def run_install(paths: RuntimePaths, manifest: Manifest, reporter, **options) -> InstallResult:
+    """Install, taking _run_install's options. Add-ons the install stopped for memory, or an earlier one stopped
+    partway, start again when it ends, also when it fails."""
+    try:
+        return _run_install(paths, manifest, reporter, **options)
+    finally:
+        if not options.get("dry_run"):
+            start_addons_stopped_for_memory(paths=paths, reporter=reporter, input_stream=options.get("input_stream"),
+                                            environ=options.get("environ") or {},
+                                            run=options.get("run") or subprocess.run)
+
+
+def _run_install(
     paths: RuntimePaths,
     manifest: Manifest,
     reporter,
@@ -287,6 +299,8 @@ def run_install(
         urlopen=urlopen,
         disk_usage=disk_usage,
         allow_halted=not new_install,
+        make_room=(lambda: False) if dry_run else lambda: stop_addons_for_memory(
+            paths=paths, reporter=reporter, input_stream=input_stream, environ=env, run=run),
     )
     maybe_reset_legacy_manual_install(
         paths=paths,

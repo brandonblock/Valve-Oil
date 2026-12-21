@@ -39,9 +39,11 @@ def run_install_environment_preflight(
     disk_usage: DiskUsageFn = shutil.disk_usage,
     urlopen: UrlOpenFn = urllib.request.urlopen,
     allow_halted: bool = False,
+    make_room: Callable[[], bool] = lambda: False,
 ) -> None:
     """allow_halted: an install over an existing Valve Oil, which may repair a Klipper that isn't running normally
-    (safety.klipper_halted)."""
+    (safety.klipper_halted). make_room: called when memory is short, and whether it freed some
+    (host_memory.ensure_enough_memory)."""
     ensure_install_paths_safe(paths=paths, manifest=manifest)
     printer_state = safety.ensure_printer_idle(paths.moonraker_url, urlopen=urlopen, allow_halted=allow_halted,
                                                printer_data_root=paths.printer_data_root if allow_halted else None)
@@ -55,7 +57,7 @@ def run_install_environment_preflight(
         disk_usage=disk_usage,
     )
     # An install that runs out of memory stops partway (host_memory.py), so one that can't fit doesn't start.
-    free_memory_kb = host_memory.ensure_enough_memory()
+    free_memory_kb = host_memory.ensure_enough_memory(make_room)
     if reporter is not None:
         reporter.debug(
             event="install.preflight.environment",

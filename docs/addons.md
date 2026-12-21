@@ -24,6 +24,8 @@ Add-ons can be installed, updated, or relinked only while the printer isn't prin
 
 Each Valve Oil release pins the version of every add-on it offers. When you install or update Valve Oil, including through automatic updates, installed add-ons move to that release's version. If an add-on's new version doesn't work, the version you had stays, the install says so, and the rest of the update still goes ahead.
 
+When the printer is short of memory for an install or update, Valve Oil stops OctoEverywhere or Obico until it's done, so remote access through them drops for those few minutes and comes back on its own. Tailscale and ZeroTier keep running.
+
 ## From SSH
 
 `~/valve-oil/addons.sh` does the same from the command line:
