@@ -194,11 +194,9 @@ class SlowReplies(FakeCcid):
         return reply
 
 
-class Wedged(FakeCcid):
-    """The reader as it answered while wedged on 2026-12-18, measured live on the printer: every frame got one
-    instant canned reply, ten all-zero bytes (bMessageType 0x00, bSeq 0x00), whatever was sent and whatever
-    sequence it carried, and a read with no reply pending timed out. No sequence scheme matches a canned bSeq of
-    zero, so no host-side retry connects to this reader."""
+class ZeroFrames(FakeCcid):
+    """A reader that answers every frame with ten zero bytes (bMessageType 0x00, bSeq 0x00), whatever was sent and
+    whatever sequence it carried, and then has nothing to send."""
 
     def bulk_write(self, endpoint, data, timeout_ms=1000):
         self.writes += 1
@@ -213,9 +211,8 @@ class Wedged(FakeCcid):
 
 
 class WrongKind(FakeCcid):
-    """A reader that answers a slot status with a DataBlock frame, as the wedged reader's echo answered a request
-    it was never sent: a frame that carries our bSeq but is not of the kind the request's answer takes must never
-    be acted on, since the sequence alone matched an all-zero frame in under a millisecond."""
+    """A reader that answers a slot status with a DataBlock frame: the frame carries our bSeq but is not of the
+    kind the request's answer takes."""
 
     def __init__(self):
         super().__init__()
@@ -318,11 +315,10 @@ class ReaderTest(unittest.TestCase):
             reader.close()
         self.assertEqual(probes, [1, 1, 1])
 
-    def test_a_wedged_reader_fails_one_open_on_one_probe(self):
-        """The wedged reader answers nothing that matches what it was sent, so the open must fail on its first
-        probe and tear the handle down, leaving retries to the search: probing again on the same open cannot
-        connect to a canned reply, and it only stretches every failed open."""
-        fake = Wedged()
+    def test_a_reader_answering_in_zero_frames_fails_its_open_at_once(self):
+        """Nothing it sends matches a request, so the open fails on its first probe and lets the reader go,
+        leaving retries to the search."""
+        fake = ZeroFrames()
         with self.assertRaises(usb_ccid.UsbError) as raised:
             usb_ccid.CcidReader(self.device, fake).open()
         self.assertIsInstance(raised.exception, usb_ccid.UsbTimeout)
@@ -330,9 +326,7 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(fake.closed, 1)
 
     def test_a_frame_answering_another_request_is_not_taken_for_ours(self):
-        """The sequence alone is not proof that a frame is a reply: the same bSeq rode on the wedged reader's
-        canned answer to a request nobody sent, so a reply must be of the kind the request's answer takes before
-        it is acted on."""
+        """A frame that carries our bSeq but is not of the kind the request's answer takes is never acted on."""
         fake = WrongKind()
         slot = usb_ccid.CcidSlot(fake, self.device.interfaces[0], 0)
         with self.assertRaises(usb_ccid.UsbTimeout):

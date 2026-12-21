@@ -16,12 +16,11 @@
 # way, so its MIFARE reads go through the PN532 directly.
 #
 # Each slot keeps its own CCID sequence, and an exchange reads until the
-# reply matching its request arrives or a transfer runs out of TIMEOUT_MS,
-# so a late answer to an earlier request never ends one. An ACR1552U whose
-# firmware has wedged answers every frame with an all-zero canned frame,
-# which matches no request; its exchanges then fail, vo_usb_tag_reader
-# opens the reader again, and the card on it is read once the reader
-# answers for real.
+# reply matching its request arrives, a transfer runs out of TIMEOUT_MS, or
+# 64 reads have passed, so a late answer to an earlier request never ends
+# one. A frame that matches no request is passed over; when nothing else
+# comes, the read times out, the open fails, and vo_usb_tag_reader tries
+# the reader again.
 #
 # Nothing here imports Klipper. vo_usb_tag_reader runs it on a thread of its
 # own; each call blocks on a USB transfer of at most TIMEOUT_MS.
