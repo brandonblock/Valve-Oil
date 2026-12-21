@@ -452,14 +452,16 @@ class CcidReader:
         self.slots, self.present, self.misses, self.buzzer = [], {}, {}, None
 
     def poll(self):
+        # By the slot and not its number: each of an ACR1552U's two CCID interfaces has a slot numbered 0, and
+        # one slot's polls must not count for the other's.
         for slot in self.slots:
             if slot.icc_status() == ICC_ABSENT:
-                self.misses[slot.slot] = self.misses.get(slot.slot, 0) + 1
-                if self.misses[slot.slot] >= REMOVAL_MISSES:
-                    self.present.pop(slot.slot, None)
+                self.misses[slot] = self.misses.get(slot, 0) + 1
+                if self.misses[slot] >= REMOVAL_MISSES:
+                    self.present.pop(slot, None)
                 continue
-            self.misses[slot.slot] = 0
-            if self.present.get(slot.slot):
+            self.misses[slot] = 0
+            if self.present.get(slot):
                 continue  # the card already read
             atr = slot.power_on()
             if atr is None:
@@ -468,7 +470,7 @@ class CcidReader:
             session = CcidSession(slot, sak) if contactless else None
             if session is None or not session.uid:
                 # A contact card in a combined reader, an ISO 15693 tag, or no UID: not read.
-                self.present[slot.slot] = True
+                self.present[slot] = True
                 slot.power_off()
                 continue
             return session
@@ -478,7 +480,7 @@ class CcidReader:
         """End SESSION's read. A card read to the end isn't read again until it is taken away; one that left
         mid-read is read again when it comes back."""
         session.slot.power_off()
-        self.present[session.slot.slot] = complete
+        self.present[session.slot] = complete
         if self.buzzer is not None:
             with contextlib.suppress(UsbError):
                 self.buzzer.escape(ACR122U_BEEP_DONE if complete else ACR122U_BEEP_TOO_SOON)

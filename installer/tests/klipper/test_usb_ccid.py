@@ -194,6 +194,20 @@ class SlowReplies(FakeCcid):
         return reply
 
 
+class WithSam(FakeCcid):
+    """An ACR1552U's second CCID interface, its SAM slot: a contact card is always present there and inactive, and
+    the interface numbers its slot 0 as the first one does."""
+
+    def bulk_write(self, endpoint, data, timeout_ms=1000):
+        if endpoint != 0x03:
+            return super().bulk_write(endpoint, data, timeout_ms)
+        self.writes += 1
+        kind, _, slot, seq = struct.unpack_from("<BIBB", data)
+        status, payload, reply_kind = {0x65: (1, b"", 0x81), 0x62: (0, b"\x3b\x00", 0x80), 0x63: (1, b"", 0x81)}[kind]
+        self.reply = struct.pack("<BIBBBBB", reply_kind, len(payload), slot, seq, status, 0, 0) + payload
+        return len(data)
+
+
 class ZeroFrames(FakeCcid):
     """A reader that answers every frame with ten zero bytes (bMessageType 0x00, bSeq 0x00), whatever was sent and
     whatever sequence it carried, and then has nothing to send."""
@@ -300,6 +314,20 @@ class ReaderTest(unittest.TestCase):
         fake = FakeCcid(Tag("ntag", bytes(64)))
         reader = self.reader(fake)
         reader.finish(reader.poll(), False)
+        self.assertIsNotNone(reader.poll())
+
+    def test_a_card_taken_off_is_read_again_beside_a_slot_that_always_has_one(self):
+        """An ACR1552U's two CCID interfaces each number their slot 0, and its SAM slot always reports a card. The
+        first slot's polls alone must count a card as taken away, or the next one put on is never read."""
+        self.device.interfaces.append(
+            usb_ccid.UsbInterface(1, usb_ccid.CCID_CLASS, [(0x03, "bulk", 64), (0x83, "bulk", 64)], []))
+        fake = WithSam(Tag("ntag", bytes(range(64))))
+        reader = self.reader(fake)
+        reader.finish(reader.poll(), True)
+        tag, fake.tag = fake.tag, None
+        self.assertIsNone(reader.poll())
+        self.assertIsNone(reader.poll())  # two polls without it: taken away
+        fake.tag = tag
         self.assertIsNotNone(reader.poll())
 
     def test_every_open_probes_at_sequence_one(self):
