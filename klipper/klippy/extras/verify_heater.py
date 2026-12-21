@@ -49,7 +49,7 @@ class HeaterCheck:
     def check_event(self, eventtime):
         heater_bed = self.printer.lookup_object('heater_bed')
         temp, target = self.heater.get_temp(eventtime)
-        if not (math.isfinite(temp) and math.isfinite(target)):
+        if math.isnan(temp) or math.isnan(target):
             # Valve Oil: every check below compares with one of these, and a
             # NaN would keep each from ever failing
             if self.is_box_heater:

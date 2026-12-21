@@ -51,12 +51,15 @@ def _parse_axis(gcmd, raw_axis):
         dir_x = float(dirs[0].strip())
         dir_y = float(dirs[1].strip())
         dir_z = float(dirs[2].strip()) if len(dirs) == 3 else 0.
-        if not math.isfinite(dir_x + dir_y + dir_z):
-            raise ValueError("not a finite number")
     except ValueError:
         raise gcmd.error(
                 "Unable to parse axis direction '%s'" % (raw_axis,))
-    return TestAxis(vib_dir=(dir_x, dir_y, dir_z))
+    axis = TestAxis(vib_dir=(dir_x, dir_y, dir_z))
+    if any(map(math.isnan, axis.get_dir())):
+        # Valve Oil: a NaN, or an infinity, whose unit vector is one
+        raise gcmd.error(
+                "Unable to parse axis direction '%s'" % (raw_axis,))
+    return axis
 
 class VibrationPulseTestGenerator:
     def __init__(self, config):
@@ -373,17 +376,10 @@ class ResonanceTestExecutor:
             toolhead.move([X + decel_X, Y + decel_Y, Z + decel_Z] + tpos[3:],
                           abs(last_v))
         # Restore the original acceleration values
-        # Valve Oil: printer.cfg's limits can be infinite, which no command
-        # takes, so those are set on the toolhead
-        limits = (old_max_velocity, old_max_accel)
-        toolhead.set_max_velocities(
-            *[v if math.isinf(v) else None for v in limits], None, None)
-        script = "SET_VELOCITY_LIMIT" + "".join(
-            [" %s=%.3f" % (name, v)
-             for name, v in zip(("VELOCITY", "ACCEL"), limits)
-             if not math.isinf(v)])
         self.gcode.run_script_from_command(
-            script + " MINIMUM_CRUISE_RATIO=%.3f" % (old_minimum_cruise_ratio,))
+            ("SET_VELOCITY_LIMIT VELOCITY=%.3f ACCEL=%.3f"
+             + " MINIMUM_CRUISE_RATIO=%.3f") % (old_max_velocity, old_max_accel,
+                                                old_minimum_cruise_ratio))
         # Restore input shaper if it was disabled for resonance testing
         if input_shaper is not None:
             input_shaper.enable_shaping()

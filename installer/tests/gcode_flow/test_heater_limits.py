@@ -75,12 +75,20 @@ class HeaterLimitTests(checks.FlowTestCase):
                 printer = self.printer(printer_id)
                 for heater in (*LIMITS[printer_id], "heater_box1"):
                     printer.command("SET_HEATER_TEMPERATURE HEATER=%s TARGET=40" % (heater,))
-                    for value in ("nan", "inf", "1e999"):
-                        with self.assertRaises(printer.gcode.error):
-                            printer.command("SET_HEATER_TEMPERATURE HEATER=%s TARGET=%s" % (heater, value))
+                    with self.assertRaises(printer.gcode.error):
+                        printer.command("SET_HEATER_TEMPERATURE HEATER=%s TARGET=nan" % (heater,))
                     name = heater if heater in ("extruder", "heater_bed") else "heater_generic " + heater
                     self.assertEqual(printer.status(name)["target"], 40.)
                 self.assertFalse(printer.is_shutdown())
+
+    def test_an_infinite_target_heats_to_the_limit(self):
+        """Infinity is above the limit like any other high target, so a print asking for it carries on."""
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+                printer.command("SET_HEATER_TEMPERATURE HEATER=extruder TARGET=inf")
+                checks.assert_no_errors(self, printer)
+                self.assertEqual(printer.status("extruder")["target"], LIMITS[printer_id]["extruder"])
 
     def test_a_print_asking_for_too_much_heats_to_the_limit_and_carries_on(self):
         """A print file's hotter bed and nozzle heat to the limit, and the slicer pack's filament-change wait for a

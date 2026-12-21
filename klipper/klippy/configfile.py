@@ -15,8 +15,7 @@ error = configparser.Error
 class sentinel:
     pass
 
-# Valve Oil: a NaN passes every limit an option is checked against. Infinity
-# doesn't, and loads where the option's limits allow it.
+# Valve Oil: a NaN passes every limit an option is checked against
 def _float_not_nan(value):
     value = float(value)
     if math.isnan(value):

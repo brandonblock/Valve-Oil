@@ -175,7 +175,7 @@ class Heater:
             self.target_temp = 0.
         return old_control
     def alter_target(self, target_temp):
-        if not math.isfinite(target_temp):
+        if math.isnan(target_temp):
             target_temp = 0.
         if target_temp:
             target_temp = max(self.min_temp, min(self.max_temp, target_temp))

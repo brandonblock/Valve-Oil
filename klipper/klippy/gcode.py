@@ -90,9 +90,9 @@ class GCodeCommand:
             return default
         try:
             value = parser(value)
-            if parser is float and not math.isfinite(value):
+            if parser is float and math.isnan(value):
                 # Valve Oil: a NaN passes every limit below
-                raise ValueError("not a finite number")
+                raise ValueError("not a number")
         except:
             raise self.error("Error on '%s': unable to parse %s"
                              % (self._commandline, value))

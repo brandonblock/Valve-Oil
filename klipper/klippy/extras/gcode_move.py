@@ -5,9 +5,6 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import logging, math
 
-INFINITY = float('inf')
-isfinite = math.isfinite
-
 class GCodeMove:
     def __init__(self, config):
         self.printer = printer = config.get_printer()
@@ -177,13 +174,16 @@ class GCodeMove:
                 else:
                     # value relative to base coordinate position
                     last_position[pos] = v + self.base_position[pos]
-            if moves and not isfinite(sum(last_position)):
-                # Valve Oil: checked once a move, rather than for each axis.
-                # The error puts last_position back at the toolhead's.
-                raise ValueError("not a finite position")
+            if moves:
+                # Valve Oil: a NaN is looked for once a move, rather than in
+                # each axis; opposite infinities also add up to one. The
+                # error puts last_position back at the toolhead's.
+                total = sum(last_position)
+                if total != total and any(map(math.isnan, last_position)):
+                    raise ValueError("not a position")
             if gcode_speed is not None:
                 gcode_speed = float(gcode_speed)
-                if not 0. < gcode_speed < INFINITY:
+                if not gcode_speed > 0.:
                     raise gcmd.error("Invalid speed in '%s'"
                                      % (gcmd.get_commandline(),))
                 self.speed = gcode_speed * self.speed_factor

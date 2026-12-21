@@ -1,9 +1,11 @@
-"""Valve Oil's Klipper never takes a number that isn't finite as a heater target, a heater's output, or a move, and one
-heaters.py gives each printer QIDI's soft start.
+"""Valve Oil's Klipper never takes a NaN as a heater target, a heater's output, or a move, and one heaters.py gives each
+printer QIDI's soft start.
 
 Every comparison with a NaN is false, so SET_HEATER_TEMPERATURE TARGET=nan passed each range check, the PID's clamp
 turned it into full power, and verify_heater's error became a NaN that never reached its limit. The heater then stayed
-at full power with nothing left to stop it but the sensor's own maximum."""
+at full power with nothing left to stop it but the sensor's own maximum.
+
+Infinity compares as a number does, so the limits already hold it, and refusing it could end a print that ran before."""
 from __future__ import annotations
 
 import configparser
@@ -20,7 +22,8 @@ STOCK = REPO_ROOT / "installer/stock"
 NAN, INF = float("nan"), float("inf")
 NOT_FINITE = (NAN, INF, -INF)
 # As G-code or a config can write them. 1e999 is past what a float holds, so it reads as infinity.
-NOT_FINITE_TEXT = ("nan", "NaN", "-nan", "inf", "-inf", "infinity", "1e999", "9" * 400)
+NAN_TEXT = ("nan", "NaN", "-nan")
+INFINITE_TEXT = ("inf", "-inf", "infinity", "1e999", "9" * 400)
 
 gcode = load_source("vo_test_heaters_gcode", KLIPPY / "gcode.py")
 configfile = load_source("vo_test_heaters_configfile", KLIPPY / "configfile.py")
@@ -30,7 +33,14 @@ gcode_move = load_source("vo_test_heaters_gcode_move", KLIPPY / "extras/gcode_mo
 extruder = load_source("vo_test_heaters_extruder", KLIPPY / "kinematics/extruder.py",
                        stand_ins={"stepper": types.ModuleType("stepper"), "chelper": types.ModuleType("chelper")})
 heater_limits = load_extra("heater_limits", "vo_test_heaters_limits")
-accel_capture = load_extra("accel_capture", "vo_test_heaters_accel_capture")
+bed_mesh = load_source("vo_test_heaters_extras.bed_mesh", KLIPPY / "extras/bed_mesh.py", stand_ins={
+    "vo_test_heaters_extras": types.SimpleNamespace(probe=None),
+    "vo_test_heaters_extras.probe": types.ModuleType("probe")})
+resonance_tester = load_source("vo_test_heaters_extras.resonance_tester", KLIPPY / "extras/resonance_tester.py",
+                               stand_ins={
+    "chelper": types.ModuleType("chelper"), "vo_klippy": types.ModuleType("vo_klippy"), "toolhead": toolhead,
+    "vo_test_heaters_extras": types.SimpleNamespace(shaper_calibrate=None),
+    "vo_test_heaters_extras.shaper_calibrate": types.ModuleType("shaper_calibrate")})
 
 
 def command(line):
@@ -142,18 +152,45 @@ class Printer:
         return given
 
 
-class NonFiniteTargetTest(unittest.TestCase):
-    def test_a_command_with_a_value_that_is_not_finite_is_an_ordinary_error(self) -> None:
+class TargetTest(unittest.TestCase):
+    def test_a_command_with_a_nan_is_an_ordinary_error(self) -> None:
         printer = Printer()
         printer.heater.set_temp(200.)
-        for text in NOT_FINITE_TEXT:
-            with self.subTest(text=text[:12]):
-                with self.assertRaises(gcode.CommandError):
+        for text in NAN_TEXT:
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(gcode.CommandError, "unable to parse"):
                     printer.heater.cmd_SET_HEATER_TEMPERATURE(command(f"SET_HEATER_TEMPERATURE TARGET={text}"))
                 with self.assertRaises(gcode.CommandError):
                     command(f"M221 S={text}").get_float("S", 100., above=0.)
+                for coord in (f"{text},10", f"10,{text}"):
+                    with self.assertRaises(gcode.CommandError):
+                        bed_mesh.parse_gcmd_coord(command(f"BED_MESH_CALIBRATE MESH_MIN={coord}"), "MESH_MIN")
         self.assertEqual(printer.heater.target_temp, 200.)
         self.assertFalse(printer.is_shutdown())
+
+    def test_a_resonance_test_along_no_direction_is_an_ordinary_error(self) -> None:
+        """Infinity over infinity is a NaN, so an infinite component gives no direction to move in either."""
+        for text in NAN_TEXT + INFINITE_TEXT:
+            for axis in (f"{text},1", f"1,{text}", f"1,0,{text}"):
+                with self.subTest(axis=axis[:12]), self.assertRaisesRegex(gcode.CommandError, "axis direction"):
+                    resonance_tester._parse_axis(command("TEST_RESONANCES"), axis)
+        self.assertEqual(resonance_tester._parse_axis(command("TEST_RESONANCES"), "0,2").get_dir(), [0., 1., 0.])
+
+    def test_a_command_takes_infinity_within_its_own_limits(self) -> None:
+        for text in INFINITE_TEXT:
+            value = float(text)
+            with self.subTest(text=text[:12]):
+                gcmd = command(f"SET_VELOCITY_LIMIT ACCEL={text}")
+                self.assertEqual(gcmd.get_float("ACCEL"), value)
+                if value > 0.:
+                    self.assertEqual(gcmd.get_float("ACCEL", None, above=0.), value)
+                else:
+                    with self.assertRaisesRegex(gcode.CommandError, "must be above"):
+                        gcmd.get_float("ACCEL", None, above=0.)
+                with self.assertRaisesRegex(gcode.CommandError, "must"):
+                    gcmd.get_float("ACCEL", None, minval=0., below=1.)
+                self.assertEqual(bed_mesh.parse_gcmd_coord(command(f"BED_MESH_CALIBRATE MESH_MIN={text},10"),
+                                                           "MESH_MIN"), (value, 10.))
 
     def test_defaults_that_are_not_finite_still_work(self) -> None:
         """TEMPERATURE_WAIT's MINIMUM and MAXIMUM default to infinities in Klipper's code."""
@@ -172,7 +209,7 @@ class NonFiniteTargetTest(unittest.TestCase):
             section.read_dict({"part": {"one": text, "list": f"1.0, {text}"}})
             return configfile.ConfigWrapper(None, section, {}, "part")
 
-        for text in NOT_FINITE_TEXT:
+        for text in NAN_TEXT + INFINITE_TEXT:
             with self.subTest(text=text[:12]):
                 part, value = config(text), float(text)
                 if math.isnan(value):
@@ -187,51 +224,47 @@ class NonFiniteTargetTest(unittest.TestCase):
                     with self.assertRaisesRegex(configparser.Error, "'one' in section 'part' must"):
                         part.getfloat("one", **limits)
 
-    def test_a_measurement_puts_back_an_infinite_speed_limit_from_the_config(self) -> None:
-        """SET_VELOCITY_LIMIT refuses infinity, and refusing it would lose the other limits sent with it."""
-        head = object.__new__(toolhead.ToolHead)
-        head.max_velocity, head.max_accel, head.max_accel_cap = INF, 10000., 20000.
-        head.square_corner_velocity, head.min_cruise_ratio = 5., .5
-        head.get_status = lambda eventtime: {"max_velocity": head.max_velocity, "max_accel": head.max_accel,
-                                             "minimum_cruise_ratio": head.min_cruise_ratio,
-                                             "square_corner_velocity": head.square_corner_velocity}
-
-        def run_script(script):
-            gcmd = command(script)
-            head.set_max_velocities(*[gcmd.get_float(name, None) for name in (
-                "VELOCITY", "ACCEL", "SQUARE_CORNER_VELOCITY", "MINIMUM_CRUISE_RATIO")])
-
-        printer = Printer()
-        printer.objects.update(toolhead=head, gcode=types.SimpleNamespace(run_script_from_command=run_script))
-        limits = accel_capture.Limits(printer, False, "test")
-        limits.set(500., scv=1.)
-        head.set_max_velocities(100., None, None, None)
-        limits.restore()
-        self.assertEqual((head.max_velocity, head.max_accel, head.square_corner_velocity, head.min_cruise_ratio),
-                         (INF, 10000., 5., .5))
-
-    def test_code_setting_a_target_that_is_not_finite_is_refused(self) -> None:
+    def test_code_setting_a_nan_target_is_refused(self) -> None:
         """QIDI's modules and Valve Oil's call set_temp themselves, through the limit when the heater has one."""
         printer = Printer()
         limited = heater_limits.Limit(printer, "extruder", 370., printer.heater.set_temp)
         passed_on = []
         for set_temp in (printer.heater.set_temp, limited,
                          heater_limits.Limit(printer, "extruder", 370., passed_on.append)):
-            for value in NOT_FINITE:
-                with self.assertRaises(gcode.CommandError):
-                    set_temp(value)
+            with self.assertRaises(gcode.CommandError):
+                set_temp(NAN)
         self.assertEqual((printer.heater.target_temp, passed_on), (0., []))
-        limited(200.)
-        self.assertEqual(printer.heater.target_temp, 200.)
-        limited(400.)
-        self.assertEqual(printer.heater.target_temp, 370.)
         # PID_CALIBRATE moves the target itself.
-        for value in NOT_FINITE:
-            printer.heater.alter_target(value)
-            self.assertEqual(printer.heater.target_temp, 0.)
+        printer.heater.alter_target(200.)
+        printer.heater.alter_target(NAN)
+        self.assertEqual(printer.heater.target_temp, 0.)
+
+    def test_an_infinite_target_meets_the_same_limits_as_any_other(self) -> None:
+        printer = Printer()
+        limited = heater_limits.Limit(printer, "extruder", 370., printer.heater.set_temp)
+        for value in (400., INF):
+            limited(200.)
+            limited(value)
+            self.assertEqual(printer.heater.target_temp, 370.)
+        for value in (INF, -INF):
+            with self.assertRaisesRegex(gcode.CommandError, "out of range"):
+                printer.heater.set_temp(value)
+        self.assertEqual(printer.heater.target_temp, 370.)
+        printer.heater.alter_target(INF)
+        self.assertEqual(printer.heater.target_temp, printer.heater.max_temp)
+
+    def test_the_chambers_bed_request_with_an_infinite_offset_heats_the_bed_to_its_limit(self) -> None:
+        """heat_with_heater_bed_tem_add can be inf in printer.cfg, and a print's chamber heat must not fail on it."""
+        printer, bed = Printer("heater_generic chamber"), Printer("heater_bed").heater
+        printer.pheaters.heaters["heater_bed"] = bed
+        bed.set_temp = heater_limits.Limit(printer, "heater_bed", 120., bed.set_temp)
+        printer.heater.heat_with_heater_bed, printer.heater.heat_with_heater_bed_tem_add = True, INF
+        gcmd = command("SET_HEATER_TEMPERATURE TARGET=60")
+        printer.heater.cmd_SET_HEATER_TEMPERATURE(gcmd)
+        self.assertEqual((printer.heater.target_temp, bed.target_temp), (60., 120.))
 
 
-class NonFiniteControlTest(unittest.TestCase):
+class ControlTest(unittest.TestCase):
     def test_a_target_that_is_not_a_number_turns_the_heater_off(self) -> None:
         printer = Printer()
         printer.heater.set_temp(200.)
@@ -271,15 +304,15 @@ class NonFiniteControlTest(unittest.TestCase):
             self.assertEqual(given, [0.])
 
 
-class NonFiniteVerifyTest(unittest.TestCase):
+class VerifyTest(unittest.TestCase):
     def run_check(self, printer, seconds):
         for _ in range(seconds):
             printer.reactor.now += 1.
             if printer.check.check_event(printer.reactor.now) == NEVER:
                 return
 
-    def test_a_temperature_or_target_that_is_not_finite_is_a_fault(self) -> None:
-        for temp, target in ((NAN, 200.), (200., NAN), (INF, 200.), (200., INF), (NAN, 0.)):
+    def test_a_nan_temperature_or_target_is_a_fault(self) -> None:
+        for temp, target in ((NAN, 200.), (200., NAN), (NAN, 0.)):
             with self.subTest(temp=temp, target=target):
                 printer = Printer()
                 printer.heater.get_temp = lambda eventtime: (temp, target)
@@ -310,7 +343,7 @@ class NonFiniteVerifyTest(unittest.TestCase):
         self.assertEqual(len([line for line in printer.console if "QDE_005_001" in line]), 1)
 
 
-class NonFiniteMoveTest(unittest.TestCase):
+class MoveTest(unittest.TestCase):
     def g1(self, **params):
         """A G1 from X10 Y10 Z10 with these words, and what reached the toolhead."""
         moves = []
@@ -325,14 +358,20 @@ class NonFiniteMoveTest(unittest.TestCase):
         move.cmd_G1(gcmd)
         return moves
 
-    def test_a_g1_word_that_is_not_finite_is_an_ordinary_error(self) -> None:
+    def test_a_nan_g1_word_is_an_ordinary_error(self) -> None:
         self.assertEqual(self.g1(X="12", E=".5", F="600"), [([12., 10., 10., .5], 10.)])
         for word in "XYZEF":
-            for text in NOT_FINITE_TEXT:
-                with self.subTest(word=word, text=text[:12]), self.assertRaises(gcode.CommandError):
+            for text in NAN_TEXT:
+                with self.subTest(word=word, text=text), self.assertRaises(gcode.CommandError):
                     self.g1(**{"X": "12", "E": ".5", word: text})
 
-    def test_a_move_that_is_not_finite_never_reaches_the_lookahead(self) -> None:
+    def test_an_infinite_g1_word_goes_on_to_the_same_limits_as_any_other(self) -> None:
+        """The toolhead holds the speed to max_velocity, and the kinematics refuse the position unless the move is in
+        an excluded part, which drops it."""
+        self.assertEqual(self.g1(X="12", F="9" * 400), [([12., 10., 10., 0.], INF)])
+        self.assertEqual(self.g1(X="9" * 400, Y="-" + "9" * 400), [([INF, -INF, 10., 0.], 25.)])
+
+    def test_a_nan_move_never_reaches_the_lookahead(self) -> None:
         """Every move is a toolhead Move, whichever module makes it. An infinite one is past every axis limit, so the
         kinematics refuse it; no limit refuses a NaN."""
         head = types.SimpleNamespace(max_accel=10000., junction_deviation=.01, max_velocity=600., mcr_pseudo_accel=5000.,

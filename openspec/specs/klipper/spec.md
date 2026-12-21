@@ -60,7 +60,10 @@ Valve Oil's configuration SHALL hold every heater's target, however it is set, t
 #### Scenario: A setting that isn't a number
 - **WHEN** `printer.cfg` sets a numeric option to `nan`
 - **THEN** Klipper stops with an error that names the option
-- **AND** an option set to `inf` loads where the option's own limits allow it
+
+#### Scenario: An infinite value
+- **WHEN** a command or `printer.cfg` gives a number as `inf`, such as `SET_VELOCITY_LIMIT ACCEL=inf`
+- **THEN** it meets the same limits as any other number, and is taken where they allow it
 
 #### Scenario: A reading that isn't a number
 - **WHEN** a heated heater's sensor gives a reading that isn't a finite number

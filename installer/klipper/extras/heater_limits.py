@@ -75,11 +75,10 @@ class Limit:
         self.warned = None
 
     def __call__(self, degrees):
-        if not math.isfinite(degrees):
-            # A NaN isn't above the limit, and an infinite target isn't a
-            # request for the limit.
+        if math.isnan(degrees):
+            # It isn't above the limit, as it isn't above anything.
             raise self.printer.command_error(
-                "The %s target %s isn't a temperature." % (self.name, degrees))
+                "The %s target isn't a number." % (self.name,))
         if degrees > self.limit:
             if degrees != self.warned:
                 self.warned = degrees

@@ -17,7 +17,6 @@ import datetime
 import itertools
 import json
 import logging
-import math
 import os
 import queue
 import shutil
@@ -363,19 +362,10 @@ class Limits:
         names = (("VELOCITY", 'max_velocity'), ("ACCEL", 'max_accel'),
                  ("MINIMUM_CRUISE_RATIO", 'minimum_cruise_ratio'),
                  ("SQUARE_CORNER_VELOCITY", 'square_corner_velocity'))
-        # printer.cfg's limits can be infinite, which no command takes, so
-        # those are set on the toolhead.
-        infinite = {key: value for key, value in self.saved.items()
-                    if math.isinf(value)}
         script = "SET_VELOCITY_LIMIT" + "".join(
             " %s=%.3f" % (param, self.saved[key])
-            for param, key in names
-            if key in self.saved and key not in infinite)
+            for param, key in names if key in self.saved)
         try:
-            if infinite:
-                self.printer.lookup_object('toolhead').set_max_velocities(
-                    infinite.get('max_velocity'), infinite.get('max_accel'),
-                    infinite.get('square_corner_velocity'), None)
             self.gcode.run_script_from_command(script)
         except Exception:
             logging.exception("%s: restoring %s failed", self.owner, script)
