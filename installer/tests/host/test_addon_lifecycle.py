@@ -661,5 +661,43 @@ class AddonPrinterStateTests(unittest.TestCase):
                 self.assertIn(expected, out.getvalue())
 
 
+
+class StoppedForMemoryTests(unittest.TestCase):
+    def test_the_update_check_starts_addons_an_install_left_stopped_once_no_print_runs(self) -> None:
+        """An install the kernel stops partway, as #837's were, leaves the add-ons it stopped for memory stopped
+        (host_memory.py). The update check starts them, but not during a print, which needs the memory and CPU an
+        add-on takes to start."""
+        from installer.runtime import addons_cli, auto_update, update_check
+        from installer.runtime.auto_update import AutoUpdateRunResult
+        from installer.runtime.cli import resolve_runtime_paths
+        from installer.runtime.valve_oil_status import Blocker
+        from installer.tests.helpers import REPO_ROOT
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name) / "root"
+        (root / "etc/systemd/system").mkdir(parents=True)
+        host = FakeHost(root)
+        code = root / PATHS.code.lstrip("/")
+        code.mkdir(parents=True)
+        (code / addons.MARKER).write_text(json.dumps({"id": ADDON.id}), encoding="utf-8")
+        record = root / addons.ROOT.lstrip("/") / addons.STOPPED_FOR_MEMORY
+        record.write_text(json.dumps({"stopped": [ADDON.id]}), encoding="utf-8")
+        paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ={"VO_PRINTER_DATA_ROOT": tmp.name})
+        reporter = mock.Mock()
+        for blockers, started in (((Blocker.of("printing"),), False), ((Blocker.of("heaters_on"),), True)):
+            with self.subTest(blockers=blockers), \
+                    mock.patch.object(update_check, "installed", return_value=True), \
+                    mock.patch.object(update_check, "discover", return_value=mock.Mock(printer_blockers=blockers)), \
+                    mock.patch.object(update_check, "publish"), \
+                    mock.patch.object(auto_update.update_folder, "restore_for_run"), \
+                    mock.patch.object(auto_update, "_installation_requires_reconciliation", return_value=False):
+                result = auto_update.run_auto_update_check(
+                    paths=paths, reporter=reporter, environ={addons_cli.SYSTEM_ROOT_ENV: str(root)}, run=host,
+                    enrolled=False, latest=("a" * 64, "99.1.1.1"))
+                self.assertIsInstance(result, AutoUpdateRunResult)
+                self.assertEqual(["systemctl", "start", ADDON.unit] in host.commands, started)
+                self.assertEqual(record.exists(), not started)
+
 if __name__ == "__main__":
     unittest.main()

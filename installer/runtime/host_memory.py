@@ -6,19 +6,27 @@ System changes. That printer had 175 to 194 MB of available memory and free swap
 boot a day earlier went through with 226 MB, using about 120 MB of it. Free zram swap counts for less than it says once
 the kernel holds that much, since the compressed pages take memory too. Restarting the printer frees what the kernel
 holds.
+
+Issue #848's Q2, whose kernel is built without swap, had 192 MB available five minutes after a restart, with
+OctoEverywhere and OctoApp holding about 70 MB, and earlier updates on it had gone through with 46 MB left at their
+lowest. So free swap counts at half, as its compressed pages take memory too, and an install needs 120 MB, about what
+#837's update used. Around #837's stopped updates that printer had 29 to 42 MB available and 145 to 153 MB of free
+swap, 102 to 118 MB counted that way, and 61 and 165 MB, 143 MB, before the one that went through. An install short of
+it first stops the add-ons that can wait (addons.MEMORY_STOPPABLE) and counts again.
 """
 from __future__ import annotations
 
 import errno
 import os
 from pathlib import Path
+from typing import Callable
 
 from .errors import NotEnoughMemoryError
 
 MEMINFO = Path("/proc/meminfo")
 KMSG = Path("/dev/kmsg")
-# Below this much available memory and free swap an install doesn't start (see the module's docstring).
-REQUIRED_KB = 200 * 1024
+# Below this much available memory and half the free swap an install doesn't start (see the module's docstring).
+REQUIRED_KB = 120 * 1024
 # The kernel's log holds at most a few hundred kilobytes; past this the read stops.
 MAX_KMSG_RECORDS = 20000
 # The kernel's timestamps and time.monotonic() run from the same start, but a record is stamped as it is written.
@@ -26,7 +34,7 @@ KMSG_SLACK_SECONDS = 5.0
 
 
 def free_kb() -> int | None:
-    """MemAvailable plus SwapFree in kB, or None when /proc/meminfo can't be read or lacks MemAvailable."""
+    """MemAvailable plus half of SwapFree in kB, or None when /proc/meminfo can't be read or lacks MemAvailable."""
     try:
         text = MEMINFO.read_text(encoding="ascii", errors="replace")
     except OSError:
@@ -39,13 +47,16 @@ def free_kb() -> int | None:
             fields[name.strip()] = int(value[0])
     if "MemAvailable" not in fields:
         return None
-    return fields["MemAvailable"] + fields.get("SwapFree", 0)
+    return fields["MemAvailable"] + fields.get("SwapFree", 0) // 2
 
 
-def ensure_enough_memory() -> int | None:
-    """The memory free for the install in kB; raises NotEnoughMemoryError below REQUIRED_KB. A printer whose memory
-    can't be read goes on."""
+def ensure_enough_memory(make_room: Callable[[], bool] = lambda: False) -> int | None:
+    """The memory free for the install in kB; raises NotEnoughMemoryError below REQUIRED_KB. Below it, make_room is
+    called first, and memory is counted again when it says it freed some. A printer whose memory can't be read goes
+    on."""
     free = free_kb()
+    if free is not None and free < REQUIRED_KB and make_room():
+        free = free_kb()
     if free is not None and free < REQUIRED_KB:
         raise NotEnoughMemoryError(free_mb=free // 1024, required_mb=REQUIRED_KB // 1024)
     return free

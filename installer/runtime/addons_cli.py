@@ -149,6 +149,36 @@ def maybe_update_installed_addons(*, paths: RuntimePaths, manifest, reporter, in
         reporter.line(f"Warning: add-on not updated. {failure}")
 
 
+def stop_addons_for_memory(*, paths: RuntimePaths, reporter, input_stream, environ: dict[str, str], run) -> bool:
+    """For an install short of memory: stop the add-ons that can wait until it ends. Whether any stopped."""
+    root = Path(environ.get(SYSTEM_ROOT_ENV, "/"))
+    if not _host_allowed(paths, environ) or not any(addons.read_marker(addon_id, root=root) is not None
+                                                    for addon_id in addons.MEMORY_STOPPABLE):
+        return False
+    try:
+        sudo_password = authenticate_sudo(run=run, environ=environ, reporter=reporter, input_stream=input_stream)
+    except SudoError:
+        return False
+    return bool(addons.stop_for_memory(root=root, sudo_password=sudo_password, run=run, status=reporter.status))
+
+
+def start_addons_stopped_for_memory(*, paths: RuntimePaths, reporter, input_stream, environ: dict[str, str],
+                                    run) -> None:
+    """Start the add-ons an install stopped for memory, this one or one that was stopped partway; failures only warn."""
+    root = Path(environ.get(SYSTEM_ROOT_ENV, "/"))
+    if not _host_allowed(paths, environ) or not addons.stopped_for_memory(root=root):
+        return
+    try:
+        sudo_password = authenticate_sudo(run=run, environ=environ, reporter=reporter, input_stream=input_stream)
+    except SudoError:
+        reporter.line("Warning: add-ons stopped for the update were not started because sudo failed; restart the "
+                      "printer to start them.")
+        return
+    for failure in addons.start_stopped_for_memory(root=root, sudo_password=sudo_password, run=run,
+                                                   status=reporter.status):
+        reporter.line(f"Warning: add-on not started. {failure}")
+
+
 def maybe_remove_addons(*, paths: RuntimePaths, reporter, input_stream, environ: dict[str, str], run) -> None:
     """Uninstall removes every package-owned add-on; failures only warn."""
     root = Path(environ.get(SYSTEM_ROOT_ENV, "/"))
