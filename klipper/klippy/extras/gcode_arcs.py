@@ -23,12 +23,21 @@ Y_AXIS = 1
 Z_AXIS = 2
 E_AXIS = 3
 
+# Valve Oil: how far, in mm, a line may be off the arc it stands for. Slicers
+# follow curves this closely without arcs (OrcaSlicer's resolution is 0.012).
+MAX_ARC_ERROR = 0.0125
+# Closer than this, in mm, is rounding. G-code positions carry the rounding
+# of the offsets they're worked out from.
+ROUNDING = 0.000001
+
 
 class ArcSupport:
 
     def __init__(self, config):
         self.printer = config.get_printer()
-        self.mm_per_arc_segment = config.getfloat('resolution', 1., above=0.0)
+        # Valve Oil: every stock printer.cfg sets this chord length. It's read
+        # so the config loads, and MAX_ARC_ERROR sets the chords instead.
+        config.getfloat('resolution', 1., above=0.0)
 
         self.gcode_move = self.printer.load_object(config, 'gcode_move')
         self.gcode = self.printer.lookup_object('gcode')
@@ -97,15 +106,14 @@ class ArcSupport:
     # https://github.com/MarlinFirmware/Marlin
     #
     # The arc is approximated by generating many small linear segments.
-    # The length of each segment is configured in MM_PER_ARC_SEGMENT
-    # Arcs smaller then this value, will be a Line only
+    # Valve Oil: each segment turns as far as MAX_ARC_ERROR allows, up to a
+    # quarter turn. Segments get longer with the radius, so an arc within the
+    # printer's reach has a few hundred at most.
     #
     # alpha and beta axes are the current plane, helical axis is linear travel
     def planArc(self, currentPos, targetPos, offset, clockwise,
                 gcmd, absolut_extrude,
                 alpha_axis, beta_axis, helical_axis):
-        # todo: sometimes produces full circles
-
         # Radius vector from center to current location
         r_P = -offset[0]
         r_Q = -offset[1]
@@ -115,30 +123,31 @@ class ArcSupport:
         center_Q = currentPos[beta_axis] - r_Q
         rt_Alpha = targetPos[alpha_axis] - center_P
         rt_Beta = targetPos[beta_axis] - center_Q
-        angular_travel = math.atan2(r_P * rt_Beta - r_Q * rt_Alpha,
-                                    r_P * rt_Alpha + r_Q * rt_Beta)
-        if angular_travel < 0.:
-            angular_travel += 2. * math.pi
-        if clockwise:
-            angular_travel -= 2. * math.pi
-
-        if (angular_travel == 0.
-            and currentPos[alpha_axis] == targetPos[alpha_axis]
-            and currentPos[beta_axis] == targetPos[beta_axis]):
-            # Make a circle if the angular rotation is 0 and the
-            # target is current position
+        radius = math.hypot(r_P, r_Q)
+        if (abs(targetPos[alpha_axis] - currentPos[alpha_axis]) < ROUNDING
+            and abs(targetPos[beta_axis] - currentPos[beta_axis]) < ROUNDING):
+            # Make a circle if the target is the current position
             angular_travel = 2. * math.pi
+            if clockwise:
+                angular_travel = -angular_travel
+        else:
+            angular_travel = math.atan2(r_P * rt_Beta - r_Q * rt_Alpha,
+                                        r_P * rt_Alpha + r_Q * rt_Beta)
+            if abs(angular_travel) * radius < ROUNDING:
+                # The target is straight toward or away from the center
+                angular_travel = 0.
+            elif clockwise and angular_travel > 0.:
+                angular_travel -= 2. * math.pi
+            elif not clockwise and angular_travel < 0.:
+                angular_travel += 2. * math.pi
 
         # Determine number of segments
         linear_travel = targetPos[helical_axis] - currentPos[helical_axis]
-        radius = math.hypot(r_P, r_Q)
-        flat_mm = radius * angular_travel
-        if linear_travel:
-            mm_of_travel = math.hypot(flat_mm, linear_travel)
-        else:
-            mm_of_travel = math.fabs(flat_mm)
-        #segments = max(1., math.floor(mm_of_travel / self.mm_per_arc_segment))
-        segments = math.ceil(mm_of_travel / self.mm_per_arc_segment)
+        # A segment turning by theta is radius * (1 - cos(theta / 2)) off the
+        # arc at its middle, or 2 * radius * sin(theta / 4)**2
+        max_theta = min(.5 * math.pi, 4. * math.asin(
+            math.sqrt(min(1., MAX_ARC_ERROR / (2. * radius)))))
+        segments = max(1, math.ceil(abs(angular_travel) / max_theta))
         # Generate coordinates
         theta_per_segment = angular_travel / segments
         linear_per_segment = linear_travel / segments
@@ -152,7 +161,7 @@ class ArcSupport:
                 e_base = currentPos[3]
             e_per_move = (asE - e_base) / segments
 
-        for i in range(1, int(segments) + 1):
+        for i in range(1, segments + 1):
             dist_Helical = i * linear_per_segment
             c_theta = i * theta_per_segment
             cos_Ti = math.cos(c_theta)

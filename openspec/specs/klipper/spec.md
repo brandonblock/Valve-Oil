@@ -527,6 +527,21 @@ A `G1` or `G0` with `F` and no axis word SHALL set the G-code speed without queu
 - **WHEN** a part of the print has been cancelled and `G1 F3000` follows `EXCLUDE_OBJECT_END`
 - **THEN** the travels and retracts around the cancelled part are the same as before
 
+### Requirement: Arcs follow the curve
+Valve Oil's Klipper SHALL turn a `G2` or `G3` arc into straight moves that stay within 0.0125 mm of the arc at any radius, using no more moves than that needs beyond four in a full circle, and SHALL spread the arc's extrusion and its travel along the third axis evenly over them. It SHALL accept `resolution` in `[gcode_arcs]`, which stock configs set, without using it. An arc SHALL never shut Klipper down.
+
+#### Scenario: Small and large arcs
+- **WHEN** a print sends full circles of 1 mm and 100 mm radius
+- **THEN** both stay within 0.0125 mm of the circle, and each extrudes what its `E` asks for
+
+#### Scenario: Arc back to its start
+- **WHEN** an arc ends where it starts, as a spiral lift or a nozzle wipe does
+- **THEN** the toolhead makes one full circle in the arc's direction, wherever on the bed it is
+
+#### Scenario: Arc that turns by nothing
+- **WHEN** an arc's end differs from its start but lies in the same direction from its center
+- **THEN** the toolhead moves straight to the end, and the print carries on
+
 ### Requirement: Part-fan commands skip the macro
 When Valve Oil's `M106` and `M107` macros are the ones installed, unchanged, Valve Oil's configuration SHALL run a part-fan `M106` (no `P` or `P0`, with a numeric `S`) and a plain `M107` without rendering the macros, with the same fan speed, cancel-cooldown state, and console output as the macros. Every other `M106` or `M107` SHALL run the macro.
 
