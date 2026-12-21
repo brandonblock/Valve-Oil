@@ -1,0 +1,203 @@
+{
+  "details": "Détails",
+  "nav": {
+    "home": "Accueil",
+    "files": "Fichiers",
+    "control": "Contrôle",
+    "console": "Console",
+    "tune": "Réglages fins",
+    "history": "Historique",
+    "system": "Système",
+    "settings": "Paramètres",
+    "updates": "Mises à jour",
+    "more": "Plus",
+    "open_fluidd": "Ouvrir Fluidd",
+    "updating": "Mise à jour"
+  },
+  "conn": {
+    "connecting": "Connexion à l’imprimante…",
+    "unreachable": "Imprimante injoignable",
+    "trying": "Nouvel essai sur {{url}}."
+  },
+  "update_banner": {
+    "updating": "Valve Oil met à jour l’imprimante."
+  },
+  "tab_title": {
+    "printing": "{{pct}} % · {{title}}",
+    "paused": "En pause · {{pct}} % · {{title}}"
+  },
+  "status": {
+    "offline": "Hors ligne",
+    "klipper_startup": "Démarrage de Klipper",
+    "klipper_error": "Erreur Klipper",
+    "klipper_shutdown": "Klipper arrêté",
+    "klipper_disconnected": "Klipper déconnecté",
+    "klipper_unknown": "État de Klipper inconnu",
+    "klipper_state": "Klipper {{state}}",
+    "printing": "Impression · {{pct}} %",
+    "resuming": "Reprise",
+    "box_busy": "Box occupée",
+    "busy": "Occupée"
+  },
+  "heaters": {
+    "nozzle": "Buse",
+    "bed": "Plateau",
+    "chamber": "Caisson",
+    "box": "Box {{n}}",
+    "part_fan": "Ventilateur de pièce",
+    "aux_fan": "Ventilateur auxiliaire",
+    "chamber_exhaust": "Extraction du caisson"
+  },
+  "save_config": {
+    "waits": "Enregistrer la configuration redémarre Klipper, donc on attend la fin de l’impression.",
+    "confirm_title": "Enregistrer la configuration et redémarrer Klipper ?",
+    "confirm_body": "SAVE_CONFIG écrit les changements en attente de Klipper dans printer.cfg et redémarre Klipper.",
+    "changed": "Modifié : {{sections}}",
+    "button": "Enregistrer la configuration"
+  },
+  "topbar": {
+    "switch_theme": "Changer de thème",
+    "estop": "Arrêt d’urgence",
+    "estop_short": "Arrêt",
+    "estop_title": "Arrêt d’urgence : arrête l’imprimante immédiatement. Klipper doit ensuite être redémarré.",
+    "estop_confirm_title": "Arrêt d’urgence ?",
+    "estop_confirm_body": "Klipper arrête l’imprimante immédiatement et devra ensuite être redémarré.",
+    "ssh_console": "Console SSH",
+    "printer_screen": "Écran de l’imprimante"
+  },
+  "warnings": {
+    "calibrate": "Calibrer l’imprimante",
+    "support_issue": "Signaler un problème"
+  },
+  "klippy": {
+    "starting": "Klipper démarre…",
+    "stopped": "Klipper est arrêté",
+    "error": "Klipper a signalé une erreur",
+    "not_running": "Klipper ne tourne pas",
+    "firmware_restart": "Redémarrer le firmware",
+    "restart": "Redémarrer Klipper",
+    "edit_config": "Modifier la configuration",
+    "logs": "Journaux",
+    "message_all": "Tout afficher",
+    "message_less": "Afficher moins"
+  },
+  "notifications": {
+    "title": "Notifications",
+    "title_count": "Notifications, {{n}}",
+    "clear_all": "Tout effacer",
+    "none": "Aucune notification",
+    "klipper_warnings": "Avertissements de Klipper",
+    "moonraker_warnings": "Avertissements de Moonraker",
+    "announcements": "Annonces",
+    "more_info": "Plus d’informations",
+    "snooze": "Rappeler",
+    "snooze_hour": "dans 1 heure",
+    "snooze_day": "dans 1 jour",
+    "snooze_week": "dans 7 jours"
+  },
+  "units": {
+    "g": "{{n}} g",
+    "gb": "{{n}} Go"
+  },
+  "health": {
+    "title": "Santé de l’imprimante",
+    "timers": "Minuteries",
+    "host_cpu": "Processeur",
+    "memory": "Mémoire",
+    "host_temp": "Température du système",
+    "free_space": "Espace libre",
+    "up_for": "Allumée depuis",
+    "mcu_load": "Charge des MCU",
+    "mcu_load_hint": "Occupation de chaque microcontrôleur",
+    "mainboard": "Carte mère",
+    "warn": "Santé de l’imprimante, une mesure est élevée",
+    "bad": "Santé de l’imprimante, une mesure est trop élevée"
+  },
+  "temps": {
+    "off": "éteint"
+  },
+  "chart": {
+    "title": "Températures",
+    "show": "Afficher {{name}}",
+    "hide": "Masquer {{name}}",
+    "now": "maintenant",
+    "minutes_back": "−{{m}} min",
+    "seconds_ago": "il y a {{s}} s",
+    "aria": "Historique des températures"
+  },
+  "mini_console": {
+    "title": "Console",
+    "open": "Ouvrir la console"
+  },
+  "file": {
+    "new": "Nouveau",
+    "printed": "Imprimé",
+    "printed_times": "Imprimé {{n}}×",
+    "cancelled": "Annulé",
+    "failed": "Échoué",
+    "more_for": "Plus pour {{name}}"
+  },
+  "print": {
+    "started": "Impression de {{name}}",
+    "hold_delete": "Maintenir pour supprimer",
+    "start": "Lancer l’impression",
+    "layers": "Couches de {{n}} mm",
+    "modified": "modifié {{ago}}",
+    "busy": "Une impression est en cours. Lancez celle-ci quand elle sera terminée.",
+    "box_off": "La QIDI Box est désactivée. Activez-la depuis la carte de la Box.",
+    "choose_slots": "Choisissez l’emplacement de la Box pour chaque filament du fichier, ou la bobine externe pour tous. Seuls les emplacements chargés avec le même type de filament sont listés ; ils sont associés par couleur la plus proche.",
+    "unnamed": "Ce fichier n’indique pas les filaments qu’il utilise, donc tous les filaments de son projet de tranchage sont listés. Ceux laissés sans emplacement gardent le dernier emplacement attribué.",
+    "external_spool": "Bobine externe",
+    "none_of_type": "Aucun filament {{type}} n’est chargé dans la Box.",
+    "none_matching": "Aucun filament correspondant n’est chargé dans la Box.",
+    "map_all": "Choisissez un emplacement de la Box ou la bobine externe pour chaque filament.",
+    "no_toolhead_filament": "Aucun filament détecté dans la tête. Chargez la bobine externe avant d’imprimer.",
+    "no_slots": "Aucun emplacement de la Box n’est chargé.",
+    "options_sub": "Pour cette impression seulement. Les impressions suivantes, et celles lancées depuis un trancheur, utilisent les réglages de l’imprimante.",
+    "mesh": "Maillage du plateau",
+    "mesh_fresh": "Mesurer la zone de l’impression",
+    "mesh_load": "Charger {{name}}",
+    "mesh_missing": "Charger {{name}} (non enregistré)",
+    "polar_cooler": "Refroidisseur polaire",
+    "drying": "Du filament sèche sur le plateau. Arrêtez le séchage pour imprimer.",
+    "start_when": "Démarrer",
+    "now": "Maintenant",
+    "later": "Plus tard",
+    "date": "Date",
+    "time": "Heure",
+    "schedule": "Programmer",
+    "replaces": "Remplace {{file}}, programmé pour le {{time}}.",
+    "scheduled": "{{file}} démarrera le {{time}}."
+  },
+  "upload": {
+    "progress": "Envoi {{pct}} %",
+    "drop": "Déposez du G-code ou un .gcode.3mf",
+    "click": "ou cliquez pour envoyer",
+    "uploading_one": "Envoi de {{count}} fichier",
+    "uploading_other": "Envoi de {{count}} fichiers",
+    "title": "Envois",
+    "cancelled": "Annulé",
+    "failed": "Échoué",
+    "cancel_named": "Annuler {{name}}"
+  },
+  "moonraker": {
+    "connection_closed": "Connexion fermée",
+    "not_connected": "Pas connecté à Moonraker",
+    "timed_out": "{{method}} n’a pas répondu à temps",
+    "misread": "Non envoyé : Klipper lirait mal le nombre dans {{command}}"
+  },
+  "probe_offset": {
+    "title": "L’offset Z de votre sonde a été réinitialisé",
+    "changed_closer": "Valve Oil a remis l’offset Z de la sonde à la valeur QIDI de {{to}} mm. Il était de {{from}} mm, donc les impressions sortent {{shift}} mm plus près du plateau qu’avant.",
+    "changed_farther": "Valve Oil a remis l’offset Z de la sonde à la valeur QIDI de {{to}} mm. Il était de {{from}} mm, donc les impressions sortent {{shift}} mm plus loin du plateau qu’avant.",
+    "from_now_on": "Désormais, réglez l’offset Z uniquement avec l’offset Z d’impression, que l’imprimante garde d’une impression à l’autre.",
+    "adjust": "Pour imprimer comme avant, modifiez-le de {{adjust}} mm.",
+    "prints_wait": "Les impressions ne démarreront pas tant que vous n’aurez pas confirmé.",
+    "understand": "J’ai compris"
+  },
+  "load_failed": {
+    "title": "Cette page n’a pas pu s’afficher",
+    "detail": "Valve Oil UI a peut-être été mis à jour depuis l’ouverture de cet onglet. Rechargez la page pour continuer.",
+    "reload": "Recharger"
+  }
+}

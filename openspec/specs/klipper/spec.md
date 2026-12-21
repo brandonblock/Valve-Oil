@@ -53,6 +53,22 @@ Valve Oil's configuration SHALL hold every heater's target, however it is set, t
 - **WHEN** any command sets a QIDI Box heater's target to 70 °C, with its `target_max_temp` of 65 °C
 - **THEN** the Box heats to 65 °C and the console says so
 
+#### Scenario: A target that isn't a number
+- **WHEN** a command sends `SET_HEATER_TEMPERATURE HEATER=extruder TARGET=nan`, as a macro whose arithmetic went wrong can
+- **THEN** the command fails with an error, the nozzle keeps its target, and Klipper keeps running
+
+#### Scenario: A setting that isn't a number
+- **WHEN** `printer.cfg` sets a numeric option to `nan`
+- **THEN** Klipper stops with an error that names the option
+
+#### Scenario: An infinite value
+- **WHEN** a command or `printer.cfg` gives a number as `inf`, such as `SET_VELOCITY_LIMIT ACCEL=inf`
+- **THEN** it meets the same limits as any other number, and is taken where they allow it
+
+#### Scenario: A reading that isn't a number
+- **WHEN** a heated heater's sensor gives a reading that isn't a finite number
+- **THEN** the heater is off until the next good reading, and Klipper's heater check faults if none comes
+
 #### Scenario: A filament change for a hotter filament
 - **WHEN** the slicer's filament change sends `M104 S395` and `M109.0 S395` on a printer whose nozzle QIDI advertises up to 370 °C
 - **THEN** the nozzle heats to 370 °C and the change waits for 369 °C before it carries on
@@ -205,6 +221,11 @@ Valve Oil's Klipper SHALL answer a status query that isn't a subscription with t
 - **THEN** Klipper answers at once with the fields asked for, each field it doesn't have as null and an object it doesn't have as empty
 - **AND** the next subscription update still carries every change since the last one, including a change the query already showed
 - **AND** a Box temperature reads as the subscription last reported it while it stays within 0.1 °C of that
+
+#### Scenario: An object's fields come and go
+- **WHEN** a client subscribes to a whole object, and the object later gains a field or loses one
+- **THEN** the next subscription update carries the new field's value, and null for the field it lost
+- **AND** a client subscribed to some of the object's fields is sent only those
 
 ### Requirement: QIDI's config save without restart doesn't block Klipper
 QIDI's `SAVE_CONFIG_QD`, which QIDI's calibration macros and touchscreen use, SHALL write `printer.cfg` with QIDI's own checks, file contents, errors, and system-wide `sync`, without holding Klipper's main loop while it reads, parses, writes, and syncs. The command SHALL finish only once the file is written and on storage, and an error SHALL stop the command and the macro that ran it, as before.
@@ -526,6 +547,25 @@ A `G1` or `G0` with `F` and no axis word SHALL set the G-code speed without queu
 #### Scenario: Cancelled part
 - **WHEN** a part of the print has been cancelled and `G1 F3000` follows `EXCLUDE_OBJECT_END`
 - **THEN** the travels and retracts around the cancelled part are the same as before
+
+### Requirement: Arcs follow the curve
+Valve Oil's Klipper SHALL turn a `G2` or `G3` arc into straight moves that stay within 0.0125 mm of the arc at any radius and are no longer than `resolution` in `[gcode_arcs]`, and SHALL spread the arc's extrusion and its travel along the third axis evenly over them. It SHALL use no more moves than those two limits need, beyond four in a full circle. An arc SHALL never shut Klipper down.
+
+#### Scenario: Small arc
+- **WHEN** a print sends a full circle of 1 mm radius
+- **THEN** the toolhead stays within 0.0125 mm of the circle and extrudes what its `E` asks for
+
+#### Scenario: Large arc
+- **WHEN** a print sends an arc of more than 10 mm radius with the stock `resolution` of 1 mm
+- **THEN** its moves are at most 1 mm long, as on stock, so it prints as fast as on stock
+
+#### Scenario: Arc back to its start
+- **WHEN** an arc ends where it starts, as a spiral lift or a nozzle wipe does
+- **THEN** the toolhead makes one full circle in the arc's direction, wherever on the bed it is
+
+#### Scenario: Arc that turns by nothing
+- **WHEN** an arc's end differs from its start but lies in the same direction from its center
+- **THEN** the toolhead moves straight to the end, and the print carries on
 
 ### Requirement: Part-fan commands skip the macro
 When Valve Oil's `M106` and `M107` macros are the ones installed, unchanged, Valve Oil's configuration SHALL run a part-fan `M106` (no `P` or `P0`, with a numeric `S`) and a plain `M107` without rendering the macros, with the same fan speed, cancel-cooldown state, and console output as the macros. Every other `M106` or `M107` SHALL run the macro.

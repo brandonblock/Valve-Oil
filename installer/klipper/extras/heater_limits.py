@@ -19,6 +19,7 @@
 # heater with none of those below its max_temp is left as it is.
 
 import logging
+import math
 
 PROFILE_SECTION = "gcode_macro _vo_printer"
 # The printer profile's variable holding each heater's advertised maximum, as
@@ -74,6 +75,10 @@ class Limit:
         self.warned = None
 
     def __call__(self, degrees):
+        if math.isnan(degrees):
+            # It isn't above the limit, as it isn't above anything.
+            raise self.printer.command_error(
+                "The %s target isn't a number." % (self.name,))
         if degrees > self.limit:
             if degrees != self.warned:
                 self.warned = degrees

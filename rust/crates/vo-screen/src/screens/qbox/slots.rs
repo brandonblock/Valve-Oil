@@ -108,6 +108,9 @@ fn top_row(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, unit: usize, s
                 crate::data::i18n::Language::English => {
                     format!("Heating {} °C · {}", gnum(t), format::duration(left, s.language()))
                 }
+                crate::data::i18n::Language::French => {
+                    format!("Chauffe {} °C · {}", gnum(t), format::duration(left, s.language()))
+                }
                 crate::data::i18n::Language::Chinese => {
                     format!("正在加热 {} °C · {}", gnum(t), format::duration(left, s.language()))
                 }
@@ -121,6 +124,7 @@ fn top_row(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxModel, unit: usize, s
             (Some(t), None) => match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("Fűtés {} °C", gnum(t)),
                 crate::data::i18n::Language::English => format!("Heating {} °C", gnum(t)),
+                crate::data::i18n::Language::French => format!("Chauffe {} °C", gnum(t)),
                 crate::data::i18n::Language::Chinese => format!("正在加热 {} °C", gnum(t)),
                 crate::data::i18n::Language::Japanese => format!("{} °C に加熱中", gnum(t)),
                 crate::data::i18n::Language::Russian => format!("Нагрев до {} °C", gnum(t)),
@@ -806,6 +810,7 @@ fn spool_button(ui: &mut Ui<Action>, s: &State, r: Rect, slot: usize, which: &Sl
             let sub = match (left, of, language) {
                 (Some(l), Some(o), crate::data::i18n::Language::Hungarian) => format!("{l} / {o}"),
                 (Some(l), Some(o), crate::data::i18n::Language::English) => format!("{l} of {o}"),
+                (Some(l), Some(o), crate::data::i18n::Language::French) => format!("{l} sur {o}"),
                 (Some(l), Some(o), crate::data::i18n::Language::Chinese) => format!("{l} / {o}"),
                 (Some(l), Some(o), crate::data::i18n::Language::Japanese) => format!("{l} / {o}"),
                 (Some(l), Some(o), crate::data::i18n::Language::Russian) => format!("{l} из {o}"),
@@ -839,6 +844,7 @@ fn spool_name(language: crate::data::i18n::Language, id: u64) -> String {
     match language {
         crate::data::i18n::Language::Hungarian => format!("Tekercs #{id}"),
         crate::data::i18n::Language::English => format!("Spool #{id}"),
+        crate::data::i18n::Language::French => format!("Bobine n° {id}"),
         crate::data::i18n::Language::Chinese => format!("料盘 #{id}"),
         crate::data::i18n::Language::Japanese => format!("スプール #{id}"),
         crate::data::i18n::Language::Russian => format!("Катушка #{id}"),
@@ -892,6 +898,7 @@ fn left_out_text(language: Language, l: &LeftOut) -> [String; 3] {
         Language::Russian => format!("Box {n} исключён из-за его прошивки."),
         Language::Chinese => format!("Box {n} 因固件问题未被使用。"),
         Language::Japanese => format!("Box {n} はファームウェアのため使われていません。"),
+        Language::French => format!("La Box {n} est mise de côté à cause de son firmware."),
     };
     let why = match language {
         Language::English => format!("Its firmware, {product}, doesn't work with this printer's Klipper."),
@@ -899,6 +906,7 @@ fn left_out_text(language: Language, l: &LeftOut) -> [String; 3] {
         Language::Russian => format!("Его прошивка ({product}) не работает с Klipper этого принтера."),
         Language::Chinese => format!("它的固件（{product}）无法与这台打印机的 Klipper 配合使用。"),
         Language::Japanese => format!("このファームウェア（{product}）は、このプリンターの Klipper では使えません。"),
+        Language::French => format!("Son firmware, {product}, ne fonctionne pas avec le Klipper de cette imprimante."),
     };
     let next = match (language, l.support) {
         (Language::English, false) => format!(
@@ -939,6 +947,14 @@ fn left_out_text(language: Language, l: &LeftOut) -> [String; 3] {
         (Language::Japanese, true) => format!(
             "Valve Oil はまだ更新できません。Valve Oil UI の Box {n} のファームウェア警告に入力済みのサポート Issue \
              へのリンクがあるので、それを作成してください。"
+        ),
+        (Language::French, false) => format!(
+            "Lancez ./box-firmware.sh install --box {n} en SSH. Il met à jour la Box si Valve Oil prend en charge son \
+             firmware, sinon il vous donne un ticket de support prérempli à ouvrir."
+        ),
+        (Language::French, true) => format!(
+            "Valve Oil ne peut pas encore la mettre à jour. Dans Valve Oil UI, l’avertissement firmware de la Box {n} \
+             renvoie vers un ticket de support prérempli à ouvrir."
         ),
     };
     [title, why, next]

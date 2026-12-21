@@ -78,6 +78,8 @@ def parse_gcmd_pair(gcmd, name, minval=None, maxval=None):
 def parse_gcmd_coord(gcmd, name):
     try:
         v1, v2 = [float(v.strip()) for v in gcmd.get(name).split(',')]
+        if math.isnan(v1) or math.isnan(v2):
+            raise ValueError("not a number")
     except:
         raise gcmd.error("Unable to parse parameter '%s'" % (name,))
     return v1, v2

@@ -1,0 +1,284 @@
+{
+  "title": "Mises à jour",
+  "unavailable": "L’état des mises à jour de Valve Oil n’est pas disponible sur cette imprimante.",
+  "loading": "Chargement de l’état de Valve Oil…",
+  "reconnecting": "En attente d’une réponse de l’imprimante. Elle redémarre ses services pendant la mise à jour, c’est normal. Cette page se reconnecte toute seule.",
+  "reconnecting_long_one": "L’imprimante ne répond plus depuis {{count}} minute. Ne l’éteignez pas. Regardez son écran pour voir ce qu’elle fait.",
+  "reconnecting_long_other": "L’imprimante ne répond plus depuis {{count}} minutes. Ne l’éteignez pas. Regardez son écran pour voir ce qu’elle fait.",
+  "dont_power_off": "N’éteignez pas l’imprimante avant la fin.",
+  "card": {
+    "source_changed": "La prochaine vérification cherchera les versions de développement, ou Mettre à jour installe la dernière.",
+    "experimental": "Recevoir les mises à jour expérimentales",
+    "leaving_dev": "Cette version de développement reste installée jusqu’à la sortie d’une version stable au moins aussi récente.",
+    "experimental_error": "Impossible de changer les mises à jour expérimentales : {{error}}",
+    "installed_build": "Version installée : {{build}}",
+    "available_build": "Version disponible : {{build}}",
+    "updating": "Mise à jour en cours",
+    "waiting": "En attente d’installation",
+    "up_to_date": "À jour",
+    "release": "Version de Valve Oil",
+    "dev_build": "Version de développement",
+    "dev_build_commit": "Version de développement {{commit}}",
+    "qidi_firmware": "Firmware QIDI",
+    "target_firmware": "Cette version de Valve Oil le met à jour en {{version}}",
+    "auto": "Mises à jour automatiques",
+    "auto_error": "Impossible de changer les mises à jour automatiques : {{error}}",
+    "nothing_waiting": "Rien en attente.",
+    "update_now": "Mettre à jour",
+    "continue": "Poursuivre la mise à jour",
+    "update_now_blocked": "La mise à jour n’a pas pu démarrer. {{reasons}}",
+    "update_now_error": "La mise à jour n’a pas pu être lancée : {{error}}",
+    "check_failed": "La dernière recherche de mises à jour a échoué.",
+    "check_failed_message": "La dernière recherche de mises à jour a échoué : {{message}}",
+    "report": "Signaler un problème",
+    "open_issue": "Ouvrir un ticket",
+    "support_error": "Le paquet de diagnostic n’a pas pu être téléchargé : {{error}}",
+    "last_checked": "Dernière recherche de mises à jour {{time}}",
+    "checking": "Recherche…",
+    "check_now": "Rechercher maintenant",
+    "checking_now": "Recherche de mises à jour…",
+    "never_checked": "Aucune recherche de mises à jour pour l’instant",
+    "check_now_failed": "La recherche de mises à jour ne s’est pas terminée.",
+    "check_now_failed_message": "La recherche de mises à jour ne s’est pas terminée : {{message}}",
+    "check_now_blocked": "La recherche n’a pas pu démarrer. {{reasons}}",
+    "check_now_error": "La recherche n’a pas pu être lancée : {{error}}"
+  },
+  "window": {
+    "title": "Plage de mise à jour",
+    "timezone": {
+      "printer": "Dans le fuseau horaire de l’imprimante, {{timezone}}.",
+      "this_browser": "Heures dans le fuseau {{timezone}} (celui de ce navigateur)."
+    },
+    "change_timezone": "Changer",
+    "any_time": "À toute heure",
+    "set_hours": "Choisir les heures",
+    "start_hour": "Heure de début",
+    "to": "à",
+    "end_hour": "Heure de fin",
+    "invalid": "Choisissez des heures de début et de fin différentes.",
+    "error": "La plage de mise à jour n’a pas pu être changée : {{error}}"
+  },
+  "waiting": {
+    "reinstall": "Valve Oil doit être réinstallé (ses fichiers sur l’imprimante sont absents ou modifiés)",
+    "release_new": "Une nouvelle version de Valve Oil",
+    "release_current": "Valve Oil {{version}} (cette imprimante a la {{current}})",
+    "firmware": "Firmware QIDI {{version}}",
+    "firmware_current": "Firmware QIDI {{version}} (cette imprimante a le {{current}})",
+    "firmware_new": "Une mise à jour du firmware QIDI",
+    "board": "Nouveau firmware pour {{name}}",
+    "board_unnamed": "Nouveau firmware pour une carte"
+  },
+  "notice": {
+    "auto_off": "Une mise à jour est en attente. Les mises à jour automatiques sont désactivées, donc installez-la avec Mettre à jour ou en lançant l’installeur Valve Oil.",
+    "auto_off_reinstall": "Valve Oil doit être réinstallé. Les mises à jour automatiques sont désactivées, donc réinstallez-le avec Mettre à jour ou en lançant l’installeur Valve Oil.",
+    "blocked": "Les mises à jour automatiques sont activées, mais la mise à jour n’est pas encore installée : {{reasons}}.",
+    "blocked_reinstall": "Les mises à jour automatiques sont activées, mais Valve Oil n’est pas encore réinstallé : {{reasons}}.",
+    "window": "Les mises à jour automatiques sont activées, donc la mise à jour sera installée pendant la plage de mise à jour, {{window}}, quand l’imprimante sera au repos.",
+    "window_reinstall": "Les mises à jour automatiques sont activées, donc Valve Oil sera réinstallé pendant la plage de mise à jour, {{window}}, quand l’imprimante sera au repos.",
+    "next_check": "Les mises à jour automatiques sont activées, donc la mise à jour sera installée à la prochaine recherche, quand l’imprimante sera au repos.",
+    "next_check_at": "Les mises à jour automatiques sont activées, donc la mise à jour sera installée à la prochaine recherche, vers {{time}}, quand l’imprimante sera au repos.",
+    "next_check_reinstall": "Les mises à jour automatiques sont activées, donc Valve Oil sera réinstallé à la prochaine recherche, quand l’imprimante sera au repos.",
+    "next_check_reinstall_at": "Les mises à jour automatiques sont activées, donc Valve Oil sera réinstallé à la prochaine recherche, vers {{time}}, quand l’imprimante sera au repos.",
+    "firmware_busy": "L’imprimante est inutilisable pendant l’installation."
+  },
+  "confirm": {
+    "continue": "Poursuivre la mise à jour du firmware QIDI qui s’est arrêtée ? L’imprimante sera inutilisable jusqu’à la fin, ce qui peut prendre un moment, et cette page perdra le contact avec elle une partie du temps. N’éteignez pas l’imprimante avant la fin de la mise à jour.",
+    "finish": "Terminer la mise à jour qui s’est arrêtée ? L’imprimante sera inutilisable jusqu’à la fin, ce qui peut prendre un moment, et cette page perdra le contact avec elle une partie du temps. N’éteignez pas l’imprimante avant la fin de la mise à jour.",
+    "firmware": "Installer maintenant tout ce qui est en attente, y compris le firmware QIDI et celui des cartes ? L’imprimante sera inutilisable jusqu’à la fin, ce qui peut prendre un moment, et cette page perdra le contact avec elle une partie du temps. N’éteignez pas l’imprimante avant la fin de la mise à jour.",
+    "reinstall": "Réinstaller Valve Oil {{version}} maintenant ? Ses fichiers sur l’imprimante sont absents ou modifiés. Klipper redémarre pendant l’installation, donc l’imprimante sera inutilisable quelques minutes.",
+    "install_version": "Installer Valve Oil {{version}} maintenant ? Klipper redémarre pendant l’installation, donc l’imprimante sera inutilisable quelques minutes.",
+    "install_latest": "Installer la dernière version de Valve Oil maintenant ? Klipper redémarre pendant l’installation, donc l’imprimante sera inutilisable quelques minutes."
+  },
+  "blocked": {
+    "none": "Indisponible pour le moment.",
+    "other": "Indisponible pour le moment : {{message}}.",
+    "code": {
+      "run_in_progress": "Disponible une fois la mise à jour en cours terminée.",
+      "installer_busy": "Valve Oil recherche des mises à jour ou installe. Disponible une fois terminé.",
+      "check_running": "Valve Oil recherche des mises à jour. Disponible une fois la recherche terminée.",
+      "printing": "Une impression est en cours ou en pause. Disponible une fois terminée.",
+      "heaters_on": "Un chauffage est allumé. Disponible une fois tous les chauffages éteints.",
+      "printer_state_unknown": "Klipper n’a pas indiqué si l’imprimante est au repos. Disponible une fois qu’il est prêt.",
+      "installer_missing": "L’installeur de Valve Oil est absent de l’imprimante. Réinstallez Valve Oil pour utiliser Mettre à jour."
+    }
+  },
+  "progress": {
+    "running": {
+      "update_now": "Mise à jour…",
+      "automatic": "Mise à jour automatique en cours…",
+      "install": "L’installeur Valve Oil tourne…",
+      "other": "Mise à jour…"
+    },
+    "result": {
+      "succeeded": {
+        "update_now": "La mise à jour est terminée",
+        "automatic": "La mise à jour automatique est terminée",
+        "install": "L’installeur Valve Oil a terminé",
+        "other": "La mise à jour est terminée"
+      },
+      "failed": {
+        "update_now": "La mise à jour a échoué",
+        "automatic": "La mise à jour automatique a échoué",
+        "install": "L’installeur Valve Oil a échoué",
+        "other": "La mise à jour a échoué"
+      },
+      "interrupted": {
+        "update_now": "La mise à jour s’est arrêtée avant la fin",
+        "automatic": "La mise à jour automatique s’est arrêtée avant la fin",
+        "install": "L’installeur Valve Oil s’est arrêté avant la fin",
+        "other": "La mise à jour s’est arrêtée avant la fin"
+      }
+    },
+    "starting": "Lancement de la mise à jour…",
+    "resumed": "Reprise là où la dernière tentative s’est arrêtée.",
+    "firmware_failed": "La mise à jour du firmware QIDI ne s’est pas terminée",
+    "stopped_at": "Elle s’est arrêtée à : {{step}}.",
+    "finish_hint": "Terminez-la avec Mettre à jour ou en lançant l’installeur Valve Oil.",
+    "continue_hint": "Poursuivez-la avec Mettre à jour ou en lançant l’installeur Valve Oil.",
+    "show_log": "Afficher le journal",
+    "hide_log": "Masquer le journal"
+  },
+  "boards": {
+    "title": "Cartes",
+    "mainboard": "Carte mère",
+    "closed_loop": "Pilotes en boucle fermée",
+    "firmware": "Firmware {{version}}",
+    "firmware_unread": "Firmware non lu",
+    "build": {
+      "qidi": "Version QIDI",
+      "stock": "Version QIDI",
+      "superseded": "Une version Valve Oil plus ancienne"
+    },
+    "badge": {
+      "current": "À jour",
+      "needs_image": "Mise à jour en attente",
+      "after_firmware": "En attente du firmware QIDI",
+      "unrecognized_firmware": "Firmware non reconnu",
+      "unrecognized_bootloader": "Pas encore pris en charge",
+      "held": "Laissée sur le firmware QIDI",
+      "unknown": "Non vérifiée"
+    },
+    "note": {
+      "unrecognized_bootloader": "Valve Oil ne reconnaît pas encore le bootloader de cette carte, donc il ne met à jour ni cette carte ni le firmware QIDI de l’imprimante. Ouvrez un ticket pour qu’une prochaine version la prenne en charge.",
+      "unrecognized_bootloader_box": "Valve Oil ne reconnaît pas encore le bootloader de cette Box, donc il la laisse telle quelle et continue de mettre à jour le reste de l’imprimante. Ouvrez un ticket pour qu’une prochaine version la prenne en charge.",
+      "unrecognized_firmware": "Cette carte a un firmware que Valve Oil ne reconnaît pas, donc Valve Oil la laisse telle quelle. Ouvrez un ticket pour qu’une prochaine version la prenne en charge.",
+      "unknown": "Valve Oil n’a pas encore pu lire le firmware de cette carte.",
+      "held_box": "Cette Box a été remise sur le firmware QIDI. Valve Oil la laisse ainsi jusqu’à ce que vous installiez la prochaine version de Valve Oil.",
+      "held_closed_loop": "Valve Oil a laissé leur firmware aux pilotes moteurs en boucle fermée. Mettez-les à jour depuis la page firmware de l’écran tactile.",
+      "held": "Valve Oil laisse le firmware de cette carte tel quel.",
+      "after_firmware": "Valve Oil met à jour cette carte dans la même mise à jour, juste après avoir installé la mise à jour du firmware QIDI.",
+      "after_firmware_version": "Valve Oil met à jour cette carte dans la même mise à jour, juste après avoir installé le firmware QIDI {{version}}."
+    },
+    "support": {
+      "title": "Ouvrir un ticket pour {{name}}",
+      "step_open": "Ouvrez le ticket. Le formulaire arrive prérempli avec cette imprimante, son firmware QIDI et le rapport de {{name}}.",
+      "step_origin": "Indiquez d’où vient le firmware de {{name}} : livré avec l’imprimante, carte achetée séparément, ou envoyée par QIDI en remplacement.",
+      "step_report": "Si le rapport du formulaire indique qu’il était trop long pour le lien, téléchargez-le et joignez-le.",
+      "open": "Ouvrir un ticket",
+      "download": "Télécharger le rapport"
+    },
+    "report": "Signaler cette carte"
+  },
+  "install": {
+    "origin": {
+      "ssh": "Lancée par SSH",
+      "usb": "Lancée depuis une clé USB",
+      "automatic": "Lancée par les mises à jour automatiques",
+      "update_now": "Lancée depuis Mettre à jour",
+      "firmware_update": "Suite de la mise à jour du firmware QIDI"
+    },
+    "origin_short": {
+      "ssh": "par SSH",
+      "usb": "depuis une clé USB",
+      "automatic": "par les mises à jour automatiques",
+      "update_now": "depuis Mettre à jour",
+      "firmware_update": "après la mise à jour du firmware QIDI"
+    },
+    "installer": "Installeur Valve Oil",
+    "updating_title": "Mise à jour de Valve Oil de {{from}} vers {{to}}",
+    "reinstalling_title": "Réinstallation de Valve Oil",
+    "reinstalling_version_title": "Réinstallation de Valve Oil {{version}}",
+    "installing_title": "Installation de Valve Oil",
+    "installing_version_title": "Installation de Valve Oil {{version}}",
+    "step": "Étape {{n}} sur {{total}}",
+    "step_named": "Étape {{n}} sur {{total}} : {{step}}",
+    "checking": "Vérification de l’imprimante",
+    "interrupted_title": "L’installation s’est arrêtée avant la fin",
+    "failed_title": "L’installation ne s’est pas terminée",
+    "ran": "Lancée {{time}}",
+    "dont_turn_off": "N’éteignez pas l’imprimante. Klipper et Moonraker redémarrent pendant l’installation, donc cette page peut perdre le contact un instant.",
+    "interrupted_body": "L’installeur s’est arrêté en cours de route, par exemple parce que sa session SSH s’est fermée. Relancez l’installeur pour terminer.",
+    "interrupted_finish": "L’installeur s’est arrêté en cours de route. Terminez avec Mettre à jour ou en lançant l’installeur Valve Oil.",
+    "failed_body": "Son journal indique ce qui n’a pas marché et dans quel état l’imprimante a été laissée.",
+    "view_log": "Voir le journal"
+  },
+  "logs": {
+    "title": "Journaux de l’installeur",
+    "none": "Pas encore de journal d’installation. Chaque installation, mise à jour, désinstallation et restauration de sauvegarde en enregistre un ici.",
+    "running": "En cours",
+    "kept": "L’installeur garde ses dix journaux les plus récents. Joignez celui qui a posé problème quand vous signalez un problème.",
+    "kind": {
+      "install": "Installation",
+      "usb": "Installation par USB",
+      "uninstall": "Désinstallation",
+      "restore_backup": "Restauration de sauvegarde"
+    },
+    "last_succeeded": "Dernière installation : {{version}}{{how}}{{at}}.",
+    "last_handed_off": "La dernière installation{{how}}{{at}} s’est poursuivie dans la mise à jour du firmware QIDI.",
+    "last_stopped": "La dernière installation{{how}}{{at}} s’est arrêtée.",
+    "last_stopped_at": "La dernière installation{{how}}{{at}} s’est arrêtée à {{step}}."
+  },
+  "status": {
+    "run_in_progress": "une autre mise à jour est encore en cours",
+    "printing": "une impression est en cours ou en pause",
+    "invalid_response": "Réponse invalide",
+    "not_connected": "Pas connecté à cette imprimante"
+  },
+  "uninstall": {
+    "title": "Désinstaller Valve Oil",
+    "button": "Désinstaller",
+    "confirm": "Désinstaller Valve Oil de cette imprimante ? Tout ce que Valve Oil a changé dans les fichiers QIDI est remis : le Fluidd de QIDI, les fichiers de Klipper et Moonraker, et l’appli de l’écran tactile QIDI, qui propose à nouveau les mises à jour du firmware QIDI. Valve Oil UI est retiré, cette page comprise, et les mises à jour automatiques sont désactivées. Le firmware QIDI est aussi remis sur la carte de la tête (THR), la carte mère et les Box USB qui ont celui de Valve Oil. La version du firmware QIDI ne change pas. Klipper et Moonraker redémarrent plusieurs fois pendant l’opération, donc l’imprimante est inutilisable jusqu’à dix minutes. Laissez-la allumée jusqu’à la fin.",
+    "undo_optimizations": "Annuler aussi les optimisations du système",
+    "undo_optimizations_sub": "Remet les réglages QIDI pour le swap, le processeur, le stockage, les sources de paquets et les services que Valve Oil a désactivés. Si un redémarrage est nécessaire, l’imprimante redémarre à la fin de la désinstallation.",
+    "running_title": "Désinstallation de Valve Oil",
+    "running_body": "N’éteignez pas l’imprimante. Klipper et Moonraker redémarrent pendant la désinstallation, donc cette page peut perdre le contact un instant.",
+    "done_title": "Valve Oil est désinstallé",
+    "done_body": "Valve Oil UI a été retiré de l’imprimante, donc cette page s’arrête ici. La désinstallation se termine toute seule, et si l’annulation des optimisations demande un redémarrage, l’imprimante redémarre ensuite. Fluidd est à l’adresse de l’imprimante, et ses journaux contiennent celui de la désinstallation.",
+    "open_fluidd": "Ouvrir Fluidd",
+    "failed_title": "La désinstallation ne s’est pas terminée",
+    "failed_body": "Son journal, dans Journaux de l’installeur sur l’écran Mises à jour, indique ce qui n’a pas marché et dans quel état l’imprimante a été laissée.",
+    "error": "La désinstallation n’a pas pu être lancée : {{error}}",
+    "blocked_now": "La désinstallation n’a pas pu démarrer. {{reasons}}",
+    "blocked": {
+      "firmware_update_pending": "Une mise à jour du firmware QIDI n’est pas terminée. Terminez-la d’abord avec Mettre à jour.",
+      "installer_missing": "L’installeur de Valve Oil est absent de l’imprimante. Désinstallez plutôt par SSH."
+    }
+  },
+  "report": {
+    "title": "Signaler un problème",
+    "needed": "Les rapports de bug ont besoin du paquet de diagnostic. Sans lui, la plupart des problèmes ne peuvent pas être retrouvés.",
+    "downloading": "Téléchargement du paquet de diagnostic…",
+    "download_step": "Cela télécharge le paquet de diagnostic, un zip des journaux de l’imprimante. Vous devrez le joindre au ticket.",
+    "download": "Télécharger le paquet de diagnostic",
+    "saved": "{{name}} enregistré dans le dossier des téléchargements de ce navigateur.",
+    "open_step": "Ouvrez le ticket sur GitHub. L’imprimante et ses détails sont déjà remplis.",
+    "attach": "Glissez le zip dans <b>Logs and files</b> avant d’envoyer le ticket.",
+    "reminder": "Les rapports sans lui reçoivent un rappel automatique jusqu’à ce qu’il soit joint.",
+    "open": "Ouvrir le ticket sur GitHub"
+  },
+  "check_hours": {
+    "title": "Rechercher les mises à jour",
+    "every_hour": "Toutes les heures",
+    "every_6_hours": "Toutes les 6 heures",
+    "every_12_hours": "Toutes les 12 heures",
+    "once_a_day": "Une fois par jour",
+    "once_a_week": "Une fois par semaine",
+    "once_a_month": "Une fois par mois",
+    "error": "Impossible d’enregistrer la fréquence de recherche : {{error}}"
+  },
+  "notes": {
+    "title": "Nouveautés",
+    "release": "Valve Oil {{version}}",
+    "more": "Voir toutes les modifications sur GitHub"
+  }
+}
