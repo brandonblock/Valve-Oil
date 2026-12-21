@@ -2,11 +2,14 @@
 taken away, and an unplugged reader fails its next transfer as gone, so vo_usb_tag_reader lets it go."""
 from __future__ import annotations
 
+import ctypes
 import shutil
 import struct
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from installer.tests.klipper.test_box_rfid import Tag
 from installer.tests.klipper_fakes import load_extra
@@ -231,6 +234,25 @@ class WrongKind(FakeCcid):
         if self.reads > 2:
             raise usb_ccid.UsbTimeout("endpoint 0x82: Connection timed out")
         return self.reply
+
+
+class HandleTest(unittest.TestCase):
+    def test_a_read_returns_what_the_transfer_received(self):
+        """bulk_read returns the bytes the kernel wrote into the transfer's buffer. Read from a snapshot of the
+        buffer taken before the transfer (buf.raw[:self._bulk(...)]) it returns the zero bytes that were there
+        instead, so every reply from the reader read as all zeros and matched no request."""
+        reply = b"\x81\x00\x00\x00\x00\x00\x01\x02\x00\x00"  # an ACR1552U's slot status with no card on it
+        device = types.SimpleNamespace(node="/dev/bus/usb/002/003")
+
+        def ioctl(fd, request, transfer):
+            ctypes.memmove(transfer.data, reply, len(reply))
+            return len(reply)
+        with mock.patch.object(usb_ccid.os, "open", return_value=99), \
+                mock.patch.object(usb_ccid.os, "close"), \
+                mock.patch.object(usb_ccid.fcntl, "ioctl", ioctl):
+            handle = usb_ccid.UsbHandle(device)
+            handle.open()
+            self.assertEqual(handle.bulk_read(0x81, 576), reply)
 
 
 class SysfsTest(unittest.TestCase):

@@ -216,7 +216,8 @@ class UsbHandle:
 
     def bulk_read(self, endpoint, size, timeout_ms=TIMEOUT_MS):
         buf = ctypes.create_string_buffer(size)
-        return buf.raw[:self._bulk(endpoint, buf, size, timeout_ms)]
+        count = self._bulk(endpoint, buf, size, timeout_ms)  # buf.raw is a copy, so take it after the transfer
+        return buf.raw[:count]
 
     def _bulk(self, endpoint, buf, size, timeout_ms):
         if self.fd is None:
