@@ -37,7 +37,7 @@ It also stands in for Valve Oil's status service at `/vo-status/api`, which feed
 | Updates scenario | State |
 |---|---|
 | `none` | Nothing waiting, automatic updates on, every board up to date |
-| `release-off` | A Valve Oil release waiting, automatic updates off |
+| `release-off` | A Valve Oil release waiting with what changed in it, automatic updates off |
 | `firmware-printing` | QIDI firmware, THR firmware, and a release waiting, held back by a print (switches the printer to `printing`) |
 | `boards` | A Box with a bootloader Valve Oil doesn't support (with **Report this board**), a Box kept on QIDI's firmware, and a mainboard not read |
 | `running` | Update now installing QIDI firmware, the THR, and a release; Moonraker and the status service go away for 15 seconds, then Klipper restarts |
@@ -55,7 +55,7 @@ It also stands in for Valve Oil's status service at `/vo-status/api`, which feed
 | `check-fails` | The next **Check now** ends after 4 seconds without checking, as when another installer run holds the lock |
 | `uninstall-fails` | The next **Uninstall** stops partway with its output. Any other scenario's uninstall runs for about 15 seconds, with the service gone for 6 of them, then answers the status service and `version.json` with Fluidd's page, as nginx does once Valve Oil UI is removed |
 
-Every scenario sends `update_now`, `check.next_at`, `check.running` and `check_now` (**Check now** runs for 4 seconds and publishes a check), `job.run_id`, `run.firmware_update` and `run.can_continue`, `pending[].reinstall`, and `boards[].waiting_for_firmware_update`, `release.channel` and `release.commit`, and `support.issue_url` as the service does, answers `GET /vo-status/api/support-bundle` with an empty zip, and the printer warnings Klipper would report for it (with **Details** and **Open a support issue** links).
+Every scenario sends `update_now`, `auto_update.check_hours`, `check.next_at`, `check.running` and `check_now` (**Check now** runs for 4 seconds and publishes a check), `job.run_id`, `run.firmware_update` and `run.can_continue`, `pending[].reinstall`, `pending[].notes` and `notes_url`, and `boards[].waiting_for_firmware_update`, `release.channel` and `release.commit`, and `support.issue_url` as the service does, answers `GET /vo-status/api/support-bundle` with an empty zip, and the printer warnings Klipper would report for it (with **Details** and **Open a support issue** links).
 
 Switch at runtime from the console with `VO_UPDATES NAME=<scenario>`. **Update now** runs the same simulated update from any of them. `npm run dev` proxies `/vo-status`, `/vo-addons`, `/vo-filaments`, `/vo-remote-screen`, and `/vo-ssh-console` to `VO_PRINTER` (default `http://localhost:7125`), so point both at the same place, for example `VO_PRINTER=http://192.168.1.166 npm run dev` with `?moonraker=192.168.1.166`.
 

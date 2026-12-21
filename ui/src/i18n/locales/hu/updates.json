@@ -265,5 +265,20 @@
     "attach": "Beküldés előtt húzd a ZIP-et a <b>Logs and files</b> mezőbe.",
     "reminder": "A csomag csatolásáig automatikus emlékeztető érkezik.",
     "open": "Hibajegy megnyitása a GitHubon"
+  },
+  "check_hours": {
+    "title": "Frissítések keresése",
+    "every_hour": "Óránként",
+    "every_6_hours": "6 óránként",
+    "every_12_hours": "12 óránként",
+    "once_a_day": "Naponta",
+    "once_a_week": "Hetente",
+    "once_a_month": "Havonta",
+    "error": "Nem sikerült menteni a keresés gyakoriságát: {{error}}"
+  },
+  "notes": {
+    "title": "Változások",
+    "release": "Valve Oil {{version}}",
+    "more": "Az összes változás a GitHubon"
   }
 }

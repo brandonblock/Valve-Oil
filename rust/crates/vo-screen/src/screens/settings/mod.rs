@@ -79,7 +79,7 @@ pub struct TimelapsePage {
     pub drag_from: Option<usize>,
 }
 
-/// A list of choices open over Printer or its Timelapse page.
+/// A list of choices open over Printer, its Timelapse page, or Updates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choose {
     /// The load alert's tune.
@@ -90,6 +90,8 @@ pub enum Choose {
     ParkPosition,
     /// Quiet hours' start (0) or end (1) hour.
     QuietHour(usize),
+    /// How often the update check asks GitHub for a new release.
+    CheckHours,
 }
 
 /// The keypad open over Printer for one of the bed mesh's values: which, the axis (0 for X, 1 for Y), what's typed,
@@ -119,9 +121,9 @@ pub struct Local {
     pub page: usize,
     /// The screensaver page is open, over Screen.
     pub picker: bool,
-    /// How far Settings → Screen's or Printer's rows are scrolled in pixels.
+    /// How far Settings → Screen's or Printer's rows, or the middle of Updates, are scrolled in pixels.
     pub pane_scroll: f32,
-    /// Scroll position when a drag on Settings → Screen or Printer began.
+    /// Scroll position when a drag on Settings → Screen, Printer, or Updates began.
     pub pane_drag_from: Option<f32>,
     /// Printer's Timelapse page is open.
     pub timelapse: Option<TimelapsePage>,
@@ -134,13 +136,19 @@ pub struct Local {
 }
 
 impl Local {
-    /// Settings → Screen's or Printer's rows show, which scroll when they overflow.
+    /// Settings → Screen's or Printer's rows, or Updates, show, which scroll when they overflow.
     pub fn scrolling_rows_visible(&self) -> bool {
-        matches!(self.pane, Pane::Screen | Pane::Printer)
-            && self.edit.is_none()
-            && self.time_zone.is_none()
-            && self.timelapse.is_none()
-            && !self.picker
+        matches!(self.pane, Pane::Screen | Pane::Printer | Pane::Updates) && self.pane_visible()
+    }
+
+    /// Settings → Screen's or Printer's rows, or Updates' middle, show with nothing over them, so a drag scrolls them.
+    pub fn scrolls(&self) -> bool {
+        self.scrolling_rows_visible() && self.ask.is_none() && self.choose.is_none() && self.mesh_keypad.is_none()
+    }
+
+    /// The tab's own page shows, not the keyboard, the screensaver page, Time zone, or Timelapse.
+    fn pane_visible(&self) -> bool {
+        self.edit.is_none() && self.time_zone.is_none() && self.timelapse.is_none() && !self.picker
     }
 
     /// From a state file's `view` (`vo-screen render`; see [`crate::fixture`]).
@@ -179,8 +187,8 @@ impl Local {
             top: t["top"].as_u64().unwrap_or(0) as usize,
             drag_from: None,
         });
-        // `timelapse`: `{"group": "parking", "top": 2}`; `choose`: `tune`, `camera`, `park_position`, `quiet_start`, or
-        // `quiet_end`.
+        // `timelapse`: `{"group": "parking", "top": 2}`; `choose`: `tune`, `camera`, `park_position`, `quiet_start`,
+        // `quiet_end`, or `check_hours`.
         let tl = &v["timelapse"];
         let timelapse = tl.is_object().then(|| TimelapsePage {
             group: match tl["group"].as_str() {
@@ -197,6 +205,7 @@ impl Local {
             Some("park_position") => Some(Choose::ParkPosition),
             Some("quiet_start") => Some(Choose::QuietHour(0)),
             Some("quiet_end") => Some(Choose::QuietHour(1)),
+            Some("check_hours") => Some(Choose::CheckHours),
             _ => None,
         };
         // `mesh_keypad`: `{"field": "max", "axis": 0, "entry": "290"}`, opened with that value.
@@ -298,6 +307,8 @@ pub enum Act {
     UpdateNow,
     AutoUpdate(bool),
     Experimental(bool),
+    /// Save how often the update check asks GitHub, in hours.
+    CheckHours(u32),
     Uninstall,
     UndoOs,
     /// Ask to open the USB installer from the drive.
@@ -392,7 +403,10 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local, title: Rect) {
     match local.pane {
         // The scrolling rows are drawn before the frame; titles, lists and dialogs stay above it.
         Pane::Screen => {}
-        Pane::Updates => updates::draw(ui, s),
+        Pane::Updates => {
+            updates::usb_sheet(ui, s);
+            updates::choices(ui, s, local.choose);
+        }
         Pane::Network => network::draw(ui, s, local),
         Pane::Printer => {
             printer::choices(ui, s, local.choose, local.quiet_hours);

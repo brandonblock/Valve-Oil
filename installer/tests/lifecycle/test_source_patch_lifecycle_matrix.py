@@ -18,7 +18,7 @@ import types
 import unittest
 import urllib.error
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -2143,6 +2143,116 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual((result.action, result.checksum), ("checked", "2" * 64))
         self.assertEqual(sum(url.endswith(".sha256") for url in state["opened"]), 1)
 
+    def test_timer_runs_ask_github_only_as_often_as_the_operator_chose(self):
+        # Operators pick how often the printer asks GitHub for a new release (every 6 hours unless they choose). The
+        # hourly runs between reuse GitHub's last answer and still show what's waiting; Check now always asks, and an
+        # enrolled printer that could install a waiting release asks every run, so it installs the latest one.
+        printer_root, paths, urlopen, forbidden, state = self._waiting_printer()
+        env = build_env(printer_root, moonraker_url="http://moonraker.invalid/printer/objects/query?print_stats")
+        env["VO_AUTO_UPDATE_CHECKSUM_URL"] = "https://example.invalid/latest.sha256"
+        fetches = []
+
+        def prefetch(environ, **kwargs):
+            fetches.append(True)
+            return auto_update.prefetch_latest_release(environ, urlopen=urlopen)
+
+        def check(**kwargs):
+            return run_auto_update_check(**kwargs, urlopen=urlopen, run=forbidden, start_firmware=forbidden,
+                                         deliver=forbidden, read_session=forbidden)
+
+        def timer_run(*extra):
+            with mock.patch("installer.runtime.cli.prefetch_latest_release", side_effect=prefetch), \
+                    mock.patch("installer.runtime.cli.run_auto_update_check", side_effect=check):
+                self.assertEqual(main(["auto-update", "--run", "--plain", *extra], bundle_root=REPO_ROOT, environ=env,
+                                      stream=io.StringIO()), 0)
+            return valve_oil_status.load_status(paths)
+
+        def age_answer(hours):
+            path = auto_update.latest_release_path(paths)
+            answer = json.loads(path.read_text(encoding="utf-8"))
+            answer["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours * 3600))
+            path.write_text(json.dumps(answer), encoding="utf-8")
+            return answer["at"]
+
+        first = timer_run()
+        self.assertEqual(len(fetches), 1)
+        self.assertEqual([item.version for item in first.pending if item.kind == "release"], ["99.1.1.1"])
+        # An hour later the run reuses GitHub's answer: the release still waits, and Last checked stays when GitHub
+        # was asked.
+        asked_at = age_answer(1)
+        later = timer_run()
+        self.assertEqual(len(fetches), 1)
+        self.assertEqual([item.version for item in later.pending if item.kind == "release"], ["99.1.1.1"])
+        self.assertEqual(later.check.at, asked_at)
+        # Six hours after it asked, a run asks again, a few minutes early for the timer's drift.
+        age_answer(6 - 5 / 60)
+        timer_run()
+        self.assertEqual(len(fetches), 2)
+        # Every hour, once the operator picks it.
+        (printer_root / update_window.SETTINGS_FILE).write_text(json.dumps({"check_hours": 1}), encoding="utf-8")
+        self.assertEqual(update_window.load_settings(paths).check_hours, 1)
+        age_answer(1)
+        timer_run()
+        self.assertEqual(len(fetches), 3)
+        # Check now asks whenever the operator asks.
+        timer_run("--check-only")
+        self.assertEqual(len(fetches), 4)
+        # A saved window keeps the interval.
+        update_window.set_window(paths, update_window.Window(2, 5))
+        self.assertEqual(update_window.load_settings(paths).check_hours, 1)
+
+        # Enrolled with the release waiting, a run asks every time while it could install; outside the window, it
+        # waits for the interval like any other.
+        (printer_root / update_window.SETTINGS_FILE).write_text(json.dumps({"check_hours": 24}), encoding="utf-8")
+        age_answer(1)
+        stable = auto_update.UpdateChannel.STABLE
+        self.assertFalse(auto_update.release_check_due(paths, stable, enrolled=False))
+        self.assertTrue(auto_update.release_check_due(paths, stable, enrolled=True))
+        zone = update_window.zone(update_window.load_settings(paths).timezone)
+        hour = datetime.now(zone or timezone.utc).hour
+        update_window.set_window(paths, update_window.Window((hour + 1) % 24, hour))
+        self.assertFalse(auto_update.release_check_due(paths, stable, enrolled=True))
+        # A run with no answer for the selected feed asks, as after experimental updates were turned on.
+        self.assertTrue(auto_update.release_check_due(paths, auto_update.UpdateChannel.EXPERIMENTAL, enrolled=False))
+
+    def test_an_install_from_an_earlier_answer_asks_github_again_first(self):
+        # A run between checks that goes on to install asks GitHub again: a release published since the last answer
+        # would fail the download's check against that answer's checksum, leaving a failed update.
+        printer_root, paths, urlopen, forbidden, state = self._waiting_printer()
+        paths.restart_marker_path.unlink()
+        enrollment_path(paths).write_text("1\n", encoding="utf-8")
+        installed = []
+        with mock.patch("installer.runtime.auto_update.run_latest_installer",
+                        side_effect=lambda **kwargs: installed.append(kwargs["expected_checksum"])), \
+                mock.patch("installer.runtime.auto_update._installation_requires_reconciliation", return_value=False):
+            result = run_auto_update_check(
+                paths=paths, reporter=PlainReporter(io.StringIO()),
+                environ={"VO_AUTO_UPDATE_CHECKSUM_URL": "https://example.invalid/latest.sha256"},
+                urlopen=urlopen, run=forbidden, latest=("1" * 64, "99.1.1.1"), checked_at="2026-12-20T00:00:00Z",
+                start_firmware=forbidden, deliver=forbidden, read_session=forbidden)
+        self.assertEqual(result.action, "updated")
+        self.assertEqual(installed, ["2" * 64])
+        self.assertEqual(sum(url.endswith(".sha256") for url in state["opened"]), 1)
+
+    def test_a_waiting_release_shows_what_changed_since_the_installed_one(self):
+        # The Updates page lists each newer release's What's Changed lines, as the maintainer edited them on GitHub.
+        from installer.runtime import release_notes
+        from installer.tests.lifecycle.test_release_notes import FakeGitHub, release
+
+        printer_root, paths, urlopen, forbidden, _ = self._waiting_printer()
+        installed = auto_update.installed_release(paths) or self.manifest.package.version
+        github = FakeGitHub([
+            release("99.1.1.1", "* Show what changed by @a in https://github.com/x/y/pull/853"),
+            release(installed, "* What the printer runs"),
+        ])
+        release_notes.prefetch(paths, installed=installed, latest="99.1.1.1", urlopen=github)
+        run_auto_update_check(paths=paths, reporter=PlainReporter(io.StringIO()),
+                              environ={"VO_AUTO_UPDATE_CHECKSUM_URL": "https://example.invalid/latest.sha256"},
+                              enrolled=False, urlopen=urlopen, run=forbidden)
+        [item] = [item for item in valve_oil_status.load_status(paths).pending if item.kind == "release"]
+        self.assertEqual((item.version, item.notes, item.notes_url), ("99.1.1.1", ({"version": "99.1.1.1", "changes": [
+            {"title": "Show what changed", "url": "https://github.com/thelegendtubaguy/valve-oil/pull/853"}]},), None))
+
     def test_manual_dev_install_records_provenance_and_waits_for_stable_at_least_as_new(self):
         # Turning experimental updates off never installs an older stable release: the dev build stays until a stable
         # release at least as new is out. A manual install leaves no checksum, so the next check mustn't take the same
@@ -2357,7 +2467,9 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
             self.assertEqual(main(["auto-update", "--run", "--plain"], bundle_root=REPO_ROOT, environ=env,
                                   stream=io.StringIO()), 0)
             self.assertEqual(lock_free_while_fetching, [True])
-            # A check that finds an install, uninstall, or update running skips without failing its service.
+            # A check that finds an install, uninstall, or update running skips without failing its service. Without
+            # GitHub's last answer, this run asks again.
+            auto_update.latest_release_path(paths).unlink()
             skipped = io.StringIO()
             with acquire(paths.lock_path), mock.patch("installer.runtime.cli.run_auto_update_check", side_effect=forbidden):
                 self.assertEqual(main(["auto-update", "--run", "--plain"], bundle_root=REPO_ROOT, environ=env,

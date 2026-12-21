@@ -264,5 +264,20 @@
     "attach": "在提交问题前，将 zip 拖入 <b>日志和文件</b>。",
     "reminder": "如果未附加，报告会收到自动提醒，直到附加为止。",
     "open": "在 GitHub 上提交问题"
+  },
+  "check_hours": {
+    "title": "检查更新",
+    "every_hour": "每小时",
+    "every_6_hours": "每 6 小时",
+    "every_12_hours": "每 12 小时",
+    "once_a_day": "每天一次",
+    "once_a_week": "每周一次",
+    "once_a_month": "每月一次",
+    "error": "无法保存检查频率：{{error}}"
+  },
+  "notes": {
+    "title": "更新内容",
+    "release": "Valve Oil {{version}}",
+    "more": "在 GitHub 上查看全部更改"
   }
 }

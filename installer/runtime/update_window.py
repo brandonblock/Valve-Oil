@@ -8,6 +8,9 @@ auto-update.sh --timezone. Before that, the file kept a zone of its own (`timezo
 that moves it to the printer removes it. The status service (rust/vo-services/src/status/settings.rs) reads and writes
 the same file.
 
+The same file holds how often the update check asks GitHub for a new release (`check_hours`, CHECK_HOURS). The check
+itself still runs hourly; a run before that time reuses what GitHub last answered (auto_update.release_check_due).
+
 The light hold: an automatic run that is about to restart Klipper, install, or start a firmware update while the
 chamber light is off writes LIGHTS_HOLD_FILE, and until it expires vo_update_lights (installer/klipper/extras/
 update_lights.py) turns the light off again whenever Klipper starts, as the stock `[output_pin caselight]` starts it on.
@@ -35,6 +38,9 @@ LIGHTS_HOLD_FILE = ".vo_update_lights_hold.json"
 LIGHTS_HOLD_SECONDS = 3 * 3600
 # The printer's zone and where it came from (printer_time_zone.SOURCES).
 zone = printer_time_zone.zone
+# How often a run may ask GitHub for a new release, in hours: every hour, 6 hours, 12 hours, a day, a week, or 30 days.
+CHECK_HOURS = (1, 6, 12, 24, 168, 720)
+DEFAULT_CHECK_HOURS = 6
 _WINDOW_ARGUMENT = re.compile(r"^(\d{1,2})(?::00)?-(\d{1,2})(?::00)?$")
 
 
@@ -62,6 +68,7 @@ class Settings:
     # The printer's zone, None for UTC, and where Valve Oil got it while it's still the zone Valve Oil set.
     timezone: str | None = None
     timezone_source: str | None = None
+    check_hours: int = DEFAULT_CHECK_HOURS
 
     def zone_label(self) -> str:
         return self.timezone if self.timezone and zone(self.timezone) is not None else "UTC"
@@ -116,17 +123,23 @@ def _saved(paths) -> dict:
 
 
 def load_settings(paths, root: Path | None = None) -> Settings:
+    saved = _saved(paths)
     try:
-        window = window_from(_saved(paths).get("window"))
+        window = window_from(saved.get("window"))
     except UpdateWindowError:
         window = None
+    # The status service checks a posted value; anything else reads as the default.
+    check_hours = saved.get("check_hours")
+    if type(check_hours) is not int or check_hours not in CHECK_HOURS:
+        check_hours = DEFAULT_CHECK_HOURS
     name = printer_time_zone.current_zone(root)
-    return Settings(window=window, timezone=name, timezone_source=printer_time_zone.source(paths, name))
+    return Settings(window=window, timezone=name, timezone_source=printer_time_zone.source(paths, name),
+                    check_hours=check_hours)
 
 
 def set_window(paths, window: Window | None) -> Settings:
     # A zone the file still holds stays for the install that moves it to the printer.
-    payload = {key: value for key, value in _saved(paths).items() if key in ("timezone", "timezone_source")}
+    payload = {key: value for key, value in _saved(paths).items() if key in ("timezone", "timezone_source", "check_hours")}
     payload["window"] = None if window is None else {"start": window.start, "end": window.end}
     atomic_write_text(settings_path(paths), json.dumps(payload, sort_keys=True, indent=2) + "\n", mode=0o644)
     return load_settings(paths)

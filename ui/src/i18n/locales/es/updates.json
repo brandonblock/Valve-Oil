@@ -265,5 +265,20 @@
     "attach": "Arrastra el zip a <b>Logs and files</b> antes de enviar la incidencia.",
     "reminder": "Los informes sin él reciben un recordatorio automático hasta que se adjunta.",
     "open": "Abrir la incidencia en GitHub"
+  },
+  "check_hours": {
+    "title": "Buscar actualizaciones",
+    "every_hour": "Cada hora",
+    "every_6_hours": "Cada 6 horas",
+    "every_12_hours": "Cada 12 horas",
+    "once_a_day": "Una vez al día",
+    "once_a_week": "Una vez a la semana",
+    "once_a_month": "Una vez al mes",
+    "error": "No se pudo guardar la frecuencia de búsqueda: {{error}}"
+  },
+  "notes": {
+    "title": "Novedades",
+    "release": "Valve Oil {{version}}",
+    "more": "Ver todos los cambios en GitHub"
   }
 }

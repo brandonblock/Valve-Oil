@@ -158,6 +158,8 @@ pub struct Updates {
     pub reconnecting_since: Option<f64>,
     pub auto_request: Option<bool>,
     pub experimental_request: Option<bool>,
+    /// How often to check, in hours, while its save is on its way.
+    pub check_hours_request: Option<u32>,
     pub update_now_pending: bool,
     pub check_now_pending: bool,
     pub uninstall_pending: bool,
@@ -222,11 +224,12 @@ impl Updates {
             || self.reconnecting_since.is_some()
     }
 
-    /// Automatic and experimental updates can't be changed now.
+    /// Automatic and experimental updates and how often to check can't be changed now.
     pub fn auto_disabled(&self) -> bool {
         self.status.as_ref().and_then(|s| s.auto_update).is_none()
             || self.auto_request.is_some()
             || self.experimental_request.is_some()
+            || self.check_hours_request.is_some()
             || self.reconnecting_since.is_some()
     }
 

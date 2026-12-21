@@ -1,0 +1,182 @@
+{
+ "now": 1796589120.0,
+ "objects": [
+  "webhooks",
+  "print_stats",
+  "virtual_sdcard",
+  "extruder",
+  "heater_bed",
+  "heater_generic chamber"
+ ],
+ "identity": {
+  "name": "",
+  "model": "QIDI Max 4",
+  "color": "#f0b158",
+  "icon": null
+ },
+ "view": {
+  "tab": "settings",
+  "pane": "updates"
+ },
+ "status": {
+  "webhooks": {
+   "state": "ready",
+   "state_message": "Printer is ready"
+  },
+  "print_stats": {
+   "state": "standby",
+   "filename": ""
+  },
+  "virtual_sdcard": {
+   "is_active": false,
+   "progress": 0
+  },
+  "extruder": {
+   "temperature": 26.2,
+   "target": 0
+  },
+  "heater_bed": {
+   "temperature": 25.1,
+   "target": 0
+  },
+  "heater_generic chamber": {
+   "temperature": 24.3,
+   "target": 0
+  }
+ },
+ "vo_screen": {
+  "brightness": 85,
+  "sleep_minutes": 10
+ },
+ "vo_status": {
+  "schema": 1,
+  "release": {
+   "installed": "26.12.18.1",
+   "channel": "release",
+   "commit": "a1b2c3d"
+  },
+  "printer": {
+   "name": "QIDI Max 4",
+   "firmware": "01.01.07.02"
+  },
+  "auto_update": {
+   "enabled": true,
+   "experimental": false,
+   "window": {
+    "start": 2,
+    "end": 6
+   },
+   "check_hours": 24
+  },
+  "check": {
+   "at": "2026-12-06T20:22:00Z",
+   "result": "ok",
+   "running": false
+  },
+  "check_now": {
+   "allowed": true,
+   "blocked_by": [],
+   "last": null
+  },
+  "pending": [
+   {
+    "kind": "release",
+    "version": "26.12.22.1",
+    "current": "26.12.18.1",
+    "reinstall": false,
+    "blocked_by": [],
+    "notes": [
+     {
+      "version": "26.12.22.1",
+      "changes": [
+       {
+        "title": "Lower the install memory floor and stop add-ons when memory is short",
+        "url": "https://github.com/thelegendtubaguy/valve-oil/pull/851"
+       },
+       {
+        "title": "Leave a Box whose firmware Klipper can't use out of box.cfg",
+        "url": "https://github.com/thelegendtubaguy/valve-oil/pull/846"
+       },
+       {
+        "title": "Show how often the printer checks for updates, and what's changed in a waiting release, on Valve Oil UI and the VO screen",
+        "url": null
+       }
+      ]
+     },
+     {
+      "version": "26.12.21.1",
+      "changes": [
+       {
+        "title": "Turn a blank NFC tag into a tagged spool: Valve Oil asks which filament it is and writes the tag",
+        "url": "https://github.com/thelegendtubaguy/valve-oil/pull/843"
+       },
+       {
+        "title": "Show which Box spools were read from their RFID tag with a gold chip",
+        "url": "https://github.com/thelegendtubaguy/valve-oil/pull/840"
+       }
+      ]
+     },
+     {
+      "version": "26.12.20.1",
+      "changes": [
+       {
+        "title": "Find the tag on a spool the Box never read by turning it past the reader",
+        "url": "https://github.com/thelegendtubaguy/valve-oil/pull/838"
+       },
+       {
+        "title": "Protect the printer from a QIDI Box heating plate that runs too hot",
+        "url": "https://github.com/thelegendtubaguy/valve-oil/pull/839"
+       },
+       {
+        "title": "A hand-written line",
+        "url": null
+       }
+      ]
+     },
+     {
+      "version": "26.12.19.2",
+      "changes": [
+       {
+        "title": "Keep the bed mesh's probe points inside the bed on the Plus 5",
+        "url": "https://github.com/thelegendtubaguy/valve-oil/pull/831"
+       }
+      ]
+     },
+     {
+      "version": "26.12.19.1",
+      "changes": [
+       {
+        "title": "Resume a print after a power cut from the layer it stopped at",
+        "url": "https://github.com/thelegendtubaguy/valve-oil/pull/828"
+       },
+       {
+        "title": "Fix the Box drying timer on the VO screen after a Klipper restart",
+        "url": "https://github.com/thelegendtubaguy/valve-oil/pull/826"
+       }
+      ]
+     }
+    ],
+    "notes_url": "https://github.com/thelegendtubaguy/valve-oil/compare/v26.12.06.1...v26.12.22.1"
+   }
+  ],
+  "busy": false,
+  "printer_busy": false,
+  "update_now": {
+   "allowed": true,
+   "blocked_by": []
+  },
+  "uninstall": {
+   "allowed": true,
+   "blocked_by": []
+  },
+  "screen": {
+   "installed": true,
+   "running": "valve_oil",
+   "fallback": null,
+   "retry": {
+    "allowed": true,
+    "blocked_by": []
+   }
+  }
+ }
+}

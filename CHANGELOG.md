@@ -1,5 +1,9 @@
 # Changelog
 
+## 26.12.20.2
+- When a Valve Oil release is waiting, the Updates screens in Valve Oil UI and on the VO screen list what changed in each release since the one installed, newest first, from the release's notes on GitHub. Valve Oil UI links each change to its pull request. See [issue #853](https://github.com/thelegendtubaguy/valve-oil/issues/853).
+- The update check now asks GitHub for a new Valve Oil release every 6 hours instead of every hour. Choose every hour, every 6 or 12 hours, or once a day, week, or month with **Check for updates** on Valve Oil UI's **Updates** screen or the VO screen's **Settings → Updates**. **Check now** still checks straight away. See [Automatic updates](docs/install.md#automatic-updates).
+
 ## 26.12.20.1
 - An install or update no longer refuses to start on a QIDI Q2 that has enough memory for it. It needed 200 MB of available memory and free swap, a figure set on printers with zram swap. The Q2's kernel has no swap, so a Q2 running an add-on or two couldn't update, even right after a restart. It now needs 120 MB, counting free swap at half, which still stops the update on a printer as short as [issue #837](https://github.com/thelegendtubaguy/valve-oil/issues/837)'s. When memory is short, the install first stops the OctoEverywhere or Obico add-on and starts it again once it's done. Tailscale and ZeroTier keep running. See [issue #848](https://github.com/thelegendtubaguy/valve-oil/issues/848).
 

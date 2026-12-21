@@ -14,7 +14,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from installer.runtime import valve_oil_status as status_file
+from installer.runtime import update_window, valve_oil_status as status_file
 from installer.tests.interface.harness import for_each_implementation
 from installer.tests.interface.status_printer import (
     AUTO_UPDATE_STATE,
@@ -42,12 +42,14 @@ STATUS_KEYS = ["schema", "updated_at", "release", "printer", "auto_update", "che
                "run", "progress", "job", "busy", "printer_busy", "update_now", "uninstall", "klipper", "screen", "usb_drive",
                "clock", "support"]
 AUTO_UPDATE_KEYS = ["enabled", "experimental", "installed_build", "available_build", "source_checked", "scheduled",
-                    "window", "timezone", "timezone_source", "in_window"]
+                    "window", "timezone", "timezone_source", "check_hours", "in_window"]
 KLIPPER_KEYS = ["version", "problem"]
 # ui/src/qidi/__tests__/vo-status.test.ts's status fixture, whose keys the page reads.
 UI_FIXTURE_KEYS = {"schema", "updated_at", "release", "printer", "auto_update", "check", "pending", "boards", "run", "job",
                    "busy", "printer_busy", "update_now"}
 ISSUE_PREFIX = "https://github.com/thelegendtubaguy/valve-oil/issues/new?"
+EXPECTED_KEYS = ('Expected any of "enabled", "experimental", "window", "timezone", and "check_hours", such as '
+                 '{"enabled": true}.')
 
 
 class Paths:
@@ -78,7 +80,7 @@ class Status(StatusCase):
             "printer": {"id": None, "name": None, "firmware": None, "target_firmware": None},
             "auto_update": {"enabled": False, "experimental": False, "installed_build": None, "available_build": None,
                             "source_checked": None, "scheduled": False, "window": None, "timezone": "Etc/UTC",
-                            "timezone_source": None, "in_window": True},
+                            "timezone_source": None, "check_hours": 6, "in_window": True},
             "check": {"at": None, "result": None, "message": "", "next_at": None, "running": False},
             "check_now": {"allowed": True, "blocked_by": [], "last": None},
             "pending": [], "boards": [], "run": None, "progress": None, "job": None, "busy": False,
@@ -149,10 +151,8 @@ class Status(StatusCase):
             ({**BROWSER, "Origin": "null"}, b'{"enabled": true}', (403, {"error": "Cross-origin requests are not allowed."})),
             (BROWSER, b'{"enabled": "yes"}', (400, {"error": 'Expected {"enabled": true} or {"enabled": false}.'})),
             (BROWSER, b'{"enabled": 1}', (400, {"error": 'Expected {"enabled": true} or {"enabled": false}.'})),
-            (BROWSER, b'{"enabled": true, "x": 1}', (400, {"error": 'Expected any of "enabled", "experimental", "window", '
-                                                                    'and "timezone", such as {"enabled": true}.'})),
-            (BROWSER, b"{}", (400, {"error": 'Expected any of "enabled", "experimental", "window", and "timezone", such '
-                                             'as {"enabled": true}.'})),
+            (BROWSER, b'{"enabled": true, "x": 1}', (400, {"error": EXPECTED_KEYS})),
+            (BROWSER, b"{}", (400, {"error": EXPECTED_KEYS})),
             (BROWSER, b"[]", (400, {"error": "Expected a JSON object."})),
             (BROWSER, b"not json", (400, {"error": "Expected a JSON request."})),
             (BROWSER, b"{" + b" " * 2000 + b"}", (400, {"error": "Request too large."})),
@@ -193,6 +193,9 @@ class Status(StatusCase):
             (b'{"timezone": "America"}', "The timezone isn't one this printer knows."),
             (b'{"timezone": 5}', "The timezone isn't one this printer knows."),
             (b'{"experimental": "true"}', 'Expected {"experimental": true} or {"experimental": false}.'),
+            (b'{"check_hours": 2}', 'Expected "check_hours" to be 1, 6, 12, 24, 168, or 720.'),
+            (b'{"check_hours": 6.0}', 'Expected "check_hours" to be 1, 6, 12, 24, 168, or 720.'),
+            (b'{"check_hours": null}', 'Expected "check_hours" to be 1, 6, 12, 24, 168, or 720.'),
         ):
             with self.subTest(body=body):
                 self.assertEqual(self.post("/api/auto-update", raw=body), (400, {"error": error}))
@@ -206,14 +209,16 @@ class Status(StatusCase):
         self.assertEqual(body["auto_update"], {"enabled": True, "experimental": False, "installed_build": None,
                                                "available_build": None, "source_checked": None, "scheduled": False,
                                                "window": outside, "timezone": "Asia/Tokyo",
-                                               "timezone_source": "browser", "in_window": False})
+                                               "timezone_source": "browser", "check_hours": 6, "in_window": False})
         self.assertIn(["systemd-run", *SYSTEMD_RUN[1:], "timedatectl", "set-timezone", "Asia/Tokyo"],
                       self.printer.calls("systemd-run"))
         self.assertEqual(os.readlink(self.printer.path("/etc/localtime")), "/usr/share/zoneinfo/Asia/Tokyo")
         self.assertEqual(json.loads(self.printer.read(TIME_ZONE_RECORD)),
                          {"original": "Etc/UTC", "zone": "Asia/Tokyo", "source": "browser"})
-        # The file installer/runtime/update_window.py reads: the window alone, sorted, indented, a newline at the end.
-        self.assertEqual(self.printer.read(SETTINGS), json.dumps({"window": outside}, sort_keys=True, indent=2) + "\n")
+        # The file installer/runtime/update_window.py reads: the window and how often to ask GitHub, sorted, indented,
+        # a newline at the end.
+        self.assertEqual(self.printer.read(SETTINGS),
+                         json.dumps({"check_hours": 6, "window": outside}, sort_keys=True, indent=2) + "\n")
         self.assertEqual(oct(self.printer.path(SETTINGS).stat().st_mode & 0o777), "0o644")
         self.assertEqual([name for name in os.listdir(self.printer.path(PRINTER_DATA)) if name.endswith(".tmp")], [])
         reasons = body["pending"][0]["blocked_by"]
@@ -247,6 +252,47 @@ class Status(StatusCase):
         # A file a power cut left empty: no window, as a fresh install has.
         self.printer.write(SETTINGS, "")
         self.assertEqual(self.status()["auto_update"]["window"], None)
+
+    def test_how_often_the_check_asks_github_is_saved_for_the_check(self) -> None:
+        self.start()
+        self.assertEqual(self.status()["auto_update"]["check_hours"], 6)
+        update_window.set_window(self.paths(), update_window.Window(2, 5))
+        status, body = self.post("/api/auto-update", {"check_hours": 168}, headers=BROWSER)
+        self.assertEqual((status, body["auto_update"]["check_hours"]), (200, 168))
+        # The update check reads it, and the window saved beside it stays.
+        settings = update_window.load_settings(self.paths())
+        self.assertEqual((settings.check_hours, settings.window), (168, update_window.Window(2, 5)))
+        self.post("/api/auto-update", {"window": None})
+        self.assertEqual(update_window.load_settings(self.paths()).check_hours, 168)
+        # A saved value that isn't a choice reads as the default, here and in the check.
+        self.write_json(SETTINGS, {"check_hours": 5})
+        self.assertEqual(self.status()["auto_update"]["check_hours"], 6)
+        self.assertEqual(update_window.load_settings(self.paths()).check_hours, 6)
+
+    def test_a_waiting_release_shows_what_changed(self) -> None:
+        # The notes the check read from GitHub reach the Updates page, with links only to GitHub.
+        notes = (
+            {"version": "26.12.22.1", "changes": [
+                {"title": "Show what changed", "url": "https://github.com/thelegendtubaguy/valve-oil/pull/853"},
+                {"title": "Hand-written", "url": None},
+                {"title": "Elsewhere", "url": "javascript:alert(1)"},
+                {"title": "", "url": None}]},
+            {"version": "26.12.21.1", "changes": []},
+            {"changes": [{"title": "No version"}]},
+        )
+        status_file.record_check(
+            self.paths(), enrolled=False, printer=status_file.PrinterInfo(), installed_release="26.12.20.1",
+            pending=(status_file.PendingItem(kind=status_file.RELEASE, version="26.12.22.1", current="26.12.20.1",
+                                             notes=notes, notes_url="https://github.com/x/y/compare/v1...v2"),
+                     status_file.PendingItem(kind=status_file.FIRMWARE, version="01.01.07.01")))
+        self.start()
+        release, firmware = self.status()["pending"]
+        self.assertEqual(release["notes"], [{"version": "26.12.22.1", "changes": [
+            {"title": "Show what changed", "url": "https://github.com/thelegendtubaguy/valve-oil/pull/853"},
+            {"title": "Hand-written", "url": None},
+            {"title": "Elsewhere", "url": None}]}])
+        self.assertEqual(release["notes_url"], "https://github.com/x/y/compare/v1...v2")
+        self.assertNotIn("notes", firmware)
 
     def test_the_printers_time_zone_is_shown_and_set(self) -> None:
         self.start()
@@ -438,7 +484,7 @@ class Status(StatusCase):
                           ("firmware", "01.01.07.01", False), ("board", "valve-oil-v1", False), ("board", None, False)])
         self.assertEqual(body["pending"][0], {"kind": "release", "version": "26.11.12.1", "current": "26.11.11.3",
                                               "board": None, "reinstall": False, "source_change": False,
-                                              "blocked_by": []})
+                                              "blocked_by": [], "notes": [], "notes_url": None})
         self.assertEqual(body["pending"][4]["blocked_by"], [])
         self.assertEqual(body["boards"], [
             {"id": "thr", "state": "current", "name": "THR", "firmware": None, "build": None, "pinned": None,
