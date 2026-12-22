@@ -34,7 +34,7 @@ Valve Oil's toolhead board (THR) firmware is built from Klipper's source, and ev
 - **The accelerometer reads correctly.** QIDI's THR firmware reads it wrong on every supported printer, which affects input shaper calibration.
 - **Z homing stops when the load cell under the nozzle stops giving usable readings.** Klipper reports `WEIGHT sensor error`. QIDI's firmware goes on moving toward the bed.
 - **A load cell that doesn't answer can't hang the board.** Klipper shuts down with `CS1237 timeout`. QIDI's firmware hangs until the THR resets itself and Klipper loses it.
-- **The Smart 5's nozzle temperature no longer jumps for a moment.** Electrical noise on the toolhead board made about one reading in 100 wrong by 1 to 6 °C, which also made the heater's power jump.
+- **The Smart 5's nozzle temperature reads steadily.** Electrical noise on the toolhead board makes about one reading in 100 wrong by 1 to 6 °C with QIDI's firmware, which also makes the heater's power jump. Valve Oil's filters out nearly all of them.
 - **Commands that reach the board late are shown.** The console says so, such as `THR ran 3 timed events late, by up to 4.2 ms, and carried on.`
 
 > [!IMPORTANT]
