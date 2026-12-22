@@ -215,5 +215,6 @@ M106 S0
   branch_unload_through_box_or_vendor_flow --> VO_WIPE_NOZZLE_DROP["VO_WIPE_NOZZLE_DROP"]
   branch_unload_through_box_or_vendor_flow --> _VO_PARK_CLEAR_OF_CHUTE["_VO_PARK_CLEAR_OF_CHUTE"]
   branch_unload_through_box_or_vendor_flow --> restore_gcode_state["restore_gcode_state"]
-  M603 --> branch_touchscreen_unload_is_valve_oils_unload["touchscreen_unload_is_valve_oils_unload"]
-  branch_touchscreen_unload_is_valve_oils_unload --> DISABLE_ALL_SENSOR["DISABLE_ALL_SENSOR"]
+  M603 --> branch_m603_is_valve_oils_unload["m603_is_valve_oils_unload"]
+  branch_m603_is_valve_oils_unload --> DISABLE_ALL_SENSOR["DISABLE_ALL_SENSOR"]
+  M604 --> branch_m604_is_valve_oils_external_spool_load["m604_is_valve_oils_external_spool_load"]

@@ -22,7 +22,7 @@ class AdvisoryLock:
             self._handle.close()
             self._handle = None
             if exc.errno in (errno.EACCES, errno.EAGAIN):
-                raise LockAcquisitionError("Another installer run is already in progress.") from exc
+                raise LockAcquisitionError("Another installer run or a calibration is already in progress.") from exc
             raise
         return self
 

@@ -1,7 +1,5 @@
-"""The Q2's cold cut and the touchscreen's load (M604) between prints. The cut is every printer's cut with QIDI's Q2
-positions at the front-left cutter, run through Valve Oil's cold cut. QIDI's Q2 M604 started with _CG28, a full home
-that probes Z at the bed's centre, onto a part still on the plate after a print. The touchscreen's unload (M603) is
-every printer's, in test_box_flows."""
+"""The Q2's cold cut between prints: every printer's cut with QIDI's Q2 positions at the front-left cutter, run through
+Valve Oil's cold cut. M603 and M604 are every printer's, in test_box_flows."""
 from __future__ import annotations
 
 import unittest
@@ -61,24 +59,6 @@ class Q2CutAndUnloadTests(checks.FlowTestCase):
                     # Straight forward out of the pocket, then diagonally to the cutter.
                     self.assertEqual([move.end[:2] for move in moves[:2]], [(CHUTE[0], 270.), (15., .5)])
                 self.assert_x_moves_in_front_of_the_pocket(printer)
-
-    def test_the_touchscreen_load_heats_and_purges_at_the_chute_and_never_homes_z(self):
-        """M604's three steps after a print, Z not homed: heat at the chute, push, then purge and turn off."""
-        printer = self.printer(BoxSetup(), (150., 150., 100.), homed=False)
-        printer.command("M604 T0 S220")
-        checks.assert_no_errors(self, printer)
-        self.assertEqual(printer.status("extruder")["target"], 220.)
-        self.assertTrue(checks.at_chute(printer, printer.toolhead.commanded_pos[:2]))
-        printer.command("M604 T1 S220")
-        printer.command("M604 T2 S220")
-        checks.assert_no_errors(self, printer)
-        self.assert_z_never_homed(printer)
-        self.assertEqual({move.end[2] for move in printer.toolhead.moves}, {100.})
-        self.assertEqual(sum(move.end[3] - move.start[3] for move in printer.toolhead.moves), 160.)
-        checks.assert_purges_only_at_the_chute(self, printer, 0, len(printer.toolhead.moves))
-        self.assertEqual(printer.status("extruder")["target"], 0.)
-        self.assertIn("Load finish", printer.responses.lines[-1])
-        checks.assert_rear_moves_around_the_chute(self, printer)
 
 
 if __name__ == "__main__":

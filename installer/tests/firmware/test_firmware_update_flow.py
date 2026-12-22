@@ -250,6 +250,8 @@ class Klipper:
                     "pause_resume": {"is_paused": False},
                     "idle_timeout": {"state": "Idle"}, "heaters": {"available_heaters": ["extruder"]},
                     "extruder": {"target": p.heater}}[name]
+        if name in ("manual_probe", "bed_screws"):
+            return {}  # Klipper's answer for an object it doesn't have
         if name == "configfile":
             return {"settings": {f"closed_loop {axis}": {"query_cycle": 10} for axis in self.ADDRS}}
         if name == "cl_interface":

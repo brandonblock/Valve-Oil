@@ -98,6 +98,7 @@
       "check_running": "Valve Oil is checking for updates. Available once the check finishes.",
       "printing": "A print is running or paused. Available once it finishes.",
       "heaters_on": "A heater is on. Available once every heater is off.",
+      "klipper_busy": "Klipper is running a command, such as a calibration. Available once it finishes.",
       "printer_state_unknown": "Klipper hasn't said whether the printer is idle. Available once it's ready.",
       "installer_missing": "Valve Oil's installer is missing from the printer. Install Valve Oil again to use Update now."
     }

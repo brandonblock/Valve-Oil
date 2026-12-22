@@ -60,23 +60,9 @@ Moonraker now reads the folder in the background, shares one read between reques
 
 If Moonraker still doesn't answer, installing, updating, and uninstalling Valve Oil ask Klipper directly whether the printer is printing or heating.
 
-## Touchscreen offering firmware you already have
-
-With this project's [toolhead board](firmware.md#toolhead-accelerometer-fix) or [mainboard](firmware.md#mainboard-closed-loop-reply-fix) firmware, QIDI's touchscreen showed **New MCU or THR firmware has been detected. Please go to the firmware page to update.** and the firmware page then had nothing to update. The pop-up now accepts Valve Oil's board versions. It still appears when QIDI ships a newer version than the board has.
-
-This and the next three fixes change QIDI's touchscreen app on Max 4 firmware `01.01.07.01` and `01.01.07.02`, Plus 5 firmware `01.01.02.01` and `01.01.02.02`, Smart 5 firmware `01.01.02.01`, and Q2 firmware `01.01.03.04`. A touchscreen app the installer doesn't recognize is left as it is. The same change [hides QIDI's online firmware updates](install.md#qidis-own-firmware-updates) on the touchscreen.
-
 ## QIDI app connections disabled for security
 
-QIDI's touchscreen app ran the peer-to-peer (P2P) remote access that QIDI's phone app uses for the camera and files, on a printer linked to a QIDI account. Some of its connections raised security concerns. Valve Oil keeps the printer off QIDI's servers, and the touchscreen app no longer starts P2P at all. Its P2P code also no longer relays other people's sessions or sends its own through other people's devices.
-
-## Touchscreen greying out filament of the right type
-
-On the touchscreen's **Match filament** screen, QIDI's app took a slot's type from the first word of its filament's name. For a PLA file it greyed out filaments such as Generic PLA+, Polymaker PLA-HT, and Elegoo Rapid PLA+. The touchscreen now uses the filament's type, so those slots show **PLA** and can be picked. A slot of another type, such as PLA-CF or ABS, is still greyed out. Max 4 firmware `01.01.07.02`, Plus 5 firmware `01.01.02.02`, and Q2 firmware `01.01.03.04` already do this and need no change.
-
-## Touchscreen MQTT connection error
-
-QIDI's touchscreen app showed **MQTT connection error** (`QDC_400_004_010_001`) at every start, and on a printer that can't reach QIDI's servers it never went away. The app no longer raises this error. Its other errors, QIDI's cloud, and LAN only mode work as before, and Moonraker's own MQTT warnings in Fluidd are unchanged.
+<a id="touchscreen-offering-firmware-you-already-have"></a><a id="touchscreen-greying-out-filament-of-the-right-type"></a><a id="touchscreen-mqtt-connection-error"></a>QIDI's touchscreen app ran the peer-to-peer (P2P) remote access that QIDI's phone app uses for the camera and files, on a printer linked to a QIDI account. Some of its connections raised security concerns. While Valve Oil is installed, the [VO screen](vo-screen.md) runs in place of QIDI's app, so nothing starts P2P, and Valve Oil [keeps the printer off QIDI's servers](settings.md#qidis-cloud).
 
 ## Fixes from newer Klipper
 
@@ -174,7 +160,7 @@ Unload and Eject now pull back a slot's filament that a failed load left between
 
 ## External spool loads ending in `Step EXT_WIPE failed`
 
-Loading the external spool from the touchscreen ended with `Step EXT_WIPE failed. Pausing flow.` after the purge and wipe, and turned the nozzle heater off. The load now finishes. A wipe that hits a real error still pauses the load.
+Loading the external spool ended with `Step EXT_WIPE failed. Pausing flow.` after the purge and wipe, and turned the nozzle heater off. The load now finishes. A wipe that hits a real error still pauses the load.
 
 ## Klipper shutting down when a print starts on a tool with no Box slot
 

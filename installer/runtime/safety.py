@@ -12,10 +12,12 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-from .errors import (ActivePrintError, FreeSpaceError, HeaterOnError, InstallerError, KlipperBusyError, KlipperNotReadyError,
-                     PrinterStateError, RecoveryRequiredError)
+from .errors import (ActivePrintError, CommandRunningError, FreeSpaceError, HeaterOnError, InstallerError,
+                     KlipperBusyError, KlipperNotReadyError, PrinterStateError, RecoveryRequiredError)
 
 BUSY_PRINT_STATES = frozenset({"printing", "paused", "extracting"})
+# What command_running reads. Klipper answers {} for one the printer's config doesn't load.
+COMMAND_OBJECTS = ("idle_timeout", "manual_probe", "bed_screws")
 # Klipper's API socket, read for the printer's state when Moonraker doesn't answer: a Moonraker whose event loop is
 # stalled would otherwise keep an uninstall, the way out, from starting (issue #489).
 KLIPPER_API_SOCKET = Path("/home/qidi/printer_data/comms/klippy.sock")
@@ -120,6 +122,15 @@ def print_in_progress(status: dict) -> bool:
     return print_state(status) in BUSY_PRINT_STATES
 
 
+def command_running(status: dict) -> bool:
+    """Whether Klipper is running a command or moving, which idle_timeout reports as "Printing", as through a whole phase
+    correction calibration, or waits on the operator between a calibration's commands, as Klipper's by-hand probe and
+    bed screw helpers do."""
+    objects = {name: status.get(name) or {} for name in COMMAND_OBJECTS}
+    return (objects["idle_timeout"].get("state") == "Printing" or objects["manual_probe"].get("is_active") is True
+            or objects["bed_screws"].get("is_active") is True)
+
+
 def ensure_printer_idle(
     url: str,
     *,
@@ -136,6 +147,9 @@ def ensure_printer_idle(
     MCU then shuts itself down, so Klipper comes back with "Can not update MCU ... config as it is shutdown" until a
     firmware restart. Heating outside a print, such as a preheat, leaves print_stats at standby.
 
+    So does a command running outside a print, such as a calibration (command_running). It is waited out for
+    wait_seconds, as Klipper may only be finishing a move, and then counts as busy.
+
     A Klipper halted on an error raises KlipperNotReadyError: it isn't printing, but nothing should be installed,
     updated, or rebooted onto it. Only the operations that can repair it pass allow_halted (an install over an existing
     Valve Oil, uninstall, restore), and then get "error". With allow_halted they also get "shutdown" for a Klipper shut
@@ -147,10 +161,13 @@ def ensure_printer_idle(
             state = query_printer_state(url, timeout=timeout, urlopen=urlopen, klipper_fallback=True)
             if state in BUSY_PRINT_STATES:
                 raise ActivePrintError()
-            # Klipper can go away between the two reads; the heaters are then read again with the state.
-            if _heater_on(url, timeout=timeout, urlopen=urlopen, klipper_fallback=True):
-                raise HeaterOnError()
+            # Klipper can go away between the two reads; both are then read again.
+            _ensure_no_heating_or_command(url, timeout=timeout, urlopen=urlopen, klipper_fallback=True)
             return state
+        except CommandRunningError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(2.0)
         except PrinterStateError:
             # A Klipper halted on an error has no print state and cannot be printing.
             try:
@@ -171,22 +188,27 @@ def ensure_printer_idle(
             time.sleep(2.0)
 
 
-def _heater_on(url: str, *, timeout: int, urlopen: UrlOpenFn, klipper_fallback: bool = False) -> bool:
+def _ensure_no_heating_or_command(url: str, *, timeout: int, urlopen: UrlOpenFn, klipper_fallback: bool = False) -> None:
+    """Raise HeaterOnError or CommandRunningError when Klipper heats or runs a command."""
     try:
-        status = _query_objects(url, ("webhooks", "heaters"), timeout=timeout, urlopen=urlopen,
+        status = _query_objects(url, ("webhooks", "heaters", *COMMAND_OBJECTS), timeout=timeout, urlopen=urlopen,
                                 klipper_fallback=klipper_fallback)
         if status["webhooks"]["state"] != "ready":
-            # A shut-down Klipper has already turned its heaters off.
-            return False
+            # A shut-down Klipper has already turned its heaters off and runs no command.
+            return
+        running = command_running(status)
         heaters = status["heaters"]["available_heaters"]
         if not isinstance(heaters, list) or not all(isinstance(name, str) and name for name in heaters):
             raise PrinterStateError()
-        if not heaters:
-            return False
-        status = _query_objects(url, tuple(heaters), timeout=timeout, urlopen=urlopen, klipper_fallback=klipper_fallback)
-        return any(_finite(status[name]["target"]) != 0 for name in heaters)
-    except (KeyError, TypeError, ValueError) as exc:
+        if heaters:
+            status = _query_objects(url, tuple(heaters), timeout=timeout, urlopen=urlopen, klipper_fallback=klipper_fallback)
+        heating = any(_finite(status[name]["target"]) != 0 for name in heaters)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise PrinterStateError() from exc
+    if heating:
+        raise HeaterOnError()
+    if running:
+        raise CommandRunningError()
 
 
 def heater_targets(url: str, *, timeout: int = 5, urlopen: UrlOpenFn = urllib.request.urlopen) -> dict[str, float]:
@@ -215,7 +237,7 @@ def ensure_klipper_idle(
             raise PrinterStateError()
         status = _query_objects(
             url,
-            ("print_stats", "virtual_sdcard", "webhooks", "idle_timeout", "toolhead", *heaters),
+            ("print_stats", "virtual_sdcard", "webhooks", "toolhead", *COMMAND_OBJECTS, *heaters),
             timeout=timeout,
             urlopen=urlopen,
         )
@@ -226,10 +248,11 @@ def ensure_klipper_idle(
         heating = any(_finite(status[name]["target"]) != 0 for name in heaters)
         # Klipper advances print_time only for motion and timed commands, so this is how long the toolhead has been still.
         still_for = _finite(status["toolhead"]["estimated_print_time"]) - _finite(status["toolhead"]["print_time"])
-        running_command = status["idle_timeout"]["state"] == "Printing"
-    except (KeyError, TypeError, ValueError) as exc:
+        status["idle_timeout"]["state"]  # an answer without it says nothing about idleness
+        running = command_running(status)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise PrinterStateError() from exc
-    if heating or running_command or still_for < idle_seconds:
+    if heating or running or still_for < idle_seconds:
         raise KlipperBusyError()
 
 

@@ -386,24 +386,19 @@
       ]
     },
     {
-      "name": "touchscreen_unload_is_valve_oils_unload",
+      "name": "m603_is_valve_oils_unload",
       "source_macro": "M603",
-      "condition": "QIDI's touchscreen Unload on every printer; Valve Oil runs the slot 16 unload cold between prints and lets it home only X and Y",
+      "condition": "every printer; Valve Oil runs the slot 16 unload cold between prints and lets it home only X and Y",
       "slice": {
-        "start": "SET_PRINT_MAIN_STATUS MAIN_STATUS=filament_unload_7"
+        "start": "DISABLE_ALL_SENSOR"
       },
       "must_include_order": [
-        "SET_PRINT_MAIN_STATUS MAIN_STATUS=filament_unload_7",
         "DISABLE_ALL_SENSOR",
-        "M118 Heat up complete",
-        "SET_PRINT_SUB_STATUS SUB_STATUS=cut_filamenting",
         "UNLOAD_FILAMENT_CONTROL SLOT=16",
-        "SET_PRINT_SUB_STATUS SUB_STATUS=unload_filamenting",
-        "M400",
-        "M118 Unload finish",
-        "SET_PRINT_MAIN_STATUS MAIN_STATUS=ready"
+        "M400"
       ],
       "must_not_include": [
+        "SET_PRINT_",
         "G28",
         "_CG28",
         "G1 ",
@@ -412,6 +407,29 @@
         "E_UNLOAD",
         "CUT_FILAMENT",
         "COLD=0"
+      ]
+    },
+    {
+      "name": "m604_is_valve_oils_external_spool_load",
+      "source_macro": "M604",
+      "condition": "every printer; T0 or no T runs the slot 16 load once and lets it home only X and Y, and T1 and T2 run nothing",
+      "slice": {
+        "start": "{% if params.T|default(0)|int == 0 %}"
+      },
+      "must_include_order": [
+        "{% if params.T|default(0)|int == 0 %}",
+        "LOAD_FILAMENT_CONTROL SLOT=16",
+        "{% endif %}"
+      ],
+      "must_not_include": [
+        "SET_PRINT_",
+        "G28",
+        "_CG28",
+        "G1 ",
+        "M104",
+        "M109",
+        "E_LOAD",
+        "MOVE_TO_TRASH"
       ]
     }
   ],

@@ -580,7 +580,7 @@ def _repairs_failed_update(paths: RuntimePaths, found, *, urlopen: UrlOpenFn) ->
 
 
 def _skipped(reporter, found, checksum: str) -> AutoUpdateRunResult:
-    if any(blocker.code in ("printing", "heaters_on") for blocker in found.printer_blockers):
+    if any(blocker.code in ("printing", "heaters_on", "klipper_busy") for blocker in found.printer_blockers):
         reporter.line(messages.AUTO_UPDATE_SKIPPED_ACTIVE_PRINT)
         return AutoUpdateRunResult(action="skipped-active-print", checksum=checksum)
     if any(blocker.code == "klipper_not_ready" for blocker in found.printer_blockers):

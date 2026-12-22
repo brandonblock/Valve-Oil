@@ -693,12 +693,12 @@ def _heater_status(url: str, heater_targets: dict[str, float] | None, state: str
     parts = urlsplit(url)
     names = [unquote(name) for name in parts.query.split("&") if name]
     targets = heater_targets or {}
-    if heater_targets is not None and "idle_timeout" in names:
+    if heater_targets is not None and "print_stats" in names and "idle_timeout" in names:
         # The board steps' readiness check (thr_firmware.check_thr_printer_ready): everything at once.
         return {"result": {"status": {
             "print_stats": {"state": state}, "webhooks": {"state": "ready"}, "idle_timeout": {"state": "Idle"},
             "heaters": {"available_heaters": list(targets)}, **{name: {"target": targets[name]} for name in targets}}}}
-    if names == ["webhooks", "heaters"]:
+    if names[:2] == ["webhooks", "heaters"]:
         return {"result": {"status": {"webhooks": {"state": "ready"}, "heaters": {"available_heaters": list(targets)}}}}
     if names and all(name in targets for name in names):
         return {"result": {"status": {name: {"target": targets[name]} for name in names}}}

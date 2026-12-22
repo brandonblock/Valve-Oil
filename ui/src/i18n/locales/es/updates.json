@@ -98,6 +98,7 @@
       "check_running": "Valve Oil está buscando actualizaciones. Disponible cuando termine la búsqueda.",
       "printing": "Hay una impresión en curso o en pausa. Disponible cuando termine.",
       "heaters_on": "Hay un calentador encendido. Disponible cuando todos los calentadores estén apagados.",
+      "klipper_busy": "Klipper está ejecutando un comando, como una calibración. Disponible cuando termine.",
       "printer_state_unknown": "Klipper no ha dicho si la impresora está inactiva. Disponible cuando esté lista.",
       "installer_missing": "Falta el instalador de Valve Oil en la impresora. Vuelve a instalar Valve Oil para usar Actualizar ahora."
     }

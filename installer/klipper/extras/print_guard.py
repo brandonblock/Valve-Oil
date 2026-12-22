@@ -1,5 +1,5 @@
-# Valve Oil print guard: no print, Box drying, or bed dry starts while Valve
-# Oil's installer runs.
+# Valve Oil print guard: no print, Box drying, bed dry, or calibration starts
+# while Valve Oil's installer runs.
 #
 # An installer run (install, update, uninstall, the hourly update check on a
 # printer with automatic updates) holds ~/printer_data/.vo_installer.lock
@@ -11,6 +11,11 @@
 # they stop with an error; if they hold it, the installer can't start, and
 # once they return it sees the print (virtual_sdcard.is_active) or the
 # heaters' targets.
+#
+# A calibration (CALIBRATIONS) runs inside its command, so it holds the lock
+# until it has finished, and no update restarts Klipper partway through it.
+# Commands not listed are seen by the installer's idle check
+# (installer/runtime/safety.py command_running) once they move.
 #
 # A QIDI firmware update restarts the services and the host and doesn't hold
 # the lock in between, so its pending record also stops a start.
@@ -96,8 +101,20 @@ import re
 
 PRINT_COMMANDS = ("SDCARD_PRINT_FILE", "SDCARD_POWER_OFF_CONTINUES_PINT_FILE",
                   "M24")
+# Klipper's and Valve Oil's commands that measure or calibrate the printer.
+CALIBRATIONS = ("AXES_MAP_CALIBRATION", "AXES_SHAPER_CALIBRATION",
+                "AXIS_TWIST_COMPENSATION_CALIBRATE", "BED_MESH_CALIBRATE",
+                "BED_SCREWS_ADJUST", "COMPARE_BELTS_RESPONSES",
+                "CREATE_VIBRATIONS_PROFILE", "EXCITATE_AXIS_AT_FREQ",
+                "MANUAL_PROBE", "PID_CALIBRATE", "PROBE_ACCURACY",
+                "PROBE_CALIBRATE", "SCREWS_TILT_CALCULATE",
+                "SHAPER_CALIBRATE", "TEST_RESONANCES", "VO_BED_SOAK",
+                "VO_CHOPPER_TUNING_CALIBRATE", "VO_CHOPPER_TUNING_VERIFY",
+                "VO_CORNER_BED_SCREW_CHECK", "VO_PHASE_CORRECTION_CALIBRATE",
+                "VO_PHASE_CORRECTION_VERIFY", "VO_PROBE_ACCURACY_CENTER",
+                "Z_TILT_ADJUST")
 COMMANDS = PRINT_COMMANDS + ("BOX_START_DRYING", "ENABLE_BOX_DRY",
-                              "VO_BED_DRY")
+                             "VO_BED_DRY") + CALIBRATIONS
 # Klipper's commands that drop the loaded print before they load or reset one.
 FILE_LOADS = ("M23", "SDCARD_PRINT_FILE",
               "SDCARD_POWER_OFF_CONTINUES_PINT_FILE", "SDCARD_RESET_FILE")

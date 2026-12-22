@@ -469,6 +469,7 @@ export const VO_UPDATE_NOW_BLOCKERS: readonly string[] = [
   'check_running',
   'printing',
   'heaters_on',
+  'klipper_busy',
   'printer_state_unknown',
   'installer_missing'
 ]

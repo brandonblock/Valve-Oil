@@ -10,6 +10,7 @@ folder to its Valve Oil name.
 from __future__ import annotations
 
 import builtins
+import dataclasses
 import io
 import os
 import stat
@@ -20,15 +21,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from installer.runtime import auto_update, bootstrap, bundle_swap, earlier_names, klipper_cfg
+from installer.runtime import auto_update, bootstrap, bundle_swap, earlier_names, klipper_cfg, runner
 from installer.runtime.cli import resolve_runtime_paths
 from installer.runtime.compatibility import load_supported_upgrade_sources
 from installer.runtime.errors import UnfinishedInstallError
-from installer.runtime.legacy_manual_install import INSTALL_STARTED_FILE
+from installer.runtime.legacy_manual_install import INSTALL_STARTED_FILE, REPLACED_SECTIONS_FILE
 from installer.runtime.manifest import load_manifest
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
-from installer.runtime.state_file import state_paths
+from installer.runtime.state_file import load_installed_state, state_paths, write_installed_state
 from installer.runtime.system_optimizations import (
     KEPT_LEDGER_FILE,
     SYSTEM_JOURNAL,
@@ -43,13 +44,16 @@ from installer.tests.helpers import (
     copy_base_runtime,
     fake_host_run,
     fake_system_root,
+    homing_fixture_bytes,
     moonraker_urlopen,
+    stock_printer_data,
     temp_path,
 )
 
 MANIFEST = load_manifest(REPO_ROOT / "installer/package.yaml")
 COMPATIBILITY = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
 SENSOR = "filament_switch_sensor filament_switch_sensor"
+MESH = "gcode_macro BED_MESH_CALIBRATE"
 
 
 def _written(name: str):
@@ -165,6 +169,70 @@ class PowerCutRecoveryTests(unittest.TestCase):
                 self._cut(lambda: self._uninstall(paths, env, root), moment)
                 self._uninstall(paths, env, root)
                 self._assert_stock(paths, stock_homing)
+
+    def _mesh_printer(self, firmware: str, name: str):
+        """A stock printer without the host changes, and its file holding QIDI's adaptive mesh."""
+        printer_root = stock_printer_data(MANIFEST, firmware, homing=homing_fixture_bytes("01.01.06.04"))
+        paths = resolve_runtime_paths(bundle_root=REPO_ROOT,
+                                      environ=build_env(printer_root, moonraker_url="http://moonraker.invalid"))
+        return paths, paths.config_root / "klipper-macros-qd" / name
+
+    def _install_config(self, paths) -> None:
+        run_install(paths, MANIFEST, PlainReporter(io.StringIO()), urlopen=self._urlopen(paths))
+
+    def _uninstall_config(self, paths) -> None:
+        run_uninstall(paths, MANIFEST, COMPATIBILITY, PlainReporter(io.StringIO()), input_stream=io.StringIO("Y\n"),
+                      urlopen=self._urlopen(paths))
+        self.assertFalse((paths.printer_data_root / REPLACED_SECTIONS_FILE).exists())
+
+    def test_an_adaptive_mesh_deleted_before_a_power_cut_comes_back_at_uninstall(self):
+        # The cut came after QIDI's BED_MESH_CALIBRATE was deleted and before the state recorded it. The next install
+        # took it for one the operator had removed, and uninstall left the printer without it.
+        for firmware, name in (("01.01.06.04", "bed_mesh.cfg"), ("q2-01.01.03.04", "KAMP_Settings.cfg")):
+            for case in ("QIDI's", "edited", "update"):
+                with self.subTest(firmware=firmware, case=case):
+                    paths, macros = self._mesh_printer(firmware, name)
+                    text = macros.read_text(encoding="utf-8")
+                    if case == "edited":
+                        body = klipper_cfg.section_copies(text, MESH)
+                        text = text.replace(body, body.replace("gcode:", "variable_mine: 1\ngcode:", 1), 1)
+                        macros.write_text(text, encoding="utf-8")
+                    before = klipper_cfg.section_copies(text, MESH)
+                    self.assertIsNotNone(before)
+                    if case == "update":
+                        # From a release that left QIDI's adaptive mesh in place, so its state doesn't name it.
+                        self._install_config(paths)
+                        macros.write_text(text, encoding="utf-8")
+                        state_path = paths.printer_data_root / MANIFEST.state_file
+                        state = load_installed_state(state_path)
+                        write_installed_state(state_path, dataclasses.replace(state, patch_ledger=tuple(
+                            entry for entry in state.patch_ledger if entry.section != MESH)))
+
+                    self._cut(lambda: self._install_config(paths),
+                              lambda path, landed: landed and Path(path) == macros)
+                    self.assertFalse(klipper_cfg.has_section(macros.read_text(encoding="utf-8"), MESH))
+                    # The next run may be cut too.
+                    self._cut(lambda: self._install_config(paths),
+                              _about_to_write(Path(MANIFEST.state_file).with_suffix(".yaml").name))
+                    self._install_config(paths)
+                    self.assertFalse(klipper_cfg.has_section(macros.read_text(encoding="utf-8"), MESH))
+                    self.assertFalse((paths.printer_data_root / REPLACED_SECTIONS_FILE).exists())
+                    self._uninstall_config(paths)
+                    self.assertEqual(klipper_cfg.section_copies(macros.read_text(encoding="utf-8"), MESH), before)
+
+    def test_an_adaptive_mesh_the_operator_removed_after_a_failed_install_stays_removed(self):
+        paths, macros = self._mesh_printer("01.01.06.04", "bed_mesh.cfg")
+        stock = macros.read_bytes()
+        with mock.patch.object(runner, "verify_install_postflight", side_effect=OSError("disk")), \
+                self.assertRaises(OSError):
+            self._install_config(paths)
+        self.assertEqual(macros.read_bytes(), stock)
+        macros.write_text(klipper_cfg.delete_section_copies(macros.read_text(encoding="utf-8"), MESH), encoding="utf-8")
+
+        self._install_config(paths)
+        self._uninstall_config(paths)
+
+        self.assertFalse(klipper_cfg.has_section(macros.read_text(encoding="utf-8"), MESH))
 
 
 class PowerCut(BaseException):
