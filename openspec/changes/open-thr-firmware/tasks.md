@@ -8,10 +8,12 @@
 - [x] 1.4 Check load cell failures in emulation: a chip that never answers, dies, resets, or reads garbage while homing. `scripts/check_open_thr_firmware.py` passes.
 - [x] 1.5 Verify that each supported printer's stock configuration loads in Valve Oil's Klipper and in QIDI's against the image's data dictionary.
 - [x] 1.6 Describe the prototype in `firmware/thr-open/README.md` and link it from `firmware/README.md`.
-- [x] 1.7 Give the image a version of its own, `open-valve-oil.1`, and verify that nothing in the installer needs a THR version to start with QIDI's.
+- [x] 1.7 Give the image a version of its own, `open-valve-oil.1` at first and `open-valve-oil.2` now, and verify that nothing in the installer needs a THR version to start with QIDI's.
 
 - [x] 1.8 Report every late event at most once a second, with the count and the worst lateness, and never shut down for one. Verify with `scripts/check_open_thr_firmware.py` for a single late event, a burst, and one during homing.
 - [x] 1.9 Verify in emulation that the heater turns off when its updates stop and that a homing move ends when its renewals stop, as on QIDI's image.
+
+- [x] 1.10 Use only readings the board saw the chip finish, after spoiled readings on the Plus 5. Verify with `scripts/check_open_thr_firmware.py`, on a chip that updates while unread and during a read, that no single reading, zero, or homing start is spoiled at any phase, and that QIDI's image gives the values the board sent.
 
 ## 2. The way back, by software alone
 
@@ -32,6 +34,17 @@
 - Recovery is armed whenever the open image is about to be used in a way it hasn't been. While it is armed, turning the printer off and on puts QIDI's image back.
 - Stop at the first failure and put QIDI's image back.
 
+## Results on the Plus 5
+
+Bootloader `46358f30…`, December 2026. The boxes below are ticked once the Smart 5 has passed the step too.
+
+- 3.1 and 3.3 passed.
+- 3.2 is partly done, with the printer cold and still. 200 load cell readings on Valve Oil's patched image had a median of −1225831 counts and one spoiled reading, `0xefffff`. `PROBE_ACCURACY` and the ten minutes of temperatures are open.
+- 3.4 passed three times out of three. The catch's first identity request came 1.48 to 1.83 s after the kernel started, the tool started at about 8.3 to 8.5 s, and the writes ran from about 10 s to between 17.6 and 18.1 s.
+- 3.5 passed. Power was cut after packet 28 of 35, and the next power-on recovered the board.
+- 4.1 passed with `open-valve-oil.1` (`4e37808f…`). It was written, read back, and verified, and Klipper was ready. The accelerometer worked, with an `mcu_awake` of 1.17 against 0.37 to 0.73 on the patched image, which the design explains.
+- 200 load cell readings on `open-valve-oil.1` had a median of −1226037 counts and the same noise of about 100 counts, but four outliers, `0xed7fff` twice, `0xfffed4`, and `0xffffb5`. `open-valve-oil.2` fixes the cause, and 4.1 is repeated with it.
+
 ## 3. Hardware rehearsal, before the open image is ever written
 
 - [ ] 3.1 Install this branch on the printer, and copy the checkout's `scripts/` and `firmware/` to a directory of their own on it, since the bundle has no manifest for the open image. Needs from the maintainer: OK for the install, which restarts Klipper.
@@ -46,11 +59,11 @@
 Nothing in this group starts before 3.3 to 3.5 have passed on the same printer. Heaters stay off until 4.5, and the printer isn't homed or moved in this group.
 
 - [ ] 4.1 With QIDI's image on the THR, stop the services, arm, and transfer the open image with `transfer --reset --recover-to-stock --confirm-write`. Read it back and verify it. Needs from the maintainer: OK for the flash.
-- [ ] 4.2 Start Klipper and verify that it connects, reports the boot reason and `open-valve-oil.1`, and stays connected for 30 minutes with no retransmits beyond the baseline. Restart Klipper and use FIRMWARE_RESTART, and verify that it connects each time.
+- [ ] 4.2 Start Klipper and verify that it connects, reports the boot reason and `open-valve-oil.2`, and stays connected for 30 minutes with no retransmits beyond the baseline. Restart Klipper and use FIRMWARE_RESTART, and verify that it connects each time.
 - [ ] 4.3 Go back both ways. First turn the printer off and on while armed, and verify that QIDI's image is back. Then write the open image again, and go back from it running with the transfer tool and QIDI's image. Needs from the maintainer: OK for four flashes.
 - [ ] 4.4 Write the open image again, disarm, turn the printer off and on, and verify that Klipper connects. If it doesn't, arm, which needs nothing from the THR, and turn the printer off and on. Then arm again for the steps below. Needs from the maintainer: OK for the flash.
 - [ ] 4.5 Verify every input and output against the baseline: hotend temperature at room temperature, filament switch, part fan and hotend fan with their speeds, and accelerometer noise. Then heat the hotend to 60 °C and hold it, with a hand on the power switch, and to 250 °C once 60 °C holds. Needs from the maintainer: OK to heat, and someone who triggers the filament switch.
-- [ ] 4.6 Verify the load cell at rest and under a hand push up and down with `WEIGHTING_DEBUG_QUERY`. 200 readings hold no isolated garbage value, and the zero is within 0.1 mV of the baseline. Needs from the maintainer: a hand on the nozzle, cold.
+- [ ] 4.6 Verify the load cell at rest and under a hand push up and down with `WEIGHTING_DEBUG_QUERY`. 1,000 readings, taken at irregular moments, hold no spoiled reading, which `open-valve-oil.1` had four of in 200, and the zero is within 0.1 mV of the baseline. Needs from the maintainer: a hand on the nozzle, cold.
 - [ ] 4.7 Disarm, turn the printer off, unplug the load cell, turn it on, and verify that Klipper reports `CS1237 timeout` and that plugging it back recovers after a power cycle. Needs from the maintainer: access to the load cell's connector.
 
 ## 5. Hardware tests with motion

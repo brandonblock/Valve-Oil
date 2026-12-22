@@ -35,6 +35,17 @@ While the load cell is armed for homing, the open THR firmware SHALL stop the mo
 - **WHEN** one reading is garbled while the nozzle is clear of the bed
 - **THEN** homing goes on
 
+### Requirement: The open THR firmware uses only whole load cell readings
+The open THR firmware SHALL use a load cell reading, for a single reading, the zero, or homing, only when it saw the chip finish that reading just before the read began and the read ended before the chip's next update. It SHALL throw away any other and wait for the next.
+
+#### Scenario: A reading asked for at rest
+- **WHEN** Klipper asks for one reading at any moment while nothing else reads the load cell
+- **THEN** the reply is a whole reading, never parts of two
+
+#### Scenario: Homing starts
+- **WHEN** homing starts at any moment with nothing on the nozzle
+- **THEN** no spoiled reading ends it
+
 ### Requirement: Open THR firmware waits for the load cell have a limit
 The open THR firmware SHALL shut down with `CS1237 timeout` when a load cell command has waited 150 ms without a usable reply from the chip, and SHALL go on answering Klipper and feeding its watchdog meanwhile.
 

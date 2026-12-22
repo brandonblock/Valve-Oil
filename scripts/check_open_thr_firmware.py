@@ -49,16 +49,21 @@ def require(condition: bool, message: str) -> None:
 
 
 class Chip:
-    """A CS1237 on SCLK and DOUT, following its datasheet: a new reading every period pulls DOUT low, 27 clocks read
-    it, and 46 clocks also carry a register command. It powers up at 10 readings a second."""
+    """A CS1237 on SCLK and DOUT, following its datasheet and what a Plus 5's THR read from one: a new reading every
+    period pulls DOUT low, 27 clocks read it and leave DOUT high, and 46 clocks also carry a register command. It powers
+    up at 10 readings a second.
+
+    The chip has a new reading whether or not the last one was read, or is being read. For UPDATE before it, DOUT is
+    high and clocks do nothing. The next clock after that shifts out the new reading's first bit."""
 
     PERIODS = (CLOCK // 10, CLOCK // 40, CLOCK // 640, CLOCK // 1280)
+    UPDATE = round(26.13e-6 * CLOCK)  # t8 in the datasheet
 
     def __init__(self, counts=lambda clock: ZERO_COUNTS, dies_at=None, stuck_low=False, keeps_config=True):
         self.counts, self.dies_at, self.stuck_low, self.keeps_config = counts, dies_at, stuck_low, keeps_config
         self.config, self.edges, self.command, self.incoming = 0x0C, 0, 0, 0
-        self.ready, self.word, self.next_at, self.out = False, 0, self.PERIODS[0], 1
-        self.high_since, self.driven, self.problems, self.reads = None, False, [], 0
+        self.word, self.next_at, self.out, self.updating = 0, self.PERIODS[0], 1, True
+        self.high_since, self.driven, self.problems, self.reads, self.cut_short = None, False, [], 0, 0
 
     def dead(self, clock: int) -> bool:
         return self.dies_at is not None and clock >= self.dies_at
@@ -67,14 +72,15 @@ class Chip:
         return self.PERIODS[(self.config >> 4) & 3]
 
     def advance(self, clock: int) -> None:
-        while clock >= self.next_at:
-            if self.edges == 27:
-                self.reads, self.edges = self.reads + 1, 0  # 27 clocks and no 28th were a read
-            if self.edges == 0:
-                self.word = ((self.counts(self.next_at) & 0xFFFFFF) << 3) | 1
-                self.ready, self.out = True, 0
-            elif self.edges < 27:
-                self.word = 0xFFFFFFFF  # The reading went away under the read
+        while clock >= self.next_at - self.UPDATE:
+            if not self.updating:
+                self.updating, self.out = True, 1
+                self.reads += self.edges == 27  # 27 clocks and no 28th were a read
+                self.cut_short += self.edges not in (0, 27)
+            if clock < self.next_at:
+                break
+            self.word = ((self.counts(self.next_at) & 0xFFFFFF) << 3) | 1
+            self.updating, self.out, self.edges, self.command = False, 0, 0, 0
             self.next_at += self.period()
 
     def level(self, clock: int) -> int:
@@ -96,20 +102,19 @@ class Chip:
         if not high:
             if self.high_since is not None and clock - self.high_since > CLOCK // 10_000:
                 self.problems.append("SCLK stayed high for 100us, which powers the chip down")
-            if self.edges >= 29 and driven is not None:
-                if 30 <= self.edges <= 36:
-                    self.command = (self.command << 1) | driven
-                elif 38 <= self.edges <= 45:
-                    self.incoming = (self.incoming << 1) | driven
-            if self.edges == 46:
-                if self.command == 0x65 and self.keeps_config:
-                    self.config = self.incoming & 0x7F
-                self.finish(clock)
+            if not self.updating:
+                if self.edges >= 29 and driven is not None:
+                    if 30 <= self.edges <= 36:
+                        self.command = (self.command << 1) | driven
+                    elif 38 <= self.edges <= 45:
+                        self.incoming = (self.incoming << 1) | driven
+                if self.edges == 46:
+                    self.finish(clock)
             self.high_since = None
             return
         self.high_since = clock
-        if not self.ready:
-            return  # Clocks with no reading waiting do nothing
+        if self.updating or self.edges == 46:
+            return
         self.edges += 1
         if self.edges <= 27:
             self.out = (self.word >> (27 - self.edges)) & 1
@@ -122,9 +127,11 @@ class Chip:
 
     def finish(self, clock: int) -> None:
         self.reads += 1
-        self.edges, self.ready, self.out, self.command = 0, False, 1, 0
-        if clock >= self.next_at - 1:
+        self.edges = 27
+        if self.command == 0x65 and self.keeps_config:
+            self.config = self.incoming & 0x7F
             self.next_at = clock + self.period()
+        self.command = 0
 
 
 class Shutdown(Exception):
@@ -328,13 +335,13 @@ class Board:
         self.messages += found
         return found
 
-    def send(self, *commands: str) -> None:
+    def send(self, *commands: str, gap: int = MS) -> None:
         for command in commands:
             payload = self.parser.create_command(command)
             block = [msgproto.MESSAGE_MIN + len(payload), msgproto.MESSAGE_DEST | self.seq, *payload]
             self.rx += [*block, *msgproto.crc16_ccitt(block), msgproto.MESSAGE_SYNC]
             self.seq = (self.seq + 1) & msgproto.MESSAGE_SEQ_MASK
-            self.run(MS)
+            self.run(gap)
 
     def ask(self, command: str, reply: str, limit: int = 400 * MS) -> dict:
         start = len(self.messages)
@@ -385,13 +392,15 @@ class Board:
     def zero(self) -> int:
         return struct.unpack("<i", self.ask("query_cs1237_zero oid=0", "query_cs1237_zero_read")["data"])[0]
 
-    def home(self, threshold: int = 80, lead: int = 20 * MS, expire: int = 2000 * MS) -> int:
+    def home(self, threshold: int = 80, lead: int = 20 * MS, expire: int = 2000 * MS, gap: int = MS,
+             report_ticks: int = 10 * MS) -> int:
         """Start homing as QIDI's host module does, and return the clock it counts from."""
         start = self.clock + lead
-        self.send(f"trsync_start oid=1 report_clock={start & 0xFFFFFFFF} report_ticks={10 * MS} expire_reason={REASON_TIMEOUT}",
+        self.send(f"trsync_start oid=1 report_clock={start & 0xFFFFFFFF} report_ticks={report_ticks}"
+                  f" expire_reason={REASON_TIMEOUT}",
                   f"trsync_set_timeout oid=1 clock={(start + expire) & 0xFFFFFFFF}", "query_cs1237 oid=0 rest_ticks=3600",
                   f"cs1237_setup_home oid=0 clock={start & 0xFFFFFFFF} threshold={threshold} trsync_oid=1"
-                  f" trigger_reason={REASON_HIT} error_reason={REASON_ERROR} filter=90")
+                  f" trigger_reason={REASON_HIT} error_reason={REASON_ERROR} filter=90", gap=gap)
         return start
 
     def homing_result(self, limit: int) -> tuple[int, int] | None:
@@ -664,6 +673,77 @@ class Checks:
         board.end_homing()
         finish(board)
         return "readings spoiled part way through are dropped"
+
+    def check_b_out_of_step(self) -> str:
+        """The chip's next reading comes whether or not the last was read. A read that starts just before it holds
+        parts of both, or ones. A Plus 5's THR sent these four among 200 readings each of open-valve-oil.1 and of QIDI's
+        image, which has the last."""
+        fields, period, one_shots, starts = (0xED7FFF, 0xFFFED4, 0xFFFFB5, 0xEFFFFF), Chip.PERIODS[3], 2000, 300
+        rest = 0xED4AB2  # What that load cell read at rest
+
+        def board_at_rest(image):
+            chip = Chip(lambda clock: rest)
+            board = Board(image, chip)
+            board.connect()
+            board.configure()
+            board.begin()
+            return board
+
+        def value(message):
+            return int.from_bytes(message["data"][:3], "little")
+
+        def single(image):
+            """One reading at a time, at every phase of the chip's period."""
+            board, spoiled = board_at_rest(image), []
+            board.ask("query_cs1237_zero oid=0", "query_cs1237_zero_read")
+            for phase in range(one_shots):
+                board.run(phase * 259 % period)
+                reading = value(board.ask("query_cs1237_read oid=0 reg=0 read_len=0", "query_cs1237_data"))
+                spoiled += [reading] * (reading != rest)
+                board.messages.clear()
+            finish(board, image is self.image)
+            return spoiled
+
+        def zeros(image):
+            board = board_at_rest(image)
+            for phase in range(starts // 2):
+                board.run(phase * 259 % period)
+                zero = value(board.ask("query_cs1237_zero oid=0", "query_cs1237_zero_read"))
+                require(zero == rest, f"A zero was {zero:#x}")
+                board.messages.clear()
+            finish(board, image is self.image)
+
+        def homing(image, lead, stall=0.0):
+            """How often homing ends with nothing on the nozzle, from `lead` before homing counts readings, and with the
+            board's main loop held up for `stall` ms, so that a read starts late."""
+            board, ended = board_at_rest(image), 0
+            board.ask("query_cs1237_zero oid=0", "query_cs1237_zero_read")
+            for phase in range(starts):
+                board.run(MS + phase * 259 % period)
+                board.home(lead=lead, gap=0, report_ticks=0)
+                if stall:
+                    board.run(lead + 2 * MS + phase * 259 % period)
+                    while board.chip.high_since is not None:
+                        board.run(200)  # Not while SCLK is high, when the board has interrupts off
+                    board.clock += round(stall * MS)
+                ended += board.homing_result(lead + 4 * MS) is not None
+                board.end_homing()
+                board.send("trsync_trigger oid=1 reason=2")
+                board.collect()
+                board.messages.clear()
+            finish(board, image is self.image)
+            return ended
+
+        stock, ours = self.both(single)
+        require(not ours, f"Spoiled readings: {[hex(reading) for reading in ours[:9]]}")
+        require(stock and set(stock) & set(fields), f"The model doesn't give the readings a board had: {stock[:9]}")
+        zeros(self.stock)
+        zeros(self.image)
+        found = [(homing(self.stock, *case), homing(self.image, *case)) for case in ((0,), (5 * MS,), (5 * MS, 0.72))]
+        require(not any(ours for _, ours in found), f"Homing ended with nothing on the nozzle: {found}")
+        return (f"no spoiled reading in {one_shots} at every phase (QIDI's {len(stock)}), and no false contact in"
+                f" {starts} homing starts each (QIDI's {found[0][0]} when homing counts from the first reading,"
+                f" {found[1][0]} from 5 ms later, {found[2][0]} when reads are held up 0.72 ms)")
 
     def check_c_never_answers(self) -> str:
         took = []

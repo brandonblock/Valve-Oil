@@ -81,17 +81,37 @@ QIDI's commands wait for the chip in a loop. In the new module a command records
 ### Differences from QIDI's load cell behavior
 
 - The zero is the median of nine readings. QIDI's takes ten and uses the last, so one garbled reading becomes the zero for the whole probe.
-- A reading whose status bits say the chip and the board were out of step is dropped, as is one read too late. These are the shape of the isolated garbage values in the field readings.
+- A reading counts only when DOUT was seen high and then low just before it, and the read ended with DOUT high (see "A reading counts only right after the chip has it").
+- A reading whose status bits say the chip and the board were out of step is dropped, as is one read too late.
 - No reading for 10 ms, a reading at the chip's limit, a configuration the chip didn't keep, or homing before any zero ends homing with the error reason. QIDI's image stores that reason and never uses it. At 1,280 readings a second, 10 ms is 12 readings in a row. It is 0.1 mm of travel at the 10 mm/s of the first Z homing move and 0.05 mm at the 5 mm/s of a probe. A chip that lost power for a moment falls back to 10 readings a second and is caught the same way.
 - A reading asked for before there has been one waits for it. QIDI's replies with no data, which QIDI's Klipper module turns into an internal error.
 - Homing triggers on one reading, as QIDI's does. The maintainer decided to keep that.
 - The homing filter argument is accepted and not applied. QIDI's image skips its filter for every reading below 1 mV, and every field reading at rest is negative.
 
+### A reading counts only right after the chip has it
+
+The CS1237 has a new reading every 781 µs whether or not the last one was read, or is being read. Its datasheet forbids reads for the 26.13 µs before each one. DOUT is high then, clocks do nothing, and the next clock after that shifts out the first bit of the new reading. Nothing marks a read that ran into this.
+
+`open-valve-oil.1` took DOUT low to mean a reading had just finished. At rest nothing reads the chip, so DOUT is low nearly all the time and the waiting reading can be up to 781 µs old. On a Plus 5, 4 of 200 single readings were spoiled that way. `0xed7fff` is ten bits of the reading of about `0xed4a..`, then ones. `0xfffed4` is twelve ones, then the new reading from its first bit. `0xffffb5` is the same with two bits of the old reading in front, which are also ones. All three fit an update that lasts twelve clocks. The status bit check misses them because bit 26 falls on a 0 of the new reading.
+
+- **An edge comes first.** After polling starts, a low DOUT is read and thrown away, which leaves DOUT high, and the next low is a new reading. The read then starts within about one poll of the chip finishing, and the chip's next update is 700 µs away.
+- **A read that is cut short leaves DOUT on a data bit.** If that bit is 1, DOUT going low still means a new reading, because only an update can change it. If it is 0, the board waits 900 µs, reads and throws away again, and looks for the edge again. The wait puts that read far from an update, and avoids clocking a chip that is part way through a reading, where more than 27 clocks would start a register command.
+- **The read must end with DOUT high.** The datasheet's clock 27 leaves it high, so a low there means the read was cut short.
+- **The limits stay.** Reads that are thrown away don't count as progress, so homing still ends after 10 ms without a reading, and any other wait after 150 ms.
+
+In `open-valve-oil.1` the first reading after polling starts could be a spoiled one. A single reading had nothing to protect it. The zero is a median of nine, which one spoiled reading can't move. Homing polls from before the clock it counts from, so the spoiled reading came too early to count unless homing began within a millisecond or so, or the board's main loop was held up for most of the chip's period. In emulation both gave false contacts, and neither does now.
+
+QIDI's image, and so Valve Oil's patched one, reads whenever DOUT is low, and has the same fault. At rest, 1 of 200 readings on the same Plus 5 was `0xefffff`. In emulation its homing gives a false contact when it counts from the first reading, or when a read is held up for about half a millisecond or more, and none when homing starts 5 ms or more after polling, which is how Klipper normally schedules it. Its zero uses the last of ten readings, which was never spoiled at any phase. The shipped image isn't changed here.
+
+### Accelerometer load
+
+`mcu_awake` on a Plus 5 was 1.17 s in a 5 s period while measuring the accelerometer, against 0.37 to 0.73 on the patched image. That is expected. The LIS2DW is on software SPI, 1,600 samples a second at 72 bits each. For one sample this image runs 4,030 instructions and QIDI's 2,480, because Klipper's build calls a function for each pin change and QIDI's has them inline. It is 23% of the processor and only while measuring, so nothing is changed for it.
+
 ### Build and version
 
 Debian bullseye's packages at a pinned snapshot build the image, as they do `c_helper.so`. The sources are committed to a throwaway repository with a fixed author, date, and tag, because upstream stamps the build date and host name into an image built any other way. The manifests in `firmware/thr-open/` hold the size and checksum, and the build fails on any other image.
 
-The maintainer decided that one image serves every printer under a version of its own. It is `open-valve-oil.1`, named as `patched_version` is, with `open` where the patched images have QIDI's version. QIDI's touchscreen app, whose notice compares THR versions, doesn't run once Valve Oil is installed.
+The maintainer decided that one image serves every printer under a version of its own. It is `open-valve-oil.2`, named as `patched_version` is, with `open` where the patched images have QIDI's version. QIDI's touchscreen app, whose notice compares THR versions, doesn't run once Valve Oil is installed.
 
 Nothing in the installer needs a THR version to start with QIDI's. `thr_firmware.py`, `board_restore.py`, and the uninstall compare the version Klipper reports with the exact strings in the printer's manifest, and decide what to write from the SHA-256 they read back. Shipping the image would have to change:
 
@@ -102,7 +122,7 @@ Nothing in the installer needs a THR version to start with QIDI's. `thr_firmware
 - the bundle's file list and `scripts/check_firmware.py`.
 - `installer/klipper/extras/klipper_health.py`, to show the THR's late event reports in the console.
 
-Until then the installed tools don't know the image. `thr-firmware.sh restore` refuses a THR that reports `open-valve-oil.1`, and an uninstall leaves it on the board, so a test printer goes back to QIDI's image with the transfer tool first.
+Until then the installed tools don't know the image. `thr-firmware.sh restore` refuses a THR that reports `open-valve-oil.2`, and an uninstall leaves it on the board, so a test printer goes back to QIDI's image with the transfer tool first.
 
 ### Testing goes ahead without SWD
 
@@ -157,6 +177,7 @@ Upstream's drivers for displays and other sensors are in the image too. Leaving 
 - the load cell's configuration, zero, and readings are the same bytes, and a push either way triggers homing within 1 ms, as on QIDI's image;
 - a load cell that dies, resets, reads only 0 or 1s, or reads its limit stops homing within 11 ms of the failure, while QIDI's image goes on;
 - a load cell that never answers ends in `CS1237 timeout` at 150 ms with the board still answering;
+- no single reading, zero, or homing start at any phase of the chip's period uses a spoiled reading, with a chip that updates as a Plus 5's does, while QIDI's image gives the values that board sent;
 - a single late event, a burst of late steps, and a late event during homing run and are reported, at most once a second, and no step is lost;
 - the hotend heater turns off at its limit when its updates stop, also after a late one, and a homing move whose renewals stop ends at its limit.
 
@@ -169,6 +190,8 @@ Upstream's drivers for displays and other sensors are in the image too. Leaving 
 - A catch that comes too late erases nothing, and the next power-on recovers the board.
 
 The stock configurations of the Max 4, Plus 5, Q2, and Smart 5, without their Box sections, also load in Valve Oil's Klipper and in QIDI's Klipper against the image's data dictionary, with QIDI's compiled `air` and `cs1237` modules. The Q2 run used the Max 4's mainboard dictionary.
+
+A Plus 5 with the `46358f30…` bootloader has been through the stock round trip, armed recovery three times, and a power cut during the recovery, which the next power-on finished. It ran `open-valve-oil.1` with Klipper connected and the accelerometer working. `tasks.md` has the results.
 
 The emulator is not the chip. It takes interrupts between short runs of instructions, has no real bus timing or electrical behavior, and its CS1237 follows the datasheet and the exchanges QIDI's image makes.
 
@@ -190,9 +213,9 @@ Nothing migrates in this change. A printer changes to the open image, and back, 
 The maintainer has answered every question so far. These are facts only a board can give:
 
 - The exact microcontroller on the Max 4, Plus 5, and Smart 5 THR, and its RAM size. Two THRs measured here report an STM32F103xE's device ID and 128 KiB of flash.
-- Whether a held bootloader answers a request with a wrong checksum as its code does in emulation, and whether an `31f8344d…` board is caught in time. None of the test printers has that build.
+- Whether a held `a21a3019…` or `31f8344d…` bootloader answers a request with a wrong checksum as its code does in emulation, as `46358f30…` does on a Plus 5, and whether an `31f8344d…` board is caught in time. None of the test printers has that build.
 - Whether the load cell's DOUT has a pull-up or pull-down on the board. The prototype turns on the chip's own pull-up so that a missing load cell reads as never ready, and QIDI's turns on a pull-down.
 - What the CS1237 does with DOUT and its configuration when its power dips, and how many readings after a configuration change are unsettled. The prototype drops four.
-- How often garbled readings happen with the new read timing.
+- Whether any spoiled reading is left with `open-valve-oil.2`.
 - The trigger's delay after contact and its effect on the Z position, compared with QIDI's image.
 - `mcu_awake`, serial retransmits, and late event reports during homing, resonance tests, and long prints.

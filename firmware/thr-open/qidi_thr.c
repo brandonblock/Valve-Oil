@@ -19,9 +19,13 @@
 #define PULSE_TICKS (CONFIG_CLOCK_FREQ / 2000000)
 // How often to look for a reading when the host didn't say
 #define POLL_TICKS (CONFIG_CLOCK_FREQ / 20000)
-// A reading not taken by this long after the chip had it may be overwritten by
-// the next one, which the chip has every 781us
+// The chip has a new reading every 781us. For the last 26us before it, DOUT is
+// high and clocks do nothing, and then the new reading starts at its first bit.
+// So a read must be over this long after DOUT was last seen high.
 #define READ_LIMIT_TICKS (CONFIG_CLOCK_FREQ / 2000)
+// A read that ran into a new reading leaves DOUT on one of its bits. By this
+// long after, the chip has the next one, and it is far from the one after that.
+#define RETRY_TICKS (CONFIG_CLOCK_FREQ / 1000000 * 900)
 // Homing stops when the chip gives no usable reading for this long
 #define HOMING_LIMIT_TICKS (CONFIG_CLOCK_FREQ / 1000 * 10)
 // Any other wait for the chip ends after this long
@@ -36,15 +40,15 @@
 
 struct cs1237_adc {
     struct timer timer;
-    uint32_t rest_ticks, ready_clock, progress_clock;
+    uint32_t rest_ticks, ready_clock, progress_clock, high_clock, retry_clock;
     uint32_t sample, zero, zero_samples[ZERO_READINGS];
     uint32_t homing_clock, trigger_clock, threshold;
     struct trsync *ts;
     struct gpio_in dout;
     struct gpio_out sclk;
     uint8_t dout_pin, config, config_tries, configured, jobs;
-    uint8_t streaming, homing, polling, ready;
-    uint8_t synced, has_sample, has_zero, settle_count, zero_count;
+    uint8_t streaming, homing, polling, ready, seen_high;
+    uint8_t has_sample, has_zero, settle_count, zero_count;
     uint8_t trigger_reason, error_reason;
 };
 
@@ -130,7 +134,11 @@ config_exchange(struct cs1237_adc *cs, uint8_t command)
  * Polling
  ****************************************************************/
 
-// Look for a finished reading (DOUT low), and for one that is overdue
+// Look for a finished reading, and for one that is overdue. DOUT is low while
+// a reading waits, but also when one has waited for any time, and when a read
+// stopped on a 0 bit. Only DOUT going from high to low, with no clocks between,
+// shows that a reading has just finished. A low that no high came before is
+// read too, to get DOUT high again, and thrown away (take_reading).
 static uint_fast8_t
 cs1237_event(struct timer *timer)
 {
@@ -140,11 +148,16 @@ cs1237_event(struct timer *timer)
         return SF_DONE;
     }
     uint32_t now = timer_read_time();
-    if (!cs->ready && !gpio_in_read(cs->dout)) {
+    if (!cs->ready && gpio_in_read(cs->dout)) {
+        cs->seen_high = 1;
+        cs->high_clock = now;
+    } else if (!cs->ready
+               && (cs->seen_high || !timer_is_before(now, cs->retry_clock))) {
         cs->ready = 1;
         cs->ready_clock = now;
         sched_wake_task(&cs1237_wake);
-    } else if ((int32_t)(now - cs->progress_clock) > HOMING_LIMIT_TICKS) {
+    }
+    if ((int32_t)(now - cs->progress_clock) > HOMING_LIMIT_TICKS) {
         sched_wake_task(&cs1237_wake);
     }
     cs->timer.waketime = now + cs->rest_ticks;
@@ -157,11 +170,28 @@ start_polling(struct cs1237_adc *cs)
     irq_disable();
     if (!cs->polling) {
         cs->polling = 1;
-        cs->ready = 0;
-        cs->timer.waketime = timer_read_time() + cs->rest_ticks;
+        cs->ready = cs->seen_high = 0;
+        cs->retry_clock = timer_read_time();
+        cs->timer.waketime = cs->retry_clock + cs->rest_ticks;
         sched_add_timer(&cs->timer);
     }
     irq_enable();
+}
+
+// Go back to looking for a reading after clocking the chip. Returns whether
+// DOUT is high, as the last clock of a whole read or register command leaves it.
+static uint_fast8_t
+resume_polling(struct cs1237_adc *cs)
+{
+    uint32_t now = timer_read_time();
+    uint_fast8_t high = gpio_in_read(cs->dout);
+    irq_disable();
+    cs->seen_high = high;
+    cs->high_clock = now;
+    cs->retry_clock = now + RETRY_TICKS;
+    cs->ready = 0;
+    irq_enable();
+    return high;
 }
 
 static void
@@ -242,26 +272,26 @@ add_zero_reading(struct cs1237_adc *cs, uint8_t oid)
     send_reading(oid, cs->zero, JOB_ZERO);
 }
 
-// Take the finished reading. Bits 25 to 27 follow it, and bit 26 is always 0,
-// so a 1 there means the read and the chip were out of step.
+// Take the finished reading. Bits 25 to 27 follow it. Bit 26 is always 0, and
+// clock 27 leaves DOUT high, so anything else means the read and the chip were
+// out of step.
 static void
 take_reading(struct cs1237_adc *cs, uint8_t oid)
 {
+    uint_fast8_t fresh = cs->seen_high;
     uint32_t raw = read_bits(cs, 27);
-    uint32_t took = timer_read_time() - cs->ready_clock;
-    if (!cs->synced || cs->settle_count) {
-        // The chip may have been part way through a read when the board reset,
-        // and its first readings after a configuration change are not settled
-        if (cs->synced)
-            cs->settle_count--;
-        cs->synced = 1;
+    uint32_t took = timer_read_time() - cs->high_clock;
+    uint_fast8_t whole = resume_polling(cs);
+    uint32_t reading = raw >> 3;
+    if (!fresh || !whole || took > READ_LIMIT_TICKS || raw & 0x02 || !reading
+        || reading == 0xffffff)
+        return;
+    if (cs->settle_count) {
+        // The first readings after a configuration change are not settled
+        cs->settle_count--;
         cs->progress_clock = cs->ready_clock;
         return;
     }
-    uint32_t reading = raw >> 3;
-    if (took > READ_LIMIT_TICKS || raw & 0x02 || !reading
-        || reading == 0xffffff)
-        return;
     if (reading == 0x800000 || reading == 0x7fffff) {
         // Out of range, so contact can't be measured
         if (cs->homing && !timer_is_before(cs->ready_clock, cs->homing_clock))
@@ -304,6 +334,7 @@ exchange_config(struct cs1237_adc *cs, uint8_t oid)
         cs->jobs &= ~(JOB_VERIFY_CONFIG | JOB_READ_CONFIG);
     }
 done:
+    resume_polling(cs);
     cs->progress_clock = timer_read_time();
 }
 
@@ -335,12 +366,12 @@ cs1237_task(void)
     struct cs1237_adc *cs;
     foreach_oid(oid, cs, command_config_cs1237) {
         if (cs->ready) {
-            if (cs->synced && cs->jobs & (JOB_WRITE_CONFIG | JOB_VERIFY_CONFIG
-                                          | JOB_READ_CONFIG))
+            if (cs->seen_high && cs->jobs & (JOB_WRITE_CONFIG
+                                             | JOB_VERIFY_CONFIG
+                                             | JOB_READ_CONFIG))
                 exchange_config(cs, oid);
             else
                 take_reading(cs, oid);
-            cs->ready = 0;
         }
         check_overdue(cs, oid);
     }
@@ -427,7 +458,7 @@ command_query_cs1237(uint32_t *args)
     if (!args[1])
         return;
     cs->rest_ticks = args[1] < POLL_TICKS / 5 ? POLL_TICKS / 5
-        : args[1] > READ_LIMIT_TICKS ? READ_LIMIT_TICKS : args[1];
+        : args[1] > POLL_TICKS * 2 ? POLL_TICKS * 2 : args[1];
     start_polling(cs);
 }
 DECL_COMMAND(command_query_cs1237, "query_cs1237 oid=%c rest_ticks=%u");
