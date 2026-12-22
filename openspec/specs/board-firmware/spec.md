@@ -473,6 +473,17 @@ The open THR firmware SHALL answer every command that Valve Oil's Klipper, QIDI'
 - **WHEN** a transfer tool asks the running open firmware to reset
 - **THEN** the board restarts into QIDI's bootloader, which is unchanged
 
+### Requirement: Noise spikes on a thermistor don't reach its temperature
+The open THR firmware SHALL leave a spike that reaches only one conversion of an analog pin out of the reading Klipper gets. A sensor that is shorted, open, or out of range SHALL shut the THR down at the same reading as with QIDI's image, less than 1 ms later. The chip's own temperature SHALL be read as QIDI's image reads it.
+
+#### Scenario: A spike
+- **WHEN** electrical noise reaches one conversion of the Smart 5's hotend thermistor
+- **THEN** the nozzle temperature Klipper reports doesn't change
+
+#### Scenario: The thermistor fails
+- **WHEN** the hotend thermistor is shorted or comes loose
+- **THEN** Klipper shuts down with `ADC out of range` as soon as it would with QIDI's image
+
 ### Requirement: Z homing stops when the load cell stops measuring
 While the load cell is armed for homing, the open THR firmware SHALL stop the move with the host's error reason when it has had no usable reading for 10 ms, when a reading is at the chip's limit, when the chip didn't keep the configuration it was sent, or when no zero was taken. A reading that was not taken cleanly SHALL be dropped rather than compared.
 

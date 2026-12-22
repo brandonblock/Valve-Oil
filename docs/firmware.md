@@ -6,7 +6,7 @@ Valve Oil puts its own firmware on the printer's boards, with fixes for QIDI's: 
 
 | Board | QIDI Max 4 | QIDI Plus 5 | QIDI Smart 5 | QIDI Q2 |
 |---|---|---|---|---|
-| Toolhead board (THR) | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.2` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.2` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.2` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.2` |
+| Toolhead board (THR) | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.4` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.4` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.4` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.4` |
 | Mainboard | [Valve Oil's](#mainboard-closed-loop-reply-fix), `02.01.01.12-valve-oil.1` | QIDI's, `02.01.01.12` | QIDI's, `02.01.01.110`, [left alone](#mainboard-closed-loop-reply-fix) | QIDI's, `02.01.01.09`, [left alone](#mainboard-closed-loop-reply-fix) |
 | USB QIDI Box | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` |
 | Closed-loop X/Y motor drivers | [QIDI's, updated with a QIDI firmware update](#closed-loop-motor-drivers) | none | none | none |
@@ -34,6 +34,7 @@ Valve Oil's toolhead board (THR) firmware is built from Klipper's source, and ev
 - **The accelerometer reads correctly.** QIDI's THR firmware reads it wrong on every supported printer, which affects input shaper calibration.
 - **Z homing stops when the load cell under the nozzle stops giving usable readings.** Klipper reports `WEIGHT sensor error`. QIDI's firmware goes on moving toward the bed.
 - **A load cell that doesn't answer can't hang the board.** Klipper shuts down with `CS1237 timeout`. QIDI's firmware hangs until the THR resets itself and Klipper loses it.
+- **The Smart 5's nozzle temperature no longer jumps for a moment.** Electrical noise on the toolhead board made about one reading in 100 wrong by 1 to 6 °C, which also made the heater's power jump.
 - **Commands that reach the board late are shown.** The console says so, such as `THR ran 3 timed events late, by up to 4.2 ms, and carried on.`
 
 > [!IMPORTANT]
