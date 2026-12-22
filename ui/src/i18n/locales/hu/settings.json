@@ -71,6 +71,10 @@
       "label": "Fájlok és szerkesztő",
       "sub": "Rendezés, húzás, szerkesztő"
     },
+    "share": {
+      "label": "Hálózati megosztás",
+      "sub": "Nyomtatási fájlok egy szerveren"
+    },
     "gcode_preview": {
       "label": "G-kód előnézet",
       "sub": "Vonalszélesség, tükrözés, betöltés"
@@ -737,5 +741,16 @@
     "more_named": "Mire való a(z) {{name}}?",
     "unit_s": "mp",
     "unit_h": "ó"
+  },
+  "share": {
+    "title": "Hálózati megosztás",
+    "kind": "Típus",
+    "server": "Szerver",
+    "folder": "Mappa",
+    "user": "Felhasználónév",
+    "password": "Jelszó",
+    "saved": "A hálózati megosztás beállítva",
+    "remove_title": "Eltávolítod a hálózati megosztást?",
+    "remove_body": "A róla másolt fájlok a nyomtatón maradnak."
   }
 }

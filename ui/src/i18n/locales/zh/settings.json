@@ -71,6 +71,10 @@
       "label": "文件和编辑器",
       "sub": "排序、拖放、编辑器"
     },
+    "share": {
+      "label": "网络共享",
+      "sub": "服务器上的打印文件"
+    },
     "gcode_preview": {
       "label": "G-code 预览",
       "sub": "线宽、翻转、自动加载"
@@ -737,5 +741,16 @@
     "more_named": "{{name}} 的作用",
     "unit_s": "秒",
     "unit_h": "小时"
+  },
+  "share": {
+    "title": "网络共享",
+    "kind": "类型",
+    "server": "服务器",
+    "folder": "文件夹",
+    "user": "用户名",
+    "password": "密码",
+    "saved": "网络共享已设置",
+    "remove_title": "移除网络共享？",
+    "remove_body": "从共享复制的文件会保留在打印机上。"
   }
 }

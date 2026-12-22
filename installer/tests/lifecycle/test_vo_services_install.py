@@ -2,8 +2,8 @@
 units and Python files of the services it replaces (openspec/specs/host-optimizations, "The services' program is
 installed and removed with the package"). Each moved service gets the same tests: vo-qidi-block, a root Type=notify
 service, vo-remote-screen, a sandboxed one that ran from Moonraker's virtualenv, vo-qidi-agent, which ran from five
-Python files, and vo-addons and vo-status, whose jobs outlive them. vo-ssh-console, new with the program, starts from
-its socket, vo-filaments, new with Valve Oil's filament library, runs the library's service, and vo-notify sends
+Python files, and vo-addons and vo-status, whose jobs outlive them. vo-ssh-console and vo-shares start from
+their sockets, vo-filaments, new with Valve Oil's filament library, runs the library's service, and vo-notify sends
 notifications."""
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from installer.runtime import (
     qidi_agent,
     remote_screen,
     screen_switch,
+    shares_service,
     ssh_console,
     status_service,
     system_optimizations,
@@ -576,12 +577,13 @@ class AppDutyTests(unittest.TestCase):
             self.assertNotIn("vo_screen_unavailable", screen_switch.blockers(self.paths, root=self.root))
 
 
-class SshConsoleTests(unittest.TestCase):
-    """The SSH console's service and socket (openspec/specs/valve-oil-system, "The console's service is installed
-    with the package and runs only when used"): install enables only the socket, a new program or unit restarts the
-    socket, which restarts a running console only, and uninstall stops the socket and with it the console."""
+class SocketUnitCase:
+    """The service and socket of `SERVICE`, which runs only when used: install enables only the socket, a new program or
+    unit restarts the socket, which restarts the service only if it runs, and uninstall stops the socket and with it the
+    service."""
 
-    OPERATIONS = (vo_services.OPERATION, ssh_console.SERVICE_OPERATION, ssh_console.SOCKET_OPERATION)
+    SERVICE: types.ModuleType
+    OPERATIONS: tuple[str, ...]
 
     def setUp(self) -> None:
         printer_root = copy_base_runtime(homing_patched=True)
@@ -603,13 +605,13 @@ class SshConsoleTests(unittest.TestCase):
     def run_host(self, command, **kwargs):
         actual = list(command[4:] if list(command[:4]) == ["sudo", "-S", "-p", ""] else command)
         self.commands.append(actual)
-        if actual == ["systemctl", "restart", ssh_console.SOCKET] and self.fail_socket:
-            return CompletedProcess(command, 1, stdout=f"Job for {ssh_console.SOCKET} failed.")
+        if actual == ["systemctl", "restart", self.SERVICE.SOCKET] and self.fail_socket:
+            return CompletedProcess(command, 1, stdout=f"Job for {self.SERVICE.SOCKET} failed.")
         return fake_host_run(self.root)(command, **kwargs)
 
-    def apply(self, operations=OPERATIONS) -> str:
+    def apply(self, operations: tuple[str, ...] | None = None) -> str:
         output = io.StringIO()
-        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations):
+        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations or self.OPERATIONS):
             self.ledger = apply_system_optimizations(
                 paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
                 reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
@@ -628,52 +630,60 @@ class SshConsoleTests(unittest.TestCase):
 
     def test_the_units_go_in_only_with_the_program(self) -> None:
         self.apply(self.OPERATIONS[1:])
-        self.assertFalse(self.host(ssh_console.SERVICE_FILE).exists())
-        self.assertFalse(self.host(ssh_console.SOCKET_FILE).exists())
+        self.assertFalse(self.host(self.SERVICE.SERVICE_FILE).exists())
+        self.assertFalse(self.host(self.SERVICE.SOCKET_FILE).exists())
 
     def test_install_enables_the_socket_only_and_uninstall_stops_and_removes_both(self) -> None:
         self.apply()
-        self.assertEqual(self.host(ssh_console.SERVICE_FILE).read_text(), ssh_console.SERVICE_CONTENT)
-        self.assertEqual(self.host(ssh_console.SOCKET_FILE).read_text(), ssh_console.SOCKET_CONTENT)
-        self.assertIn(["systemctl", "enable", "--no-reload", ssh_console.SOCKET], self.commands)
-        self.assertNotIn(["systemctl", "enable", "--no-reload", ssh_console.SERVICE], self.commands)
-        # The console itself never starts at install; the socket does, once.
-        self.assertEqual(self.started(), [ssh_console.SOCKET])
+        self.assertEqual(self.host(self.SERVICE.SERVICE_FILE).read_text(), self.SERVICE.SERVICE_CONTENT)
+        self.assertEqual(self.host(self.SERVICE.SOCKET_FILE).read_text(), self.SERVICE.SOCKET_CONTENT)
+        self.assertIn(["systemctl", "enable", "--no-reload", self.SERVICE.SOCKET], self.commands)
+        self.assertNotIn(["systemctl", "enable", "--no-reload", self.SERVICE.SERVICE], self.commands)
+        # The service itself never starts at install; the socket does, once.
+        self.assertEqual(self.started(), [self.SERVICE.SOCKET])
 
         self.commands.clear()
         self.apply()
         self.assertEqual(self.started(), [])
 
         self.uninstall()
-        self.assertIn(["systemctl", "disable", "--now", "--no-reload", ssh_console.SOCKET], self.commands)
-        self.assertFalse(self.host(ssh_console.SERVICE_FILE).exists())
-        self.assertFalse(self.host(ssh_console.SOCKET_FILE).exists())
-        self.assertNotIn(ssh_console.SOCKET, self.started())
+        self.assertIn(["systemctl", "disable", "--now", "--no-reload", self.SERVICE.SOCKET], self.commands)
+        self.assertFalse(self.host(self.SERVICE.SERVICE_FILE).exists())
+        self.assertFalse(self.host(self.SERVICE.SOCKET_FILE).exists())
+        self.assertNotIn(self.SERVICE.SOCKET, self.started())
 
     def test_a_new_program_restarts_the_socket(self) -> None:
         with mock.patch.object(vo_services, "bundled", return_value=EARLIER_BUILD):
             self.apply()
         self.commands.clear()
         self.apply()
-        self.assertEqual(self.started().count(ssh_console.SOCKET), 1)
-        self.assertNotIn(ssh_console.SERVICE, self.started())
+        self.assertEqual(self.started().count(self.SERVICE.SOCKET), 1)
+        self.assertNotIn(self.SERVICE.SERVICE, self.started())
 
     def test_a_unit_an_operator_wrote_is_kept(self) -> None:
         mine = "[Service]\nExecStart=/bin/true\n"
-        self.host(ssh_console.SERVICE_FILE).parent.mkdir(parents=True, exist_ok=True)
-        self.host(ssh_console.SERVICE_FILE).write_text(mine)
+        self.host(self.SERVICE.SERVICE_FILE).parent.mkdir(parents=True, exist_ok=True)
+        self.host(self.SERVICE.SERVICE_FILE).write_text(mine)
         output = self.apply()
-        self.assertIn(f"Existing {ssh_console.SERVICE_FILE} is unrecognized and was preserved.", output)
-        self.assertEqual(self.host(ssh_console.SERVICE_FILE).read_text(), mine)
+        self.assertIn(f"Existing {self.SERVICE.SERVICE_FILE} is unrecognized and was preserved.", output)
+        self.assertEqual(self.host(self.SERVICE.SERVICE_FILE).read_text(), mine)
         self.uninstall()
-        self.assertEqual(self.host(ssh_console.SERVICE_FILE).read_text(), mine)
+        self.assertEqual(self.host(self.SERVICE.SERVICE_FILE).read_text(), mine)
 
     def test_a_socket_that_doesnt_start_takes_the_install_back(self) -> None:
         self.fail_socket = True
         with self.assertRaises(SystemOptimizationApplyError):
             self.apply()
-        for path in (ssh_console.SERVICE_FILE, ssh_console.SOCKET_FILE, PROGRAM):
+        for path in (self.SERVICE.SERVICE_FILE, self.SERVICE.SOCKET_FILE, PROGRAM):
             self.assertFalse(self.host(path).exists(), path)
+
+
+class SshConsoleTests(SocketUnitCase, unittest.TestCase):
+    """The SSH console (openspec/specs/valve-oil-system, "The console's service is installed with the package and runs
+    only when used")."""
+
+    SERVICE = ssh_console
+    OPERATIONS = (vo_services.OPERATION, ssh_console.SERVICE_OPERATION, ssh_console.SOCKET_OPERATION)
 
     def test_the_unit_runs_the_shells_as_qidi_off_klippers_cpus(self) -> None:
         unit = ssh_console.SERVICE_CONTENT
@@ -844,6 +854,41 @@ class NotifyServiceTests(ServiceUnitCase, unittest.TestCase):
         self.assertFalse(cache.exists())
         self.assertTrue(destinations.exists())
         notify_service.remove_cache(self.paths)
+
+
+class SharesServiceTests(SocketUnitCase, unittest.TestCase):
+    """The network share's service (openspec/specs/valve-oil-system, "Share connections never pile up")."""
+
+    SERVICE = shares_service
+    OPERATIONS = (vo_services.OPERATION, shares_service.SERVICE_OPERATION, shares_service.SOCKET_OPERATION)
+
+    def test_the_unit_ends_a_use_with_the_service_and_nginx_authorizes_it(self) -> None:
+        unit = shares_service.SERVICE_CONTENT
+        for line in ("Type=notify", "User=qidi", "KillMode=control-group", "TimeoutStopSec=5", "Restart=no",
+                     f"PartOf={shares_service.SOCKET}", "NoNewPrivileges=yes", "ProtectSystem=strict",
+                     "AmbientCapabilities=CAP_NET_BIND_SERVICE", "CapabilityBoundingSet=CAP_NET_BIND_SERVICE"):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertIn(f"\nExecStart={PROGRAM} shares\n", unit)
+        self.assertNotIn("[Install]", unit)
+        self.assertIn(f"\nListenStream=127.0.0.1:{shares_service.LISTEN_PORT}\n", shares_service.SOCKET_CONTENT)
+        self.assertIn(shares_service.SOCKET, vo_services.UNITS)
+        shares = nginx_location("/vo-shares/")
+        self.assertEqual(shares[0], "auth_request /vo-shares-auth;")
+        self.assertEqual(shares[1], f"proxy_pass http://127.0.0.1:{shares_service.LISTEN_PORT}/;")
+        self.assertEqual(nginx_location("= /vo-shares-auth"), nginx_location("= /vo-addons-auth"))
+
+    def test_uninstall_removes_the_cache_and_keeps_the_settings_and_copies(self) -> None:
+        cache = self.paths.printer_data_root.parent / shares_service.CACHE
+        cache.mkdir(parents=True)
+        settings = self.paths.printer_data_root / "valve_oil/share.json"
+        copy = self.paths.printer_data_root / "gcodes/Share/part.gcode"
+        for kept in (settings, copy):
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            kept.write_text("{}")
+        shares_service.remove_cache(self.paths)
+        self.assertFalse(cache.exists())
+        self.assertTrue(settings.exists() and copy.exists())
+        shares_service.remove_cache(self.paths)
 
 
 if __name__ == "__main__":

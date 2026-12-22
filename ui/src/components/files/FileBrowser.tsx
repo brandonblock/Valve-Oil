@@ -678,10 +678,10 @@ function useEntryMeta(root: string, e: FsEntry, visible: boolean) {
 }
 
 // Rows drawn at first, and added each time the end of the list scrolls into view.
-const PAGE_ROWS = 200
+export const PAGE_ROWS = 200
 
 /** Shows the next page of rows when it scrolls into view. */
-function MoreRows({ onSeen }: { onSeen: () => void }) {
+export function MoreRows({ onSeen }: { onSeen: () => void }) {
   const [ref, seen] = useSeen<HTMLDivElement>()
   const latest = useRef(onSeen)
   latest.current = onSeen
@@ -748,7 +748,7 @@ function PhoneRow({ root, entry: e, searching, selected, job, rowProps, onOpen, 
   )
 }
 
-function EntryIcon({ entry, size = 18 }: { entry: FsEntry; size?: number }) {
+export function EntryIcon({ entry, size = 18 }: { entry: FsEntry; size?: number }) {
   if (entry.kind === 'dir') return <Folder size={size} className="text-accent-ink" />
   if (isImage(entry.name)) return <Image size={size} className="text-ink-3" />
   if (/\.(zip|gz|tar|tgz)$/i.test(entry.name)) return <FileArchive size={size} className="text-ink-3" />

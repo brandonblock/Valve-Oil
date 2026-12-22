@@ -22,6 +22,7 @@ vo-common.workspace = true
 vo-http.workspace = true
 vo-moonraker.workspace = true
 vo-screen.workspace = true
+vo-share.workspace = true
 
 [dev-dependencies]
 # The chopper tuning tests compare with upstream's floats exactly, which needs correctly rounded parsing.

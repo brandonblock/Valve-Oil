@@ -398,11 +398,15 @@ Between prints, the VO screen SHALL offer a preheat that starts from any of VO U
 - **THEN** Home offers Cool down in place of Preheat
 
 ### Requirement: Files, folders, and the USB drive on the touchscreen
-The VO screen's Files SHALL list the gcodes root's files, its folders, and the USB drive's contents each on its own tab, SHALL offer the USB tab only while a drive is in, and SHALL return from a folder to the folder above it.
+The VO screen's Files SHALL list the gcodes root's files, its folders, the USB drive's contents, and the network share's contents each on its own tab, SHALL offer the USB tab only while a drive is in and the Share tab only while a share is set up and can be used, and SHALL return from a folder to the folder above it.
 
 #### Scenario: Drive removed
 - **WHEN** no USB drive is in the printer
 - **THEN** Files offers no USB tab
+
+#### Scenario: The share's server is off
+- **WHEN** an operator opens the Share tab while its server is off
+- **THEN** the tab says the server doesn't answer and offers to try again, and the other tabs work meanwhile
 
 ### Requirement: Nothing stays lit in one place
 Every screensaver but Off and Custom image SHALL move or drift across the panel, so that no part of it stays in one place for more than a few minutes, and SHALL stay within the VO screen's CPU limits while it moves. Custom image SHALL stand still, as the operator chose it. Clock SHALL move its existing localized content diagonally with DVD-style reflections at the available area's edges, in steps of a few pixels at 4 frames per second, without increasing printer polling.

@@ -176,5 +176,32 @@
   "screen": {
     "title": "Archivos",
     "roots": "Raíces de archivos"
+  },
+  "share": {
+    "tab": "Compartida",
+    "empty": "No hay archivos de impresión aquí.",
+    "more": "Solo se muestran los primeros {{limit}} archivos y carpetas.",
+    "copying": "Copiando {{name}}",
+    "progress": "{{copied}} de {{size}}",
+    "stopped": "La copia se detuvo porque la impresora empezó otra cosa.",
+    "error": {
+      "address": "Introduce el nombre o la dirección del servidor, como 192.168.1.20 o 192.168.1.20:445.",
+      "folder": "Introduce la carpeta del servidor.",
+      "password": "Introduce la contraseña de este servidor.",
+      "path": "Esto no es un archivo de impresión de la carpeta compartida.",
+      "none": "No hay ninguna carpeta de red configurada.",
+      "printing": "La carpeta compartida no se puede usar mientras la impresora está ocupada.",
+      "waiting": "La carpeta compartida está ocupada con otra cosa. Inténtalo de nuevo en un momento.",
+      "space": "La impresora no tiene espacio libre suficiente para este archivo.",
+      "storage": "No se pudo guardar el archivo en la impresora.",
+      "unreachable": "El servidor no responde. Comprueba su dirección, que esté encendido y que la red de la impresora llegue a él.",
+      "signin": "El servidor rechazó la impresora. Comprueba el nombre de usuario, la contraseña y quién puede usar la carpeta.",
+      "notfound": "El servidor no tiene esta carpeta o este archivo.",
+      "lost": "El servidor dejó de responder.",
+      "cancelled": "La copia se canceló.",
+      "service": "El servicio de carpeta de red de la impresora no responde.",
+      "other": "No se pudo usar la carpeta compartida.",
+      "other_detail": "No se pudo usar la carpeta compartida. {{detail}}"
+    }
   }
 }

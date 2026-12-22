@@ -1,17 +1,21 @@
 //! Files (mockups `files-grid`, `files-list`, and `files-folders`): the gcodes root a folder at a time, as a grid of
 //! slicer pictures or a list, switched in the corner and opening on the grid. The top bar has three tabs, as Control
 //! has: Files, the files at the top of the gcodes root; Folders, the folders in it; and USB, the drive's files and
-//! folders, shown only while a drive is in (QIDI mounts it as the `USB` folder). Sort and the grid/list switch sit at
+//! folders, shown only while a drive is in (QIDI mounts it as the `USB` folder). A fourth, Share, has the network
+//! share's, shown only while one is set up and the printer has nothing under way. Sort and the grid/list switch sit at
 //! the bar's right. Inside a folder the bar has a back button and the folder's path in place of the tabs. Each file
-//! shows its picture, filament, the slicer's time, and its last result. Touching a file opens the print setup.
+//! shows its picture, filament, the slicer's time, and its last result, and one on the share its size and date. Touching
+//! a file opens the print setup, and one on the share is copied to the printer first.
 //!
 //! The list scrolls with a finger. Only the files on the screen are drawn, have their metadata asked for, and keep a
 //! decoded picture.
 
 use super::frame::{CONTENT, RAIL};
 use super::{scroll, Action};
+use crate::app::shares::copying;
 use crate::data::files::{filament_summary, Entry, Outcome, PastPrint, Sort};
 use crate::data::format;
+use crate::data::shares::{self, on_share, Copy};
 use crate::data::state::State;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
@@ -51,6 +55,7 @@ pub enum FilesTab {
     Files,
     Folders,
     Usb,
+    Share,
 }
 
 /// What the operator is looking at on Files.
@@ -70,16 +75,25 @@ pub struct FilesView {
 impl FilesView {
     /// The folder a tab opens on.
     pub fn tab_path(tab: FilesTab) -> &'static str {
-        if tab == FilesTab::Usb {
-            USB
-        } else {
-            ""
+        match tab {
+            FilesTab::Usb => USB,
+            FilesTab::Share => shares::ROOT,
+            FilesTab::Files | FilesTab::Folders => "",
         }
     }
 
     /// At a tab's own folder, where the bar has the tabs; deeper, it has a back button.
     pub fn at_top(&self) -> bool {
         self.path == Self::tab_path(self.tab)
+    }
+
+    /// The order the files are in. The share's have no print time, so that order gives them by name.
+    fn sort_shown(&self) -> Sort {
+        if self.tab == FilesTab::Share && self.sort == Sort::Time {
+            Sort::Name
+        } else {
+            self.sort
+        }
     }
 
     /// The folder above this one.
@@ -102,8 +116,10 @@ pub enum FilesAction {
     Sort(Sort),
     /// Close a picker.
     CloseMenu,
-    /// Open a file's print setup.
+    /// Open a file's print setup, or copy one on the share.
     File(String),
+    /// Cancel the copy from the share.
+    CancelCopy,
     /// The print setup's back arrow.
     Back,
     /// Choose (or, when chosen, clear) a tool's Box slot; from the external spool, the other tools are matched again.
@@ -151,7 +167,16 @@ pub fn usb_present(s: &State, view: &FilesView) -> bool {
     if view.path == USB || view.path.starts_with("USB/") {
         return true;
     }
+    if view.tab == FilesTab::Share {
+        return s.files.usb;
+    }
     s.files.listing.as_ref().filter(|l| l.path.is_empty()).is_some_and(|l| l.dirs.iter().any(|d| d.path == USB))
+}
+
+/// Whether Files offers the network share: one is set up and the printer has nothing under way, no print that runs or is
+/// paused and no commands running, as the share's service has it (`shareWaits`).
+pub fn share_offered(s: &State) -> bool {
+    s.share.set && !s.printer.job_active() && s.printer.text("idle_timeout", "state") != "Printing"
 }
 
 /// What the grid or list holds: the root's files on Files, its folders but USB on Folders, and elsewhere the
@@ -221,6 +246,10 @@ pub fn visible_files(s: &State, view: &FilesView) -> (Vec<String>, u32) {
     let n = all.clone().count();
     let scroll = view.scroll.clamp(0.0, max_scroll(view.layout, n));
     let size = if view.layout == Layout::Grid { GRID_THUMB } else { LIST_THUMB };
+    // Files on the share have no metadata or pictures here.
+    if on_share(&view.path).is_some() {
+        return (Vec::new(), size);
+    }
     let range = visible_range(view.layout, n, scroll);
     let paths = all
         .skip(range.start)
@@ -271,10 +300,17 @@ fn outcomes(history: &[PastPrint], shown: &[Item]) -> Vec<Outcome> {
 
 /// How many things the grid or list holds, for the scroll limit.
 pub fn item_count(s: &State, view: &FilesView) -> usize {
+    if view.tab == FilesTab::Share && s.share.copying().is_some() {
+        return 0;
+    }
     items(s, view).count()
 }
 
 pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
+    let on_share = view.tab == FilesTab::Share;
+    if let Some(copy) = s.share.copying().filter(|_| on_share) {
+        return copy_progress(ui, s, copy);
+    }
     let items = items(s, view);
     let n = items.clone().count();
     let v = viewport();
@@ -283,7 +319,9 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
 
     // The files first, then the page over what scrolled out, then the top row over that.
     if n == 0 {
-        let msg = if let Some(e) = &s.files.error {
+        let msg = if let Some(e) = s.files.error.as_ref().filter(|_| on_share) {
+            e.clone()
+        } else if let Some(e) = &s.files.error {
             match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("A mappa nem nyílt meg. {e}"),
                 crate::data::i18n::Language::English => format!("Couldn’t open this folder: {e}"),
@@ -298,6 +336,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
             ui.tr("No folders yet.").to_string()
         } else if view.path.is_empty() {
             ui.tr("No files yet. Send one from your slicer.").to_string()
+        } else if on_share {
+            ui.tr("No print files here.").to_string()
         } else {
             ui.tr("This folder is empty.").to_string()
         };
@@ -309,6 +349,12 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
             let w = ui.measure(&line, &style);
             widgets::text(ui, v.center_x() - w / 2.0, y, lh(16.0), &line, style, ink_3);
             y += lh(16.0);
+        }
+        if on_share && s.files.error.is_some() {
+            let label = Label::new(ui.tr("Try again"), 16.0);
+            let w = label.width(ui) + 36.0;
+            let again = Rect::new(v.center_x() - w / 2.0, y + 16.0, w, 48.0);
+            widgets::button(ui, again, ButtonKind::Plain, label, act(FilesAction::Folder(view.path.clone())), true);
         }
     } else {
         let hits = ui.hit_count();
@@ -348,22 +394,56 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
     }
 }
 
+/// A file being copied from the share: its name, how far it is, and Cancel.
+fn copy_progress(ui: &mut Ui<Action>, s: &State, copy: &Copy) {
+    let v = viewport();
+    let card = Rect::new(v.x, v.y, v.w, 132.0);
+    widgets::card(ui, card);
+    let (ink, ink_3) = (ui.theme.ink, ui.theme.ink_3);
+    let x = card.x + 20.0;
+    let label = Label::new(ui.tr("Cancel"), 16.0);
+    let w = label.width(ui) + 36.0;
+    let cancel = Rect::new(card.right() - 20.0 - w, card.y + 20.0, w, 48.0);
+    widgets::button(ui, cancel, ButtonKind::Plain, label, act(FilesAction::CancelCopy), true);
+    let room = cancel.x - 16.0 - x;
+    let name = copying(&copy.path, s.language());
+    widgets::text_fit(ui, x, card.y + 20.0, lh(18.0), &name, TextStyle::new(18.0, BOLD), ink, room);
+    let far = copy.size.map_or(ui.tr("Loading…").to_string(), |size| {
+        let (copied, size) = (format::size(copy.copied), format::size(size));
+        match s.language() {
+            crate::data::i18n::Language::English => format!("{copied} of {size}"),
+            crate::data::i18n::Language::French => format!("{copied} sur {size}"),
+            crate::data::i18n::Language::Russian => format!("{copied} из {size}"),
+            _ => format!("{copied} / {size}"),
+        }
+    });
+    widgets::text_fit(ui, x, card.y + 20.0 + lh(18.0), lh(14.0), &far, TextStyle::new(14.0, 400), ink_3, room);
+    let done = copy.size.filter(|&size| size > 0).map_or(0.0, |size| copy.copied as f32 / size as f32);
+    widgets::bar(ui, Rect::new(x, card.bottom() - 32.0, card.w - 40.0, 10.0), done);
+}
+
 /// The top bar for Files: the tabs, or inside a folder a back button and its path; then Sort and the grid/list
 /// switch at the right of `area`, the bar's title area.
 pub fn title(ui: &mut Ui<Action>, s: &State, view: &FilesView, area: Rect) {
     let mid = area.center_y();
-    let switch = Rect::new(area.right() - SEG_W, mid - 22.0, SEG_W, 44.0);
-    segments_switch(ui, switch, view.layout);
-    let sort_w = 12.0 + 18.0 + 7.0 + ui.measure(view.sort.label(s.language()), &CHIP_STYLE) + 12.0;
-    let sort = Rect::new(switch.x - 8.0 - sort_w, mid - 20.0, sort_w, 40.0);
-    widgets::button(
-        ui,
-        sort,
-        ButtonKind::Plain,
-        Label::new(view.sort.label(s.language()), 15.0).icon(Icon::ArrowDownWideNarrow, 18.0),
-        act(FilesAction::SortMenu),
-        true,
-    );
+    // While a file is copied from the share, nothing is listed to sort.
+    let mut right = area.right();
+    if view.tab != FilesTab::Share || s.share.copying().is_none() {
+        let switch = Rect::new(area.right() - SEG_W, mid - 22.0, SEG_W, 44.0);
+        segments_switch(ui, switch, view.layout);
+        let label = view.sort_shown().label(s.language());
+        let sort_w = 12.0 + 18.0 + 7.0 + ui.measure(label, &CHIP_STYLE) + 12.0;
+        let sort = Rect::new(switch.x - 8.0 - sort_w, mid - 20.0, sort_w, 40.0);
+        widgets::button(
+            ui,
+            sort,
+            ButtonKind::Plain,
+            Label::new(label, 15.0).icon(Icon::ArrowDownWideNarrow, 18.0),
+            act(FilesAction::SortMenu),
+            true,
+        );
+        right = sort.x;
+    }
     if view.at_top() {
         let tab = |text, t| Segment {
             label: Label::new(text, 15.0),
@@ -375,13 +455,18 @@ pub fn title(ui: &mut Ui<Action>, s: &State, view: &FilesView, area: Rect) {
         if usb_present(s, view) {
             options.push(tab(ui.tr("USB"), FilesTab::Usb));
         }
-        segments::segments(ui, area.x, mid - 22.0, 38.0, 16.0, options);
+        if share_offered(s) {
+            options.push(tab(ui.tr("Share"), FilesTab::Share));
+        }
+        // With both USB and Share, French beside a 12-hour clock has room for no more.
+        let pad = if options.len() > 3 { 12.0 } else { 16.0 };
+        segments::segments(ui, area.x, mid - 22.0, 38.0, pad, options);
     } else {
         let back = Rect::new(area.x, mid - 19.0, 44.0, 38.0);
         let label = Label::new(ui.tr(""), 18.0).icon(Icon::ArrowLeft, 20.0);
         widgets::button(ui, back, ButtonKind::Plain, label, act(FilesAction::Up), true);
         let x = back.right() + 8.0;
-        let path = view.path.replace('/', " / ");
+        let path = shares::on_share(&view.path).unwrap_or(&view.path).replace('/', " / ");
         let ink = ui.theme.ink;
         widgets::text_fit(
             ui,
@@ -391,7 +476,7 @@ pub fn title(ui: &mut Ui<Action>, s: &State, view: &FilesView, area: Rect) {
             &path,
             TextStyle::new(18.0, BOLD),
             ink,
-            sort.x - 12.0 - x,
+            right - 12.0 - x,
         );
     }
 }
@@ -401,10 +486,11 @@ pub fn over(ui: &mut Ui<Action>, view: &FilesView) {
     if view.sorting {
         let choices: Vec<Choice<Action>> = Sort::ALL
             .iter()
+            .filter(|o| **o != Sort::Time || view.tab != FilesTab::Share)
             .map(|o| Choice {
                 label: o.label(ui.locale()),
                 action: act(FilesAction::Sort(*o)),
-                chosen: *o == view.sort,
+                chosen: *o == view.sort_shown(),
             })
             .collect();
         picker::picker(
@@ -466,6 +552,10 @@ fn pill_width(ui: &Ui<Action>, size: f32, o: Outcome) -> f32 {
 
 /// The line under a file's name: the first filament's color, its types, and the slicer's time.
 fn facts(s: &State, e: &Entry) -> (Option<Color>, String) {
+    if on_share(&e.path).is_some() {
+        let changed = (e.modified > 0.0).then(|| format::ago(e.modified, s.now, s.language()));
+        return (None, [Some(format::size(e.size)), changed].into_iter().flatten().collect::<Vec<_>>().join(" · "));
+    }
     let Some(meta) = s.files.meta(&e.path) else { return (None, String::new()) };
     // The first tool's color, as `file_tools` gives it, without building every tool.
     let first = meta.tools.first().map_or(0, |&t| t as usize);
@@ -580,7 +670,9 @@ fn grid_card(ui: &mut Ui<Action>, s: &State, item: Item, o: Outcome, r: Rect) {
         }
         Item::File(e) => {
             picture(ui, s, pic, Some(&e.path), GRID_THUMB, Icon::Layers, 26.0, ink_3);
-            outcome_pill(ui, pic.x + 6.0, pic.y + 6.0, 12.0, o);
+            if on_share(&e.path).is_none() {
+                outcome_pill(ui, pic.x + 6.0, pic.y + 6.0, 12.0, o);
+            }
             widgets::text_fit(
                 ui,
                 tx,
@@ -640,9 +732,11 @@ fn list_row(ui: &mut Ui<Action>, s: &State, item: Item, o: Outcome, r: Rect, bor
         }
         Item::File(e) => {
             picture(ui, s, pic, Some(&e.path), LIST_THUMB, Icon::Layers, 18.0, ink_3);
-            let pw = pill_width(ui, 13.0, o);
-            let px = chevron_x - 12.0 - pw;
-            outcome_pill(ui, px, cy - (lh(13.0) + 8.0) / 2.0, 13.0, o);
+            let mut px = chevron_x;
+            if on_share(&e.path).is_none() {
+                px -= 12.0 + pill_width(ui, 13.0, o);
+                outcome_pill(ui, px, cy - (lh(13.0) + 8.0) / 2.0, 13.0, o);
+            }
             let (color, text) = facts(s, e);
             (format::display_name(&e.name), px - 12.0, color, text)
         }
@@ -659,12 +753,17 @@ mod tests {
 
     fn state(n: usize) -> State {
         let mut s = State::default();
-        let e = |i: usize| Entry { name: format!("f{i}.gcode"), path: format!("f{i}.gcode"), modified: i as f64 };
+        let e = |i: usize| Entry {
+            name: format!("f{i}.gcode"),
+            path: format!("f{i}.gcode"),
+            modified: i as f64,
+            ..Entry::default()
+        };
         s.files.listing = Some(Listing {
             path: String::new(),
             dirs: vec![
-                Entry { name: "USB".into(), path: "USB".into(), modified: 0.0 },
-                Entry { name: "Calibration".into(), path: "Calibration".into(), modified: 0.0 },
+                Entry { name: "USB".into(), path: "USB".into(), ..Entry::default() },
+                Entry { name: "Calibration".into(), path: "Calibration".into(), ..Entry::default() },
             ],
             files: (0..n).map(e).collect(),
         });

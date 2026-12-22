@@ -32,7 +32,7 @@ const LISTEN: &str = "127.0.0.1:7131";
 const BUNDLE: &str = "/home/qidi/valve-oil";
 const ADDONS_SH: &str = "/home/qidi/valve-oil/addons.sh";
 const ADDONS_ROOT: &str = "/home/qidi/vo-addons";
-const MOONRAKER_PRINT_STATS: &str = "/printer/objects/query?print_stats=state&idle_timeout=state";
+pub const MOONRAKER_PRINT_STATS: &str = "/printer/objects/query?print_stats=state&idle_timeout=state";
 const ACTIONS: [&str; 4] = ["install", "update", "remove", "relink"];
 /// Longest server address a relink accepts; addons.sh checks the address itself.
 const MAX_SERVER_URL: usize = 200;
