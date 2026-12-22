@@ -1,13 +1,13 @@
 # Tasks
 
-## 1. Prototype
+## 1. The image
 
 - [x] 1.1 Add the board option, spi2 pins, memory sizes, move queue size, late timer behavior, and LIS2DW fix as `firmware/thr-open/klipper.patch` against the Klipper commit QIDI's is built on, and verify it applies in the build.
 - [x] 1.2 Write `firmware/thr-open/qidi_thr.c` with QIDI's load cell and boot reason commands, and verify each against QIDI's image with `scripts/check_open_thr_firmware.py`.
 - [x] 1.3 Add `scripts/build_open_thr_firmware.py`, and verify two builds match the checksum the manifests record.
 - [x] 1.4 Check load cell failures in emulation: a chip that never answers, dies, resets, or reads garbage while homing. `scripts/check_open_thr_firmware.py` passes.
 - [x] 1.5 Verify that each supported printer's stock configuration loads in Valve Oil's Klipper and in QIDI's against the image's data dictionary.
-- [x] 1.6 Describe the prototype in `firmware/thr-open/README.md` and link it from `firmware/README.md`.
+- [x] 1.6 Describe the image in `firmware/thr-open/README.md` and link it from `firmware/README.md`.
 - [x] 1.7 Give the image a version of its own, `open-valve-oil.1` at first and `open-valve-oil.2` now, and verify that nothing in the installer needs a THR version to start with QIDI's.
 
 - [x] 1.8 Report every late event at most once a second, with the count and the worst lateness, and never shut down for one. Verify with `scripts/check_open_thr_firmware.py` for a single late event, a burst, and one during homing.
@@ -19,10 +19,10 @@
 
 - [x] 2.1 Add manifests for the open image, one for each QIDI image a printer can go back to, that only a source checkout holds and only an explicit `--manifest` selects. Verify with `scripts/check_thr_flashing.py` that snapshot, transfer, verify, and rescue accept the image's own size and refuse any other image.
 - [x] 2.2 Run `scripts/check_thr_flashing.py` and `scripts/check_thr_recovery.py` with the open image and captured `46358f30…`, `31f8344d…`, `0302f39c…`, and `a21a3019…` bootloaders. Verify that every interrupted transfer ends in the open image or QIDI's wherever it does for the patched image.
-- [x] 2.3 Confirm that today's rescue leaves an image that was written completely and never answers.
-- [x] 2.4 Add `arm` and `disarm` to `scripts/flash_thr_firmware.py`, and refuse the open image unless recovery is armed. Verify with `test_thr_firmware_flow.py` that an armed record stops the installer and that only a verified QIDI image ends it.
-- [x] 2.5 Verify armed recovery in emulation on each of the three builds, from images that hang, fault, reset in a loop, and never answer serial, at the measured catch times, with a late catch, and with power lost during the recovery.
-- [x] 2.6 Accept the `0302f39c…` build for arming and for the open image, with a recovery that never lets its session go quiet.
+- [x] 2.3 Confirm that the patched images' rescue leaves an image that was written completely and never answers.
+- [x] 2.4 Write QIDI's image over a completely written one that never answers at the next power-on, from the installer's own record. The test flashes used `arm` and `disarm` for it, which group 7 replaced.
+- [x] 2.5 Verify that recovery in emulation on each captured build, from images that hang, fault, reset in a loop, and never answer serial, at the measured catch times, with a late catch, and with power lost during the recovery.
+- [x] 2.6 Accept the `0302f39c…` build for the open image, with a recovery that never lets its session go quiet.
 
 ## Rules for the hardware tests
 
@@ -186,6 +186,17 @@ The plate can differ between two points, but touches at one point move too. Run 
 
 The comparison at one fixed point shows that the open firmware doesn't make the difference. Touches at the home's own point are within 0.006 mm of 0 at 5 mm/s on both images, so the 0.033 mm was seen only away from the home's point. Touches at 2 and 8 mm/s both read higher than at 5 mm/s, on both images by about the same amount, so that isn't the open firmware's either, and a delay alone would not do it. Later touches read a little lower than earlier ones on both images, in these runs and between the two meshes. The cause of that, and of run 1's fall, is unknown.
 
-## 6. After the tests
+## 6. Shipping
 
-- [ ] 6.1 Record the maintainer's decision on shipping it. If yes, a new change makes the changes the design lists under "Build and version", including a rescue for an image that never answers and a console message for late events, and writes the operator documentation and changelog. If no, remove the prototype.
+- [x] 6.1 Pin the open image in one manifest for each of QIDI's THR images, list every earlier image as superseded, and carry the image and its sources in the bundle. Verify the hash in the build, the smoke test, and `scripts/check_firmware.py`.
+- [x] 6.2 Flash the bundle's image on install and update, from QIDI's image, each patched image, and `open-valve-oil.1`, and rebuild QIDI's image where no copy is on the printer. Verify each with `test_thr_firmware_flow.py`, and that unknown bytes are refused.
+- [x] 6.3 Remove the patched images' manifests, builder, and checker.
+- [x] 6.4 Ask for input shaper calibration only for a move between QIDI's image and one of Valve Oil's. Verify each move, a failed update, and a warning that is already due.
+- [x] 6.5 Show late event reports in the console, and tell a load cell error from an endstop sync failure. Verify with `test_klipper_health.py`.
+
+## 7. Recovery without arming
+
+- [x] 7.1 Choose finish, overwrite, or keep from the installer's record and the journal. Verify the choice for every state with `test_thr_firmware_flow.py`, and the outcome in emulation on all four captured bootloaders with `scripts/check_thr_recovery.py`, with power cut before and after each packet.
+- [x] 7.2 End the record once Klipper has connected to the THR on its new image. Verify with a Klipper that can't connect to the THR, one that fails for another reason, and one that shuts down after connecting.
+- [x] 7.3 Tell the operator to turn the printer off and on when the image doesn't answer, don't write that image to the board again by itself, and show the board as waiting.
+- [x] 7.4 Update the documentation, the specs, `THIRD_PARTY_NOTICES.md`, and `CHANGELOG.md`.

@@ -96,7 +96,7 @@ The board may hold part of an image. Klipper and the touchscreen stay stopped, a
 
 - Mainboard: `./mainboard-firmware.sh rescue`. See [If a flash fails](../firmware/MAINBOARD_FIRMWARE.md#if-a-flash-fails).
 - USB Box: `./box-firmware.sh rescue --box N`. See [If a flash fails](../firmware/BOX_FIRMWARE.md#if-a-flash-fails).
-- THR: nothing to run. Turn the printer off with its power switch, wait 10 seconds, and turn it on again. Valve Oil finishes the THR firmware as the printer starts. `./install.sh` finishes it too. See [If a THR flash is interrupted](firmware.md#if-a-thr-flash-is-interrupted).
+- THR: nothing to run. Turn the printer off with its power switch, wait 10 seconds, and turn it on again. Valve Oil finishes the THR firmware as the printer starts. `./install.sh` finishes it too, unless it says to turn the printer off and on. See [If a THR flash is interrupted](firmware.md#if-a-thr-flash-is-interrupted).
 
 If this happened during a QIDI firmware update, run `./install.sh` after the rescue to finish the update.
 
@@ -248,6 +248,14 @@ A board, usually the toolhead board (THR), stopped taking Klipper's commands for
 
 Turn the printer off and reseat the board's cable at both ends. Where screws hold a plug, loosen them, push the plug fully in, and tighten them again. If it keeps happening, [report it](#reporting-a-problem) with the support bundle and say where the toolhead was each time.
 
+### A board ran events late
+
+`THR ran 3 timed events late, by up to 4.2 ms, and carried on.` in the console means Klipper's commands reached the toolhead board after they were due. The board ran them as soon as they came, and the print goes on. A few of these at a busy moment do no harm. If they keep coming, or a print shows marks where they did, [report it](#reporting-a-problem) with the support bundle.
+
+### The load cell stopped giving readings
+
+Homing or probing stopped with `WEIGHT sensor error`, and the console says `Load-cell probe stopped because the load cell gave no usable readings`. The toolhead board stopped the move because it couldn't tell whether the nozzle touched the bed. Turn the printer off, reseat the toolhead's cables, and home again. If it comes back, contact QIDI support about the load cell. When the console says `Load-cell probe endstop sync failure` instead, a board or Klipper answered too late. [Report it](#reporting-a-problem) if it keeps happening.
+
 ### A board's connection keeps losing Klipper's commands
 
 Klipper had to send a board, usually the toolhead board (THR), its commands again and again because the board didn't get them. A healthy board needs no resends. The console says so, for example `Klipper had to resend commands to THR 9 times in the last 10 minutes`, and repeats it at most once an hour. A printer warning, such as `The connection to THR keeps losing Klipper's commands.`, stays until the board has gone an hour without a resend or Klipper restarts. Each loss delays the board's commands, heater changes included. A longer one [stops the board taking commands](#a-board-stopped-taking-klippers-commands) and can end a print.
@@ -354,7 +362,7 @@ except Exception as exc:
 PY
 ```
 
-It prints the installed Valve Oil version, QIDI's firmware versions for every board, the firmware Klipper says the mainboard, the THR, and each USB Box actually run (**Boards running**, which shows a Valve Oil build such as `02.02.01.08-valve-oil.1`), how many USB Boxes `box.cfg` lists, the kernel, whether automatic updates, zram, and QIDI AI detection are on, whether Valve Oil has saved toolhead board firmware backups, and Klipper's state.
+It prints the installed Valve Oil version, QIDI's firmware versions for every board, the firmware Klipper says the mainboard, the THR, and each USB Box actually run (**Boards running**, which shows a Valve Oil build such as `open-valve-oil.2`), how many USB Boxes `box.cfg` lists, the kernel, whether automatic updates, zram, and QIDI AI detection are on, whether Valve Oil has saved toolhead board firmware backups, and Klipper's state.
 
 ### Logs
 

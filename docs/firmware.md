@@ -6,12 +6,12 @@ Valve Oil puts its own firmware on the printer's boards, with fixes for QIDI's: 
 
 | Board | QIDI Max 4 | QIDI Plus 5 | QIDI Smart 5 | QIDI Q2 |
 |---|---|---|---|---|
-| Toolhead board (THR) | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.08-valve-oil.2` | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.08-valve-oil.2` | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.09-valve-oil.2` | [Valve Oil's](#toolhead-accelerometer-fix), `02.02.01.08-valve-oil.2` |
+| Toolhead board (THR) | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.2` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.2` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.2` | [Valve Oil's](#toolhead-board-firmware), `open-valve-oil.2` |
 | Mainboard | [Valve Oil's](#mainboard-closed-loop-reply-fix), `02.01.01.12-valve-oil.1` | QIDI's, `02.01.01.12` | QIDI's, `02.01.01.110`, [left alone](#mainboard-closed-loop-reply-fix) | QIDI's, `02.01.01.09`, [left alone](#mainboard-closed-loop-reply-fix) |
 | USB QIDI Box | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` | [Valve Oil's](#qidi-box-firmware), `02.03.01.21-valve-oil.5` |
 | Closed-loop X/Y motor drivers | [QIDI's, updated with a QIDI firmware update](#closed-loop-motor-drivers) | none | none | none |
 
-The versions are what each board reports in Fluidd and `klippy.log`. Valve Oil's are QIDI's version followed by `-valve-oil.` and a revision number that goes up with each new build.
+The versions are what each board reports in Fluidd and `klippy.log`. Valve Oil's mainboard and Box firmware have QIDI's version followed by `-valve-oil.` and a revision number that goes up with each new build. Its toolhead board firmware is the same on every printer, and has `open` in place of QIDI's version.
 
 ## How boards are flashed
 
@@ -25,14 +25,19 @@ A board whose bootloader or firmware Valve Oil doesn't recognize is never flashe
 
 [Uninstalling](install.md#uninstall) Valve Oil puts QIDI's firmware back on each board. To put it back on one board while Valve Oil stays installed, use that board's `restore` below.
 
-## Toolhead accelerometer fix
+<a id="toolhead-accelerometer-fix"></a>
 
-QIDI's toolhead board (THR) firmware reads its accelerometer incorrectly, which affects input shaper calibration. That's true of the THR firmware on every supported printer and QIDI firmware. Valve Oil's THR firmware fixes it.
+## Toolhead board firmware
 
-Valve Oil's THR firmware also stops waiting on the load cell under the nozzle when it doesn't answer. Klipper then shuts down with `CS1237 timeout`, where QIDI's firmware hangs until the THR resets itself and Klipper loses it. On the Max 4, Plus 5, and Q2, it also has the load-cell homing fix QIDI made in the Smart 5's THR firmware.
+Valve Oil's toolhead board (THR) firmware is built from Klipper's source, and every printer gets the same one. It replaces QIDI's, and works with QIDI's Klipper too.
+
+- **The accelerometer reads correctly.** QIDI's THR firmware reads it wrong on every supported printer, which affects input shaper calibration.
+- **Z homing stops when the load cell under the nozzle stops giving usable readings.** Klipper reports `WEIGHT sensor error`. QIDI's firmware goes on moving toward the bed.
+- **A load cell that doesn't answer can't hang the board.** Klipper shuts down with `CS1237 timeout`. QIDI's firmware hangs until the THR resets itself and Klipper loses it.
+- **Commands that reach the board late are shown.** The console says so, such as `THR ran 3 timed events late, by up to 4.2 ms, and carried on.`
 
 > [!IMPORTANT]
-> **After the THR is flashed, run input shaper calibration before bed leveling or printing.** Your saved calibration stays in use, but it was measured with QIDI's firmware. Valve Oil UI shows the warning `Run input shaper calibration again.` until a new calibration is saved. Use [Tune → Full calibration](valve-oil-ui.md) in Valve Oil UI or [Settings → Calibration](vo-screen.md#full-calibration) on the VO screen. Each runs input shaper first, then a full bed mesh, and ends with the print Z offset check. QIDI's own combined calibration page runs bed leveling first; do not use it as the first step after a THR flash.
+> **After Valve Oil's THR firmware replaces QIDI's, run input shaper calibration before bed leveling or printing.** Moving from one of Valve Oil's to a newer one doesn't need it. Your saved calibration stays in use, but it was measured with QIDI's firmware. Valve Oil UI shows the warning `Run input shaper calibration again.` until a new calibration is saved. Use [Tune → Full calibration](valve-oil-ui.md) in Valve Oil UI or [Settings → Calibration](vo-screen.md#full-calibration) on the VO screen. Each runs input shaper first, then a full bed mesh, and ends with the print Z offset check. QIDI's own combined calibration page runs bed leveling first; do not use it as the first step after a THR flash. After QIDI's THR firmware is put back, the same applies the other way.
 
 **If your board isn't supported:** see [Boards Valve Oil doesn't support yet](install.md#boards-valve-oil-doesnt-support-yet).
 
@@ -45,7 +50,7 @@ cd ~/valve-oil
 ./thr-firmware.sh restore   # put QIDI's stock THR firmware back
 ```
 
-`install` and `restore` ask you to type `FLASH`, and need an idle printer with every heater target at zero. `restore` also runs while Klipper is stopped with an error, such as `mcu 'THR': Unable to connect`, as long as the THR answers it, and after an uninstall that couldn't put QIDI's firmware back. After a restore, the next install, or the next update check with automatic updates on, flashes Valve Oil's THR firmware again. For a THR with no backup of QIDI's firmware, see [Restore the stock THR firmware](../firmware/README.md#restore-the-stock-thr-firmware).
+`install` and `restore` ask you to type `FLASH`, and need an idle printer with every heater target at zero. `restore` also runs while Klipper is stopped with an error, such as `mcu 'THR': Unable to connect`, as long as the THR answers it, and after an uninstall that couldn't put QIDI's firmware back. After a restore, the next install, or the next update check with automatic updates on, flashes Valve Oil's THR firmware again. If it says that it needs QIDI's THR firmware, see [Restore the stock THR firmware](../firmware/README.md#restore-the-stock-thr-firmware).
 
 ### If a THR flash is interrupted
 
@@ -53,9 +58,11 @@ Valve Oil finishes a THR flash that something interrupts, such as the installer 
 
 - While the installer is still running, it finishes the flash before it goes on.
 - Otherwise, turn the printer off with its power switch, wait 10 seconds, and turn it on again. Valve Oil finishes the flash before Klipper and the touchscreen start. `./install.sh` and `./thr-firmware.sh install` or `restore` finish it too. Until then, Klipper can't reach the THR, and the installer's other commands stop with `A THR firmware flash didn't finish`.
-- If Valve Oil's firmware can't be put on, the THR gets QIDI's firmware back, and the next install or update tries again.
+- If Valve Oil's firmware can't be put on, or the power went off just as it was finished, the THR gets QIDI's firmware back. The printer works on it. Fluidd, Valve Oil UI, and the VO screen show that the THR is waiting for its firmware, and the next install or update tries again.
+- **If the THR doesn't answer with its new firmware,** the installer says to turn the printer off, wait 10 seconds, and turn it on again. That puts QIDI's firmware back. Restarting only the printer's computer doesn't. Installs and updates then leave that THR on QIDI's firmware and say why, until a release with a newer THR firmware. To try the same one again, run `./thr-firmware.sh install`.
+- **If the THR still doesn't answer after that,** turn the printer off and on again. Every start tries once more, and the printer can't print until one works. A THR that never answers needs a programmer on its SWD pins. [Report it](troubleshooting.md#reporting-a-problem) first.
 
-**Keep the printer powered on while the THR is flashed.** It takes a few seconds, once per printer. On most printers, Valve Oil finishes the flash after a power cut. Some THR bootloaders only listen for a few seconds after power-on, and on those a power cut at the wrong moment can leave the THR needing a programmer on its SWD pins. Which bootloaders do what is in [THR-only operations](../firmware/FLASHING.md).
+**Keep the printer powered on while the THR is flashed.** It takes a few seconds, once for each new THR firmware. On most printers, Valve Oil finishes the flash after a power cut. Some THR bootloaders only listen for a few seconds after power-on, and on those a power cut at the wrong moment can leave the THR needing a programmer on its SWD pins. Which bootloaders do what is in [THR-only operations](../firmware/FLASHING.md).
 
 <a id="qidi-box-shutdown-fix"></a>
 
