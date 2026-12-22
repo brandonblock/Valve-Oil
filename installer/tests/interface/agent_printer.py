@@ -110,7 +110,7 @@ class AgentCase:
             "printer.info": self.printer_info,
             "printer.objects.subscribe": self.subscribe,
             "server.database.config.select": self.config_select,
-            "server.database.config.update": {"status": "success"},
+            "server.database.config.update_batch": {"status": "success"},
             "printer.gcode.script": "ok",
             "printer.connection.send_event_to_all": "ok",
             "printer.print.power_off_print": "ok",

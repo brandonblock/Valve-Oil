@@ -37,6 +37,7 @@ from installer.tests.interface.status_printer import (
     TIME_ZONE_RECORD,
 )
 
+DATABASE = f"{PRINTER_DATA}/database/moonraker-sql.db"
 # The status's keys in order, and those of its blocks (the module's docstring, and ui/src/qidi/vo-status.ts).
 STATUS_KEYS = ["schema", "updated_at", "release", "printer", "auto_update", "check", "check_now", "pending", "boards",
                "run", "progress", "job", "busy", "printer_busy", "update_now", "uninstall", "klipper", "screen", "usb_drive",
@@ -870,6 +871,42 @@ class StatusTimers(StatusCase):
         self.wait_until(lambda: self.status()["check"]["next_at"] is None, "no next check", timeout=12)
 
 
+class StatusClockReads(StatusCase):
+    # Moonraker's value is due to be read again 0.6 s after the last read, instead of 30 s.
+    time_scale = 0.02
+
+    def test_an_unchanged_moonraker_database_isnt_read_again(self) -> None:
+        fluidd = self.fluidd_time_format()
+        self.printer.write(DATABASE, "")
+
+        def changed(ago: float) -> None:
+            at = time.time() - ago
+            os.utime(self.printer.path(DATABASE), (at, at))
+
+        def hours() -> int:
+            """The clock once a read is due."""
+            time.sleep(0.7)
+            return self.get("/api/clock")[1]["clock"]["hours"]
+
+        def reads() -> int:
+            return len([path for method, path, _ in self.moonraker.requests
+                        if method == "GET" and path.startswith("/server/database/item")])
+
+        changed(100)
+        self.start()
+        self.assertEqual(hours(), 24)
+        made = reads()
+        self.assertGreater(made, 0)
+        self.assertEqual((hours(), hours(), reads()), (24, 24, made))
+        # A pick in Fluidd's settings writes to the database, and shows at the next read.
+        fluidd["value"] = "hours12"
+        changed(50)
+        self.assertEqual((hours(), reads()), (12, made + 1))
+        # A write moments ago could be followed by another with the same time, so each due read is made.
+        changed(0)
+        self.assertEqual((hours(), hours(), reads()), (12, 12, made + 3))
+
+
 class StatusShared(StatusCase):
     # At full time, so the polls a test machine starts together fall inside the second the answer is shared.
     time_scale = 1.0
@@ -911,4 +948,5 @@ class StatusShared(StatusCase):
 
 
 for_each_implementation("status", globals(), StatusTimers)
+for_each_implementation("status", globals(), StatusClockReads)
 for_each_implementation("status", globals(), StatusShared)

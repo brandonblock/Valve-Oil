@@ -7,6 +7,8 @@
 
 //! `search.py`: multi-start coordinate descent over the registers, and the scores it and the ranking use.
 
+use std::collections::BTreeMap;
+
 use super::metrics::mean;
 use super::tmc::{edge_penalty, validate, Chopper, Driver, Hearing, Range, Space};
 
@@ -26,7 +28,7 @@ pub fn coordinate_descent<E>(
     let mut best = start;
     let mut best_score = evaluate(best)?;
     let mut consider = |candidate: Chopper, best: &mut Chopper, best_score: &mut f64| -> Result<(), E> {
-        if validate(&candidate, Some(driver)).is_some() || space.outside(&candidate).is_some() {
+        if !space.takes(&candidate, driver) {
             return Ok(());
         }
         let score = evaluate(candidate)?;
@@ -81,10 +83,11 @@ pub fn levels(r: Range) -> Vec<i32> {
 /// take, without repeats.
 pub fn spanning_starts(space: &Space, driver: &Driver) -> Vec<Chopper> {
     let (tbl0, hstrt0) = (space.tbl.lo, (space.hstrt.lo + space.hstrt.hi).div_euclid(2));
+    let combos = space.combos(driver);
     let mut out: Vec<Chopper> = Vec::new();
     for o in levels(space.toff) {
         for e in levels(space.hend) {
-            if let Some(c) = space.nearest(&Chopper::new(tbl0, o, hstrt0, e, None), driver) {
+            if let Some(c) = space.nearest_of(&combos, &Chopper::new(tbl0, o, hstrt0, e, None)) {
                 if !out.contains(&c) {
                     out.push(c);
                 }
@@ -198,18 +201,20 @@ impl Measurements {
 
 /// `dataset_history`: the moves of each combination the driver takes, in the order first measured.
 pub fn history(moves: &[Move], driver: &Driver) -> Vec<(Chopper, Measurements)> {
+    let mut out = grouped(moves);
+    out.retain(|(c, _)| validate(c, Some(driver)).is_none());
+    out
+}
+
+/// The moves of each combination, in the order first measured.
+fn grouped(moves: &[Move]) -> Vec<(Chopper, Measurements)> {
     let mut out: Vec<(Chopper, Measurements)> = Vec::new();
+    let mut places: BTreeMap<Chopper, usize> = BTreeMap::new();
     for m in moves {
-        if validate(&m.combo, Some(driver)).is_some() {
-            continue;
+        let i = *places.entry(m.combo).or_insert(out.len());
+        if i == out.len() {
+            out.push((m.combo, Measurements::default()));
         }
-        let i = match out.iter().position(|(c, _)| *c == m.combo) {
-            Some(i) => i,
-            None => {
-                out.push((m.combo, Measurements::default()));
-                out.len() - 1
-            }
-        };
         out[i].1.magnitudes.push(m.median);
         out[i].1.clicks += m.clicks;
     }
@@ -227,26 +232,16 @@ pub struct Ranked {
 /// `rank(aggregate(moves))`: best first, the mean magnitude of each combination penalized, leaving out combinations
 /// the driver can't hold or outside the space. Equal scores keep the order first measured.
 pub fn rank(moves: &[Move], driver: &Driver, hearing: &Hearing, space: &Space) -> Vec<Ranked> {
-    let mut groups: Vec<(Chopper, Vec<f64>, u64)> = Vec::new();
-    for m in moves {
-        match groups.iter_mut().find(|g| g.0 == m.combo) {
-            Some(g) => {
-                g.1.push(m.median);
-                g.2 += m.clicks;
-            }
-            None => groups.push((m.combo, vec![m.median], m.clicks)),
-        }
-    }
-    let mut ranked: Vec<Ranked> = groups
+    let mut ranked: Vec<Ranked> = grouped(moves)
         .into_iter()
-        .filter(|(c, _, _)| validate(c, Some(driver)).is_none() && space.outside(c).is_none())
-        .map(|(c, values, clicks)| {
-            let magnitude = mean(&values);
-            let n = values.len();
+        .filter(|(c, _)| space.takes(c, driver))
+        .map(|(c, measured)| {
+            let magnitude = mean(&measured.magnitudes);
+            let n = measured.magnitudes.len();
             Ranked {
                 chopper: c,
                 magnitude,
-                score: penalized_score(&c, &[magnitude], driver, hearing, clicks as f64 / n as f64),
+                score: penalized_score(&c, &[magnitude], driver, hearing, measured.clicks as f64 / n as f64),
             }
         })
         .collect();

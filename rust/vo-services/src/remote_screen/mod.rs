@@ -39,7 +39,8 @@ const RECTS_MAX_SHARE: f64 = 0.5;
 /// A viewer with this many frames of parts unsent is sent the whole screen instead.
 const MAX_QUEUED: usize = 8;
 const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(120);
-/// Each poll compares every SAMPLE_STEP-th row, starting one row later each time.
+/// Each poll compares every SAMPLE_STEP-th row, starting one row later each time, and a changed one leads to the rows
+/// around it ([`framebuffer::Framebuffer::capture`]).
 const SAMPLE_STEP: usize = 8;
 const MAX_VIEWERS: usize = 4;
 const PING_INTERVAL: Duration = Duration::from_secs(15);
@@ -358,9 +359,9 @@ impl Server {
 
     fn capture_loop(&self, session: u64, framebuffer: &Framebuffer) -> Result<(), Unavailable> {
         let mut encoder = Encoder::new()?;
-        let geometry = framebuffer.geometry;
-        let mut last: Option<Vec<u8>> = None;
-        let mut current = Vec::with_capacity(framebuffer.frame_len());
+        // The last capture; empty before the first.
+        let mut frame = Vec::with_capacity(framebuffer.frame_len());
+        let mut row = Vec::new();
         let mut start = 0;
         let mut phase = 0;
         let mut sent_at: Option<Instant> = None;
@@ -374,10 +375,7 @@ impl Server {
                     .iter()
                     .any(|viewer| viewer.wants_whole.load(Ordering::SeqCst))
             };
-            let sampled = last
-                .as_ref()
-                .is_none_or(|last| framebuffer.differs(start, last, phase, SAMPLE_STEP));
-            phase = (phase + 1) % SAMPLE_STEP;
+            let sampled = frame.is_empty() || framebuffer.differs(start, &frame, phase, SAMPLE_STEP, &mut row);
             let mut published = false;
             if sampled {
                 if let Some(sent_at) = sent_at {
@@ -386,30 +384,26 @@ impl Server {
                         return Ok(());
                     }
                 }
-                start = framebuffer.capture(&mut current)?;
+                let (page, rects) = framebuffer.capture(&mut frame, phase, SAMPLE_STEP)?;
+                start = page;
                 // None: the whole screen, as nothing was sent before.
-                let rects = last
-                    .as_ref()
-                    .map(|last| framebuffer::damage(geometry, framebuffer.stride(), last, &current));
                 if rects.as_ref().is_none_or(|rects| !rects.is_empty()) {
-                    // The buffers trade places, so the next capture reuses the older one.
-                    let older = last.replace(std::mem::take(&mut current));
-                    current = older.unwrap_or_default();
                     sent_at = Some(Instant::now());
                     changed_at = Instant::now();
-                    if !self.publish(session, &mut encoder, framebuffer, last.as_deref().unwrap(), rects)? {
+                    if !self.publish(session, &mut encoder, framebuffer, &frame, rects)? {
                         return Ok(());
                     }
                     published = true;
                 }
             }
-            if whole_wanted && !published {
-                if let Some(last) = last.as_deref() {
-                    if !self.publish(session, &mut encoder, framebuffer, last, None)? {
-                        return Ok(());
-                    }
-                }
+            if whole_wanted
+                && !published
+                && !frame.is_empty()
+                && !self.publish(session, &mut encoder, framebuffer, &frame, None)?
+            {
+                return Ok(());
             }
+            phase = (phase + 1) % SAMPLE_STEP;
             let touched_at = self.lock().touched_at;
             let lively = touched_at.map_or(changed_at, |touched_at| touched_at.max(changed_at));
             let interval = if lively.elapsed() < QUIET {

@@ -10,12 +10,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{json, Value};
 use vo_common::pyjson;
 
-use super::body::{FIRMWARE_MANIFEST, ISSUE_URL_PREFIX};
+use super::body::{firmware_manifest, FIRMWARE_MANIFEST, ISSUE_URL_PREFIX};
 use super::jobs::{diagnostics_report, LOGS, STATE_DIR};
 use super::klipper::STATUS_FILE_KLIPPER;
 use super::live::quote;
-use super::settings::{install_source, STATE_FILE};
-use super::util::{host, log, plain_file, read_json, text, MAX_STATUS_BYTES};
+use super::settings::install_source;
+use super::util::{host, log, plain_file, text, Object};
 use super::zip::ZipWriter;
 
 const RELEASE_METADATA: &str = "/home/qidi/valve-oil/RELEASE_METADATA.yaml";
@@ -56,12 +56,12 @@ fn universal(text: &str) -> String {
 /// The channel and short commit of the installed release: as its successful install recorded them, or, when an earlier
 /// updater wrote over that record, from the RELEASE_METADATA.yaml of the bundle in ~/valve-oil for the same version
 /// (installer/runtime/auto_update.py installed_release_channel).
-pub fn release_build(installed: Option<&str>) -> (Option<String>, Option<String>) {
+pub fn release_build(builds: Option<&Object>, installed: Option<&str>) -> (Option<String>, Option<String>) {
     let Some(installed) = installed else {
         return (None, None);
     };
-    let (channel, found_commit) = match read_json(STATE_FILE, MAX_STATUS_BYTES) {
-        Some(Value::Object(fields)) if fields.get("installed_version") == Some(&json!(installed)) => (
+    let (channel, found_commit) = match builds {
+        Some(fields) if fields.get("installed_version") == Some(&json!(installed)) => (
             fields
                 .get("installed_channel")
                 .and_then(Value::as_str)
@@ -98,7 +98,7 @@ pub fn release_build(installed: Option<&str>) -> (Option<String>, Option<String>
 /// The bug report's "Printer details", as docs/troubleshooting.md's block prints them, from files only. As
 /// installer/runtime/board_firmware.py printer_details does, only values of known shape go in: nothing that can carry a
 /// hostname, user name, address, or network name.
-pub fn printer_details(status: &Value) -> String {
+pub fn printer_details(status: &Value, manifest: Option<&Value>) -> String {
     let release = &status["release"];
     let mut lines = Vec::new();
     match release["installed"].as_str() {
@@ -115,9 +115,9 @@ pub fn printer_details(status: &Value) -> String {
         }
         None => lines.push("Valve Oil: not installed".into()),
     }
-    match read_json(FIRMWARE_MANIFEST, MAX_STATUS_BYTES) {
+    match manifest {
         Some(Value::Object(manifest)) => {
-            for (name, part) in &manifest {
+            for (name, part) in manifest {
                 let fields = [
                     Some(name.as_str()),
                     part.get("version").and_then(Value::as_str),
@@ -218,7 +218,7 @@ fn kernel_release() -> String {
 
 /// The bug report form with what the printer knows filled in by field ID; printer details are left out of a link that
 /// would be too long to pass on.
-pub fn issue_url(status: &Value) -> String {
+pub fn issue_url(status: &Value, manifest: Option<&Value>) -> String {
     let mut fields = vec![("template", SUPPORT_ISSUE_TEMPLATE.to_string())];
     if let Some(name) = status["printer"]["name"]
         .as_str()
@@ -229,7 +229,7 @@ pub fn issue_url(status: &Value) -> String {
     if let Some(source) = install_source(status["release"]["channel"].as_str()) {
         fields.push(("install_source", source.to_string()));
     }
-    fields.push(("printer_details", printer_details(status)));
+    fields.push(("printer_details", printer_details(status, manifest)));
     let encode = |fields: &[(&str, String)]| {
         ISSUE_URL_PREFIX.to_string()
             + &fields
@@ -339,7 +339,8 @@ pub fn bundle(status: &Value) -> io::Result<File> {
     let file = File::options().read(true).write(true).create_new(true).open(&path)?;
     fs::remove_file(&path)?;
     let mut archive = ZipWriter::new(file);
-    archive.add_bytes("printer-details.txt", (printer_details(status) + "\n").as_bytes())?;
+    let details = printer_details(status, firmware_manifest().as_ref());
+    archive.add_bytes("printer-details.txt", (details + "\n").as_bytes())?;
     archive.add_bytes(
         "valve-oil-status.json",
         (pyjson::dumps_indented(status, 2, false) + "\n").as_bytes(),
@@ -380,7 +381,7 @@ fn dated_diagnostics(path: &Path, status: &Value, now: i64) -> Option<String> {
     file.take(MAX_DIAGNOSTICS_REPORT).read_to_string(&mut report).ok()?;
     // As the printer details' first line gives it, with a dev build's commit, since dev builds share a version.
     let release = report.lines().take(4).find_map(|line| line.strip_prefix("Valve Oil: "));
-    let details = printer_details(status);
+    let details = printer_details(status, firmware_manifest().as_ref());
     let installed = details.lines().next().and_then(|line| line.strip_prefix("Valve Oil: "));
     let made = match release {
         Some("not installed") | None => "on a release it doesn't name".to_string(),
@@ -769,7 +770,7 @@ mod tests {
     fn the_issue_link_quotes_as_python() {
         let status = json!({"printer": {"name": "QIDI Max 4"}, "release": {"installed": null, "channel": "dev"},
                             "auto_update": {"enabled": false}, "klipper": {}});
-        let url = issue_url(&status);
+        let url = issue_url(&status, None);
         assert!(url.starts_with(
             "https://github.com/thelegendtubaguy/valve-oil/issues/new?template=bug-report.yml&printer=QIDI%20Max%204&install_source=Dev%20prerelease&printer_details=Valve%20Oil%3A%20not%20installed%0A"
         ));
@@ -792,10 +793,13 @@ mod tests {
             .collect();
         assert!(names.len() >= 4, "{names:?}");
         for name in names {
-            let url = issue_url(&json!({"printer": {"name": name}, "release": {}, "klipper": {}}));
+            let url = issue_url(&json!({"printer": {"name": name}, "release": {}, "klipper": {}}), None);
             assert!(url.contains(&format!("&printer={}&", quote(name))), "{url}");
         }
-        let url = issue_url(&json!({"printer": {"name": "QIDI Plus 4"}, "release": {}, "klipper": {}}));
+        let url = issue_url(
+            &json!({"printer": {"name": "QIDI Plus 4"}, "release": {}, "klipper": {}}),
+            None,
+        );
         assert!(!url.contains("printer="), "{url}");
     }
 }

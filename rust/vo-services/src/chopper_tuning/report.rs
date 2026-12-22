@@ -22,15 +22,21 @@ pub const KEEP_REPORTS: usize = 10;
 const SIGNIFICANT: usize = 7;
 
 /// Floats at 7 significant digits, and non-numbers as null.
-pub fn rounded(value: &Value) -> Value {
+pub fn rounded(value: Value) -> Value {
     match value {
         Value::Number(n) if n.is_f64() => match n.as_f64() {
             Some(x) if x.is_finite() => json!(significant(x, SIGNIFICANT)),
             _ => Value::Null,
         },
-        Value::Array(a) => Value::Array(a.iter().map(rounded).collect()),
-        Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), rounded(v))).collect()),
-        other => other.clone(),
+        Value::Array(mut a) => {
+            a.iter_mut().for_each(|v| *v = rounded(v.take()));
+            Value::Array(a)
+        }
+        Value::Object(mut o) => {
+            o.iter_mut().for_each(|(_, v)| *v = rounded(v.take()));
+            Value::Object(o)
+        }
+        other => other,
     }
 }
 
@@ -279,7 +285,7 @@ pub fn finish(engine: &Engine) -> Result<Finished, String> {
         "motors": motors,
     });
     let name = format!("{prefix}-{}.json", setup.session);
-    let text = serde_json::to_string(&rounded(&report)).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string(&rounded(report)).map_err(|e| e.to_string())?;
     write_atomic(&results_path(setup, &name), &text).map_err(|e| format!("Can't write the report: {e}"))?;
     prune(&results_path(setup, ""), &format!("{prefix}-"));
     let mut save = Map::new();
@@ -351,9 +357,12 @@ pub fn progress(engine: &Engine, done: usize, request: Option<&Request>, ended: 
             );
         }
     }
-    rounded(&json!({
+    let mut progress = json!({
         "format": PROGRESS_FORMAT, "version": 1, "session": setup.session, "mode": setup.mode.name(),
         "done": done, "total": total, "eta_s": eta.round() as u64, "ended": ended,
-        "current": current, "scan": scan, "candidates": candidates, "best": best,
-    }))
+        "current": current, "scan": scan, "candidates": null, "best": best,
+    });
+    // Moved in, as json! copies what it is given
+    progress["candidates"] = Value::Object(candidates);
+    rounded(progress)
 }

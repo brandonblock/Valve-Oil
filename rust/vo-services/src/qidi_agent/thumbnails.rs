@@ -155,17 +155,21 @@ fn has_pictures(gcodes: &Path, path: &str) -> bool {
     let (Some(folder), Ok(file)) = (picture_folder(path), fs::metadata(gcodes.join(path))) else {
         return false;
     };
-    let Ok(entries) = fs::read_dir(gcodes.join(folder)) else {
+    let folder = gcodes.join(folder);
+    let current = |picture: std::io::Result<fs::Metadata>| {
+        picture.is_ok_and(|picture| picture.len() > 0 && picture.mtime() >= file.mtime())
+    };
+    // Nearly every file has a plate 1, which needs no listing of the folder.
+    if current(fs::symlink_metadata(folder.join("plate_1.png"))) {
+        return true;
+    }
+    let Ok(entries) = fs::read_dir(folder) else {
         return false;
     };
     entries.flatten().any(|entry| {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        name.starts_with("plate_")
-            && name.ends_with(".png")
-            && entry
-                .metadata()
-                .is_ok_and(|picture| picture.len() > 0 && picture.mtime() >= file.mtime())
+        name.starts_with("plate_") && name.ends_with(".png") && current(entry.metadata())
     })
 }
 

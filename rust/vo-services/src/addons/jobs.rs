@@ -40,7 +40,7 @@ impl Jobs {
             files,
             catalog,
         };
-        if let Some(job) = jobs.read().filter(|job| job.get("state") == Some(&json!("running"))) {
+        if let Some(job) = jobs.read().filter(running) {
             // A job started before this service restarted isn't its child; poll until its process is gone.
             let id = job.get("id").cloned().unwrap_or(Value::Null);
             let pid = job.get("pid").and_then(Value::as_i64).unwrap_or(0);
@@ -84,8 +84,7 @@ impl Jobs {
     }
 
     pub fn busy(&self) -> bool {
-        self.read()
-            .is_some_and(|job| job.get("state") == Some(&json!("running")))
+        self.read().as_ref().is_some_and(running)
     }
 
     pub fn start(&self, addon: &str, action: &str, options: &[String]) -> Result<Map<String, Value>, Refusal> {
@@ -204,6 +203,11 @@ impl Finisher {
             field("state")
         ));
     }
+}
+
+/// Whether a job's record says it still runs.
+pub fn running(job: &Map<String, Value>) -> bool {
+    job.get("state") == Some(&json!("running"))
 }
 
 /// The job record when it is a JSON object.

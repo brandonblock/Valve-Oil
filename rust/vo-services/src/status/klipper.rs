@@ -10,7 +10,8 @@ pub const STATUS_FILE_KLIPPER: &str = "/home/qidi/printer_data/.vo_klipper_statu
 
 /// The status's klipper block, `{version, problem}`, from the launcher's record of the last start.
 pub fn body() -> Value {
-    let launch = record(read_json(STATUS_FILE_KLIPPER, MAX_BODY * 4).as_ref());
+    let launch = read_json(STATUS_FILE_KLIPPER, MAX_BODY * 4);
+    let launch = record(launch.as_ref());
     json!({
         "version": text(launch.get("version")),
         "problem": text(launch.get("problem")),

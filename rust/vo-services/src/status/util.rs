@@ -3,6 +3,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use serde_json::{Map, Value};
 use vo_common::paths;
@@ -28,19 +29,15 @@ pub fn read_json(path: &str, limit: u64) -> Option<Value> {
 }
 
 /// `value` when it is an object, else an empty one (`_record`).
-pub fn record(value: Option<&Value>) -> Object {
-    match value {
-        Some(Value::Object(map)) => map.clone(),
-        _ => Object::new(),
-    }
+pub fn record(value: Option<&Value>) -> &Object {
+    static EMPTY: LazyLock<Object> = LazyLock::new(Object::new);
+    value.and_then(Value::as_object).unwrap_or(&EMPTY)
 }
 
 /// The objects in `value` when it is a list (`_records`).
-pub fn records(value: Option<&Value>) -> Vec<Object> {
-    match value {
-        Some(Value::Array(items)) => items.iter().filter_map(|item| item.as_object().cloned()).collect(),
-        _ => Vec::new(),
-    }
+pub fn records(value: Option<&Value>) -> impl Iterator<Item = &Object> {
+    let items = value.and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    items.iter().filter_map(Value::as_object)
 }
 
 /// Text that isn't empty, cut to [`MAX_TEXT`] characters (`_text`).

@@ -29,7 +29,7 @@ pub const KEEP_REPORTS: usize = 10;
 const SIGNIFICANT: usize = 7;
 
 /// Floats at 7 significant digits, and non-numbers as null.
-pub fn rounded(value: &Value) -> Value {
+pub fn rounded(value: Value) -> Value {
     match value {
         Value::Number(n) if n.is_f64() => {
             let x = n.as_f64().unwrap_or(f64::NAN);
@@ -39,9 +39,15 @@ pub fn rounded(value: &Value) -> Value {
                 Value::Null
             }
         }
-        Value::Array(a) => Value::Array(a.iter().map(rounded).collect()),
-        Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), rounded(v))).collect()),
-        other => other.clone(),
+        Value::Array(mut a) => {
+            a.iter_mut().for_each(|v| *v = rounded(v.take()));
+            Value::Array(a)
+        }
+        Value::Object(mut o) => {
+            o.iter_mut().for_each(|(_, v)| *v = rounded(v.take()));
+            Value::Object(o)
+        }
+        other => other,
     }
 }
 
@@ -73,7 +79,7 @@ fn prune(dir: &Path, prefix: &str) {
     }
 }
 
-fn write_report(session: &Session, prefix: &str, report: &Value) -> Result<String, Failure> {
+fn write_report(session: &Session, prefix: &str, report: Value) -> Result<String, Failure> {
     let name = format!("{prefix}-{}.json", session.setup.session);
     let (path, printer) = session.results_file(&name);
     let text = serde_json::to_string(&rounded(report)).map_err(|e| Failure(e.to_string()))?;
@@ -273,7 +279,7 @@ pub fn finish_calibration(session: &Session, results: &[MotorResult]) -> Result<
         "accel": setup.accel, "accel_rate": if rate.is_finite() { json!(rate) } else { json!(setup.accel_rate) },
         "profile": profile_path.as_ref().map(|_| "profile.json"), "summary": summary, "warnings": all_warnings,
         "meta": setup.meta, "motors": motors, "runs": session.state.log});
-    let report = write_report(session, "calibration", &report)?;
+    let report = write_report(session, "calibration", report)?;
     Ok(Finished {
         profile: profile_path,
         report,
@@ -555,7 +561,7 @@ pub fn finish_verification(session: &Session, _planned: &[PlannedRun]) -> Result
         "reference": reference, "accel_rate": if rate.is_finite() { json!(rate) } else { json!(setup.accel_rate) },
         "tables_id": tables_id, "summary": lines, "warnings": all_warnings, "meta": setup.meta, "motors": motors,
         "link": if link.is_empty() { Value::Null } else { Value::Object(link) }, "rows": rows});
-    let report = write_report(session, "verify", &report)?;
+    let report = write_report(session, "verify", report)?;
     Ok(Finished {
         profile: None,
         report,
