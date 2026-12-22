@@ -73,6 +73,7 @@ from installer.runtime.system_optimizations import (
     validate_system_ledger,
 )
 from installer.runtime.uninstall import run_uninstall
+from installer.tests.host.test_moonraker_spoolman import released_files
 from installer.tests.helpers import (
     without_klipper_tree_refusal,
     EARLIER_AUTO_UPDATE_UNITS,
@@ -1975,6 +1976,78 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertFalse(_journal_path(paths).exists())
         for relative in intact:
             self.assertEqual((access / relative).read_bytes(), (Path(gifs["backup_dir"]) / relative).read_bytes())
+
+    def _spoolman_update(self):
+        """QIDI's spoolman.py on a host, as its bytes, and an update that changes only it: takes a ledger and returns
+        the new one and what it printed."""
+        paths, manifest, env, root = self._host_context()
+        target = root / moonraker_spoolman.FILE.lstrip("/")
+        stock = (FIXTURES_ROOT / "moonraker_spoolman.py").read_text(encoding="utf-8")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(stock.replace("\n", "\r\n").encode())
+
+        def update(ledger):
+            output = io.StringIO()
+            with mock.patch.object(system_optimizations, "_selected_operation_ids",
+                                   return_value=(moonraker_spoolman.OPERATION,)):
+                ledger = apply_system_optimizations(
+                    paths=paths, spec=manifest.system_optimizations, ledger=copy.deepcopy(ledger),
+                    reporter=PlainReporter(output), input_stream=io.StringIO(), environ=env, source="test",
+                    block_qidi_updates=True, run=fake_host_run(root), urlopen=moonraker_urlopen())
+            return ledger, output.getvalue()
+
+        written = {release: text.replace("\n", "\r\n").encode() for release, text in released_files(stock).items()}
+        first = {"policy": {"system_optimizations": "disabled"}, "restore_preimages": {}, "actions": []}
+        return target, written, update, first
+
+    def test_an_update_takes_back_a_spoolman_file_whose_record_a_refusal_lost(self):
+        """Releases up to 26.12.20.1 that refused an earlier release's spoolman.py recorded no hash for it, so later
+        ones took it for the operator's and left it on the earlier version for good."""
+        operation_id = moonraker_spoolman.OPERATION
+        target, written, update, ledger = self._spoolman_update()
+        original = target.read_bytes()
+        ledger, _ = update(ledger)
+        current = target.read_bytes()
+        self.assertNotEqual(current, original)
+        lost = copy.deepcopy(ledger)
+        lost["outcomes"][operation_id] = {"status": "unsupported", "postflight": {"path": moonraker_spoolman.FILE}}
+        for release, content in written.items():
+            with self.subTest(release):
+                target.write_bytes(content)
+                updated, output = update(lost)
+                self.assertEqual(target.read_bytes(), current)
+                self.assertNotIn("was preserved", output)
+                self.assertEqual(updated["outcomes"][operation_id]["postflight"]["sha256"],
+                                 hashlib.sha256(current).hexdigest())
+                self.assertEqual(updated["restore_preimages"][operation_id]["sha256"],
+                                 hashlib.sha256(original).hexdigest())
+                _, output = update(updated)
+                self.assertNotIn("spoolman.py", output)
+                # The operator's own edits, outside Valve Oil's lines and in them, stay.
+                for edited in (content + b"# local change\r\n", content.replace(b"_vo_scan", b"_my_scan", 1)):
+                    self.assertNotEqual(edited, content)
+                    target.write_bytes(edited)
+                    _, output = update(lost)
+                    self.assertEqual(target.read_bytes(), edited)
+                    self.assertIn("Moonraker spoolman.py was modified after install and was preserved.", output)
+
+    def test_a_refused_file_keeps_its_record_for_a_release_that_recognizes_it(self):
+        operation_id = moonraker_spoolman.OPERATION
+        target, written, update, ledger = self._spoolman_update()
+        ledger, _ = update(ledger)
+        current, earlier = target.read_bytes(), written["26.12.06.1"]
+        target.write_bytes(earlier)
+        ledger["outcomes"][operation_id]["postflight"]["sha256"] = hashlib.sha256(earlier).hexdigest()
+        refusing = dataclasses.replace(system_optimizations.GUARDED_FILE_PATCHES[operation_id],
+                                       patch=mock.Mock(side_effect=InstallerError("does not match")))
+        with mock.patch.dict(system_optimizations.GUARDED_FILE_PATCHES, {operation_id: refusing}):
+            refused, output = update(ledger)
+        self.assertIn("does not match", output)
+        self.assertEqual(target.read_bytes(), earlier)
+        self.assertEqual(refused["outcomes"][operation_id], ledger["outcomes"][operation_id])
+        _, output = update(refused)
+        self.assertEqual(target.read_bytes(), current)
+        self.assertNotIn("was repaired", output)
 
     def test_an_update_from_an_earlier_release_s_patches_rolls_back_to_them(self):
         # Issue #390: releases before 26.11.22.3 wrote the same patches under tltg names. An update whose host changes

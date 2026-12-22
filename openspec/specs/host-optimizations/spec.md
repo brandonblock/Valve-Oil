@@ -95,10 +95,16 @@ Every install and update SHALL apply the host OS optimizations without asking th
 An install, update, or automatic-update check SHALL take a host file whose record holds a different hash back as Valve Oil's only when the file is byte for byte what a Valve Oil build wrote at that path over the original the record keeps, and SHALL otherwise preserve and report it as modified by the operator.
 
 #### Scenario: A record left by a restore is repaired
-- **WHEN** the installed state records an earlier build's hash for a host file Valve Oil changed, and the file is exactly what the installing build, a release or dev build from 26.11.22.3 up to the merge of #610, or the record copy kept in `printer_data` says Valve Oil wrote there over the same original
+- **WHEN** the installed state records an earlier build's hash for a host file Valve Oil changed, and the file is exactly what the installing build, a release or dev build from 26.11.22.3 up to the merge of #610, for Moonraker's `spoolman.py` any release, or the record copy kept in `printer_data` says Valve Oil wrote there over the same original
 - **THEN** the run records the file as Valve Oil's, replaces it with its own build's file as for an unchanged one, and keeps the record of what was there before Valve Oil
 - **AND** it prints one line per repaired file naming it, and a dry run says which records it would repair
 - **AND** the next run finds nothing to repair, and uninstall puts back QIDI's originals and removes Valve Oil's files
+
+#### Scenario: A file a release doesn't recognize keeps its record
+- **WHEN** a run finds a host file an earlier release changed, still as that release left it, and its own change doesn't recognize the file
+- **THEN** it leaves the file and its record as they are, and says so
+- **AND** a later run whose change recognizes the file updates it
+- **AND** where the record was rebuilt from what was there, the file is recorded as unsupported instead, so uninstall leaves it
 
 #### Scenario: A file the operator changed stays theirs
 - **WHEN** such a file matches no Valve Oil build
