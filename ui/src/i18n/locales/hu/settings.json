@@ -79,6 +79,10 @@
       "label": "Timelapse",
       "sub": "Kamera, parkolás, videókészítés"
     },
+    "notifications": {
+      "label": "Értesítések",
+      "sub": "Üzenetek a nyomtatásokról"
+    },
     "addons": {
       "label": "Bővítmények",
       "sub": "Távoli elérés és hálózat"
@@ -299,6 +303,39 @@
     "updates": "Valve Oil-frissítések",
     "github": "Valve Oil a GitHubon",
     "open_fluidd": "Fluidd megnyitása"
+  },
+  "notifications": {
+    "title": "Értesítések",
+    "add": "Szolgáltatás hozzáadása",
+    "empty": "Adj hozzá egy szolgáltatást, például ntfy-t, Discordot vagy Telegramot, hogy üzenetet kapj a nyomtatásaidról.",
+    "choose": "Válassz szolgáltatást",
+    "change": "Módosítás",
+    "guide": "Beállítási útmutató",
+    "by_link": "Hivatkozás",
+    "by_details": "Adatok",
+    "link_from": "{{service}} hivatkozása",
+    "apprise_address": "Apprise-cím",
+    "optional": "Nem kötelező",
+    "encrypted": "Titkosított kapcsolat",
+    "events": "Értesítés, amikor",
+    "photo": "Kamerakép küldése",
+    "test": "Teszt küldése",
+    "test_sent": "Teszt elküldve ide: {{name}}",
+    "last_failed": "Az utolsó üzenet nem ment el. {{error}}",
+    "remove_confirm": "A(z) {{service}} nem kap több üzenetet ettől a nyomtatótól.",
+    "fields_missing": "Még szükséges: {{fields}}",
+    "fields_apart": "Ezek a mezők nem használhatók együtt. Töröld, amelyik nem kell.",
+    "address_missing": "Add meg a címet.",
+    "name_missing": "Adj meg egy nevet.",
+    "no_answer": "A nyomtató értesítési szolgáltatása nem válaszolt.",
+    "event": {
+      "attention": "A nyomtatás rád vár",
+      "finished": "A nyomtatás elkészült",
+      "failed": "A nyomtatás hibával leállt, vagy a Klipper leállt",
+      "started": "A nyomtatás elindult",
+      "cancelled": "A nyomtatást megszakították",
+      "resumed": "A nyomtatás folytatódik"
+    }
   },
   "addons": {
     "title": "Bővítmények",

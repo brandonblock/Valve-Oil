@@ -20,7 +20,7 @@ from .auto_update import (
 )
 from . import printer_clock, printer_time_zone, update_check, update_folder, update_window
 from .box_enablement import recover_saved_variables, saved_variable_verify_marker_path
-from . import firmware_update, thr_firmware
+from . import firmware_update, notify_service, thr_firmware
 from .board_firmware import ADMISSION_FILE
 from .board_restore import restore_board_firmware
 from .box_firmware import HOLD_FILE
@@ -838,6 +838,7 @@ def _finish_uninstall(*, paths: RuntimePaths, reporter, input_stream, environ, r
     )
     _remove_update_check(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run)
     _remove_firmware_delivery_state(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run)
+    notify_service.remove_cache(paths)
     _give_touchscreen_to_qidi(paths=paths, reporter=reporter, input_stream=input_stream, environ=environ, run=run,
                               root=screen_root, was_running=screen_was_running)
 

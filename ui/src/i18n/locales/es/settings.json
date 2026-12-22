@@ -79,6 +79,10 @@
       "label": "Timelapse",
       "sub": "Cámara, aparcado, renderizado"
     },
+    "notifications": {
+      "label": "Notificaciones",
+      "sub": "Mensajes sobre las impresiones"
+    },
     "addons": {
       "label": "Complementos",
       "sub": "Acceso remoto y redes"
@@ -299,6 +303,39 @@
     "updates": "Actualizaciones de Valve Oil",
     "github": "Valve Oil en GitHub",
     "open_fluidd": "Abrir Fluidd"
+  },
+  "notifications": {
+    "title": "Notificaciones",
+    "add": "Añadir servicio",
+    "empty": "Añade un servicio, como ntfy, Discord o Telegram, para recibir mensajes sobre tus impresiones.",
+    "choose": "Elige un servicio",
+    "change": "Cambiar",
+    "guide": "Cómo configurarlo",
+    "by_link": "Enlace",
+    "by_details": "Datos",
+    "link_from": "Enlace de {{service}}",
+    "apprise_address": "Dirección de Apprise",
+    "optional": "Opcional",
+    "encrypted": "Conexión cifrada",
+    "events": "Avisarme cuando",
+    "photo": "Enviar una foto de la cámara",
+    "test": "Enviar prueba",
+    "test_sent": "Prueba enviada a {{name}}",
+    "last_failed": "El último mensaje falló. {{error}}",
+    "remove_confirm": "{{service}} no recibirá más mensajes de esta impresora.",
+    "fields_missing": "Falta: {{fields}}",
+    "fields_apart": "Estos campos no van juntos. Borra los que no uses.",
+    "address_missing": "Introduce la dirección.",
+    "name_missing": "Introduce un nombre.",
+    "no_answer": "El servicio de notificaciones de la impresora no respondió.",
+    "event": {
+      "attention": "La impresión te necesita",
+      "finished": "La impresión terminó",
+      "failed": "La impresión falló o Klipper se detuvo",
+      "started": "La impresión empezó",
+      "cancelled": "La impresión se canceló",
+      "resumed": "La impresión se reanudó"
+    }
   },
   "addons": {
     "title": "Complementos",

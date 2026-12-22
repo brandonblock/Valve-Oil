@@ -99,6 +99,11 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 
 [Valve Oil UI →](docs/valve-oil-ui.md)
 
+### Notifications
+- Messages when a print finishes, fails, or needs you, through ntfy, Discord, Telegram, Pushover, email, Home Assistant, or any other service [Apprise](https://appriseit.com/) knows.
+
+[Notifications →](docs/notifications.md)
+
 ### Newer Klipper
 - Upstream Klipper v0.14 with QIDI's changes, run in place of QIDI's Klipper, which uninstalling puts back.
 - Klipper modules you add, such as TMC autotune or LED effects, go in QIDI's `~/klipper/klippy/extras` and load in either Klipper. [How to add them →](docs/klipper.md#modules-you-added-to-klipper)

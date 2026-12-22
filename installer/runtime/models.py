@@ -403,6 +403,11 @@ class SystemMoonrakerSpeedupsSpec:
 
 
 @dataclass(frozen=True)
+class SystemAppriseSpec:
+    wheels: tuple[SystemWheelSpec, ...]
+
+
+@dataclass(frozen=True)
 class SystemKernelModuleSpec:
     name: str
     archive: str
@@ -469,6 +474,7 @@ class SystemOptimizationsSpec:
     fluidd_build: SystemFluiddBuildSpec
     valve_oil_ui: SystemValveOilUiSpec
     moonraker_speedups: SystemMoonrakerSpeedupsSpec
+    apprise: SystemAppriseSpec
     zram_swap: SystemZramSwapSpec
     klipper_box_config: SystemMoonrakerMetadata3mfSpec
     klipper_print_stats_manager: SystemMoonrakerMetadata3mfSpec
