@@ -13,7 +13,7 @@ This comes from [Valve Tag](https://github.com/brandonblock/valve-tag) by brando
 - **ACS ACR1552U** was tried by Valve Tag on a Max 4.
 - **ACS ACR122U** and other USB readers that work as smart card readers (CCID) should work, but haven't been tried. If yours doesn't, [open an issue](https://github.com/thelegendtubaguy/valve-oil/issues/new?template=bug-report.yml) naming the reader.
 
-The reader reads the same tags the Box does, QIDI's and those from Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, and OpenSpool.
+The reader reads the same tags the Box does, QIDI's and those from Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, OpenSpool, and Snapmaker.
 
 ## Using it
 

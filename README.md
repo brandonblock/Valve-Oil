@@ -73,7 +73,7 @@ No computer handy? [Install from a USB drive](docs/install.md#install-from-a-usb
 - Cut, unload, and eject filament without heating the nozzle.
 - Box heater control from Fluidd, and Box processor temperatures.
 - Edit QIDI's filament list from Fluidd, including brands such as Bambu, Overture, and Polymaker.
-- Read Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, and OpenSpool spool tags, with Anycubic's, Elegoo's, Bambu Lab's, and Creality's filaments in QIDI's list, and [write your own spool tags](docs/qidi-box.md#writing-spool-tags).
+- Read Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, OpenSpool, and Snapmaker spool tags, with Anycubic's, Elegoo's, Bambu Lab's, Creality's, and Snapmaker's filaments in QIDI's list, and [write your own spool tags](docs/qidi-box.md#writing-spool-tags).
 - Read the external spool's tag on a [USB NFC reader](docs/usb-tag-reader.md), from [Valve Tag](https://github.com/brandonblock/valve-tag).
 
 [QIDI Box →](docs/qidi-box.md)

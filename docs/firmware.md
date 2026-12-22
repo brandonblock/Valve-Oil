@@ -75,7 +75,7 @@ It also keeps a Box running when one of its spool tag readers stops answering pa
 
 It also keeps the Box's own filament feeding from filling the Box's move queue. QIDI's firmware could keep starting feeds while a slot motor was still busy with an earlier move, until the Box reported `Move queue overflow` and dropped Klipper's moves and its heater updates. Valve Oil's starts a feed only once the slot motor is free.
 
-It also lets the Box [read Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, and OpenSpool spool tags](qidi-box.md#spool-tags) and [write spool tags](qidi-box.md#writing-spool-tags). QIDI's own spool tags read as before.
+It also lets the Box [read Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, OpenSpool, and Snapmaker spool tags](qidi-box.md#spool-tags) and [write spool tags](qidi-box.md#writing-spool-tags). QIDI's own spool tags read as before.
 
 **When it's flashed:** after the rest of each install and update. A USB Box connected later is picked up by the next update check. With [automatic updates](install.md#automatic-updates) on, the check flashes it while the printer is idle. With them off, a printer warning says to run the installer. RS-485 Boxes have no firmware to flash.
 

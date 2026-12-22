@@ -71,6 +71,22 @@ Firmware `01.01.06.05` changes only the fallback for absent `filament_slot0..16`
   | 24 | `00 36 c8 00` | not decoded |
 
   The material and subtype codes match the community tables in `Savion/elegoo-rfid-editor` (`src/lib/materials.ts`, MIT).
+- **Static-recovered (2026-12-22, the U1's firmware source as [DnG-Crafts/U1-RFID](https://github.com/DnG-Crafts/U1-RFID) publishes it, `fm175xx_reader.py` and `filament_protocol.py`):** Snapmaker U1 spools carry MIFARE Classic 1K tags. Every sector opens with a key derived from the UID by HKDF-SHA256 (RFC 5869). The pseudo-random key is HMAC-SHA256 of the first four UID bytes under the salt `Snapmaker_qwertyuiop[,.;]` for key A and `Snapmaker_qwertyuiop[,.;]_1q2w3e` for key B, and a sector's key is the first 6 bytes of HMAC-SHA256 of that under `key_a_<sector>` or `key_b_<sector>` and `0x01`. Each trailer holds key A, the access bits `87 87 87 69`, and key B. The printer reads with key A, and checks an RSA-2048 signature over bytes 0 to 639, sectors 0 to 9, with a public key chosen by the tag's key version. Multi-byte fields are little-endian:
+
+  | Block | Contents |
+  |---:|---|
+  | 0 | UID |
+  | 1 | vendor, ASCII, NUL-padded |
+  | 2 | manufacturer, ASCII, NUL-padded |
+  | 4 | protocol version, `u16`; main type, `u16` (1 PLA, 2 PETG, 3 ABS, 4 TPU, 5 PVA); subtype, `u16` (1 Basic, 2 Matte, 3 SnapSpeed, 4 Silk, 5 Support, 6 HF, 7 95A, 8 95A HF); tray, `u16`; color count, `u8`, at most 5; alpha as `0xFF` minus the byte |
+  | 5 | five colors, three bytes each, RGB |
+  | 6 | SKU, `u32` |
+  | 8 | diameter, weight, and length, each `u16`; Valve Tag's reader takes the diameter in hundredths of a mm and the weight in g |
+  | 9 | drying temperature and time, hotend maximum and minimum, bed type and temperature, first and other layer temperature, each `u16` |
+  | 10 | manufacture date as `YYYYMMDD`, then the RSA key version, `u16` |
+  | 40–60 | the signature, 256 bytes, in the data blocks of sectors 10 to 14 and the first block of sector 15 |
+
+- **Runtime-confirmed (2026-12-06, a Snapmaker PLA SnapSpeed spool on an ACS ACR1552U through Valve Tag's reader):** the derived key A opened all 16 sectors, and the data blocks decoded as above: vendor `Snapmaker`, PLA SnapSpeed, one color, SKU 900003.
 - **Unresolved:** any numeric range QIDI enforces for `QF` IDs beyond the v1 parser's limits.
 
 ## Filaments

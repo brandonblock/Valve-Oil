@@ -439,7 +439,7 @@ Once Klipper has shut down, a failed read of a Box heater's AHT20 SHALL stop tha
 - **THEN** Klipper remains in its shutdown state showing the original reason and does not restart itself
 
 ### Requirement: QIDI Box reads vendor spool tags
-On a USB Box running the Valve Oil Box firmware, Valve Oil configuration SHALL answer QIDI's RFID reads by reading the tag according to its type, decoding Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, and OpenSpool tags to a filament database ID and colors, and handing QIDI's parser the result in QIDI's v1 layout. QIDI's confirmation, slot saving, and clients SHALL stay unchanged, and a Box on any other firmware SHALL keep QIDI's read.
+On a USB Box running the Valve Oil Box firmware, Valve Oil configuration SHALL answer QIDI's RFID reads by reading the tag according to its type, decoding Anycubic, Elegoo, Bambu Lab, Creality, TigerTag, OpenTag3D, OpenSpool, and Snapmaker tags to a filament database ID and colors, and handing QIDI's parser the result in QIDI's v1 layout. QIDI's confirmation, slot saving, and clients SHALL stay unchanged, and a Box on any other firmware SHALL keep QIDI's read.
 
 #### Scenario: QIDI spool is recognized
 - **WHEN** QIDI reads a Box slot holding a QIDI-tagged spool
@@ -471,6 +471,11 @@ On a USB Box running the Valve Oil Box firmware, Valve Oil configuration SHALL a
 - **WHEN** QIDI reads a Box slot holding a Creality spool whose tag passes the reader
 - **THEN** the tag is opened with the MIFARE key Creality derives from its UID, as key A or key B, or the default key on a copy, and its encrypted record is decrypted and never written
 - **AND** the record's material code picks the Creality or Generic filament it names
+
+#### Scenario: Snapmaker spool is recognized
+- **WHEN** QIDI reads a Box slot holding a Snapmaker spool whose tag passes the reader
+- **THEN** the tag is opened with the MIFARE keys Snapmaker derives from its UID and never written
+- **AND** the slot's filament is found from the tag's vendor and its filament's type and subtype as for other brands, and its colors are the tag's up to four
 
 #### Scenario: Bambu copy opens with QIDI's key
 - **WHEN** QIDI's default-key login opens a tag whose block 4 holds text rather than a QIDI block
