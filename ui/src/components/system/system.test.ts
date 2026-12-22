@@ -7,7 +7,7 @@ import { FAULT_CHECK_POLL_MS, faultCheckPollDelay, faultReportName, parseFaultCh
 import { answering, statusResponse, stubPage } from '../../state/test-page'
 
 type LiveCase = 'idle' | 'running' | 'network failure' | 'HTTP failure' | 'timeout' | 'malformed payload' | 'stale cache'
-type ActionCase = 'klipper service start' | 'klipper service stop' | 'klipper service restart' | 'moonraker service start' | 'moonraker service restart' | 'Klipper restart' | 'firmware restart' | 'Klipper service recovery' | 'host reboot' | 'host shutdown'
+type ActionCase = 'klipper service start' | 'klipper service stop' | 'klipper service restart' | 'moonraker service start' | 'moonraker service restart' | 'VO screen restart' | 'Klipper restart' | 'firmware restart' | 'Klipper service recovery' | 'host reboot' | 'host shutdown'
 
 async function actionHarness(state: LiveCase) {
   const response = state === 'idle' || state === 'stale cache' ? statusResponse(false)
@@ -37,6 +37,7 @@ async function runAction(action: ActionCase, state: LiveCase, goAheadUnchecked =
   else if (action === 'klipper service restart') await actions.dispatchServiceAction('klipper', 'restart', 'idle', unchecked)
   else if (action === 'moonraker service start') await actions.dispatchServiceAction('moonraker', 'start', 'idle', unchecked)
   else if (action === 'moonraker service restart') await actions.dispatchServiceAction('moonraker', 'restart', 'idle', unchecked)
+  else if (action === 'VO screen restart') await actions.dispatchServiceAction('vo-screen', 'restart', 'idle', unchecked)
   else if (action === 'Klipper restart') await actions.dispatchKlipperAction('restart', 'idle', unchecked)
   else if (action === 'firmware restart') await actions.dispatchKlipperAction('firmware-restart', 'idle', unchecked)
   else if (action === 'Klipper service recovery') await actions.dispatchKlipperAction('service-restart', 'idle', unchecked)
@@ -50,6 +51,7 @@ async function runAction(action: ActionCase, state: LiveCase, goAheadUnchecked =
             : action === 'klipper service stop' ? 'machine.services.stop'
               : 'machine.services.restart'
   const expectedService = action === 'moonraker service start' || action === 'moonraker service restart' ? 'moonraker'
+    : action === 'VO screen restart' ? 'vo-screen'
     : action === 'klipper service start' || action === 'klipper service stop' || action === 'klipper service restart' || action === 'Klipper service recovery' ? 'klipper'
       : null
   return { sent: call.mock.calls.filter(([method, params]) => method === expectedMethod && (expectedService == null || params?.service === expectedService)), asked: unchecked.mock.calls.length }
@@ -58,7 +60,7 @@ async function runAction(action: ActionCase, state: LiveCase, goAheadUnchecked =
 afterEach(() => vi.unstubAllGlobals())
 
 describe('consequential actions', () => {
-  const actions: ActionCase[] = ['klipper service start', 'klipper service stop', 'klipper service restart', 'moonraker service start', 'moonraker service restart', 'Klipper restart', 'firmware restart', 'Klipper service recovery', 'host reboot', 'host shutdown']
+  const actions: ActionCase[] = ['klipper service start', 'klipper service stop', 'klipper service restart', 'moonraker service start', 'moonraker service restart', 'VO screen restart', 'Klipper restart', 'firmware restart', 'Klipper service recovery', 'host reboot', 'host shutdown']
 
   const unknownStates: LiveCase[] = ['network failure', 'HTTP failure', 'timeout', 'malformed payload', 'stale cache']
 

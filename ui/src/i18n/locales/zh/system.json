@@ -103,7 +103,7 @@
   "services": {
     "title": "服务",
     "none": "Moonraker 未列出任何服务。",
-    "locked": "Valve Oil 正在更新打印机时，无法重启 Klipper 和 Moonraker。",
+    "locked": "Valve Oil 正在更新打印机时，无法重启 Klipper、Moonraker 和触摸屏。",
     "unchecked_title": "Valve Oil 的更新状态未知",
     "unchecked_body": "Valve Oil 状态服务没有响应，因此不知道是否有更新正在运行。中断更新可能让打印机停留在半更新状态。只有在没有更新运行时才继续。",
     "unchecked_confirm": "继续",
@@ -111,7 +111,7 @@
       "klipper": "运行打印机",
       "moonraker": "Klipper 的 API 服务器，Fluidd 和 Valve Oil UI 与它通信",
       "klipper_mcu": "Klipper 的主机 MCU，用于打印机电脑上的引脚",
-      "qidi_client": "QIDI 的触摸屏应用",
+      "vo_screen": "VO screen，触摸屏应用",
       "crowsnest": "串流摄像头",
       "remote_screen": "将触摸屏串流到打印机屏幕窗口",
       "status": "Valve Oil 的更新状态"
@@ -133,8 +133,8 @@
       "klipper_stop": "打印机将停止响应，直到再次启动 Klipper。",
       "klipper_restart": "Klipper 会重新加载配置并重新连接打印机的板卡。",
       "moonraker": "Fluidd 和 Valve Oil UI 会失去与打印机的连接几秒钟，然后重新连接。",
-      "qidi_stop": "触摸屏会保持关闭，直到你再次启动它或打印机重启。",
-      "qidi_restart": "触摸屏会黑屏几秒钟，同时其应用重启。"
+      "screen_stop": "触摸屏会保持关闭，直到你再次启动它或打印机重启。",
+      "screen_restart": "触摸屏会黑屏几秒钟，同时其应用重启。"
     },
     "klipper": {
       "restart": "重启 Klipper",
@@ -380,7 +380,6 @@
       "restart_klipper": "重启 Klipper。",
       "restart_moonraker": "重启 Moonraker。Fluidd 和此页面会自动重新连接。",
       "restart_nginx": "重启 Web 服务器",
-      "restart_qidi_client": "QIDI 的触摸屏应用",
       "restart_vo_status": "Valve Oil 状态服务",
       "restart_vo_screen": "VO screen，触摸屏应用",
       "restart_vo_remote_screen": "用于打印机屏幕窗口的触摸屏串流",
