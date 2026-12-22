@@ -53,6 +53,8 @@ from . import auto_update
 from . import remote_screen
 from . import restart_on_exit
 from . import cpu_tuning
+from . import ethernet_mac
+from . import mainboard_id
 from . import service_priority
 from . import webcam_id
 from . import wifi_wait
@@ -172,6 +174,8 @@ SERVICE_NAMES = {
     "crowsnest.service": "the camera",
     cpu_tuning.TUNING_UNIT: "QIDI's CPU tuning",
     cpu_tuning.IRQBALANCE_UNIT: "irqbalance",
+    ethernet_mac.UNIT: "the Ethernet address setup",
+    mainboard_id.UNIT: "QIDI's board ID script",
     adb_usb_only.SERVICE: "ADB over USB",
     sshd_limits.SERVICE: "SSH",
 }
@@ -513,6 +517,32 @@ GUARDED_FILE_PATCHES = {
         )
         for operation in cpu_tuning.FILES
     },
+    # The check, run as root, finds that the drop-in gives the address QIDI's script gave; else it comes back out. The
+    # restart ends the script's loop, and finds a connected eth0 with its address already.
+    ethernet_mac.OPERATION: _GuardedFilePatch(
+        label="Ethernet address drop-in",
+        file=lambda spec: ethernet_mac.FILE,
+        patch=ethernet_mac.patch_dropin,
+        restart_service=ethernet_mac.UNIT,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        reloads_units=True,
+        restart_optional=True,
+        check=ethernet_mac.CHECK,
+    ),
+    # The restart ends a script still waiting for a USB mainboard, which lets the boot it holds up finish.
+    mainboard_id.OPERATION: _GuardedFilePatch(
+        label="board ID drop-in",
+        file=lambda spec: mainboard_id.FILE,
+        patch=mainboard_id.patch_dropin,
+        restart_service=mainboard_id.UNIT,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        reloads_units=True,
+        restart_optional=True,
+    ),
     # The restart, only of a running usbdevice, starts adbd again without its network port.
     adb_usb_only.OPERATION: _GuardedFilePatch(
         label="ADB network setting",
@@ -1222,6 +1252,8 @@ def maybe_emit_system_dry_run(
                         "crowsnest.service": " and restart the camera",
                         cpu_tuning.TUNING_UNIT: " and pin the toolhead and USB interrupts",
                         cpu_tuning.IRQBALANCE_UNIT: " and restart irqbalance",
+                        ethernet_mac.UNIT: " and end QIDI's Ethernet address loop",
+                        mainboard_id.UNIT: " and end QIDI's board ID script",
                         adb_usb_only.SERVICE: " and restart ADB if it's running",
                         sshd_limits.SERVICE: " and reload SSH",
                     }.get(guarded.restart_service or "", "")
@@ -3439,9 +3471,12 @@ def apply_system_optimizations(
                     block_qidi_updates=block_qidi_updates,
                 )
             except _FileRejected as exc:
-                # The host can't use the file, so it goes back as it was and the rest of the run goes ahead.
+                # The host can't use the file, so it goes back as it was and the rest of the run goes ahead. No service
+                # has read the file yet, so none restarts for it.
                 _restore_guarded_file_preimage(operation_id, preimage, paths=paths, root=root,
-                                               sudo_password=sudo_password, run=run, restarts=restarts)
+                                               sudo_password=sudo_password, run=run,
+                                               restarts=_ServiceRestarts(paths=paths, root=root, sudo_password=sudo_password,
+                                                                         run=run, urlopen=urlopen))
                 del current_preimages[operation_id]
                 _settle_host_journal(paths, current_preimages, transaction_id)
                 _discard_unreferenced_backups([preimage], restore_preimages, paths)
@@ -3841,7 +3876,7 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
                           stderr=subprocess.STDOUT)
         if result.returncode != 0:
             said = next((line.strip() for line in (result.stdout or "").splitlines() if line.strip()), "")
-            raise _FileRejected(f"`{' '.join(guarded.check)}` rejected the {guarded.label}"
+            raise _FileRejected(f"A check on the printer rejected the {guarded.label}"
                                 + (f" ({said})" if said else "") + f", so {path} was put back as it was.")
     if guarded.service_unit:
         # enable reads the unit file itself; each reload takes seconds on the printer, so one before the restarts
@@ -5277,6 +5312,8 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         usb_tag_reader_access.OPERATION,
         *service_priority.SERVICES,
         *cpu_tuning.FILES,
+        ethernet_mac.OPERATION,
+        mainboard_id.OPERATION,
         # Valve Oil's Klipper, then the launcher, then the drop-in that runs it; restoration removes them the other way.
         KLIPPER_TREE_OPERATION,
         klipper_tree.LAUNCHER_OPERATION,
@@ -5383,7 +5420,7 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         moonraker_speedups.KLIPPER_PATH_OPERATION, moonraker_fixes.MQTT_OPERATION, moonraker_fixes.MODULE_OPERATION,
         moonraker_fixes.PATH_OPERATION, klipper_jinja_cache.MODULE_OPERATION, klipper_jinja_cache.PATH_OPERATION,
         restart_on_exit.MOONRAKER_OPERATION, restart_on_exit.KLIPPER_OPERATION,
-        webcam_id.OPERATION, wifi_wait.OPERATION, wifi_wait.RULE_OPERATION, usb_tag_reader_access.OPERATION, *service_priority.SERVICES, *cpu_tuning.FILES, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION,
+        webcam_id.OPERATION, wifi_wait.OPERATION, wifi_wait.RULE_OPERATION, usb_tag_reader_access.OPERATION, *service_priority.SERVICES, *cpu_tuning.FILES, ethernet_mac.OPERATION, mainboard_id.OPERATION, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION,
         adb_usb_only.OPERATION, sshd_limits.OPERATION, remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION,
         remote_screen.NGINX_OPERATION,
         addons_service.UNIT_OPERATION, addons_service.SERVER_OPERATION,
@@ -5885,6 +5922,8 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             klipper_jinja_cache.PATH_OPERATION,
             *service_priority.SERVICES,
             *cpu_tuning.FILES,
+            ethernet_mac.OPERATION,
+            mainboard_id.OPERATION,
             ZRAM_SWAP_OPERATION,
             zram_swap.UNIT_OPERATION,
             cpu_governor.OPERATION,
