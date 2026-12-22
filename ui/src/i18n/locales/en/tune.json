@@ -87,7 +87,7 @@
     "pending_shaper": "Input shaper",
     "pending_probe": "Probe Z offset",
     "pending_endstop": "Z endstop position",
-    "pending_pid": "{{name}} PID",
+    "pending_heater": "{{name}} {{kind}}",
     "button": "Save config",
     "confirm_body": "Klipper writes the pending changes to printer.cfg and restarts. Heaters turn off and the printer has to home again.",
     "waiting": "Waiting for Save config",

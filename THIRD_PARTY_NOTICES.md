@@ -60,6 +60,16 @@ The fixture contains the unmodified `MetadataStorage` class and metascan handler
 
 The file is Moonraker `v0.9.3`'s `moonraker/components/mqtt.py`, Copyright (C) 2021 Eric Callahan, distributed under GNU GPLv3, with the contact address left out of its copyright line. Valve Oil changed it on 2026-11-22: a header says where it comes from, and its `load_component` at the end loads a stand-in that connects nowhere when `moonraker.conf` has no `[mqtt]` section.
 
+### Kalico
+
+- Source: <https://github.com/KalicoCrew/kalico> (`klippy/extras/control_mpc.py` at `5ae413a4`)
+- License: GPL-3.0
+- Paths:
+  - `klipper/klippy/extras/control_mpc.py`
+  - `klipper/klippy/extras/mpc_calibrate.py`
+
+Valve Oil wrote its MPC from Kalico's control law and calibration steps, starting 2026-12-22. `control_mpc.py`'s header says what differs.
+
 ### Shake&Tune
 
 - Source: <https://github.com/Frix-x/klippain-shaketune> (main `354ee4b`, with fixes from open pull requests and forks)

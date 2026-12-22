@@ -99,6 +99,36 @@ Install and update SHALL place each bundled package-owned Klipper extra module, 
 - **THEN** an installed extra module that matches the bundled payload is removed along with Valve Oil's configuration that loads it
 - **AND** a modified module is left in place
 
+### Requirement: The nozzle can run on a model of the hotend
+Valve Oil's Klipper SHALL offer model predictive control (MPC) of the nozzle's heater in place of PID, on every printer. PID SHALL stay the default until the operator saves a calibration. MPC SHALL set the heater's power from a model of the hotend, which each reading corrects, and SHALL count the heat the part fan and the filament being extruded take. It SHALL keep each printer's soft start, power limit, and heater checks.
+
+#### Scenario: Calibrating
+- **WHEN** `MPC_CALIBRATE HEATER=extruder` runs on an idle printer
+- **THEN** it cools a hot nozzle to 80 °C, heats it to the target, turns the heater on and off around the target at several part fan speeds, and gives the results to `SAVE_CONFIG`
+- **AND** it doesn't move the printer
+- **AND** the nozzle is off and the part fan is at its earlier speed when it ends, whether it finished, failed, or was stopped
+- **AND** a stray sensor reading doesn't spoil the result, and temperatures the model can't match save nothing
+
+#### Scenario: Calibrating during a print
+- **WHEN** `MPC_CALIBRATE` is sent while a print runs or is paused
+- **THEN** it is refused as the other calibrations are
+
+#### Scenario: The flow changes
+- **WHEN** a print on MPC goes from slow to fast extrusion
+- **THEN** the heater's power rises with the flow rather than after the temperature has dropped
+
+#### Scenario: Going back to PID
+- **WHEN** `PID_CALIBRATE HEATER=extruder` finishes and `SAVE_CONFIG` runs while the nozzle is on MPC
+- **THEN** the nozzle runs on PID from the next start
+
+#### Scenario: An incomplete calibration
+- **WHEN** Klipper starts with MPC chosen and one of the calibrated values missing
+- **THEN** the nozzle runs on PID, Klipper starts, and a warning says to run `MPC_CALIBRATE`
+
+#### Scenario: Uninstalling with MPC in use
+- **WHEN** Valve Oil is uninstalled while the nozzle runs on MPC
+- **THEN** `printer.cfg` has the nozzle on its PID values, with none of MPC's options, so QIDI's Klipper starts
+
 ### Requirement: Klipper C helper library carries upstream fixes
 Normal install and update SHALL replace a reviewed build of QIDI's Klipper C helper library, `klippy/chelper/c_helper.so`, with the package's build of the same Klipper sources with upstream's later fixes for expired pressure advance entries, trsync timeout extension, step queue appends far in the future, and serial queue pipe descriptors, independently of optional OS optimization policy, with the same preservation and restoration as the other guarded host patches.
 

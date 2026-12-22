@@ -87,7 +87,7 @@
     "pending_shaper": "インプットシェーパー",
     "pending_probe": "プローブの Z オフセット",
     "pending_endstop": "Z エンドストップの位置",
-    "pending_pid": "{{name}} の PID",
+    "pending_heater": "{{name}} の {{kind}}",
     "button": "設定を保存",
     "confirm_body": "Klipper が保留中の変更を printer.cfg に書き込み、再起動します。ヒーターはオフになり、プリンターは再びホーミングが必要になります。",
     "waiting": "設定の保存を待っています",

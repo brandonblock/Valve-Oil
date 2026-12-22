@@ -87,7 +87,7 @@
     "pending_shaper": "输入整形",
     "pending_probe": "探针 Z 偏移",
     "pending_endstop": "Z 限位位置",
-    "pending_pid": "{{name}} PID",
+    "pending_heater": "{{name}} {{kind}}",
     "button": "保存配置",
     "confirm_body": "Klipper 会将待应用的更改写入 printer.cfg 并重启。加热器会关闭，打印机需要重新回零。",
     "waiting": "等待保存配置",

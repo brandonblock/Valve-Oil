@@ -25,6 +25,14 @@ def load_extra(name: str, module_name: str | None = None, *, stand_ins: dict | N
     return load_source(module_name or f"vo_{name}", EXTRAS_ROOT / f"{name}.py", stand_ins=stand_ins)
 
 
+def load_heaters(package: str):
+    """Valve Oil's Klipper tree's extras/heaters.py and the control_mpc.py it imports, as modules of `package`."""
+    control_mpc = load_source(f"{package}.control_mpc", KLIPPY / "extras/control_mpc.py")
+    heaters = load_source(f"{package}.heaters", KLIPPY / "extras/heaters.py", stand_ins={
+        package: types.SimpleNamespace(control_mpc=control_mpc), f"{package}.control_mpc": control_mpc})
+    return heaters, control_mpc
+
+
 def load_vo_klippy(module_name: str):
     """Valve Oil's Klipper tree's vo_klippy.py, with the tree's chelper package, whose FFI opens vo_klippy.so. That
     package stays imported as vo_test_chelper, so its prepared declarations (_chelper_cdef.py) load when first asked
