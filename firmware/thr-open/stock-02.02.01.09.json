@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "patch_id": "thr-open/stock-02.02.01.09",
+  "needs_armed_recovery": true,
+  "thr": {
+    "size": 35072,
+    "stock_version": "02.02.01.09",
+    "stock_sha256": "4bcc5dea3fec9d114dc444c0b9b24933eca901adf0051932a9c5b6afca144b54",
+    "patched_version": "open-valve-oil.1",
+    "patched_size": 30536,
+    "patched_sha256": "4e37808f491489ed7e1a2bb4d975de5fc5c99e6b0b45ff1b564fde1ee5ccf2c0",
+    "load_address": "0x08008000"
+  }
+}

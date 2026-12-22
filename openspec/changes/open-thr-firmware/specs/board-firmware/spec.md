@@ -9,6 +9,10 @@ The open THR firmware SHALL be built from a pinned upstream Klipper commit, the 
 - **WHEN** the image is built twice from the same sources
 - **THEN** both images are identical and match the recorded checksum
 
+#### Scenario: Version
+- **WHEN** a THR running the open firmware reports its version
+- **THEN** it reports the open image's own version, the same on every printer
+
 ### Requirement: The open THR image works with the installed Klipper
 The open THR firmware SHALL answer every command that Valve Oil's Klipper, QIDI's Klipper, and QIDI's compiled modules send the THR for each supported printer's configuration, in the formats QIDI's image uses, so that changing between the images, or uninstalling Valve Oil, needs no matching change on the printer's computer. It SHALL reset into QIDI's bootloader on the same command as QIDI's image.
 
@@ -37,6 +41,55 @@ The open THR firmware SHALL shut down with `CS1237 timeout` when a load cell com
 #### Scenario: No load cell
 - **WHEN** Klipper configures a load cell that never answers
 - **THEN** Klipper reports `CS1237 timeout`, and the THR stays connected
+
+### Requirement: The open THR image reports late events and carries on
+The open THR firmware SHALL run an event that is already late, and SHALL report it instead of shutting down. It SHALL send at most one such report a second, each with the number of late events since the last and the worst lateness among them. The limits that turn a heater off or stop a homing move when Klipper's updates stop SHALL stay as upstream has them.
+
+#### Scenario: One late event
+- **WHEN** one event reaches the THR after it was due
+- **THEN** the event runs, the THR stays connected, and one report gives its lateness
+
+#### Scenario: A burst of late steps
+- **WHEN** late steps keep arriving for several seconds
+- **THEN** no step is lost, and the THR reports at most once a second with the count and the worst lateness
+
+#### Scenario: Heater updates stop
+- **WHEN** Klipper stops sending updates for a heater that is on
+- **THEN** the THR turns the heater off at its time limit and shuts down
+
+### Requirement: Armed recovery puts QIDI's THR image back over anything
+The THR transfer tool SHALL let a person arm recovery with QIDI's stock image and the THR's bootloader backup. While it is armed, the boot after a power-on SHALL write that image through the bootloader whatever the application region holds, and only a verified readback SHALL end the armed state. It MUST NOT send start until the bootloader is proved to stay for longer than it could answer on its way into the application.
+
+#### Scenario: Installer while armed
+- **WHEN** an install, update, or uninstall runs while recovery is armed
+- **THEN** it stops, and the installer's own rescue doesn't act on the armed record
+
+#### Scenario: Bootloader that halts
+- **WHEN** a person arms recovery with the backup of a bootloader that halts after a quiet session
+- **THEN** arming is refused
+
+#### Scenario: The image never answers
+- **WHEN** a completely written image hangs, faults, keeps resetting, or never answers serial, and the printer is turned off and on with recovery armed
+- **THEN** the THR ends on QIDI's stock image, verified by readback with its bootloader unchanged, and recovery is no longer armed
+
+#### Scenario: The bootloader is reached too late
+- **WHEN** the bootloader answers identity in its last second before it starts the application, or not at all
+- **THEN** nothing is erased, recovery stays armed, and the next power-on tries again
+
+#### Scenario: Power is lost during the recovery
+- **WHEN** power is lost after the recovery erased the application
+- **THEN** recovery is still armed and the next power-on writes QIDI's image again
+
+#### Scenario: Nothing would run at boot
+- **WHEN** the boot rescue, its generator, or the compiled catch is missing or differs, or the installed bundle has another version of the tool
+- **THEN** arming is refused and says what to do
+
+### Requirement: The open THR image is written only with recovery armed
+The THR transfer tool SHALL write the open image only when a source checkout's manifest is named explicitly and recovery is armed with the same bootloader backup and QIDI image. It SHALL refuse the image for a bootloader that halts after a quiet session.
+
+#### Scenario: Not armed
+- **WHEN** a person transfers the open image without arming recovery
+- **THEN** the tool refuses before it opens the serial port
 
 ### Requirement: The open THR image stays off printers until tried on hardware
 The installer bundle SHALL NOT contain the open THR image, and the installer and `thr-firmware.sh` SHALL NOT offer, write, or accept it, until its hardware tests have passed on the Max 4, Plus 5, and Smart 5.

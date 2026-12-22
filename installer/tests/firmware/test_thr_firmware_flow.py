@@ -417,6 +417,106 @@ class ThrFirmwareFlowTests(unittest.TestCase):
         rescue.sent(force=True)
         self.assertEqual(protocol.read_journal(journal, (printer.stock,))[0], (printer.stock, 7))
 
+    @contextlib.contextmanager
+    def armable(self, **kwargs):
+        """A printer whose THR an install has flashed, with the THR tool's paths on it and QIDI's image and the
+        bootloader as the backup."""
+        paths, printer, reporter = self.fixture(**kwargs)
+        for name in protocol.TOOL_FILES:
+            (paths.bundle_root / 'scripts' / name).write_bytes((REPO_ROOT / 'scripts' / name).read_bytes())
+        self.execute(paths, printer, reporter)
+
+        def run(command, **options):
+            if command[:2] == ['systemctl', 'is-enabled']:
+                state = 'enabled' if command[2] in printer.enabled else 'disabled'
+                return subprocess.CompletedProcess(command, 0, state + '\n', '')
+            return printer.run(command, **options)
+        firmware = paths.printer_data_root / 'manifests'
+        firmware.mkdir()
+        for name in protocol.MANIFESTS:
+            (firmware / name).write_text(json.dumps(printer.manifest))
+        with patch.object(protocol, 'RECORD', paths.printer_data_root / THR_RECOVERY_MARKER), \
+                patch.object(protocol, 'RESCUE_UNIT', thr_firmware.SYSTEMD_DIR / thr_firmware.RESCUE_UNIT), \
+                patch.object(protocol, 'GENERATOR', thr_firmware.GENERATOR), \
+                patch.object(protocol, 'CATCH_BINARY', thr_firmware.CATCH_BINARY), \
+                patch.object(protocol, 'CATCH_SCRIPT', thr_firmware.CATCH_SCRIPT), \
+                patch.object(protocol, 'FIRMWARE', firmware), patch.object(protocol, 'UNSHIPPED_MANIFESTS', ()), \
+                patch.object(protocol.subprocess, 'run', run), self.patched_profiles(printer):
+            yield paths, printer, reporter, (printer.boot, printer.stock)
+
+    def test_the_tool_arms_the_boot_rescue_the_installer_puts_in_place(self):
+        # Outside a printer the tool can't ask the installer where these are.
+        self.assertEqual((protocol.RESCUE_UNIT, protocol.GENERATOR, protocol.CATCH_BINARY, protocol.CATCH_SCRIPT,
+                          protocol.RECORD.name),
+                         (thr_firmware.SYSTEMD_DIR / thr_firmware.RESCUE_UNIT, thr_firmware.GENERATOR,
+                          thr_firmware.CATCH_BINARY, thr_firmware.CATCH_SCRIPT, THR_RECOVERY_MARKER))
+
+    def test_arming_needs_the_boot_rescue_whole_and_a_bootloader_that_can_be_recovered(self):
+        with self.armable() as (paths, printer, _, backup):
+            # The unit runs the bundle kept in the printer user's home.
+            tool = paths.printer_data_root.parent / 'valve-oil/scripts/flash_thr_firmware.py'
+            changes = {
+                'another version of the tool': (tool, tool.read_bytes() + b'\n'),
+                'no compiled catch': (thr_firmware.CATCH_BINARY, None),
+                'no generator': (thr_firmware.GENERATOR, None),
+                'another record': (thr_firmware.SYSTEMD_DIR / thr_firmware.RESCUE_UNIT,
+                                   protocol.RESCUE_UNIT.read_bytes().replace(b'_pending.json', b'_other.json')),
+            }
+            for name, (path, content) in changes.items():
+                with self.subTest(name):
+                    before, mode = path.read_bytes(), path.stat().st_mode
+                    path.unlink()
+                    if content is not None:
+                        path.write_bytes(content)
+                    with self.assertRaises(ValueError):
+                        protocol.arm(backup)
+                    path.write_bytes(before)
+                    path.chmod(mode)
+            printer.enabled.discard(thr_firmware.RESCUE_UNIT)
+            with self.assertRaises(ValueError):
+                protocol.arm(backup)
+            printer.enabled.add(thr_firmware.RESCUE_UNIT)
+            halts = replace(printer.profile, after_session=protocol.HALTS)
+            with patch.dict(protocol.thr_bootloaders.PROFILES, {halts.sha256: halts}), self.assertRaises(ValueError):
+                protocol.arm(backup)
+            self.assertFalse(protocol.RECORD.exists())
+            protocol.arm(backup)
+            with self.assertRaises(ValueError):
+                protocol.arm(backup)
+
+    def test_an_armed_record_stops_the_installer_and_only_the_boot_rescue_ends_it(self):
+        with self.armable() as (paths, printer, reporter, backup):
+            directory = Path(protocol.arm(backup)['backup_directory'])
+            self.assertEqual(protocol.load_backup(directory, printer.manifest), backup)
+            # An install or automatic update neither finishes it nor goes past it.
+            with patch.object(printer, 'tool', side_effect=AssertionError('the installer ran the THR tool')):
+                self.assertIsNone(thr_firmware.finish_pending(paths=paths, reporter=reporter, **harness.seams(printer)))
+            with self.assertRaises(InstallerError):
+                ensure_no_recovery_sentinel(paths.recovery_sentinel_path)
+            env = build_env(paths.printer_data_root, moonraker_url='http://printer.invalid')
+            for ends, kept in ((1, True), (protocol.FELL_BACK, True), (0, False)):
+                with self.subTest(ends=ends), patch.object(protocol, 'run_rescue', return_value=ends) as rescue:
+                    self.assertEqual(protocol.main(['rescue', '--record', str(protocol.RECORD), '--at-boot',
+                                                    '--printer-idle-confirmed']), ends)
+                    self.assertEqual(rescue.call_args.args[:2], (printer.stock, backup))
+                    self.assertTrue(rescue.call_args.kwargs['overwrite'])
+                    with patch.dict('os.environ', env):
+                        self.assertEqual(thr_firmware.boot_main([], bundle_root=paths.bundle_root), 0)
+                    self.assertEqual(protocol.RECORD.exists(), kept)
+            ensure_no_recovery_sentinel(paths.recovery_sentinel_path)
+
+    def test_recovery_stays_armed_while_a_transfer_is_unfinished(self):
+        with self.armable() as (_, printer, _, backup):
+            journal = protocol.Journal(Path(protocol.arm(backup)['armed']['progress']))
+            for packet in (None, 0, 2):
+                journal.packet(protocol.digest(printer.stock), packet)
+                with self.assertRaises(ValueError):
+                    protocol.disarm()
+                self.assertTrue(protocol.RECORD.exists())
+            journal.packet(protocol.digest(printer.stock), (len(printer.stock) + 1023) // 1024)
+            protocol.disarm()
+            self.assertFalse(protocol.RECORD.exists())
+
     def install_asks_klipper(self, paths, finish):
         """Whether ./install.sh on this printer gets as far as asking Klipper for its state, which a new install does
         before it stops a service, reads a board, or installs anything, after `finish` takes any THR record. The run

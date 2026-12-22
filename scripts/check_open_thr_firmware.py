@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import struct
 import sys
 import zipfile
@@ -352,6 +353,13 @@ class Board:
     def shutdown_reason(self) -> str | None:
         self.collect()
         return next((m["static_string_id"] for m in self.messages if m.get("#name") == "shutdown"), None)
+
+    def outputs(self) -> list[tuple]:
+        """What the board reported with output() since this was last asked, as (text, events, worst lateness)."""
+        self.collect()
+        found, self.messages = [m["#msg"] for m in self.messages if m["#name"] == "#output"], []
+        reports = [re.fullmatch(r"(.*), events=(\d+) worst_late_us=(\d+)", text) for text in found]
+        return [(match[1], int(match[2]), int(match[3])) if match else (text,) for match, text in zip(reports, found)]
 
     def connect(self) -> bytes:
         self.run(5 * MS)
@@ -698,18 +706,122 @@ class Checks:
         return "homing without a zero, or on a chip that didn't keep its settings, ends with the error reason"
 
     def check_e_late_timer(self) -> str:
-        """An event that arrives late runs late, as on QIDI's image."""
-        def late(image):
+        """An event that arrives late runs late, as on QIDI's image, and this image says so once."""
+        def late(image, send):
             board = Board(image, Chip())
             board.connect()
-            board.configure("config_digital_out oid=2 pin=PC13 value=0 default_value=0 max_duration=0")
-            board.run(50 * MS)
+            board.configure("config_digital_out oid=2 pin=PC13 value=0 default_value=0 max_duration=0",
+                            "config_stepper oid=3 step_pin=PA8 dir_pin=PA9 invert_step=0 step_pulse_ticks=144")
+            board.run(1100 * MS)
+            board.outputs()
+            send(board)
+            require(board.shutdown_reason() is None, f"The board shut down with {board.shutdown_reason()}")
+            return board
+
+        def single(board):
             board.send(f"queue_digital_out oid=2 clock={(board.clock - 20 * MS) & 0xFFFFFFFF} on_ticks=1")
             board.run(20 * MS)
-            return board.shutdown_reason(), (board.read(GPIOC + 0x0C) >> 13) & 1
-        stock, ours = self.both(late)
-        require(ours == (None, 1) == stock, f"QIDI's image gave {stock} and this one {ours}")
-        return "both run it late and go on"
+            require((board.read(GPIOC + 0x0C) >> 13) & 1 == 1, "The late event didn't run")
+            board.run(1200 * MS)
+        stock, ours = (late(image, single).outputs() for image in (self.stock, self.image))
+        require(stock == [], f"QIDI's image reported a single late event: {stock}")
+        require(len(ours) == 1 and ours[0][0] == "Timer too close" and ours[0][1] == 1 and 20_000 <= ours[0][2] < 22_000,
+                f"One event 20 ms late was reported as {ours}")
+
+        def steps(board):
+            # Steps that arrive 100 ms late in 60 lots for 3 seconds
+            for _ in range(60):
+                start = board.clock - 100 * MS
+                board.send("set_next_step_dir oid=3 dir=0", f"reset_step_clock oid=3 clock={start & 0xFFFFFFFF}",
+                           f"queue_step oid=3 interval={MS} count=20 add=0")
+                board.run(47 * MS)
+            board.run(1200 * MS)
+            require(board.ask("stepper_get_position oid=3", "stepper_position")["pos"] in (1200, -1200), "Steps were lost")
+        burst = late(self.image, steps)
+        reports = burst.outputs()
+        seconds = burst.clock / CLOCK - 1.1
+        require(3 <= len(reports) <= seconds + 1, f"{len(reports)} reports in {seconds:.1f} s: {reports}")
+        require(sum(report[1] for report in reports) >= 60 and all(99_000 <= report[2] < 110_000 for report in reports),
+                f"The reports don't add up to the late steps: {reports}")
+        flood = len(late(self.stock, steps).outputs())
+
+        def homing(image, send):
+            chip = Chip()
+            board = ready_board(image, chip, "config_digital_out oid=2 pin=PC13 value=0 default_value=0 max_duration=0")
+            board.run(1100 * MS)
+            board.outputs()
+            hit = board.home() + 100 * MS
+            chip.counts = step_at(hit)
+            board.run(40 * MS)
+            send(board)
+            result = board.homing_result(300 * MS)
+            trigger = ((board.end_homing() - hit) & 0xFFFFFFFF) / MS
+            finish(board, image is self.image)
+            return result, trigger, board
+        # A late event that has nothing to do with the move leaves homing alone.
+        result, trigger, board = homing(self.image, lambda board: board.send(
+            f"queue_digital_out oid=2 clock={(board.clock - 20 * MS) & 0xFFFFFFFF} on_ticks=1"))
+        require(result is not None and result[0] == REASON_HIT and trigger < 1, f"Homing gave {result} {trigger:.2f} ms after")
+        board.run(1200 * MS)
+        require(len(board.outputs()) == 1, "The late event during homing wasn't reported once")
+        # A renewal of the move's time limit that arrives after that limit ends the move at once.
+        for image in (self.stock, self.image):
+            sent = []
+
+            def expired(board, sent=sent):
+                sent.append(board.clock)
+                board.send(f"trsync_set_timeout oid=1 clock={(board.clock - 20 * MS) & 0xFFFFFFFF}")
+            result, _, board = homing(image, expired)
+            require(result is not None and result[0] == REASON_TIMEOUT and result[1] - sent[0] < 5 * MS,
+                    f"A late time limit gave {result}")
+        return (f"a single event is reported once (QIDI's image says nothing), {seconds:.1f} s of late steps give "
+                f"{len(reports)} reports (QIDI's {flood}), and homing still stops on contact and on a late time limit")
+
+    def check_e_time_limits(self) -> str:
+        """The limits that stop a heater or a move when Klipper goes quiet are upstream's."""
+        limit, cycle = 300 * MS, 50 * MS
+
+        def heater(image, update):
+            board = Board(image, Chip())
+            board.connect()
+            board.configure(f"config_digital_out oid=2 pin=PB15 value=0 default_value=0 max_duration={limit}",
+                            f"set_digital_out_pwm_cycle oid=2 cycle_ticks={cycle}")
+            at = board.clock + 10 * MS
+            for index in range(4):
+                board.send(f"queue_digital_out oid=2 clock={at & 0xFFFFFFFF} on_ticks={cycle // 2}")
+                board.run(200 * MS)
+                at += 200 * MS
+            require(board.shutdown_reason() is None, "The heater was cut while its updates came")
+            last = update(board, at - 200 * MS)
+            heats = False
+            while board.shutdown_reason() is None:
+                require(board.clock < last + limit + 100 * MS, "The heater stayed on without updates")
+                board.run(MS)
+                heats = heats or bool(board.read(GPIOB + 0x0C) >> 15 & 1)
+            require(heats, "The heater wasn't on")
+            took = (board.clock - last) / MS
+            board.run(200 * MS)
+            require(not board.read(GPIOB + 0x0C) >> 15 & 1, "The heater is on after the shutdown")
+            return board.shutdown_reason(), took
+
+        def late_update(board, last):
+            at = board.clock - 20 * MS
+            board.send(f"queue_digital_out oid=2 clock={at & 0xFFFFFFFF} on_ticks={cycle // 2}")
+            return at
+        notes = []
+        for name, update in (("stop", lambda board, last: last), ("stop after a late one", late_update)):
+            stock, ours = self.both(lambda image, update=update: heater(image, update))
+            require(stock[0] == ours[0] == "Missed scheduling of next digital out event", f"{name}: {stock}, {ours}")
+            # After a late update QIDI's image counts the limit from when it ran, and upstream from when it was due.
+            require(ours[1] < limit / MS + 5 and ours[1] < stock[1] + 5, f"{name}: {stock}, {ours}")
+            notes.append(f"heater off {ours[1]:.0f} ms after the last update when they {name}")
+        for image in (self.stock, self.image):
+            board = ready_board(image, Chip())
+            start = board.home(expire=100 * MS)
+            result = board.homing_result(300 * MS)
+            require(result is not None and result[0] == REASON_TIMEOUT and result[1] - start < 105 * MS,
+                    f"A move with no renewals gave {result}")
+        return ", ".join(notes) + f" (limit {limit // MS} ms), and a move with no renewals stops at its limit, as on QIDI's image"
 
     def check_f_bootloader(self) -> str:
         """QIDI's bootloader hands over with its own clocks and serial port running. Both images must end up the same."""

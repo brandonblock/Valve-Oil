@@ -472,6 +472,55 @@ DECL_COMMAND(command_query_cs1237_home_state,
 
 
 /****************************************************************
+ * Late timers
+ ****************************************************************/
+
+// A timer added after its time, or found long overdue, runs late instead of
+// shutting the board down. The scheduler counts it here, often from an
+// interrupt, where output() would add to the lateness and is dropped if the
+// main code is sending. A task reports the count and the worst lateness, at
+// most once a second, so a burst costs one message.
+static struct {
+    uint32_t added, overdue, worst, reported_at;
+} late;
+
+// Called by the scheduler with interrupts disabled
+void
+qidi_thr_late_timer(uint32_t ticks, uint_fast8_t added)
+{
+    if (added)
+        late.added++;
+    else
+        late.overdue++;
+    if (ticks > late.worst)
+        late.worst = ticks;
+}
+
+// The scheduler wakes all tasks every 100ms, so the last of a burst is
+// reported even if nothing else happens.
+void
+late_timer_task(void)
+{
+    uint32_t now = timer_read_time();
+    if ((!late.added && !late.overdue)
+        || now - late.reported_at < timer_from_us(1000000))
+        return;
+    irq_disable();
+    uint32_t added = late.added, overdue = late.overdue;
+    uint32_t worst_us = late.worst / timer_from_us(1);
+    late.added = late.overdue = late.worst = 0;
+    irq_enable();
+    late.reported_at = now;
+    // One stall can cause both, and is one message
+    if (added)
+        output("Timer too close, events=%u worst_late_us=%u", added, worst_us);
+    else
+        output("Rescheduled timer in the past, events=%u worst_late_us=%u"
+               , overdue, worst_us);
+}
+DECL_TASK(late_timer_task);
+
+/****************************************************************
  * Boot reason
  ****************************************************************/
 

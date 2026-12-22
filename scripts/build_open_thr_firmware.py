@@ -3,13 +3,14 @@
 
 Nothing installs or flashes this image (firmware/thr-open/README.md). The script fetches Klipper at KLIPPER_COMMIT,
 applies firmware/thr-open/klipper.patch, adds qidi_thr.c, and builds with thr.config in a Debian bullseye container
-with pinned packages. The image's version comes from a commit with a fixed author and date, so the same sources always
-give the same bytes. The script fails unless the image is the one IMAGE_SHA256 names.
+with pinned packages. The image's version is a tag on a commit with a fixed author and date, so the same sources always
+give the same bytes. The script fails unless the image is the one the manifests in firmware/thr-open/ name.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import shutil
 import subprocess
 import sys
@@ -19,8 +20,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE = REPO_ROOT / "firmware/thr-open"
 KLIPPER_REPOSITORY = "https://github.com/Klipper3d/klipper"
 KLIPPER_COMMIT = "ca815f52c8420225f93f90698768a5c4714654a9"  # The commit QIDI's Klipper is built on
-VERSION = "thr-open-0.1"
-IMAGE_SHA256 = "9d59c037bdfce98dab0b219163cdffd8fd9f92ec2dec1074af12134ad1e62a66"
+# One manifest for each QIDI image a printer can go back to; all of them name this one image.
+MANIFESTS = tuple(sorted(SOURCE.glob("stock-*.json")))
 BUILD_IMAGE = "debian:bullseye@sha256:6f519a81440354a85eb592c5f32109ab80605f6b892455983a6f618bf87fabe9"
 SNAPSHOT = "20240201T000000Z"
 PACKAGES = (
@@ -65,7 +66,16 @@ arm-none-eabi-size out/klipper.elf
 """
 
 
-def build(output_dir: Path) -> Path:
+def pinned_image() -> dict:
+    """The version, size, and SHA-256 every manifest names for the image."""
+    images = [json.loads(path.read_text(encoding="utf-8"))["thr"] for path in MANIFESTS]
+    pinned, *others = [{key: image["patched_" + key] for key in ("version", "size", "sha256")} for image in images]
+    if any(other != pinned for other in others):
+        raise SystemExit("The manifests in firmware/thr-open/ name different images.")
+    return pinned
+
+
+def build(output_dir: Path, version: str) -> Path:
     output_dir.mkdir(parents=True)
     klipper = output_dir / "klipper"
     git = ("git", "-C", str(klipper))
@@ -81,7 +91,7 @@ def build(output_dir: Path) -> Path:
             "-v", f"{output_dir.resolve()}:/out",
             "-e", f"SNAPSHOT={SNAPSHOT}",
             "-e", f"PACKAGES={' '.join(PACKAGES)}",
-            "-e", f"VERSION={VERSION}",
+            "-e", f"VERSION={version}",
             BUILD_IMAGE, "bash", "-c", BUILD_SCRIPT,
         ],
         check=True,
@@ -98,11 +108,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"{args.output_dir} already exists")
     if shutil.which("docker") is None:
         parser.error("docker is required")
-    image = build(args.output_dir).read_bytes()
+    pinned = pinned_image()
+    image = build(args.output_dir, pinned["version"]).read_bytes()
     digest = hashlib.sha256(image).hexdigest()
     print(f"klipper.bin {digest} ({len(image)} bytes)")
-    if digest != IMAGE_SHA256:
-        print("The image differs from IMAGE_SHA256 in this script.", file=sys.stderr)
+    if (digest, len(image)) != (pinned["sha256"], pinned["size"]):
+        print("The image differs from the one the manifests in firmware/thr-open/ name.", file=sys.stderr)
         return 1
     return 0
 

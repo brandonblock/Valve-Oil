@@ -199,6 +199,11 @@ def run_tool(manifest, arguments):
     return tool.main([*arguments, "--manifest", manifest["patch_id"] + ".json"])
 
 
+def packets(image):
+    """Identity, start, the data packets, and end."""
+    return (len(image) + 1023) // 1024 + 3
+
+
 def check_admission(stock, patched, boot, manifest, profile):
     with tempfile.TemporaryDirectory(prefix="thr-transfer-check-") as temporary:
         root = Path(temporary)
@@ -225,9 +230,12 @@ def check_admission(stock, patched, boot, manifest, profile):
                     with contextlib.redirect_stderr(io.StringIO()):
                         assert run_tool(manifest, args) == 1
             # A transfer for a target firmware programs only the image pinned for it or QIDI's stock image.
-            pinned = next(firmware for firmware, build in manifest["targets"].items() if build == "patched")
+            if manifest.get("needs_armed_recovery"):
+                check_unshipped(root, backup, stock_path, patched_path, manifest, profile)
+            pinned = [firmware for firmware, build in manifest.get("targets", {}).items() if build == "patched"][:1]
             for firmware, image_path, reaches in (("09.09.09.09", patched_path, False), ("09.09.09.09", stock_path, False),
-                                                   (pinned, patched_path, True), (pinned, stock_path, True)):
+                                                   *((firmware, path, True) for firmware in pinned
+                                                     for path in (patched_path, stock_path))):
                 with patch.object(tool, "require_ownership", side_effect=ValueError("stop before UART")) as ownership:
                     with contextlib.redirect_stderr(io.StringIO()):
                         assert run_tool(manifest, ["transfer", "--image", str(image_path), "--confirm-write", "--backup-dir",
@@ -278,6 +286,34 @@ def check_admission(stock, patched, boot, manifest, profile):
                 pass
             else:
                 raise AssertionError("Unadmitted profile was accepted")
+
+
+def check_unshipped(root, backup, stock_path, patched_path, manifest, profile):
+    """An image nothing ships is written only with recovery armed for this board, and never on a build that halts."""
+    printer_data = root / "printer_data"
+    printer_data.mkdir()
+
+    def reaches_the_port(operation, image, *arguments):
+        with patch.object(tool, "require_ownership", side_effect=ValueError("stop before UART")) as ownership:
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert run_tool(manifest, [operation, "--image", str(image), "--backup-dir", str(backup),
+                                           "--printer-idle-confirmed", *arguments]) == 1
+        return ownership.called
+
+    def run(operation, *arguments):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return run_tool(manifest, [operation, *arguments])
+    with patch.object(tool, "RECORD", printer_data / ".vo_thr_firmware_pending.json"), \
+            patch.object(tool, "check_boot_recovery"):
+        assert not reaches_the_port("transfer", patched_path, "--confirm-write")
+        assert reaches_the_port("transfer", stock_path, "--confirm-write")
+        assert not reaches_the_port("rescue", patched_path, "--output-dir", str(root / "rescue"))
+        halts = profile.after_session == HALTS
+        assert run("arm", "--backup-dir", str(backup)) == (1 if halts else 0)
+        assert tool.RECORD.exists() != halts
+        assert reaches_the_port("transfer", patched_path, "--confirm-write") != halts
+        assert run("disarm") == (1 if halts else 0) and not tool.RECORD.exists()
+        assert not reaches_the_port("transfer", patched_path, "--confirm-write")
 
 
 def check_capture(stock, boot, manifest):
@@ -386,7 +422,7 @@ def check_transfer(stock, patched, boot, manifest, profile):
             assert result["transfer_acknowledged"] and not result["verified"]
             actual = board.application(len(image)) if board else b"".join(peer.pages[index] for index in sorted(peer.pages))
             assert actual == image
-            assert len(peer.sent) == (38 if mode == "normal" else 39)
+            assert len(peer.sent) == packets(image) + (mode != "normal")
             if board:
                 assert board.erases == list(range(*profile.erase_range))
                 padded_end = (len(image) + 1023) // 1024 * 1024
@@ -404,7 +440,7 @@ def check_transfer(stock, patched, boot, manifest, profile):
                 assert len(board.writes) == 256
         else:
             raise AssertionError("Ambiguous packet-zero acknowledgement was retried")
-    for mode, expected_packets in (("lost-start-ack", 2), ("lost-end-ack", 38)):
+    for mode, expected_packets in (("lost-start-ack", 2), ("lost-end-ack", packets(patched))):
         board = NativeBoard(boot, stock) if boot else None
         peer = Peer(mode, board, profile)
         try:
@@ -502,7 +538,7 @@ def main():
     parser.add_argument("--patched-image", required=True, type=Path)
     parser.add_argument("--bootloader-backup", type=Path, action="append", default=[],
                         help="captured image; repeat to check multiple exact profiles")
-    parser.add_argument("--manifest", default=tool.MANIFEST.name, choices=tool.MANIFESTS,
+    parser.add_argument("--manifest", default=tool.MANIFEST.name, choices=(*tool.MANIFESTS, *tool.UNSHIPPED_MANIFESTS),
                         help="THR manifest in firmware/ the images belong to (default: Max 4 and Plus 5)")
     args = parser.parse_args()
     manifest = json.loads((tool.FIRMWARE / args.manifest).read_text())
@@ -516,6 +552,7 @@ def main():
         if boot:
             check_admission(stock, patched, boot, manifest, profile)
             check_capture(stock, boot, manifest)
+            check_capture(patched, boot, manifest)
             with patch.object(tool.thr_bootloaders, "ADMITTED_BOOTLOADERS", frozenset()):
                 check_capture(stock, boot, manifest)
         else:
@@ -525,6 +562,7 @@ def main():
             with patch.dict(PROFILES, {fixture_profile.sha256: fixture_profile}), patch.object(tool.thr_bootloaders, "ADMITTED_BOOTLOADERS", admitted):
                 check_admission(stock, patched, fixture, manifest, fixture_profile)
                 check_capture(stock, fixture, manifest)
+                check_capture(patched, fixture, manifest)
                 with patch.object(tool.thr_bootloaders, "ADMITTED_BOOTLOADERS", frozenset()):
                     check_capture(stock, fixture, manifest)
         reports.append({"bootloader_sha256": profile.sha256, "native_bootloader": bool(boot),

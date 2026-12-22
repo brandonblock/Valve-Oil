@@ -17,7 +17,7 @@ See `proposal.md` for why. These facts shape the approach. Each was read from th
 **Goals:**
 
 - One THR image for every printer, readable from source, that the installed Klipper can't tell from QIDI's except where it is safer.
-- A THR that can go back to QIDI's image at any time with today's tools and with nothing to change on the printer's computer.
+- A THR that can go back to QIDI's image by software alone, even from an image that never answers, with nothing to change in Klipper's configuration.
 
 **Non-Goals:**
 
@@ -34,7 +34,7 @@ Two approaches were compared. (a) is upstream firmware with a new C module that 
 |---|---|---|
 | Z homing safety | Same trigger rule as QIDI's, plus a stop when readings end, reach the chip's limit, or come at the wrong gain. Garbled readings are dropped by the chip's status bits. | The best checks. Also has a force limit, a drift filter, a tare range, and a trigger that must fit a tap. |
 | Changes on the printer's computer | None, with Valve Oil's Klipper or QIDI's. | Large. New probe section and calibration, and new code for everything that uses `probe_air` now, such as homing, Z tilt, mesh, QIDI's Z offset calibration, and the touchscreen pages. `load_cell_probe.py` in Valve Oil's Klipper imports `cs1237`, which resolves to QIDI's module today. |
-| Going back to QIDI's THR image | Any time, with today's tools. Klipper works with either image. | The THR image and Klipper's configuration must change together. A restored, rescued, or replaced THR, or a failed flash, leaves a printer that can't home until Klipper's side is changed back, and QIDI's own Klipper can't use the board after an uninstall that couldn't write the THR. |
+| Going back to QIDI's THR image | Any time, through the bootloader. Klipper works with either image. | The THR image and Klipper's configuration must change together. A restored, rescued, or replaced THR, or a failed flash, leaves a printer that can't home until Klipper's side is changed back, and QIDI's own Klipper can't use the board after an uninstall that couldn't write the THR. |
 | Differences between printers | None. One image, and `delta_v` stays in `printer.cfg`. | One image, but each printer model, and probably each printer, needs its own force calibration. |
 | CPU on the THR | Polls DOUT every 50 µs and reads 1,280 times a second only while homing. Nothing at rest. | Reads continuously while probing, and runs a filter on every reading. PR 7369 reports an `mcu_awake` of about 0.34 while probing at 1,280 readings a second, and 0.004 at rest. |
 | First layer | Unchanged. | The trigger point changes, so every saved Z offset has to be measured again. |
@@ -53,9 +53,26 @@ Upstream v0.14.0 was built first and also works with Valve Oil's Klipper. QIDI's
 - moves `spi2`'s MOSI from PB15 to PC0, as in QIDI's image. Upstream's `spi2` would take over PB15, which is the hotend heater, when the MAX6675 starts. The check fails if that ever happens.
 - sets the flash and RAM sizes. RAM ends where QIDI's own stack starts, so every board that runs QIDI's image has it.
 - gives the move queue all the memory that is left, as QIDI's image does. Upstream stops at 1,024 moves. With an extruder configured, QIDI's image holds 1,849 and this one the same.
-- reports a late timer and runs it, as QIDI's THR does, instead of `Timer too close` and `Rescheduled timer in the past` shutdowns. Upstream's shutdown could end prints that finish today. The cost is that a stall on the printer's computer shows up as a late move rather than an error. The maintainer decides (see Open Questions).
+- runs a late timer and reports it, instead of the `Timer too close` and `Rescheduled timer in the past` shutdowns (see "Late timers carry on and are always reported").
 
 A full move queue still shuts the board down, as upstream does. QIDI's image drops the command, and its `queue_pwm_out` then writes through a null pointer. No field log has it. The patch also carries the LIS2DW fix that Valve Oil patches into QIDI's image today. Everything else is upstream's code unchanged.
+
+### Late timers carry on and are always reported
+
+The maintainer decided that a late event never stops a print, and that none passes in silence. Upstream's shutdowns could end prints that finish today on QIDI's image.
+
+QIDI's image runs a late event too, but reports only a timer more than about 1 ms behind its own repeats, as `armcm_timer: timer_dispatch_many(), diff=…` and `Rescheduled timer in the past`. In emulation one late event, or five in a row, sends nothing, and neither THR image holds the text `Timer too close`. Only QIDI's mainboard has a report with that name. So the open image uses upstream's own words:
+
+- `Timer too close, events=… worst_late_us=…` when an event was already due when it was scheduled.
+- `Rescheduled timer in the past, events=… worst_late_us=…` when the only late events were timers more than 1 ms behind their own repeats.
+
+A stall usually causes both, and is reported once, under the first text.
+
+- **At most one report a second.** Each gives the number of late events since the last report and the worst lateness among them, so a burst of late steps costs one short line a second.
+- **Recorded in the interrupt, sent from a task.** Both places can run in the timer interrupt. `output()` there is dropped when the main loop is in the middle of a message, so the interrupt only counts, and a task sends. As with any message, a report is lost if the serial transmit buffer is full at that moment.
+- **Upstream's time limits stay.** The heater's `max_duration`, `Missed scheduling of next digital out event`, and the trsync timeouts are upstream's code. After a late heater update QIDI's image counts the limit from when the update ran, and upstream from when it was due, so the open image turns the heater off no later than QIDI's.
+
+Klipper writes a board's `output()` lines to `klippy.log` only. Showing this one in the console takes a change to `installer/klipper/extras/klipper_health.py`, which already tells the operator when the boards ran out of steps or a command stalled Klipper. That module runs on every printer with today's THR image, so the change isn't part of this one. It would have to stay quiet when one of those two messages has already covered the same stall.
 
 ### No command waits inside the firmware
 
@@ -67,11 +84,50 @@ QIDI's commands wait for the chip in a loop. In the new module a command records
 - A reading whose status bits say the chip and the board were out of step is dropped, as is one read too late. These are the shape of the isolated garbage values in the field readings.
 - No reading for 10 ms, a reading at the chip's limit, a configuration the chip didn't keep, or homing before any zero ends homing with the error reason. QIDI's image stores that reason and never uses it. At 1,280 readings a second, 10 ms is 12 readings in a row. It is 0.1 mm of travel at the 10 mm/s of the first Z homing move and 0.05 mm at the 5 mm/s of a probe. A chip that lost power for a moment falls back to 10 readings a second and is caught the same way.
 - A reading asked for before there has been one waits for it. QIDI's replies with no data, which QIDI's Klipper module turns into an internal error.
+- Homing triggers on one reading, as QIDI's does. The maintainer decided to keep that.
 - The homing filter argument is accepted and not applied. QIDI's image skips its filter for every reading below 1 mV, and every field reading at rest is negative.
 
 ### Build and version
 
-Debian bullseye's packages at a pinned snapshot build the image, as they do `c_helper.so`. The sources are committed to a throwaway repository with a fixed author, date, and tag, because upstream stamps the build date and host name into an image built any other way. `scripts/build_open_thr_firmware.py` records the checksum.
+Debian bullseye's packages at a pinned snapshot build the image, as they do `c_helper.so`. The sources are committed to a throwaway repository with a fixed author, date, and tag, because upstream stamps the build date and host name into an image built any other way. The manifests in `firmware/thr-open/` hold the size and checksum, and the build fails on any other image.
+
+The maintainer decided that one image serves every printer under a version of its own. It is `open-valve-oil.1`, named as `patched_version` is, with `open` where the patched images have QIDI's version. QIDI's touchscreen app, whose notice compares THR versions, doesn't run once Valve Oil is installed.
+
+Nothing in the installer needs a THR version to start with QIDI's. `thr_firmware.py`, `board_restore.py`, and the uninstall compare the version Klipper reports with the exact strings in the printer's manifest, and decide what to write from the SHA-256 they read back. Shipping the image would have to change:
+
+- the THR manifests, which would pin this image and list today's patched builds as `superseded`, so that an update, a restore, and an uninstall know both.
+- `known_images` and `pinned_image` in `scripts/build_box_firmware.py`, which give the patched image the stock one's size. The transfer tool already takes a `patched_size`.
+- `flash_thr_firmware` in `installer/runtime/thr_firmware.py`, which makes the image by patching the THR's own stock image. It would take the image from the bundle.
+- the installer's rescue, which can't replace an image that was written completely and never answers (below).
+- the bundle's file list and `scripts/check_firmware.py`.
+- `installer/klipper/extras/klipper_health.py`, to show the THR's late event reports in the console.
+
+Until then the installed tools don't know the image. `thr-firmware.sh restore` refuses a THR that reports `open-valve-oil.1`, and an uninstall leaves it on the board, so a test printer goes back to QIDI's image with the transfer tool first.
+
+### Testing goes ahead without SWD
+
+The maintainer decided that the bootloader is the way back, and that tests don't wait for reachable SWD pads. The way back therefore has to work by software from an image that does nothing at all.
+
+Today's rescue doesn't. It was built for transfers that stop partway. Once every packet is acknowledged, the journal shows the application as whole, so `journal_erased` is false. Run in emulation against each captured bootloader with a complete image that never answers, the rescue at boot leaves an `31f8344d…` board to start that image again, and sends a `46358f30…` or `a21a3019…` board the requested image again, which is the same one.
+
+`flash_thr_firmware.py arm` closes this. Before the test flash it stores QIDI's image and the bootloader backup beside the installer's recovery files and writes the same pending record the installer writes before a flash, marked as armed. At every power-on until that is settled, the installed generator starts the catch, the catch holds the bootloader, and the boot rescue writes QIDI's image over whatever the application region holds, reads it back, and removes the record. It takes nothing from the THR's application. An armed record stops installs, updates, and uninstalls, and the installer never acts on it.
+
+- **An erase needs proof that the bootloader stays.** An identity reply isn't that proof. In the last 1,000 ticks before it starts the application, each captured build answers identity, takes a start, erases, and then starts the application anyway. So after the reply the tool goes on asking for longer than that takes at the slowest clock. A held bootloader ignores further identity requests, and answers one with a wrong checksum with an error, which erases nothing. Only then does the tool send start. A bootloader that restarted in between answers identity again, and the wait begins again.
+- **It has to be armed first.** The transfer tool writes the open image only while recovery is armed with the backup it was given, and checks again that the next power-on would run it. Arming refuses when the unit, generator, or compiled catch is missing or differs, or when the installed bundle has another version of the tool.
+- **`0302f39c…` is refused.** It halts after a quiet session, so neither arming nor the test flash accepts it.
+- **Disarming is a step of its own.** It is refused while a transfer is unfinished.
+
+`rescue` without an armed record does what it did.
+
+### What software can't recover
+
+- A `0302f39c…` board whose session went quiet, or whose first packet's acknowledgement was lost. These tests refuse the build.
+- A board whose bootloader itself is damaged. No tool here writes to it.
+- A board whose power-on the catch always misses. Without a watchdog that restarts it, a board is reached only in its startup window, which is 4 s for `31f8344d…`, 5 s for `a21a3019…`, and 10 s for `46358f30…`. The compiled catch's first request was measured 3.3 s after power-on on a Max 4 and a Smart 5, and 3.9 s on a Plus 5. A miss erases nothing and the next power-on tries again, but a Plus 5 with `31f8344d…` has only 0.1 s to spare, and one whose bootloader clock runs 3% fast would miss every time.
+- A printer whose computer doesn't start, or a THR that keeps power when the printer is turned off.
+- Damage to the hardware. Recovery replaces firmware, and someone at the power switch protects the rest.
+
+Such a board needs the THR's SWD pins (`firmware/FLASHING.md`).
 
 ### Commands
 
@@ -100,7 +156,17 @@ Upstream's drivers for displays and other sensors are in the image too. Leaving 
 - the clock, flash, serial, and watchdog registers, the converter, and SPI2 end up set as QIDI's image sets them, the heater pin stays an output, and `reset` resets the board;
 - the load cell's configuration, zero, and readings are the same bytes, and a push either way triggers homing within 1 ms, as on QIDI's image;
 - a load cell that dies, resets, reads only 0 or 1s, or reads its limit stops homing within 11 ms of the failure, while QIDI's image goes on;
-- a load cell that never answers ends in `CS1237 timeout` at 150 ms with the board still answering.
+- a load cell that never answers ends in `CS1237 timeout` at 150 ms with the board still answering;
+- a single late event, a burst of late steps, and a late event during homing run and are reported, at most once a second, and no step is lost;
+- the hotend heater turns off at its limit when its updates stop, also after a late one, and a homing move whose renewals stop ends at its limit.
+
+`scripts/check_thr_flashing.py` and `scripts/check_thr_recovery.py` run the transfer tool against captured `46358f30…`, `31f8344d…`, and `a21a3019…` bootloaders with this image:
+
+- Snapshot, transfer, verify, and rescue work with an image shorter than QIDI's, and refuse every other image. The bootloaders compare what they received with the length start named, so this had to be shown.
+- An interrupted transfer ends in the open image or QIDI's wherever it does for the patched image.
+- Armed recovery ends in QIDI's image from an open image changed to hang at its first instruction, fault there, reset in a loop through its watchdog, or run without ever answering serial. Each of those was first run in emulation to show that it does so.
+- That holds at every measured catch time inside the build's startup window, with the bootloader's clock 8% slow to 10% fast, with power lost twice during the recovery, with a dead link, and when the recovery's process dies.
+- A catch that comes too late erases nothing, and the next power-on recovers the board.
 
 The stock configurations of the Max 4, Plus 5, Q2, and Smart 5, without their Box sections, also load in Valve Oil's Klipper and in QIDI's Klipper against the image's data dictionary, with QIDI's compiled `air` and `cs1237` modules. The Q2 run used the Max 4's mainboard dictionary.
 
@@ -109,8 +175,9 @@ The emulator is not the chip. It takes interrupts between short runs of instruct
 ## Risks / Trade-offs
 
 - [The microcontroller may differ from an STM32F103 in a way emulation can't show] → QIDI's image sets up the clock, flash, serial port, and converter with the same register writes, and the hardware tests start with everything that doesn't move or heat.
-- [A failed or interrupted flash leaves the THR without an application] → The same risk, tools, and recovery as today's patched image. The hardware plan proves an SWD way back before the first flash.
-- [The new image is a different size from QIDI's, so a transfer has a different number of packets] → Tasks 2.1 and 2.2 run the transfer and recovery checks with it before any hardware.
+- [A failed or interrupted flash leaves the THR without an application] → The same risk, tools, and recovery as today's patched image.
+- [The open image is written completely and never answers] → Armed recovery, rehearsed on the board with QIDI's and Valve Oil's images before the open image is written.
+- [A real bootloader may not answer a request with a wrong checksum, which was only seen in emulation] → Recovery then erases nothing, and the rehearsal shows it before the open image is on the board.
 - [Load cell noise that QIDI's image tolerates could end homing] → Only 12 unusable readings in a row or a reading at the chip's limit do so. QIDI's image shuts the THR down at that limit.
 - [QIDI may have changed other THR code in ways its dictionary doesn't show] → Emulation compares the parts Klipper uses, and the hardware plan compares every input and output with a baseline from the patched image.
 
@@ -120,19 +187,12 @@ Nothing migrates in this change. A printer changes to the open image, and back, 
 
 ## Open Questions
 
-For the maintainer:
+The maintainer has answered every question so far. These are facts only a board can give:
 
-- Late timers. Report and go on, as QIDI's THR and the prototype do, or shut down, as upstream does?
-- Homing triggers on one reading, as QIDI's does. Asking for two in a row would ignore a single clean but wrong reading, at the cost of 0.8 ms, or 4 µm at 5 mm/s. Is a field case needed first?
-- Whether to go on with a board whose SWD can't be reached, where the bootloader is the only way back.
-- The version string. The touchscreen's notice accepts a THR whose version starts with the one in QIDI's package, which is `02.02.01.08` on four printers and `02.02.01.09` on the Smart 5. One image can start with only one of them, so shipping needs either two builds that differ only in their version or a change to that notice.
-
-Facts only a board can give:
-
-- The exact microcontroller on the Max 4, Plus 5, and Smart 5 THR, its RAM size, and whether its flash can be read through SWD. Two THRs measured here report an STM32F103xE's device ID and 128 KiB of flash.
-- Whether SWD and BOOT0 can be reached on each THR.
+- The exact microcontroller on the Max 4, Plus 5, and Smart 5 THR, and its RAM size. Two THRs measured here report an STM32F103xE's device ID and 128 KiB of flash.
+- Whether a held bootloader answers a request with a wrong checksum as its code does in emulation, and whether an `31f8344d…` board is caught in time. None of the test printers has that build.
 - Whether the load cell's DOUT has a pull-up or pull-down on the board. The prototype turns on the chip's own pull-up so that a missing load cell reads as never ready, and QIDI's turns on a pull-down.
 - What the CS1237 does with DOUT and its configuration when its power dips, and how many readings after a configuration change are unsettled. The prototype drops four.
 - How often garbled readings happen with the new read timing.
 - The trigger's delay after contact and its effect on the Z position, compared with QIDI's image.
-- `mcu_awake`, serial retransmits, and late timers during homing, resonance tests, and long prints.
+- `mcu_awake`, serial retransmits, and late event reports during homing, resonance tests, and long prints.

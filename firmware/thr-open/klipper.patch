@@ -1,3 +1,16 @@
+diff --git a/scripts/buildcommands.py b/scripts/buildcommands.py
+index b35873840..666481733 100644
+--- a/scripts/buildcommands.py
++++ b/scripts/buildcommands.py
+@@ -479,7 +479,7 @@ def git_version():
+     if not os.path.exists('.git'):
+         logging.debug("No '.git' file/directory found")
+         return ""
+-    ver = check_output("git describe --always --tags --long --dirty").strip()
++    ver = check_output("git describe --always --tags --dirty").strip()
+     logging.debug("Got git version: %s" % (repr(ver),))
+     return ver
+ 
 diff --git a/src/Makefile b/src/Makefile
 index 86c7407e6..d99311d50 100644
 --- a/src/Makefile
@@ -33,10 +46,10 @@ index 6d26884df..b03630da4 100644
  }
  
 diff --git a/src/generic/armcm_timer.c b/src/generic/armcm_timer.c
-index ef38680a9..c72383a94 100644
+index ef38680a9..ffaeec7a2 100644
 --- a/src/generic/armcm_timer.c
 +++ b/src/generic/armcm_timer.c
-@@ -135,8 +135,14 @@ timer_dispatch_many(void)
+@@ -135,8 +135,12 @@ timer_dispatch_many(void)
  
          if (unlikely(timer_is_before(tru, now))) {
              // Check if there are too many repeat timers
@@ -45,27 +58,44 @@ index ef38680a9..c72383a94 100644
 +            if (diff < (int32_t)(-timer_from_us(1000))) {
 +                if (!CONFIG_QIDI_THR)
 +                    try_shutdown("Rescheduled timer in the past");
-+                // Report and run late, as QIDI's THR firmware does
-+                output("armcm_timer: timer_dispatch_many(), diff=%i,"
-+                       " compare_time=%i", diff, -timer_from_us(1000));
-+                output("Rescheduled timer in the past");
++                // Run late and report it, as QIDI's THR firmware does
++                qidi_thr_late_timer(-diff, 0);
 +            }
              if (sched_tasks_busy()) {
                  timer_repeat_until = now + TIMER_REPEAT_TICKS;
                  return TIMER_DEFER_REPEAT_TICKS;
 diff --git a/src/sched.c b/src/sched.c
-index 44cce558e..15155af86 100644
+index 44cce558e..ebbb47c35 100644
 --- a/src/sched.c
 +++ b/src/sched.c
-@@ -90,7 +90,7 @@ sched_add_timer(struct timer *add)
+@@ -90,8 +90,13 @@ sched_add_timer(struct timer *add)
      struct timer *tl = SchedStatus.timer_list;
      if (unlikely(timer_is_before(waketime, tl->waketime))) {
          // This timer is before all other scheduled timers
 -        if (timer_is_before(waketime, timer_read_time()))
-+        if (!CONFIG_QIDI_THR && timer_is_before(waketime, timer_read_time()))
-             try_shutdown("Timer too close");
+-            try_shutdown("Timer too close");
++        uint32_t now = timer_read_time();
++        if (timer_is_before(waketime, now)) {
++            if (!CONFIG_QIDI_THR)
++                try_shutdown("Timer too close");
++            // Run late and report it
++            qidi_thr_late_timer(now - waketime, 1);
++        }
          if (tl == &deleted_timer)
              add->next = deleted_timer.next;
+         else
+diff --git a/src/sched.h b/src/sched.h
+index 0a2bdc4bc..049626857 100644
+--- a/src/sched.h
++++ b/src/sched.h
+@@ -27,6 +27,7 @@ struct task_wake {
+ 
+ // sched.c
+ void sched_add_timer(struct timer*);
++void qidi_thr_late_timer(uint32_t ticks, uint_fast8_t added); // qidi_thr.c
+ void sched_del_timer(struct timer *del);
+ unsigned int sched_timer_dispatch(void);
+ void sched_timer_reset(void);
 diff --git a/src/sensor_lis2dw.c b/src/sensor_lis2dw.c
 index 83922003c..29788e606 100644
 --- a/src/sensor_lis2dw.c
