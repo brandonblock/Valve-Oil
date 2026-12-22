@@ -36,7 +36,7 @@ from pathlib import Path
 from . import errors, install_flow, install_screen, printer_disruption, progress, safety, update_folder
 from .progress_screen import ProgressScreen, clock_text as _clock
 from .board_firmware import BoardAdmissionError
-from .errors import (ActivePrintError, InstallerError, OperationCancelled, PrinterStateError, RollbackFailedError,
+from .errors import (ActivePrintError, CommandRunningError, InstallerError, OperationCancelled, PrinterStateError, RollbackFailedError,
                      UnsupportedFirmwareError)
 from .firmware import detect_supported_firmware
 from .naming import REPOSITORY_URL
@@ -513,6 +513,8 @@ class Session:
         heating = {name: target for name, target in targets.items() if target}
         if heating:
             text = "A heater is on. Installing restarts Klipper, and that isn't safe while something is heating."
+        elif isinstance(error, CommandRunningError):
+            text = "The printer is running a command, such as a calibration. Install once it has finished."
         elif error is not None:
             text = "A print is running or paused. Install once it has finished."
         else:

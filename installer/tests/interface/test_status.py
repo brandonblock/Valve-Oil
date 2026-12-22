@@ -674,6 +674,16 @@ class Status(StatusCase):
         objects["heater_generic chamber"] = {"target": 45}
         self.assertEqual(self.codes(body()["update_now"]["blocked_by"]), ["heaters_on"])
         objects["heater_generic chamber"]["target"] = 0
+        # A calibration runs with no print and no heater on.
+        for name, busy, idle in (("idle_timeout", {"state": "Printing"}, {"state": "Ready"}),
+                                 ("manual_probe", {"is_active": True}, {"is_active": False}),
+                                 ("bed_screws", {"is_active": True}, {})):
+            objects[name] = busy
+            with self.subTest(object=name):
+                state = body()
+                self.assertEqual((self.codes(state["update_now"]["blocked_by"]), self.codes(state["uninstall"]["blocked_by"])),
+                                 (["klipper_busy"], ["klipper_busy"]))
+            objects[name] = idle
         # Klipper not ready: Update now waits, Uninstall doesn't, as uninstalling may be what lets Klipper start.
         objects["webhooks"]["state"] = "startup"
         state = body()
@@ -750,14 +760,14 @@ class Status(StatusCase):
 
         self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), [])
         self.assertEqual(queries(), ["/printer/objects/query?print_stats&virtual_sdcard&webhooks&heaters"
-                                     "&mcu=mcu_version&mcu%20THR=mcu_version",
+                                     "&idle_timeout=state&manual_probe=is_active&bed_screws=is_active&mcu=mcu_version&mcu%20THR=mcu_version",
                                      "/printer/objects/query?extruder&heater_bed"])
         objects["heater_bed"]["target"] = 60.0
         self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), ["heaters_on"])
         objects["heater_bed"]["target"] = 0.0
         self.assertEqual(self.codes(self.status()["update_now"]["blocked_by"]), [])
-        both = ("/printer/objects/query?print_stats&virtual_sdcard&webhooks&heaters&mcu=mcu_version"
-                "&mcu%20THR=mcu_version&extruder&heater_bed")
+        both = ("/printer/objects/query?print_stats&virtual_sdcard&webhooks&heaters&idle_timeout=state"
+                "&manual_probe=is_active&bed_screws=is_active&mcu=mcu_version&mcu%20THR=mcu_version&extruder&heater_bed")
         self.assertEqual(queries()[2:], [both, both])
         # A heater Klipper lists anew, or one answered without a target, is asked for on its own, as at the first poll.
         objects["heaters"]["available_heaters"] = ["extruder", "heater_bed", "heater_generic chamber"]

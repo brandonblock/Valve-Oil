@@ -12,7 +12,7 @@ The update check SHALL be scheduled on every installation. Installing a release,
 
 #### Scenario: Enrolled release installation is idle and integrity checked
 - **WHEN** an enrolled updater observes a new release checksum, a published release newer than the installed one, or missing or drifted Valve Oil installation state
-- **THEN** update proceeds only while the printer is idle, with Klipper ready, no print running or paused, and every heater target 0, and after archive integrity and path safety are verified
+- **THEN** update proceeds only while the printer is idle, with Klipper ready, no print running or paused, no command such as a calibration running, no by-hand probe or bed screw adjustment waiting on the operator, and every heater target 0, and after archive integrity and path safety are verified
 - **AND** missing or drifted state runs the current release installer even when its checksum is unchanged
 - **AND** the release is downloaded and unpacked under the installer's cache in the printer user's home, never `/tmp`, and nothing of the download is left once the bundle is in place or the attempt fails
 - **AND** the bundled noninteractive installer performs the change
@@ -345,7 +345,7 @@ The status service SHALL start the installed bundle's uninstall when the operato
 - **AND** it reports the run as the service's one job, so Update now and another uninstall are refused while it runs
 
 #### Scenario: The printer can't be uninstalled now
-- **WHEN** a print is running or paused, a heater has a target, Moonraker can't say, another installer run holds its lock, a QIDI firmware update hasn't finished, a recovery is recorded, or the installer is missing
+- **WHEN** a print is running or paused, a heater has a target, Klipper is running a command such as a calibration, Moonraker can't say, another installer run holds its lock, a QIDI firmware update hasn't finished, a recovery is recorded, or the installer is missing
 - **THEN** the service reports uninstall as unavailable with every reason and refuses the request with them
 - **AND** a Klipper halted on an error doesn't stop it, as the uninstall's own idle check lets one through
 
@@ -445,7 +445,7 @@ On a printer whose THR and mainboard are admitted, a normal install or update SH
 - **AND** the firmware update stays waiting, with the reason, and is tried again at the next install, or at the next update check on a printer with automatic updates on
 
 #### Scenario: The printer is not safe to update
-- **WHEN** a print is running or paused, a heater target is nonzero, free space is short after the cleanup below, the THR or mainboard is not admitted, an earlier board or installer operation needs recovery, or sudo would need a password the detached update cannot ask for
+- **WHEN** a print is running or paused, a heater target is nonzero, Klipper is running a command such as a calibration, free space is short after the cleanup below, the THR or mainboard is not admitted, an earlier board or installer operation needs recovery, or sudo would need a password the detached update cannot ask for
 - **THEN** the firmware update does not start, nothing changes for it, the reason is reported and recorded as waiting work, and Valve Oil is installed or updated for the current firmware
 
 #### Scenario: Free space is short

@@ -8,10 +8,11 @@ import threading
 import unittest
 import urllib.error
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
-from installer.runtime import safety
-from installer.runtime.errors import ActivePrintError, HeaterOnError, PrinterStateError
+from installer.runtime import firmware_update, safety
+from installer.runtime.errors import ActivePrintError, CommandRunningError, HeaterOnError, PrinterStateError
 
 URL = "http://127.0.0.1:7125/printer/objects/query"
 
@@ -105,6 +106,31 @@ class KlipperFallbackTests(unittest.TestCase):
         self.klipper(idle_status(bed_target=60.0))
         with self.assertRaises(HeaterOnError):
             safety.ensure_printer_idle(URL, urlopen=moonraker_silent)
+
+    def test_a_calibration_counts_as_busy(self):
+        """A user's printer updated in the middle of a phase correction calibration, which runs with no print and every
+        heater off."""
+        for name, status in (("idle_timeout", {"state": "Printing"}), ("manual_probe", {"is_active": True}),
+                             ("bed_screws", {"is_active": True})):
+            with self.subTest(object=name):
+                self.klipper({**idle_status(), name: status})
+                with self.assertRaises(CommandRunningError):
+                    safety.ensure_printer_idle(URL, urlopen=moonraker_silent)
+                blockers = firmware_update.printer_blockers(SimpleNamespace(moonraker_url=URL), urlopen=moonraker_silent)
+                self.assertEqual([blocker.code for blocker in blockers], ["klipper_busy"])
+        self.klipper({**idle_status(), "idle_timeout": {"state": "Ready"}, "manual_probe": {"is_active": False},
+                      "bed_screws": {"is_active": False}})
+        self.assertEqual(safety.ensure_printer_idle(URL, urlopen=moonraker_silent), "standby")
+
+    def test_a_move_that_ends_within_the_wait_is_waited_out(self):
+        klipper = self.klipper({**idle_status(), "idle_timeout": {"state": "Printing"}})
+
+        def sleep(_seconds):
+            klipper.status["idle_timeout"]["state"] = "Ready"
+
+        with mock.patch.object(safety.time, "sleep", side_effect=sleep) as slept:
+            self.assertEqual(safety.ensure_printer_idle(URL, urlopen=moonraker_silent, wait_seconds=60.0), "standby")
+        slept.assert_called_once()
 
     def test_a_halted_klipper_answers_for_the_operations_that_repair_it(self):
         self.klipper({}, state="error")

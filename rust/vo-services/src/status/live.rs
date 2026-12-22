@@ -17,11 +17,13 @@ const ANSWER: Duration = Duration::from_secs(2);
 /// The printer-state blockers that hold now, as the installer's checks see them.
 pub const PRINTING: &str = "printing";
 pub const HEATERS_ON: &str = "heaters_on";
+/// Klipper runs a command outside a print, such as a calibration (safety.command_running).
+pub const BUSY: &str = "klipper_busy";
 pub const UNKNOWN: &str = "printer_state_unknown";
 pub const NOT_READY: &str = "klipper_not_ready";
 
-/// The blockers that hold now (`live_printer`): printing (or paused), heaters_on, klipper_not_ready, or
-/// printer_state_unknown, or none; None when Moonraker and Klipper can't be read.
+/// The blockers that hold now (`live_printer`): printing (or paused), heaters_on, klipper_busy,
+/// klipper_not_ready, or printer_state_unknown, or none; None when Moonraker and Klipper can't be read.
 pub type Live = Option<Vec<&'static str>>;
 
 /// Moonraker's HTTP API through one client for the whole service, whose connections are kept open between requests
@@ -184,7 +186,15 @@ pub fn live_printer() -> Live {
 }
 
 fn read_printer() -> Live {
-    const STATE: [&str; 4] = ["print_stats", "virtual_sdcard", "webhooks", "heaters"];
+    const STATE: [&str; 7] = [
+        "print_stats",
+        "virtual_sdcard",
+        "webhooks",
+        "heaters",
+        "idle_timeout=state",
+        "manual_probe=is_active",
+        "bed_screws=is_active",
+    ];
     let remembered = HEATERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     let boards = boards();
     let firmware: Vec<String> = boards.iter().map(|(_, name)| format!("{name}=mcu_version")).collect();
@@ -217,6 +227,11 @@ fn read_printer() -> Live {
     if record(status.get("webhooks")).get("state") != Some(&json!("ready")) {
         return Some(vec![NOT_READY]);
     }
+    let idle = if command_running(&status) {
+        vec![BUSY]
+    } else {
+        Vec::new()
+    };
     let heaters = match record(status.get("heaters")).get("available_heaters") {
         Some(Value::Array(names)) => names,
         _ => return Some(vec![UNKNOWN]),
@@ -232,7 +247,7 @@ fn read_printer() -> Live {
         *HEATERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = names.clone();
     }
     if names.is_empty() {
-        return Some(Vec::new());
+        return Some(idle);
     }
     // The targets from the same answer when it has every heater's, else from a query of their own as before: a heater
     // Klipper didn't list last time, or one it answered without a target.
@@ -256,7 +271,15 @@ fn read_printer() -> Live {
             Some(_) => {}
         }
     }
-    Some(Vec::new())
+    Some(idle)
+}
+
+/// safety.command_running: Klipper runs a command or moves, or one of its by-hand helpers waits on the operator.
+fn command_running(status: &Object) -> bool {
+    let active = |name: &str| record(status.get(name)).get("is_active") == Some(&json!(true));
+    record(status.get("idle_timeout")).get("state") == Some(&json!("Printing"))
+        || active("manual_probe")
+        || active("bed_screws")
 }
 
 /// A number that isn't a bool, NaN, or infinite (`_finite`).

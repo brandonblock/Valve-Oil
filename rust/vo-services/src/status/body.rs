@@ -74,6 +74,7 @@ pub fn live_message(code: &str) -> Option<&'static str> {
     Some(match code {
         live::PRINTING => "a print is running or paused",
         live::HEATERS_ON => "a heater is set to a temperature",
+        live::BUSY => "Klipper is running a command, such as a calibration",
         live::UNKNOWN => "Klipper didn't report whether the printer is idle",
         live::NOT_READY => "Klipper isn't ready; fix the error Fluidd shows, or run the Valve Oil installer",
         _ => return None,
