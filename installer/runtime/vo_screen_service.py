@@ -58,12 +58,10 @@ _BACKLIGHT = ("/bin/sh -c 'for f in /sys/class/backlight/*/brightness; do [ -e \
               "&& chmod g+w \"$f\"; done; exit 0'")
 
 # Started at boot like QIDI's app, and by the touchscreen helper. It starts only while it hasn't fallen back. It runs
-# as qidi with the framebuffer's and touchscreen's groups, off Klipper's CPUs (1 and 2) and behind every other service.
-#
-# CPUWeight= is what puts it behind them. Nice= ranks only the processes of one service here: once any service has a
-# CPUQuota=, systemd shares a CPU between services by weight, 100 for each unless set. With a weight of 10 the VO screen
-# gets the CPU nobody else wants, which following a finger takes, and a tenth of what Moonraker gets when both want it,
-# still enough to show an emergency stop. The quota of one CPU always leaves Moonraker the other of its two.
+# as qidi with the framebuffer's and touchscreen's groups, off Klipper's CPUs (1 and 2). Moonraker's higher weight
+# (service_priority.WEIGHT) gives it a CPU both want first. The VO screen's own weight stays the default: at 10, a tap,
+# Stop's too, took up to 440 ms to show with both of Moonraker's CPUs busy, as while its ffmpeg renders a timelapse. The
+# quota of one CPU leaves Moonraker the other of its two, and following a finger takes over half of one.
 #
 # Its budget is far lower, 1% of a core idle and 2% printing. The program holds its own memory to its budget (10 MB),
 # which is measured (rust/crates/vo-screen/bench/measure.sh). The printers' kernels have no memory cgroup controller,
@@ -91,7 +89,6 @@ RestartSec=3
 RestartPreventExitStatus=78
 Nice=10
 CPUAffinity=0 3
-CPUWeight=10
 CPUQuota=100%
 NoNewPrivileges=yes
 ProtectSystem=strict

@@ -237,7 +237,11 @@ The VO screen SHALL run with lower priority than the print-critical services, of
 
 #### Scenario: Moonraker and the VO screen want the same CPU
 - **WHEN** Moonraker and the VO screen are both busy on one CPU
-- **THEN** Moonraker gets about ten times as much of it as the VO screen, which still answers a touch
+- **THEN** Moonraker gets about three times as much of it as the VO screen
+
+#### Scenario: Tap while a timelapse renders
+- **WHEN** an operator taps the VO screen while the ffmpeg Moonraker started keeps both of Moonraker's CPUs busy
+- **THEN** the tap shows about as soon as with equal shares, rather than waiting for the render
 
 #### Scenario: Memory without a unit limit
 - **WHEN** the VO screen runs on a supported printer, whose kernel has no memory cgroup controller to enforce a unit's memory limit

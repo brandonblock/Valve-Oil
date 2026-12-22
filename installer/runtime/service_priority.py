@@ -22,6 +22,7 @@ QIDICLIENT_OPERATION = "qidiclient_priority"
 NGINX_OPERATION = "nginx_priority"
 CROWSNEST_OPERATION = "crowsnest_priority"
 ALGO_APP_OPERATION = "algo_app_priority"
+USER_SLICE_OPERATION = "user_slice_priority"
 SERVICES = {
     KLIPPER_OPERATION: "klipper.service",
     MOONRAKER_OPERATION: "moonraker.service",
@@ -30,6 +31,8 @@ SERVICES = {
     # ustreamer, the camera stream, runs under crowsnest.
     CROWSNEST_OPERATION: "crowsnest.service",
     ALGO_APP_OPERATION: "algo_app.service",
+    # Everything an SSH login runs, sudo included.
+    USER_SLICE_OPERATION: "user.slice",
 }
 NICE = {
     KLIPPER_OPERATION: -10,
@@ -38,6 +41,20 @@ NICE = {
     NGINX_OPERATION: 1,
     CROWSNEST_OPERATION: 2,
     ALGO_APP_OPERATION: 19,
+}
+# Nice= ranks only the processes of one service: Moonraker above the ffmpeg it starts, for example. Once any service has
+# a CPUQuota=, as Valve Oil's have, systemd shares a CPU between services by weight instead, 100 for each unless set. A
+# service at nice 10 then took half of a CPU from one at nice 0 (Smart 5). These are about the shares the nice values
+# mean. A higher weight for Moonraker slows the touchscreen while Moonraker's ffmpeg renders a timelapse: with both of
+# its CPUs busy, a tap took a median 28 ms and at worst 62 ms to show at 300, 50 ms and 112 ms at 500, and 74 ms and
+# 184 ms at 1000, against 29 to 33 ms and 68 to 81 ms before.
+#
+# What SSH logins run is a slice of its own beside all the services together, so without a low weight one command took
+# half of a CPU from Klipper whatever Klipper's weight.
+WEIGHT = {
+    KLIPPER_OPERATION: 1000,
+    MOONRAKER_OPERATION: 300,
+    USER_SLICE_OPERATION: 10,
 }
 CPU_AFFINITY = {
     KLIPPER_OPERATION: "1 2",
@@ -53,8 +70,10 @@ ENVIRONMENT = {
     MOONRAKER_OPERATION: ("MALLOC_ARENA_MAX=2", "MALLOC_TRIM_THRESHOLD_=65536"),
 }
 # Settings apply when the service starts. Restarting algo_app would start it, and Valve Oil keeps it off, so they
-# apply only if something starts it again; they match QIDI's unit anyway. The camera may be missing, so its restart can fail.
-RESTART = {operation: service for operation, service in SERVICES.items() if operation != ALGO_APP_OPERATION}
+# apply only if something starts it again; they match QIDI's unit anyway. The slice's weight applies with the daemon-reload.
+# The camera may be missing, so its restart can fail.
+RESTART = {operation: service for operation, service in SERVICES.items()
+           if operation not in (ALGO_APP_OPERATION, USER_SLICE_OPERATION)}
 OPTIONAL_RESTART = frozenset({CROWSNEST_OPERATION})
 FILES = {operation: f"/etc/systemd/system/{service}.d/vo-priority.conf" for operation, service in SERVICES.items()}
 # Package-created files start with a marker line so later package versions replace earlier ones.
@@ -73,6 +92,13 @@ MEMORY = {
 
 
 def content(operation: str) -> str:
+    if operation == USER_SLICE_OPERATION:
+        return MARKER + f"""\
+# Puts what SSH logins run behind the printer's services. Installed by Valve Oil.
+[Slice]
+CPUWeight={WEIGHT[operation]}
+"""
+    weight = f"CPUWeight={WEIGHT[operation]}\n" if operation in WEIGHT else ""
     affinity = f"CPUAffinity={CPU_AFFINITY[operation]}\n" if operation in CPU_AFFINITY else ""
     environment = "".join(f'Environment="{setting}"\n' for setting in ENVIRONMENT.get(operation, ()))
     memory = "".join(f"{setting}\n" for setting in MEMORY.get(operation, ()))
@@ -80,7 +106,7 @@ def content(operation: str) -> str:
 # Sets this service's CPU priority and CPUs. Installed by Valve Oil.
 [Service]
 Nice={NICE[operation]}
-{affinity}{environment}{memory}"""
+{weight}{affinity}{environment}{memory}"""
 
 
 def patch_dropin(operation: str) -> Callable[[str], str]:

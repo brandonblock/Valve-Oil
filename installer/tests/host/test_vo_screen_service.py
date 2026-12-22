@@ -566,9 +566,8 @@ class UnitTests(unittest.TestCase):
         self.assertIn(f"ConditionPathExists={vo_services.PROGRAM_FILE}\n", unit)
         self.assertIn(VO, vo_services.UNITS)
         self.assertIn(vo_screen_service.UNIT_OPERATION, vo_screen_service.NEEDS_PROGRAM)
-        for line in ("User=qidi", "SupplementaryGroups=video input", "Nice=10", "CPUAffinity=0 3", "CPUWeight=10",
-                     "CPUQuota=100%", "NoNewPrivileges=yes", "ProtectSystem=strict",
-                     "ProtectHome=read-only", "PrivateTmp=yes"):
+        for line in ("User=qidi", "SupplementaryGroups=video input", "Nice=10", "CPUAffinity=0 3", "CPUQuota=100%",
+                     "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=read-only", "PrivateTmp=yes"):
             self.assertIn(line + "\n", unit)
         self.assertNotIn("WorkingDirectory", unit)
         # The backlight gets the video group before each start, as the udev rule gives it at boot.

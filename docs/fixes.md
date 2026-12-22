@@ -28,7 +28,7 @@ When reporting a slip, a stall, or a homing timeout, include the `vo_klipper_hea
 
 ## Klipper sharing the CPU with the touchscreen
 
-QIDI runs Klipper, Moonraker, and the touchscreen app at the same priority, so a busy touchscreen or Moonraker could delay Klipper. Klipper now gets the CPU first, then Moonraker, then the touchscreen app. The VO screen uses CPU the other services leave free, and when it and Moonraker both want a CPU, Moonraker gets about ten times as much. Each service also starts on the CPUs QIDI meant for it and stays there, instead of QIDI's script moving them back every 35 seconds.
+QIDI runs Klipper, Moonraker, and the touchscreen app at the same priority, so a busy touchscreen or Moonraker could delay Klipper. Klipper now gets the CPU first, then Moonraker, then the touchscreen app. When two services want the same CPU, Klipper gets ten times another service's share and Moonraker three times. Commands you run over SSH come after all of them. Each service also starts on the CPUs QIDI meant for it and stays there, instead of QIDI's script moving them back every 35 seconds.
 
 Klipper has CPUs 1 and 2 to itself. The hourly update check runs on the other two at low priority, and the storage, Wi-Fi, and network interrupts stay there too. On the Smart 5 the mainboard's serial port interrupt goes to CPU 1, beside the toolhead's on CPU 2, instead of sharing CPU 0 with the touchscreen and the camera. A timelapse video and the reading of an uploaded file's details run below Moonraker's priority, so Fluidd, Valve Oil UI, and the VO screen keep answering while they run.
 

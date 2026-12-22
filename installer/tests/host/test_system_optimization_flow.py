@@ -285,6 +285,13 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             # Klipper gets the CPU before Moonraker, and both before the touchscreen app, each on its own CPUs.
             for operation, dropin in service_priority.FILES.items():
                 text = (system_root / dropin.lstrip("/")).read_text(encoding="utf-8")
+                if operation in service_priority.WEIGHT:
+                    self.assertIn(f"CPUWeight={service_priority.WEIGHT[operation]}\n", text)
+                if operation == service_priority.USER_SLICE_OPERATION:
+                    # What SSH logins run is behind every service. A slice has no nice value and isn't restarted.
+                    self.assertIn("[Slice]\n", text)
+                    self.assertNotIn(service_priority.SERVICES[operation], service_events)
+                    continue
                 self.assertIn(f"Nice={service_priority.NICE[operation]}\n", text)
                 if operation in service_priority.CPU_AFFINITY:
                     self.assertIn(f"CPUAffinity={service_priority.CPU_AFFINITY[operation]}\n", text)
