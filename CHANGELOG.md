@@ -1,5 +1,7 @@
 # Changelog
 
+## 26.12.22.1
+
 ## 26.12.21.1
 - Valve Oil UI and the VO screen are now in French too. Pick **Français** in Valve Oil UI's **Settings → General → Language** or the VO screen's **Settings → Screen → Language**.
 - You can now schedule a print to start later, such as overnight. Choose **Later** in Valve Oil UI's print dialog or the VO screen's print options and pick a date and time up to 7 days ahead. The print starts at that time with the slots, mesh, and polar cooler you chose, and still does after a Klipper restart or a power cut. Home shows it with **Cancel schedule**. It doesn't start if another print starts first or the printer is off at its time, and Home then says why. See [Schedule a print](docs/print-start.md#schedule-a-print) and [issue #850](https://github.com/thelegendtubaguy/valve-oil/issues/850).
