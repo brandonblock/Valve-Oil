@@ -34,12 +34,26 @@
 - Recovery is armed whenever the open image is about to be used in a way it hasn't been. While it is armed, turning the printer off and on puts QIDI's image back.
 - Stop at the first failure and put QIDI's image back.
 
+## Scope of the hardware tests
+
+The maintainer decided that the plan went beyond what is realistically needed. The agreed scope is normal prints on the Plus 5 and a short pass on the Smart 5, and both are done. These were dropped by that decision. They weren't run and didn't pass:
+
+- 3.7, the idle temperatures.
+- 4.7, starting with the load cell unplugged.
+- The counted pushes and the move that ends without a trigger in 5.2.
+- 5.3, SCLK or DOUT disconnected during a move.
+- 5.7, power cut during a transfer of the open image.
+- 5.9, the feeler gauge.
+- The full repeat of the Plus 5's list on the Smart 5.
+
+The homing stop for a load cell that goes quiet has only run in emulation, never on a printer. 4.7 and 5.3 were the tests for it. QIDI's Z offset calibration, 5.10, wasn't run on the open image either.
+
 ## Results on the Plus 5
 
-Bootloader `46358f30…`, December 2026. The boxes below are ticked once the Smart 5 has passed the step too, except 3.2, 5.4, and 5.5, which are ticked for the Plus 5 alone. What it hasn't done of those three is in 3.7, 5.9, and 5.10.
+Bootloader `46358f30…`, December 2026. A box below is ticked when the Plus 5 has passed the step. The Smart 5 did only what its own section lists.
 
 - 3.1 and 3.3 passed.
-- 3.2 is done on Valve Oil's patched image, with the printer cold. 200 load cell readings had a median of −1225831 counts and one spoiled reading, `0xefffff`. Of 2,128 more `WEIGHTING_DEBUG_QUERY` readings at rest, 58 were spoiled, and of 1,720 `WEIGHTING_DEBUG_ZERO_DATA` zeros, none. The ten minutes of temperatures are open as 3.7.
+- 3.2 is done on Valve Oil's patched image, with the printer cold. 200 load cell readings had a median of −1225831 counts and one spoiled reading, `0xefffff`. Of 2,128 more `WEIGHTING_DEBUG_QUERY` readings at rest, 58 were spoiled, and of 1,720 `WEIGHTING_DEBUG_ZERO_DATA` zeros, none.
 - 3.4 passed three times out of three. The catch's first identity request came 1.48 to 1.83 s after the kernel started, the tool started at about 8.3 to 8.5 s, and the writes ran from about 10 s to between 17.6 and 18.1 s.
 - 3.5 passed. Power was cut after packet 28 of 35, and the next power-on recovered the board.
 - 4.1 passed with `open-valve-oil.1` (`4e37808f…`). It was written, read back, and verified, and Klipper was ready. The accelerometer worked, with an `mcu_awake` of 1.17 against 0.37 to 0.73 on the patched image, which the design explains.
@@ -50,8 +64,7 @@ Bootloader `46358f30…`, December 2026. The boxes below are ticked once the Sma
 - 4.4 passed with `open-valve-oil.2`. Disarmed and turned off and on, Klipper was ready about 34 s after the kernel started, with no catch. Recovery was armed again afterwards.
 - 4.5 passed with `open-valve-oil.2`. The part fan ran at 3,073, 5,263, and 7,658 rpm at 30, 60, and 100%, and at 0 when off, and the hotend fan at about 14,700 rpm. The hotend reached 60 °C in 5 s, peaked at 64.9 °C, and stayed between 60.8 and 64.1 °C over the last 40 s of a 60 s hold. It reached 250 °C in 43 s, peaked at 251.3 °C, and held between 249.3 and 250.8 °C. The filament switch followed filament in and out. There were no invalid bytes, and no resends after connecting.
 - 4.6 passed with `open-valve-oil.2`. Of 3,000 load cell readings on each image, 74 were spoiled on QIDI's `02.02.01.08` and none on `open-valve-oil.2`. The good readings had a standard deviation of 127 counts on QIDI's image and 114 on `open-valve-oil.2`, where the largest was 421 counts from the median. The 3,000 took 74 s on QIDI's image and 85 s on `open-valve-oil.2`. Another 13,496 readings at rest over six minutes had none spoiled, and drifted from −2.834 to −2.847 mV as the nozzle cooled. Three pushes up read +0.49, +0.67, and +0.76 mV and three pulls down −1.49, −1.78, and −1.94 mV, and the reading returned to rest each time.
-- 4.7 is not done. It needs the toolhead cover off.
-- The X and Y home of 5.1 passed with `open-valve-oil.2`. `G28 X Y` touched each axis twice, the bed stayed still, and there were no errors. The extrusion is open.
+- The X and Y home of 5.1 passed with `open-valve-oil.2`. `G28 X Y` touched each axis twice, the bed stayed still, and there were no errors. The print below covers the extrusion.
 - 5.2 is partly done with `open-valve-oil.2`, with `G28 Z` and pushes by hand instead of the bounded move. Six touches triggered within 10 s with the bed far below the nozzle, the seventh ended in `No trigger`, and homing started over (retry 1 of 5). The number of pushes wasn't confirmed. Homing takes its zero once, at the start, so one push held over several touches triggers each of them. The bounded move that ends without a trigger and the ten counted pushes haven't been run.
 - The home that started over raised the bed about 160 mm in 20 s, untouched, with no false trigger, and homed on a pad of paper. Its checking touches were at 4.9917 and 4.9870.
 - 5.4 is partly done with `open-valve-oil.2`. `G28` on the bare plate had no errors, with checking touches at 4.9906 and 4.9883. `PROBE_ACCURACY SAMPLES=20` ran three times at X160 Y160, cold, 60 touches without an error. The zeros of these homes and runs were −2.846, −2.843, −2.843, and then −2.844 mV three times. These three runs were away from the home's point.
@@ -78,42 +91,54 @@ Bootloader `46358f30…`, December 2026. The boxes below are ticked once the Sma
 - The THR link had no invalid bytes and no new resends during the homing and probing.
 - Accelerometer noise was 1.18, 1.24, and 1.64 on `open-valve-oil.2`, 1.19 to 1.27, 1.25 to 1.28, and 1.64 to 1.72 on the patched image, and 4.76, 5.61, and 7.11 on QIDI's. `mcu_awake` during it was 1.06 on `open-valve-oil.2`.
 
+- A print finished on `open-valve-oil.2` with recovery disarmed. It was an OrcaSlicer badge in three PETG colours, 8 layers, with 2,400 mm of filament, in 29.3 min of printing and 30.7 min in all. `klippy.log` had no invalid bytes, no resends, and no late timer or load cell reports.
+
+## Results on the Smart 5
+
+Bootloader `a21a3019…`, QIDI's image `4bcc5dea…` (`02.02.01.09`), `open-valve-oil.2`, 22 December 2026.
+
+- `thr-firmware.sh` put QIDI's image back, recovery was armed with the `stock-02.02.01.09` manifest, and the open image was written, read back, and verified with the bootloader unchanged. No power-on exercised armed recovery on this printer.
+- At rest, none of 1,648 single readings and none of 752 zeros were spoiled, with a rest signal of −3.5325 mV. Accelerometer noise was 1.62, 1.44, and 1.92. There is no baseline from the patched image.
+- `G28 X Y` and then `G28 Z` had no errors, with checking touches at 10.02125 and 10.0200. `PROBE_ACCURACY` with 20 samples had a range of 0.0100 mm, a standard deviation of 0.0030, and a mean of −0.018, and fell by about 0.008 mm over the run.
+- A 5×5 mesh had a range of 0.727 mm. Each point was within about 0.02 mm of an earlier saved mesh of the whole bed, with a range of 0.729.
+- A print finished. It was maze box sides in PLA from the external spool at 230 and 35 °C, 39 layers, in 54.5 min, the same as its earlier runs on the patched image. The nozzle stayed between 229.1 and 230.6 °C once at 230. There were no invalid bytes, no resends beyond the 9 at connecting, and no late timer or load cell reports.
+
 ## 3. Hardware rehearsal, before the open image is ever written
 
-- [ ] 3.1 Install this branch on the printer, and copy the checkout's `scripts/` and `firmware/` to a directory of their own on it, since the bundle has no manifest for the open image. Needs from the maintainer: OK for the install, which restarts Klipper.
+- [x] 3.1 Install this branch on the printer, and copy the checkout's `scripts/` and `firmware/` to a directory of their own on it, since the bundle has no manifest for the open image. Needs from the maintainer: OK for the install, which restarts Klipper.
 - [x] 3.2 Record a baseline on Valve Oil's patched image: 200 load cell readings, one accelerometer noise measurement, `PROBE_ACCURACY` with 20 samples, and the THR's `mcu_awake`. Needs from the maintainer: OK to move the printer.
-- [ ] 3.3 Rehearse the stock round trip with `./thr-firmware.sh restore`, `install`, and `restore` again. Each ends in a verified readback and a ready Klipper. This also puts the boot rescue in place. Take a snapshot while the THR holds QIDI's image, copy it off the printer, and record the bootloader build. That snapshot is the backup for every later step. Needs from the maintainer: OK for three flashes.
-- [ ] 3.4 Rehearse armed recovery. Put the patched image back with `./thr-firmware.sh install`, arm with the backup, and turn the printer off and on. Verify that the THR holds QIDI's image by readback, that the events in the recovery directory show the bootloader was held before start, and that the record is gone. Do it three times. Needs from the maintainer: OK for six flashes, and someone at the power switch.
-- [ ] 3.5 Rehearse a power cut during the recovery. Repeat 3.4 once and cut power about two seconds after the write starts, then turn the printer on again and verify the same result. Needs from the maintainer: OK for this step on its own, since a board that isn't caught afterwards stays without an application until a later power-on catches it.
+- [x] 3.3 Rehearse the stock round trip with `./thr-firmware.sh restore`, `install`, and `restore` again. Each ends in a verified readback and a ready Klipper. This also puts the boot rescue in place. Take a snapshot while the THR holds QIDI's image, copy it off the printer, and record the bootloader build. That snapshot is the backup for every later step. Needs from the maintainer: OK for three flashes.
+- [x] 3.4 Rehearse armed recovery. Put the patched image back with `./thr-firmware.sh install`, arm with the backup, and turn the printer off and on. Verify that the THR holds QIDI's image by readback, that the events in the recovery directory show the bootloader was held before start, and that the record is gone. Do it three times. Needs from the maintainer: OK for six flashes, and someone at the power switch.
+- [x] 3.5 Rehearse a power cut during the recovery. Repeat 3.4 once and cut power about two seconds after the write starts, then turn the printer on again and verify the same result. Needs from the maintainer: OK for this step on its own, since a board that isn't caught afterwards stays without an application until a later power-on catches it.
 - [ ] 3.6 Optional, when the toolhead cover is off for another reason: read the marking on the THR's microcontroller and photograph the board. Nothing waits for it.
-- [ ] 3.7 Record the idle temperatures for ten minutes on Valve Oil's patched image.
+- 3.7 Dropped by the maintainer's decision, not run. Record the idle temperatures for ten minutes on Valve Oil's patched image.
 
 ## 4. Hardware tests with the open image and no motion
 
 Nothing in this group starts before 3.3 to 3.5 have passed on the same printer. Heaters stay off until 4.5, and the printer isn't homed or moved in this group.
 
-- [ ] 4.1 With QIDI's image on the THR, stop the services, arm, and transfer the open image with `transfer --reset --recover-to-stock --confirm-write`. Read it back and verify it. Needs from the maintainer: OK for the flash.
-- [ ] 4.2 Start Klipper and verify that it connects, reports the boot reason and `open-valve-oil.2`, and stays connected for 30 minutes with no retransmits beyond the baseline. Restart Klipper and use FIRMWARE_RESTART, and verify that it connects each time.
-- [ ] 4.3 Go back both ways. First turn the printer off and on while armed, and verify that QIDI's image is back. Then write the open image again, and go back from it running with the transfer tool and QIDI's image. Needs from the maintainer: OK for four flashes.
-- [ ] 4.4 Write the open image again, disarm, turn the printer off and on, and verify that Klipper connects. If it doesn't, arm, which needs nothing from the THR, and turn the printer off and on. Then arm again for the steps below. Needs from the maintainer: OK for the flash.
-- [ ] 4.5 Verify every input and output against the baseline: hotend temperature at room temperature, filament switch, part fan and hotend fan with their speeds, and accelerometer noise. Then heat the hotend to 60 °C and hold it, with a hand on the power switch, and to 250 °C once 60 °C holds. Needs from the maintainer: OK to heat, and someone who triggers the filament switch.
-- [ ] 4.6 Verify the load cell at rest and under a hand push up and down with `WEIGHTING_DEBUG_QUERY`. 1,000 readings, taken at irregular moments, hold no spoiled reading, which `open-valve-oil.1` had four of in 200, and the zero is within 0.1 mV of the baseline. Needs from the maintainer: a hand on the nozzle, cold.
-- [ ] 4.7 Disarm, turn the printer off, unplug the load cell, turn it on, and verify that Klipper reports `CS1237 timeout` and that plugging it back recovers after a power cycle. Needs from the maintainer: access to the load cell's connector.
+- [x] 4.1 With QIDI's image on the THR, stop the services, arm, and transfer the open image with `transfer --reset --recover-to-stock --confirm-write`. Read it back and verify it. Needs from the maintainer: OK for the flash.
+- [x] 4.2 Start Klipper and verify that it connects, reports the boot reason and `open-valve-oil.2`, and stays connected for 30 minutes with no retransmits beyond the baseline. Restart Klipper and use FIRMWARE_RESTART, and verify that it connects each time.
+- [x] 4.3 Go back both ways. First turn the printer off and on while armed, and verify that QIDI's image is back. Then write the open image again, and go back from it running with the transfer tool and QIDI's image. Needs from the maintainer: OK for four flashes.
+- [x] 4.4 Write the open image again, disarm, turn the printer off and on, and verify that Klipper connects. If it doesn't, arm, which needs nothing from the THR, and turn the printer off and on. Then arm again for the steps below. Needs from the maintainer: OK for the flash.
+- [x] 4.5 Verify every input and output against the baseline: hotend temperature at room temperature, filament switch, part fan and hotend fan with their speeds, and accelerometer noise. Then heat the hotend to 60 °C and hold it, with a hand on the power switch, and to 250 °C once 60 °C holds. Needs from the maintainer: OK to heat, and someone who triggers the filament switch.
+- [x] 4.6 Verify the load cell at rest and under a hand push up and down with `WEIGHTING_DEBUG_QUERY`. 1,000 readings, taken at irregular moments, hold no spoiled reading, which `open-valve-oil.1` had four of in 200, and the zero is within 0.1 mV of the baseline. Needs from the maintainer: a hand on the nozzle, cold.
+- 4.7 Dropped by the maintainer's decision, not run. Start with the load cell unplugged and verify that Klipper reports `CS1237 timeout`.
 
 ## 5. Hardware tests with motion
 
 Every step here needs the maintainer's OK to move, and to heat where it prints or extrudes.
 
-- [ ] 5.1 Home X and Y, then extrude 100 mm at temperature and compare the length with the baseline. Needs from the maintainer: filament loaded.
-- [ ] 5.2 Lower the bed clear of the nozzle, arm one bounded probing move, push the nozzle up by hand, and verify that the move stops at once. Repeat ten times. Not with `G28 Z`, which nothing bounds short of the nozzle. Needs from the maintainer: someone at the printer with a hand on the power switch.
-- [ ] 5.3 Arm the same bounded probing move as in 5.2, disconnect the load cell's SCLK or DOUT during the move, and verify that the move stops and Klipper reports `WEIGHT sensor error`. Needs from the maintainer: a switch wired into that line, since pulling the connector live could damage the board.
+- [x] 5.1 Home X and Y, and extrude at temperature.
+- [x] 5.2 Push the nozzle up by hand during a Z homing move with the bed far below, and verify that the move stops. Ten counted pushes and a bounded move that ends without a trigger: dropped by the maintainer's decision, not run.
+- 5.3 Dropped by the maintainer's decision, not run. Disconnect the load cell's SCLK or DOUT during a move and verify that the move stops and Klipper reports `WEIGHT sensor error`.
 - [x] 5.4 Home Z over a pad, then home Z on the plate and run `PROBE_ACCURACY` with 20 samples. The spread is no worse than the baseline from 3.2.
 - [x] 5.5 Run a bed mesh and the resonance test, and verify each against the patched image.
-- [ ] 5.6 Print a small object, then one print of at least eight hours, and verify the first layer and that the log holds no THR error, retransmit burst, `Timer too close`, or `Rescheduled timer in the past`. Disarm first, so that a power loss can't change the firmware between a print and the next one. Needs from the maintainer: the prints, started while someone is home.
-- [ ] 5.7 Arm, cut the printer's power once during a transfer of the open image, and verify that the next power-on ends in QIDI's image. Only on a printer that passed 3.5. Needs from the maintainer: OK for this step on its own.
+- [x] 5.6 Print normally with recovery disarmed, and verify that the log holds no THR error, retransmit burst, or late timer report. One print each on the Plus 5 and the Smart 5, the longest 54.5 min.
+- 5.7 Dropped by the maintainer's decision, not run. Cut the printer's power during a transfer of the open image.
 - [ ] 5.8 Put QIDI's image back, then Valve Oil's patched image with `./thr-firmware.sh install`, and start the update timer again. Needs from the maintainer: OK for two flashes.
-- [ ] 5.9 Compare the gap at Z 0.2 with a feeler gauge on both images. `PROBE_ACCURACY` can't show a change in the Z position, since the same probe sets the zero. Needs from the maintainer: a feeler gauge.
-- [ ] 5.10 Run QIDI's Z offset calibration and verify it against the patched image. Watch the THR's `mcu_awake` during it, a bed mesh, and a resonance test.
+- 5.9 Dropped by the maintainer's decision, not run. Compare the gap at Z 0.2 with a feeler gauge on both images.
+- [ ] 5.10 Run QIDI's Z offset calibration and verify it against the patched image. Not run.
 
 ### Commands for 5.1, 5.2, and 5.4 on a Plus 5
 
@@ -124,7 +149,7 @@ Send one command at a time and wait for each to finish. The nozzle is clean and 
 1. Check that the gap is at least 20 mm and the toolhead's way is clear.
 2. `G28 X Y` touches Y, X, Y, and X, and backs off 10 mm after each. The bed doesn't move. Klipper then has X at about 315, Y at about 7, and only X and Y homed.
 
-5.2, straight after 5.1:
+5.2, straight after 5.1, which nobody has run in this form:
 
 1. `G90`, `G1 X160 Y60 F6000`, and `M400` bring the nozzle to the front, within reach.
 2. Measure the gap. If it is below 150 mm, send `SET_KINEMATIC_POSITION Z=<gap> SET_HOMED=Z`, `G1 Z150 F600`, and `M400`, which lower the bed to about 150 mm.

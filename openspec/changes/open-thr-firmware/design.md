@@ -83,7 +83,7 @@ QIDI's commands wait for the chip in a loop. In the new module a command records
 - The zero is the median of nine readings. QIDI's takes ten and uses the last, so one garbled reading becomes the zero for the whole probe.
 - A reading counts only when DOUT was seen high and then low just before it, and the read ended with DOUT high (see "A reading counts only right after the chip has it").
 - A reading whose status bits say the chip and the board were out of step is dropped, as is one read too late.
-- No reading for 10 ms, a reading at the chip's limit, a configuration the chip didn't keep, or homing before any zero ends homing with the error reason. QIDI's image stores that reason and never uses it. At 1,280 readings a second, 10 ms is 12 readings in a row. It is 0.1 mm of travel at the 10 mm/s of the first Z homing move and 0.05 mm at the 5 mm/s of a probe. A chip that lost power for a moment falls back to 10 readings a second and is caught the same way.
+- No reading for 10 ms, a reading at the chip's limit, a configuration the chip didn't keep, or homing before any zero ends homing with the error reason. QIDI's image stores that reason and never uses it. At 1,280 readings a second, 10 ms is 12 readings in a row. It is 0.1 mm of travel at the 10 mm/s of the first Z homing move and 0.05 mm at the 5 mm/s of a probe. A chip that lost power for a moment falls back to 10 readings a second and is caught the same way. This stop has only run in emulation. The maintainer dropped the printer tests that would take the load cell away.
 - A reading asked for before there has been one waits for it. QIDI's replies with no data, which QIDI's Klipper module turns into an internal error.
 - Homing triggers on one reading, as QIDI's does. The maintainer decided to keep that.
 - The homing filter argument is accepted and not applied. QIDI's image skips its filter for every reading below 1 mV, and every field reading at rest is negative.
@@ -197,7 +197,9 @@ Upstream's drivers for displays and other sensors are in the image too. Leaving 
 
 The stock configurations of the Max 4, Plus 5, Q2, and Smart 5, without their Box sections, also load in Valve Oil's Klipper and in QIDI's Klipper against the image's data dictionary, with QIDI's compiled `air` and `cs1237` modules. The Q2 run used the Max 4's mainboard dictionary.
 
-A Plus 5 with the `46358f30…` bootloader has been through the stock round trip, armed recovery three times, and a power cut during the recovery, which the next power-on finished. It ran `open-valve-oil.1` and `open-valve-oil.2` with Klipper connected and the accelerometer working, and `open-valve-oil.2` gave 3,000 load cell readings with none spoiled. `tasks.md` has the results.
+A Plus 5 with the `46358f30…` bootloader has been through the stock round trip, armed recovery three times, and a power cut during the recovery, which the next power-on finished. It ran `open-valve-oil.1` and `open-valve-oil.2` with Klipper connected and the accelerometer working, and `open-valve-oil.2` gave 3,000 load cell readings with none spoiled. It then homed, probed, and measured a mesh and resonances like Valve Oil's patched image, and finished a three-colour print. A Smart 5 with the `a21a3019…` bootloader ran the same image through a short pass and a 54.5 min print. No Max 4, Q2, or Q2C has run it, nor any board with the `31f8344d…` or `0302f39c…` bootloader. `tasks.md` has the results.
+
+The homing stop for a load cell that goes quiet has only run in emulation, never on a printer. The maintainer dropped the tests with an unplugged load cell and a line disconnected during a move, along with a power cut during a transfer of the open image. QIDI's Z offset calibration hasn't been run on it either.
 
 The emulator is not the chip. It takes interrupts between short runs of instructions, has no real bus timing or electrical behavior, and its CS1237 follows the datasheet and the exchanges QIDI's image makes.
 

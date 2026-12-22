@@ -1,6 +1,6 @@
 # Open THR firmware prototype
 
-**Don't flash this. It has only started its hardware tests, and Valve Oil's installer doesn't bundle, offer, or accept it.** The THR firmware Valve Oil installs is QIDI's image with the fixes in [`firmware/README.md`](../README.md).
+**Don't flash this. It has only run on one Plus 5 and one Smart 5, and Valve Oil's installer doesn't bundle, offer, or accept it.** The THR firmware Valve Oil installs is QIDI's image with the fixes in [`firmware/README.md`](../README.md).
 
 This builds a toolhead board (THR) firmware from Klipper's source instead of patching QIDI's image. One image is meant for every supported printer, with either Valve Oil's Klipper or QIDI's. The design, what is proved, and the hardware test plan are in [`openspec/changes/open-thr-firmware/`](../../openspec/changes/open-thr-firmware/design.md).
 
