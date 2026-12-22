@@ -194,7 +194,7 @@ The two do the same thing. Only their placeholder syntax differs. On a Q2C, use 
 
 Run the install command again, or press **Update now** in the **Valve Oil** section of Fluidd's Settings or on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen. Updates keep your settings. Both places show the installed release, the QIDI firmware, each board's firmware, and what's waiting. While something is waiting, a printer warning says so and what installs it.
 
-The installer won't install, update, or uninstall while a print is running or paused, or while any heater, including the chamber and the Box dryers, has a target. It says `Cannot continue while a heater is on.` Turn the heaters off and run it again.
+The installer won't install, update, or uninstall while a print is running or paused, or while any heater, including the chamber and the Box dryers, has a target. It says `Cannot continue while a heater is on.` Turn the heaters off and run it again. The same goes while Klipper is running a command, such as a calibration, and it then says `Cannot continue while Klipper is running a command, such as a calibration.`
 
 ### QIDI firmware updates
 
@@ -223,7 +223,7 @@ On an older firmware listed there, any install or update, automatic ones include
 
 Valve Oil's own changes aren't counted as yours, and the install that follows sets them again for the new firmware. The update's result lists what it put back, and names what it didn't, with the [backup](troubleshooting.md#restore-a-backup)'s path. It doesn't put back a section or option you removed from QIDI's files, a change to a section the new firmware's file doesn't have, or your edits to QIDI files that aren't Klipper or Moonraker config.
 
-**If it doesn't start,** it says `The firmware update did not start:` and why, then `Nothing was changed; it is tried again at the next install or update check.`, and Valve Oil installs for the current firmware as usual. On a Max 4 with `01.01.06.03` to `01.01.06.05`, where [Valve Oil's Klipper](klipper.md) doesn't run, nothing is installed instead. It won't start while a print is running or paused, a heater is on, or a board needs recovery, or without enough free space (about 2.1 GB on the Max 4). When space is short, it first clears files the printer doesn't need, such as old rotated logs and download caches, but never your prints or timelapses. See [The firmware update didn't start](troubleshooting.md#the-firmware-update-didnt-start).
+**If it doesn't start,** it says `The firmware update did not start:` and why, then `Nothing was changed; it is tried again at the next install or update check.`, and Valve Oil installs for the current firmware as usual. On a Max 4 with `01.01.06.03` to `01.01.06.05`, where [Valve Oil's Klipper](klipper.md) doesn't run, nothing is installed instead. It won't start while a print is running or paused, a heater is on, Klipper is running a command such as a calibration, or a board needs recovery, or without enough free space (about 2.1 GB on the Max 4). When space is short, it first clears files the printer doesn't need, such as old rotated logs and download caches, but never your prints or timelapses. See [The firmware update didn't start](troubleshooting.md#the-firmware-update-didnt-start).
 
 **The `qidi` password.** Automatic updates and **Update now** start the update without it. An install over SSH as `qidi` uses the password you entered, or QIDI's default. See [The `qidi` password](#the-qidi-password).
 
@@ -246,7 +246,7 @@ The update check runs 5 minutes after the printer starts or an install finishes,
 When a release is waiting, both Updates screens list what changed in each release since the one installed, from the release's notes on GitHub.
 
 - **Off:** it only looks. When something is waiting, the printer warning says `Automatic updates are off, so run the Valve Oil installer to install it.` Install it with the install command or **Update now**.
-- **On:** it installs what's waiting by itself while the printer is idle, with Klipper ready, no print running or paused, and every heater target 0. That includes new Valve Oil releases, the [QIDI firmware update](#qidi-firmware-updates), and board firmware, such as for a newly connected USB Box. Klipper and the touchscreen stop while boards are read or flashed. Keep the printer and every Box powered on while an update runs. When something can't install yet, the warning says `Automatic updates are on, but it hasn't been installed yet:` and why.
+- **On:** it installs what's waiting by itself while the printer is idle, with Klipper ready, no print running or paused, no calibration or other command running, and every heater target 0. That includes new Valve Oil releases, the [QIDI firmware update](#qidi-firmware-updates), and board firmware, such as for a newly connected USB Box. Klipper and the touchscreen stop while boards are read or flashed. Keep the printer and every Box powered on while an update runs. When something can't install yet, the warning says `Automatic updates are on, but it hasn't been installed yet:` and why.
 
 Turn automatic updates on or off with the **Automatic updates** switch in Fluidd's **Valve Oil** settings or on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, by answering the installer's question, or over SSH:
 

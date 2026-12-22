@@ -35,7 +35,7 @@ from pathlib import Path
 
 from . import printer_disruption
 from .errors import PrinterStateError
-from .safety import print_in_progress
+from .safety import COMMAND_OBJECTS, command_running, print_in_progress
 
 AXES = ("x", "y")
 HARDWARE = "9.1"  # what the admitted drivers report: 0x80 | encoder direction << 4 | 1, not a board identity
@@ -273,11 +273,11 @@ def idle_blocker(api: KlipperAPI) -> str | None:
     if api.state() != "ready":
         return "printer_state_unknown"
     try:
-        status = api.query("print_stats", "virtual_sdcard", "pause_resume", "idle_timeout", "heaters")
+        status = api.query("print_stats", "virtual_sdcard", "pause_resume", *COMMAND_OBJECTS, "heaters")
         if print_in_progress(status) or (status.get("pause_resume") or {}).get(
                 "is_paused"):
             return "printing"
-        if (status.get("idle_timeout") or {}).get("state") == "Printing":
+        if command_running(status):
             return "klipper_busy"
         # Klipper has no heaters object on a machine without heaters.
         heaters = (status.get("heaters") or {}).get("available_heaters") or []
