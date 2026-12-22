@@ -116,6 +116,9 @@ pub struct State {
     pub spool_warn: super::spoolman::Warn,
     /// The Files screen's folder, results, and thumbnails, and the print setup's file.
     pub files: super::files::Files,
+    /// The network share, for Files' Share tab, and whether a copy from it was asked for and hasn't begun.
+    pub share: super::shares::Share,
+    pub share_starting: bool,
     /// Valve Oil's status, the Wi-Fi, the VO screen's own settings, and versions, for Settings and Klipper stopped.
     pub system: super::system::System,
     /// What the screensavers read: recent prints, the history's numbers, and G-code for Rain.

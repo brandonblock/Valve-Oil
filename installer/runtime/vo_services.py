@@ -25,10 +25,11 @@ PAYLOAD = Path(__file__).resolve().parents[1] / "system/vo_services/vo-services"
 MARKER = b"vo:services-program"
 LABEL = "Valve Oil services program"
 # The units that run the program, which restart when it changes. The VO screen's starts only while it is installed and
-# hasn't fallen back (vo_screen_service.py), so a restart leaves it stopped otherwise. The SSH console restarts
-# through its socket (ssh_console.py), which restarts the console only while it runs.
+# hasn't fallen back (vo_screen_service.py), so a restart leaves it stopped otherwise. The SSH console and the network
+# share restart through their sockets (ssh_console.py, shares_service.py), which restart them only while they run.
 UNITS = ("vo-qidi-block.service", "vo-remote-screen.service", "vo-qidi-agent.service", "vo-addons.service",
-         "vo-status.service", "vo-filaments.service", "vo-notify.service", "vo-screen.service", "vo-ssh-console.socket")
+         "vo-status.service", "vo-filaments.service", "vo-notify.service", "vo-screen.service", "vo-ssh-console.socket",
+         "vo-shares.socket")
 UNRECOGNIZED = f"Existing {PROGRAM_FILE} is not Valve Oil's program and was preserved."
 
 

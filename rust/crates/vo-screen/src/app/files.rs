@@ -13,6 +13,7 @@ use crate::data::files::{self, match_slots, parse_listing, PastPrint, Sort, HIST
 use crate::data::job::FileMeta;
 use crate::data::qbox;
 use crate::data::schedule::{self, When};
+use crate::data::shares::on_share;
 use crate::gfx::image::Image;
 use crate::screens::files::{self as screen, FilesAction};
 use crate::screens::print_setup::{self, Setup};
@@ -158,6 +159,7 @@ impl App {
         self.files.meta_seen.clear();
         self.files.decoding = false;
         self.files.decodes = self.files.decodes.wrapping_add(1);
+        self.share_leave();
     }
 
     /// After the rail changes screens.
@@ -200,7 +202,8 @@ impl App {
                 self.files_act(FilesAction::Folder(parent))
             }
             FilesAction::Folder(path) => {
-                if path != view.path {
+                // Touching the share's folder reads it again, since nothing tells of changes on it.
+                if path != view.path || on_share(&path).is_some() {
                     view.path = path;
                     view.scroll = 0.0;
                     self.state.files.listing = None;
@@ -230,7 +233,11 @@ impl App {
                     setup.choosing_mesh = false;
                 }
             }
-            FilesAction::File(path) => self.open_setup(&path, Tab::Files),
+            FilesAction::File(path) => match on_share(&path) {
+                Some(path) => self.share_copy(path),
+                None => self.open_setup(&path, Tab::Files),
+            },
+            FilesAction::CancelCopy => self.share_cancel(),
             FilesAction::Back => {
                 let from = self.view.setup.take().map_or(Tab::Files, |s| s.from);
                 self.view.tab = from;
@@ -574,6 +581,9 @@ impl App {
     }
 
     fn request_listing(&mut self) {
+        if on_share(&self.view.files.path).is_some() {
+            return;
+        }
         let path = self.view.files.path.clone();
         let rooted = if path.is_empty() { "gcodes".to_string() } else { format!("gcodes/{path}") };
         self.files.listing = Some(path.clone());
@@ -618,6 +628,7 @@ impl App {
         if self.view.tab != Tab::Files || !self.state.connected {
             return;
         }
+        self.share_fetch();
         let mut keep: Vec<(String, u32)> = Vec::new();
         let mut want: Vec<(String, u32)> = Vec::new();
         if let Some(setup) = self.view.setup.clone() {
@@ -704,7 +715,7 @@ impl App {
                 room -= 1;
             }
         }
-        if self.view.files.sort == Sort::Time {
+        if self.view.files.sort == Sort::Time && on_share(&self.view.files.path).is_none() {
             if let Some(listing) = listing {
                 while room > 0 && self.files.cursor < listing.files.len() {
                     let e = &listing.files[self.files.cursor];

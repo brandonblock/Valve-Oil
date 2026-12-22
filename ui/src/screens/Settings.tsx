@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
-import { Bell, Camera, ChevronLeft, ChevronRight, Film, Folder, Info, KeyRound, Layers, Move, Printer, Puzzle, RefreshCw, SlidersHorizontal, Tablet, Thermometer, Wifi } from 'lucide-react'
+import { Bell, Camera, ChevronLeft, ChevronRight, Film, Folder, FolderSync, Info, KeyRound, Layers, Move, Printer, Puzzle, RefreshCw, SlidersHorizontal, Tablet, Thermometer, Wifi } from 'lucide-react'
 import { Spinner } from '../components/ui'
 import { DashboardPage, regionPage, type Placement } from '../dashboard'
 import { useMedia } from '../lib/browser'
@@ -16,6 +16,7 @@ import { FilesSettings } from '../components/settings/FilesSettings'
 import { GcodePreviewSettings } from '../components/settings/GcodePreviewSettings'
 import { TimelapseSettingsSection } from '../components/settings/Timelapse'
 import { NotificationSettings } from '../components/settings/Notifications'
+import { NetworkShareSettings } from '../components/settings/NetworkShare'
 import { AddonsSettings } from '../components/settings/Addons'
 import { TouchscreenSettings } from '../components/settings/Touchscreen'
 import { NetworkSettings } from '../components/settings/Network'
@@ -38,6 +39,7 @@ const SECTIONS: Section[] = [
   { id: 'cameras', key: 'cameras', icon: <Camera size={I} />, body: () => <CameraSettings /> },
   { id: 'presets', key: 'presets', icon: <Thermometer size={I} />, body: () => <PresetSettings /> },
   { id: 'files', key: 'files', icon: <Folder size={I} />, body: () => <FilesSettings /> },
+  { id: 'share', key: 'share', icon: <FolderSync size={I} />, body: () => <NetworkShareSettings /> },
   { id: 'gcode-preview', key: 'gcode_preview', icon: <Layers size={I} />, body: () => <GcodePreviewSettings /> },
   { id: 'timelapse', key: 'timelapse', icon: <Film size={I} />, body: () => <TimelapseSettingsSection />, when: (c) => c.includes('timelapse') },
   { id: 'notifications', key: 'notifications', icon: <Bell size={I} />, body: () => <NotificationSettings /> },

@@ -25,13 +25,15 @@ pub const HISTORY_JOBS: usize = 500;
 pub const HISTORY_PAGE: usize = 50;
 
 /// A file or folder in a listing.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
     pub name: String,
     /// Relative to the gcodes root.
     pub path: String,
     /// Seconds since the epoch.
     pub modified: f64,
+    /// In bytes.
+    pub size: u64,
 }
 
 /// One folder of the gcodes root.
@@ -157,6 +159,8 @@ pub struct Files {
     name_rank: Vec<u32>,
     /// Thumbnails by file path and the size they were decoded at.
     pub thumbs: HashMap<(String, u32), Rc<Image>>,
+    /// A USB drive was in when the gcodes root was last read.
+    pub usb: bool,
     /// The bed mesh profiles Klipper has saved, once read.
     pub profiles: Option<Vec<String>>,
 }
@@ -199,6 +203,9 @@ impl Files {
     pub fn set_listing(&mut self, listing: Listing) {
         let names: std::collections::HashSet<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
         self.meta.retain(|k, _| names.contains(k.as_str()));
+        if listing.path.is_empty() {
+            self.usb = listing.dirs.iter().any(|d| d.path == crate::screens::files::USB);
+        }
         let folder = listing.path.as_str();
         self.times.retain(|k, _| names.contains(k.as_str()) || parent(k) != folder);
         self.listing = Some(listing);
@@ -278,6 +285,7 @@ pub fn parse_listing(path: &str, v: &Value) -> Listing {
                     name: name.to_string(),
                     path: join(name),
                     modified: e.get("modified").and_then(Value::as_f64).unwrap_or(0.0),
+                    size: e.get("size").and_then(Value::as_u64).unwrap_or(0),
                 })
             })
             .collect()
@@ -528,7 +536,8 @@ mod tests {
     #[test]
     fn sorts_as_vo_ui() {
         let mut f = Files::default();
-        let e = |name: &str, modified: f64| Entry { name: name.into(), path: name.into(), modified };
+        let e =
+            |name: &str, modified: f64| Entry { name: name.into(), path: name.into(), modified, ..Entry::default() };
         f.listing = Some(Listing {
             path: String::new(),
             dirs: vec![],
@@ -623,7 +632,12 @@ mod tests {
         let files: Vec<Entry> = names
             .iter()
             .enumerate()
-            .map(|(i, n)| Entry { name: n.to_string(), path: format!("{i}/{n}"), modified: (i % 7) as f64 })
+            .map(|(i, n)| Entry {
+                name: n.to_string(),
+                path: format!("{i}/{n}"),
+                modified: (i % 7) as f64,
+                ..Entry::default()
+            })
             .collect();
         let mut f = Files::default();
         for (i, e) in files.iter().enumerate().filter(|(i, _)| i % 3 != 0) {
@@ -657,7 +671,7 @@ mod tests {
     #[test]
     fn a_files_time_holds_until_it_changes() {
         let mut f = Files::default();
-        let e = Entry { name: "a.gcode".into(), path: "a.gcode".into(), modified: 5.0 };
+        let e = Entry { name: "a.gcode".into(), path: "a.gcode".into(), modified: 5.0, ..Entry::default() };
         f.times.insert(e.path.clone(), Timed { modified: 5.0, estimated: Some(60.0) });
         assert_eq!(f.time(&e), Some(Some(60.0)));
         assert_eq!(f.time(&Entry { modified: 6.0, ..e.clone() }), None, "asked again once modified");

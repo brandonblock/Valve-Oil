@@ -7,6 +7,8 @@
 //! - `vo-services filaments`: serves and edits Valve Oil's filament library (vo-filaments.service).
 //! - `vo-services notify`: sends notifications through the services set up in Valve Oil UI (vo-notify.service).
 //! - `vo-services ssh-console`: the SSH console's shells for Valve Oil UI (vo-ssh-console.service, socket-activated).
+//! - `vo-services shares`: lists the network share and copies print files from it (vo-shares.service, socket-activated).
+//! - `vo-services share-worker`: one listing or one copy, started and ended by `shares`.
 //! - `vo-services status`: Valve Oil's status, updates, and settings for Valve Oil UI and Fluidd (vo-status.service).
 //! - `vo-services shaketune analyze <capture> <result>`: analyzes a Shake&Tune recording for Valve Oil's Klipper module.
 //! - `vo-services phase-correction start|next ...`: plans and analyzes phase correction runs for Valve Oil's Klipper module.
@@ -23,6 +25,7 @@ mod qidi_agent;
 mod qidi_block;
 mod remote_screen;
 mod shaketune;
+mod shares;
 mod ssh_console;
 mod status;
 
@@ -32,7 +35,7 @@ use std::process::ExitCode;
 pub const MARKER: &str = "vo:services-program";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const USAGE: &str =
-    "usage: vo-services <qidi-block [clear] | remote-screen | qidi-agent | addons | filaments | notify | ssh-console | status | shaketune analyze <capture> <result> | phase-correction start|next ... | chopper-tuning start|next ... | screen | --version>";
+    "usage: vo-services <qidi-block [clear] | remote-screen | qidi-agent | addons | filaments | notify | ssh-console | shares | status | shaketune analyze <capture> <result> | phase-correction start|next ... | chopper-tuning start|next ... | screen | --version>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -48,6 +51,8 @@ fn main() -> ExitCode {
         Some("filaments") => filaments::main(&args[1..]),
         Some("notify") => notify::main(&args[1..]),
         Some("ssh-console") => ssh_console::main(&args[1..]),
+        Some("shares") => shares::main(&args[1..]),
+        Some("share-worker") => shares::worker::main(&args[1..]),
         Some("status") => status::main(&args[1..]),
         Some("shaketune") => shaketune::main(&args[1..]),
         Some("phase-correction") => phase_correction::main(&args[1..]),

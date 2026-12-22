@@ -46,6 +46,7 @@ from . import thr_firmware
 from . import addons_service
 from . import filaments_service
 from . import notify_service
+from . import shares_service
 from . import ssh_console
 from . import status_service
 from . import auto_update
@@ -150,6 +151,7 @@ SERVICE_NAMES = {
     filaments_service.UNIT: "the filament library service",
     notify_service.UNIT: "the notifications service",
     ssh_console.SOCKET: "the SSH console",
+    shares_service.SOCKET: "the network share service",
     box_config.UNIT: "the Valve Oil Box monitor",
     qidi_agent.UNIT: "Valve Oil's stand-in for the touchscreen app's duties",
     qidi_agent.BLOCK_UNIT: "Valve Oil's block of QIDI's servers",
@@ -187,7 +189,7 @@ SERVICE_STEP_NAMES = {AI_DETECTION_SERVICE: "QIDI AI detection"}
 # Moonraker comes back. The touchscreen app goes last so it reconnects to the restarted Moonraker; the Box monitor starts
 # after it, and waits for the install to end anyway. The LAN-only blocks come first, before anything that could reach
 # QIDI. Both touchscreen apps restart through touchscreen.restart, which acts on the one that should run.
-RESTART_ORDER = (zram_swap.UNIT, qidi_agent.BLOCK_UNIT, "nginx.service", MOONRAKER_SERVICE, KLIPPER_SERVICE, remote_screen.UNIT, addons_service.UNIT, status_service.UNIT, filaments_service.UNIT, notify_service.UNIT, ssh_console.SOCKET, auto_update.TIMER_NAME, *touchscreen.UNITS, box_config.UNIT, qidi_agent.UNIT)
+RESTART_ORDER = (zram_swap.UNIT, qidi_agent.BLOCK_UNIT, "nginx.service", MOONRAKER_SERVICE, KLIPPER_SERVICE, remote_screen.UNIT, addons_service.UNIT, status_service.UNIT, filaments_service.UNIT, notify_service.UNIT, ssh_console.SOCKET, shares_service.SOCKET, auto_update.TIMER_NAME, *touchscreen.UNITS, box_config.UNIT, qidi_agent.UNIT)
 MOONRAKER_READY_TIMEOUT_SECONDS = 120
 
 
@@ -668,6 +670,26 @@ GUARDED_FILE_PATCHES = {
         skip_unrecognized=True,
         create_if_missing=True,
         service_unit=ssh_console.SOCKET,
+    ),
+    # In the same order as the SSH console's, for the same reasons.
+    shares_service.SERVICE_OPERATION: _GuardedFilePatch(
+        label="Valve Oil network share unit",
+        file=lambda spec: shares_service.SERVICE_FILE,
+        patch=shares_service.patch_service,
+        restart_service=shares_service.SOCKET,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+    ),
+    shares_service.SOCKET_OPERATION: _GuardedFilePatch(
+        label="Valve Oil network share socket",
+        file=lambda spec: shares_service.SOCKET_FILE,
+        patch=shares_service.patch_socket,
+        restart_service=shares_service.SOCKET,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        service_unit=shares_service.SOCKET,
     ),
     # Played at boot only; installing it starts nothing.
     boot_screen.UNIT_OPERATION: _GuardedFilePatch(
@@ -1218,6 +1240,7 @@ def maybe_emit_system_dry_run(
                         filaments_service.UNIT: " and restart the filament library service",
                         notify_service.UNIT: " and restart the notifications service",
                         ssh_console.SOCKET: " and restart the SSH console",
+                        shares_service.SOCKET: " and restart the network share service",
                         auto_update.TIMER_NAME: " and schedule the update check",
                         QIDICLIENT_SERVICE: " and restart QIDI's touchscreen app if it is the one running",
                         touchscreen.VO_SCREEN: " and restart the VO screen if it is the one running",
@@ -2850,6 +2873,7 @@ def apply_system_optimizations(
                    for operation in (*qidi_agent.NEEDS_PROGRAM, *remote_screen.NEEDS_PROGRAM,
                                      *addons_service.NEEDS_PROGRAM, *status_service.NEEDS_PROGRAM, *ssh_console.NEEDS_PROGRAM,
                                      *filaments_service.NEEDS_PROGRAM, *notify_service.NEEDS_PROGRAM,
+                                     *shares_service.NEEDS_PROGRAM,
                                      *vo_screen_service.NEEDS_PROGRAM)},
             }.get(operation_id)
             if env_ready is not None and not env_ready():
@@ -5197,6 +5221,8 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         notify_service.UNIT_OPERATION,
         ssh_console.SERVICE_OPERATION,
         ssh_console.SOCKET_OPERATION,
+        shares_service.SERVICE_OPERATION,
+        shares_service.SOCKET_OPERATION,
         boot_screen.PLAYER_OPERATION,
         boot_screen.UNIT_OPERATION,
         login_banner.HEADER_OPERATION,
@@ -5278,6 +5304,7 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         status_service.UNIT_OPERATION, status_service.SERVER_OPERATION, filaments_service.UNIT_OPERATION,
         notify_service.UNIT_OPERATION,
         ssh_console.SERVICE_OPERATION, ssh_console.SOCKET_OPERATION,
+        shares_service.SERVICE_OPERATION, shares_service.SOCKET_OPERATION,
         boot_screen.PLAYER_OPERATION, boot_screen.UNIT_OPERATION,
         login_banner.HEADER_OPERATION, login_banner.SETTING_OPERATION,
         vo_screen_service.CHECK_OPERATION, vo_screen_service.FALLBACK_UNIT_OPERATION, vo_screen_service.UNIT_OPERATION,
@@ -5489,6 +5516,8 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             notify_service.UNIT_OPERATION,
             ssh_console.SERVICE_OPERATION,
             ssh_console.SOCKET_OPERATION,
+            shares_service.SERVICE_OPERATION,
+            shares_service.SOCKET_OPERATION,
             boot_screen.PLAYER_OPERATION,
             boot_screen.UNIT_OPERATION,
             login_banner.HEADER_OPERATION,

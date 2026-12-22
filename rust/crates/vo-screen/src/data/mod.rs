@@ -23,6 +23,7 @@ pub mod printer;
 pub mod qbox;
 pub mod saver;
 pub mod schedule;
+pub mod shares;
 pub mod spoolman;
 pub mod start_stages;
 pub mod state;

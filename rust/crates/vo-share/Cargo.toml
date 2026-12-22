@@ -1,0 +1,17 @@
+[package]
+name = "vo-share"
+description = "Lists and reads a network share over SMB, NFS, or FTP, with every socket made by one function"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+libc.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+
+[lints]
+workspace = true

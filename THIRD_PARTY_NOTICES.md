@@ -327,6 +327,15 @@ ZeroTier is not carried in release bundles either. When the operator installs th
 
 Release bundles carry unmodified Python wheels from PyPI of [Apprise](https://github.com/caronc/apprise), licensed under the BSD 2-Clause License, and of the packages it needs, pinned under `system_optimizations.apprise` in [`installer/package.yaml`](installer/package.yaml). The bundle builder downloads them; they are not part of this repository. Each wheel carries its own license in its `.dist-info` directory.
 
+## libsmb2 and libnfs
+
+- Source: <https://github.com/sahlberg/libsmb2> (`libsmb2-7.0.0`, commit `62a861a043fadb69ee375464efb17e94099f8f76`) and <https://github.com/sahlberg/libnfs> (`libnfs-8.1.0`, commit `5c48d277783073a1be5aa3ce8ff1ca9a690c20a0`), by Ronnie Sahlberg and contributors
+- License: GNU Lesser General Public License 2.1 or later. libnfs's NFS protocol definitions and the files made from them are under the simplified BSD license.
+- License texts: [`LICENSES/LGPL-2.1.txt`](LICENSES/LGPL-2.1.txt) and [`LICENSES/libnfs-BSD.txt`](LICENSES/libnfs-BSD.txt), also beside the sources with each project's `COPYING`
+- Paths:
+  - `rust/crates/vo-share/vendor/` (the client libraries' sources, unmodified)
+  - `installer/system/vo_services/vo-services`, which has them linked in for the network share
+
 ## Montserrat
 
 - Source: <https://github.com/google/fonts/tree/main/ofl/montserrat> (`Montserrat[wght].ttf` at commit `76fca9fd0bb4ea46583f92e978660f3984ab9442`, font version 9.000), from <https://github.com/JulietaUla/Montserrat>
