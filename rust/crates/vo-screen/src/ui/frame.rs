@@ -18,7 +18,13 @@ use std::time::Instant;
 
 /// Pixels drawn at a time: 32 KB, the size of a Cortex-A35 core's data cache. On a Plus 5 a whole Files or Home frame
 /// drew about a tenth faster than with 128 KB bands, and faster than with smaller or larger ones.
-pub const BAND_PIXELS: i32 = 8 * 1024;
+const BAND_PIXELS: i32 = 8 * 1024;
+
+/// The rows of a band `width` pixels wide: [`BAND_PIXELS`], up to a whole number of the four rows a turned panel's copy
+/// turns at once.
+pub fn band_rows(width: i32) -> i32 {
+    ((BAND_PIXELS / width.max(1)).max(1) as u32).next_multiple_of(4) as i32
+}
 
 /// The upright screen every layout uses; panels turn it as they need.
 pub const SCREEN: IRect = IRect::new(0, 0, 800, 480);
@@ -28,6 +34,12 @@ pub trait Panel {
     /// Writes `bgra` (premultiplied, opaque, `region.w * region.h` pixels of blue, green, red, alpha bytes) to
     /// `region` of the upright screen.
     fn write(&mut self, region: IRect, bgra: &[u8]);
+
+    /// Waits until the display starts its next refresh, so what is written next shows whole. False when the panel can't
+    /// tell.
+    fn wait_refresh(&mut self) -> bool {
+        false
+    }
 
     /// Puts what was written on the display, once the first frame is in. Err with why it couldn't.
     fn show(&mut self) -> Result<(), String> {
@@ -276,7 +288,7 @@ impl Renderer {
             self.shortlist
                 .extend(items.iter().enumerate().filter(|(_, item)| item.bounds.intersects(area)).map(|(i, _)| i));
             // A band of rows at a time, small enough to stay in the core's cache while it's drawn and copied out.
-            let rows = (BAND_PIXELS / area.w.max(1)).max(1);
+            let rows = band_rows(area.w);
             let mut y = area.y;
             while y < area.bottom() {
                 let band = IRect::new(area.x, y, area.w, rows.min(area.bottom() - y));
@@ -349,7 +361,7 @@ impl Renderer {
         let items = device.as_deref().unwrap_or(items);
         let screen = self.scale.panel();
         // In the drawing's bands, so the scratch buffer stays a band's size rather than the screen's.
-        let rows = (BAND_PIXELS / screen.w.max(1)).max(1);
+        let rows = band_rows(screen.w);
         let mut y = screen.y;
         while y < screen.bottom() {
             let band = IRect::new(screen.x, y, screen.w, rows.min(screen.bottom() - y));

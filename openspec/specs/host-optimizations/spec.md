@@ -95,10 +95,16 @@ Every install and update SHALL apply the host OS optimizations without asking th
 An install, update, or automatic-update check SHALL take a host file whose record holds a different hash back as Valve Oil's only when the file is byte for byte what a Valve Oil build wrote at that path over the original the record keeps, and SHALL otherwise preserve and report it as modified by the operator.
 
 #### Scenario: A record left by a restore is repaired
-- **WHEN** the installed state records an earlier build's hash for a host file Valve Oil changed, and the file is exactly what the installing build, a release or dev build from 26.11.22.3 up to the merge of #610, or the record copy kept in `printer_data` says Valve Oil wrote there over the same original
+- **WHEN** the installed state records an earlier build's hash for a host file Valve Oil changed, and the file is exactly what the installing build, a release or dev build from 26.11.22.3 up to the merge of #610, for Moonraker's `spoolman.py` any release, or the record copy kept in `printer_data` says Valve Oil wrote there over the same original
 - **THEN** the run records the file as Valve Oil's, replaces it with its own build's file as for an unchanged one, and keeps the record of what was there before Valve Oil
 - **AND** it prints one line per repaired file naming it, and a dry run says which records it would repair
 - **AND** the next run finds nothing to repair, and uninstall puts back QIDI's originals and removes Valve Oil's files
+
+#### Scenario: A file a release doesn't recognize keeps its record
+- **WHEN** a run finds a host file an earlier release changed, still as that release left it, and its own change doesn't recognize the file
+- **THEN** it leaves the file and its record as they are, and says so
+- **AND** a later run whose change recognizes the file updates it
+- **AND** where the record was rebuilt from what was there, the file is recorded as unsupported instead, so uninstall leaves it
 
 #### Scenario: A file the operator changed stays theirs
 - **WHEN** such a file matches no Valve Oil build
@@ -313,6 +319,8 @@ Normal install and update SHALL run Klipper at a higher CPU priority than Moonra
 #### Scenario: Priorities and CPUs apply when each service starts
 - **WHEN** install or update adds or changes a service's priority drop-in
 - **THEN** systemd runs Klipper at nice -10 on CPUs 1–2, Moonraker at nice -5 on CPUs 0 and 3, the touchscreen app at nice 5, nginx at nice 1 and crowsnest at nice 2 on CPU 0, and `algo_app` at nice 19 on CPU 3, once each service restarts
+- **AND** when services want the same CPU, Klipper gets ten times another service's share of it and Moonraker three times
+- **AND** all that SSH logins run together gets a tenth of the services' share, without a restart
 - **AND** Moonraker runs with the glibc malloc settings Valve Oil's add-ons have, and Klipper with glibc's defaults
 - **AND** the installer restarts each changed service once, after every other host change in the transaction
 - **AND** it never restarts `algo_app` to apply its drop-in, and a crowsnest restart that fails does not fail the transaction
