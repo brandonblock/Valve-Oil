@@ -137,6 +137,7 @@ def ensure_printer_idle(
     timeout: int = 5,
     urlopen: UrlOpenFn = urllib.request.urlopen,
     wait_seconds: float = 0.0,
+    command_wait_seconds: float = 0.0,
     allow_halted: bool = False,
     printer_data_root: Path | None = None,
 ) -> str:
@@ -148,14 +149,18 @@ def ensure_printer_idle(
     firmware restart. Heating outside a print, such as a preheat, leaves print_stats at standby.
 
     So does a command running outside a print, such as a calibration (command_running). It is waited out for
-    wait_seconds, as Klipper may only be finishing a move, and then counts as busy.
+    wait_seconds, as Klipper may only be finishing a move, and then counts as busy. An install passes
+    command_wait_seconds, which waits out only a command: reading the boards restarts Klipper, and Klipper's own
+    start-up commands run for a few seconds after it is ready (issue #891).
 
     A Klipper halted on an error raises KlipperNotReadyError: it isn't printing, but nothing should be installed,
     updated, or rebooted onto it. Only the operations that can repair it pass allow_halted (an install over an existing
     Valve Oil, uninstall, restore), and then get "error". With allow_halted they also get "shutdown" for a Klipper shut
     down, and, given printer_data_root, "error" for a Klipper failing to start (klipper_halted).
     """
-    deadline = time.monotonic() + wait_seconds
+    started = time.monotonic()
+    deadline = started + wait_seconds
+    command_deadline = started + max(wait_seconds, command_wait_seconds)
     while True:
         try:
             state = query_printer_state(url, timeout=timeout, urlopen=urlopen, klipper_fallback=True)
@@ -165,7 +170,7 @@ def ensure_printer_idle(
             _ensure_no_heating_or_command(url, timeout=timeout, urlopen=urlopen, klipper_fallback=True)
             return state
         except CommandRunningError:
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= command_deadline:
                 raise
             time.sleep(2.0)
         except PrinterStateError:
