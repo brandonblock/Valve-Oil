@@ -271,6 +271,42 @@ Normal install and update SHALL make QIDI's Wi-Fi service (`makerbase-wlan0.serv
 - **THEN** install and update leave it unchanged and report it
 - **AND** uninstall removes only unchanged package files
 
+### Requirement: The Ethernet address is set once at boot
+Normal install and update SHALL have QIDI's Ethernet address setup (`makerbase-mac.service`) give `eth0` its fixed address once, before the network starts, instead of reading it every 2 seconds, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.
+
+#### Scenario: The printer keeps its address
+- **WHEN** the printer starts
+- **THEN** `eth0` has the address QIDI's script gives it before it first asks the router for an IP address
+- **AND** nothing keeps running once the address is set
+
+#### Scenario: Applying the change
+- **WHEN** install or update adds or changes the drop-in
+- **THEN** QIDI's script stops at once, and an `eth0` that already has its address stays connected
+
+#### Scenario: Any version of QIDI's script
+- **WHEN** the printer, of any supported model, has the address the package would set, whatever version of QIDI's script set it
+- **THEN** the drop-in replaces the script
+
+#### Scenario: The address is made another way
+- **WHEN** QIDI's script gave the printer an address other than the one the package would set, or none
+- **THEN** the drop-in is taken back out, the printer's own setup keeps running, and install and update say so
+
+#### Scenario: Operator unit changes are preserved
+- **WHEN** a file already exists at the package's drop-in path without the package marker
+- **THEN** install and update leave it unchanged and report it
+- **AND** uninstall removes only an unchanged package drop-in, and QIDI's script then sets the same address
+
+### Requirement: QIDI's board ID script holds up no boot
+Normal install and update SHALL stop QIDI's board ID script (`makerbase-byid.service`), whose upkeep of `MCU_ID.cfg` the Box monitor does, on every supported printer, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.
+
+#### Scenario: The mainboard is on a serial port
+- **WHEN** the printer has no mainboard on USB, as the Smart 5
+- **THEN** nothing waits for one, and the boot finishes
+
+#### Scenario: Applying the change
+- **WHEN** install or update adds the drop-in while the script is waiting
+- **THEN** the script stops at once
+
 ### Requirement: Print-critical services get the CPU first
 Normal install and update SHALL run Klipper at a higher CPU priority than Moonraker, and Moonraker at a higher CPU priority than QIDI's touchscreen app and the programs Moonraker starts, SHALL keep other services' work and interrupts off Klipper's CPUs, and SHALL replace QIDI's repeating CPU tuning script with settings systemd applies once, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.
 

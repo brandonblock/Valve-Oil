@@ -13,6 +13,7 @@
 - Small `G2` and `G3` arcs now print round. Klipper drew every arc with 1 mm lines, 0.1 mm off a curve of 1 mm radius, and now uses shorter lines on curves under 10 mm radius to keep within 0.0125 mm. Spiral lifts and circular nozzle wipes no longer get skipped at some positions, and an arc whose end is straight in or out from its start no longer shuts Klipper down.
 - An error in a `[delayed_gcode]` section's template, such as an `action_raise_error` in your own start-up check, now shows in the console. Before, it was only in `klippy.log`.
 - The USB tag reader now connects and reads tags. On earlier releases it never became ready, because Valve Oil read every reply from it as zeros. See [USB tag reader](docs/usb-tag-reader.md).
+- Every printer has about 4 to 5% of a CPU core more for Klipper. QIDI's Ethernet setup read the port's address every 2 seconds for as long as the printer was on, and wrote it to the system log each time. The address, which your router knows the printer by, is now set once at boot and stays the same. On the Smart 5, a second QIDI script that waited without end for a USB mainboard is stopped too, for another 1%.
 - Valve Oil's services use less of the printer's CPU, which Klipper shares. Saving where a print is, once a second for a resume after a power cut, takes about a quarter of the CPU it did. Watching the printer's screen from another device takes about half. The results of the **Tune → Motion** tests come up to 2.7 times sooner once the printer has moved.
 
 ## 26.12.20.1
