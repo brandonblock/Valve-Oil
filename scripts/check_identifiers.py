@@ -47,8 +47,8 @@ SLICER_MACROS = {
 QIDI_COMPILED_COMMANDS = {"AUTO_RELOAD_FUNC", "LOAD_FILAMENT_CONTROL", "RESET_MOTOR_POSITION_ERROR", "RELOAD_ALL"}
 # QIDI's and the system's units, and the tltg- units earlier releases installed, which the installer removes.
 SYSTEM_UNITS = {
-    "algo_app", "cpufrequtils", "crowsnest", "irqbalance", "klipper", "makerbase-webcam", "makerbase-wlan0",
-    "moonraker", "nginx", "qidi-client", "qidi-tuning", "rockchip", "ssh", "usbdevice", "systemd-journald",
+    "algo_app", "cpufrequtils", "crowsnest", "irqbalance", "klipper", "makerbase-byid", "makerbase-mac", "makerbase-webcam",
+    "makerbase-wlan0", "moonraker", "nginx", "qidi-client", "qidi-tuning", "rockchip", "ssh", "usbdevice", "systemd-journald",
     "systemd-udev-trigger",
 }
 EARLIER_UNITS = {
