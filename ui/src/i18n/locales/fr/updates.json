@@ -238,7 +238,8 @@
   "uninstall": {
     "title": "Désinstaller Valve Oil",
     "button": "Désinstaller",
-    "confirm": "Désinstaller Valve Oil de cette imprimante ? Tout ce que Valve Oil a changé dans les fichiers QIDI est remis : le Fluidd de QIDI, les fichiers de Klipper et Moonraker, et l’appli de l’écran tactile QIDI, qui propose à nouveau les mises à jour du firmware QIDI. Valve Oil UI est retiré, cette page comprise, et les mises à jour automatiques sont désactivées. Le firmware QIDI est aussi remis sur la carte de la tête (THR), la carte mère et les Box USB qui ont celui de Valve Oil. La version du firmware QIDI ne change pas. Klipper et Moonraker redémarrent plusieurs fois pendant l’opération, donc l’imprimante est inutilisable jusqu’à dix minutes. Laissez-la allumée jusqu’à la fin.",
+    "confirm": "Voulez-vous vraiment désinstaller Valve Oil de cette imprimante ? Tout ce que Valve Oil a changé dans les fichiers QIDI est remis : le Fluidd de QIDI, les fichiers de Klipper et Moonraker, et l’appli de l’écran tactile QIDI, qui propose à nouveau les mises à jour du firmware QIDI. Valve Oil UI est retiré, cette page comprise, et les mises à jour automatiques sont désactivées. Le firmware QIDI est aussi remis sur la carte de la tête (THR), la carte mère et les Box USB qui ont celui de Valve Oil. La version du firmware QIDI ne change pas. Klipper et Moonraker redémarrent plusieurs fois pendant l’opération, donc l’imprimante est inutilisable jusqu’à dix minutes. Laissez-la allumée jusqu’à la fin.",
+    "confirm_yes": "Oui, désinstaller <hint>maintenir</hint>",
     "undo_optimizations": "Annuler aussi les optimisations du système",
     "undo_optimizations_sub": "Remet les réglages QIDI pour le swap, le processeur, le stockage, les sources de paquets et les services que Valve Oil a désactivés. Si un redémarrage est nécessaire, l’imprimante redémarre à la fin de la désinstallation.",
     "running_title": "Désinstallation de Valve Oil",

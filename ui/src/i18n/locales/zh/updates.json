@@ -237,7 +237,8 @@
   "uninstall": {
     "title": "卸载 Valve Oil",
     "button": "卸载",
-    "confirm": "要卸载 Valve Oil 吗？它会恢复 Valve Oil 在 QIDI 文件中所做的全部更改：QIDI 的 Fluidd、Klipper 和 Moonraker 文件，以及 QIDI 的触摸屏应用（该应用会再次提供 QIDI 固件更新）。它会移除 Valve Oil UI（包括此页面）并关闭自动更新。它还会将 QIDI 固件恢复到工具头板（THR）、主板以及运行 Valve Oil 固件的 USB Box 上。QIDI 固件版本保持不变。卸载期间 Klipper 和 Moonraker 会重启数次，因此打印机最多有十分钟无法使用。请保持通电直到完成。",
+    "confirm": "真的确定要卸载 Valve Oil 吗？它会恢复 Valve Oil 在 QIDI 文件中所做的全部更改：QIDI 的 Fluidd、Klipper 和 Moonraker 文件，以及 QIDI 的触摸屏应用（该应用会再次提供 QIDI 固件更新）。它会移除 Valve Oil UI（包括此页面）并关闭自动更新。它还会将 QIDI 固件恢复到工具头板（THR）、主板以及运行 Valve Oil 固件的 USB Box 上。QIDI 固件版本保持不变。卸载期间 Klipper 和 Moonraker 会重启数次，因此打印机最多有十分钟无法使用。请保持通电直到完成。",
+    "confirm_yes": "是的，卸载 <hint>长按</hint>",
     "undo_optimizations": "同时撤销 OS 优化",
     "undo_optimizations_sub": "恢复 QIDI 对 swap、CPU、存储、软件源以及 Valve Oil 关闭的服务的设置。如果这需要重启，打印机会在卸载完成后重启。",
     "running_title": "正在卸载 Valve Oil",

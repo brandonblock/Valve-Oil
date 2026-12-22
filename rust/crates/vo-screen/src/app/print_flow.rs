@@ -12,7 +12,7 @@ use crate::data::job::Job;
 use crate::data::printer::Klippy;
 use crate::screens::print_flow::{
     self as pf, chart, objects, pause_layer, runout, Knob, Overlay, Page, PrintAction, Screen, BUSY_AT_MOST,
-    CANCEL_HOLD, SHOW_SENT,
+    HOLD_TO_ACT, SHOW_SENT,
 };
 use crate::screens::Action;
 use crate::ui::keypad::{self, Key};
@@ -142,7 +142,7 @@ impl App {
     /// A finger held still on `action`: Cancel held long enough cancels without asking, as VO UI's hold button.
     pub(super) fn held(&mut self, action: Action) {
         if action == Action::Cancel {
-            let rest = CANCEL_HOLD.saturating_sub(self.gestures.hold);
+            let rest = HOLD_TO_ACT.saturating_sub(self.gestures.hold);
             self.view.print.cancel_hold = Some(Instant::now() + rest);
         }
     }

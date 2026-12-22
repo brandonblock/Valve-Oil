@@ -302,7 +302,7 @@ Or fetch the latest installer and uninstall with it:
 /bin/bash -c "$(curl -fsSL https://github.com/thelegendtubaguy/valve-oil/releases/latest/download/install-latest.sh)" -- --uninstall
 ```
 
-Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen also has **Uninstall**, which runs the same uninstall without the questions. It undoes the OS optimizations unless you turn that off, and restarts the printer if that needs it.
+Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen and the touchscreen's **Settings → Updates** also have **Uninstall**, which runs the same uninstall without the installer's questions. Hold **Yes, Uninstall** until it fills to start it. It undoes the OS optimizations unless you turn that off, and restarts the printer if that needs it.
 
 Uninstall puts back everything an install changed in QIDI's own files, including QIDI's Fluidd, Moonraker and Klipper files, and touchscreen app, so the touchscreen offers QIDI's firmware updates again. It removes the [VO screen](vo-screen.md) and gives the touchscreen back to QIDI's app. It turns automatic updates off, and puts back the [time zone](settings.md#time-zone) the printer had before Valve Oil set it. It asks whether to also undo the [OS optimizations](#os-optimizations) (`--keep-system-optimizations` keeps them without asking), and whether to restart the printer when that needs it (`--reboot-host` answers yes). Every question comes before anything is removed. Files you changed after installing are left alone and listed. Uninstall leaves the `~/valve-oil` folder it runs from, Valve Oil's cache in `~/.cache/valve-oil`, Valve Oil's settings in `saved_variables.cfg`, and the record that the probe's Z offset was checked.
 

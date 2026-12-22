@@ -13,16 +13,18 @@ pub mod time_zone;
 pub mod timelapse;
 pub mod updates;
 
+use super::print_flow::HOLD_TO_ACT;
 use super::Action;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
-use crate::gfx::text::TextStyle;
+use crate::gfx::text::{baseline, TextStyle};
 use crate::ui::frame::Ui;
 use crate::ui::keyboard::{Key, Keys};
 use crate::ui::segments::{self, Segment};
 use crate::ui::step::Step;
-use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, SEMIBOLD};
+use crate::ui::widgets::{self, lh, ButtonKind, Label, BOLD, CONTROL, SEMIBOLD};
+use std::time::{Duration, Instant};
 
 /// Settings' tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -104,6 +106,29 @@ pub struct MeshKeypad {
     pub fresh: bool,
 }
 
+/// A finger holding Yes, Uninstall: where, since when, and the time its fill is drawn for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UninstallHold {
+    pub at: (f32, f32),
+    pub since: Instant,
+    pub shown: Instant,
+}
+
+impl UninstallHold {
+    /// How often the fill moves.
+    const FRAME: Duration = Duration::from_millis(33);
+
+    /// When the fill moves next, or the hold is done.
+    pub fn due(&self) -> Instant {
+        (self.shown + Self::FRAME).min(self.since + HOLD_TO_ACT)
+    }
+
+    /// How much of the hold is done, 0 to 1.
+    fn part(&self) -> f32 {
+        (self.shown.saturating_duration_since(self.since).as_secs_f32() / HOLD_TO_ACT.as_secs_f32()).min(1.0)
+    }
+}
+
 /// What Settings shows: its tab, the keyboard, the Time zone page, a question, and the page of networks.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Local {
@@ -118,6 +143,8 @@ pub struct Local {
     pub ask: Option<Ask>,
     /// Uninstall's "Also undo the OS optimizations", on until unticked.
     pub undo_os: bool,
+    /// Yes, Uninstall is held.
+    pub uninstall_hold: Option<UninstallHold>,
     pub page: usize,
     /// The screensaver page is open, over Screen.
     pub picker: bool,
@@ -229,6 +256,7 @@ impl Local {
             time_zone,
             ask,
             undo_os: true,
+            uninstall_hold: None,
             page: 0,
             picker: v["picker"].as_bool().unwrap_or(false),
             pane_scroll: v["screen"]["scroll"].as_f64().unwrap_or(0.0) as f32,
@@ -348,6 +376,8 @@ pub enum Act {
     Cancel,
     /// A touch on a question's card, away from its buttons: nothing.
     Stay,
+    /// Yes, Uninstall, which acts when held. A tap does nothing.
+    HoldUninstall,
 }
 
 /// The tabs in the top bar, as the mockup's `Segments`.
@@ -547,7 +577,7 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
                 ui.tr("Uninstall Valve Oil").into(),
                 s.language().select(UNINSTALL_CONFIRM, UNINSTALL_CONFIRM_RU).into(),
                 true,
-                "Uninstall",
+                "Yes, Uninstall",
                 ButtonKind::Danger,
             )
         }
@@ -647,15 +677,31 @@ fn dialog(ui: &mut Ui<Action>, s: &State, local: &Local, ask: &Ask) {
         Action::Settings(Act::Cancel),
         true,
     );
-    widgets::button(
-        ui,
-        Rect::new(buttons.x + half + 12.0, buttons.y, half, buttons.h),
-        kind,
-        act,
-        Action::Settings(Act::Confirm),
-        true,
-    );
+    let yes = Rect::new(buttons.x + half + 12.0, buttons.y, half, buttons.h);
+    if undo {
+        let held = local.uninstall_hold.map_or(0.0, |h| h.part());
+        hold_button(ui, yes, act.text, Action::Settings(Act::HoldUninstall), held);
+    } else {
+        widgets::button(ui, yes, kind, act, Action::Settings(Act::Confirm), true);
+    }
 }
 
-const UNINSTALL_CONFIRM: &str = "Uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI and this screen, and turns automatic updates off. It also puts QIDI's firmware back on the toolhead board (THR), the mainboard, and the USB Boxes that run Valve Oil's. The QIDI firmware version stays as it is. Klipper and Moonraker restart several times while it runs, so the printer can't be used for up to ten minutes. Keep it powered on until it finishes.";
-const UNINSTALL_CONFIRM_RU: &str = "Удалить Valve Oil с этого принтера? Будут восстановлены все изменённые Valve Oil файлы QIDI: Fluidd, файлы Klipper и Moonraker, а также сенсорное приложение QIDI, которое снова предложит обновления прошивки QIDI. Valve Oil UI и этот экран будут удалены, автоматические обновления отключены. На плату печатающей головки (THR), основную плату и USB Box с прошивкой Valve Oil вернётся прошивка QIDI. Версия прошивки QIDI не изменится. Во время удаления Klipper и Moonraker несколько раз перезапустятся, поэтому принтер будет недоступен до десяти минут. Не выключайте принтер до завершения.";
+/// VO UI's hold button: `label` with a smaller "hold" after it, filled from the left as far as it's been held (0 to 1).
+fn hold_button(ui: &mut Ui<Action>, r: Rect, label: &str, action: Action, held: f32) {
+    widgets::button(ui, r, ButtonKind::Danger, Label::new("", 16.0), action, true);
+    let bad = ui.theme.bad;
+    if held > 0.0 {
+        let radius = 10.0;
+        let w = 2.0 * radius + (r.w - 2.0 * radius) * held;
+        widgets::rounded(ui, Rect::new(r.x, r.y, w, r.h), radius, bad.with_alpha(0.3));
+    }
+    let hint = ui.tr("hold");
+    let runs =
+        [(label, TextStyle::new(16.0, CONTROL), bad, 0.0), (hint, TextStyle::new(13.0, 500), bad.with_alpha(0.8), 7.0)];
+    let x = r.center_x() - widgets::runs_width(ui, &runs) / 2.0;
+    let base = baseline(r.center_y() - lh(16.0) / 2.0, lh(16.0), 16.0);
+    widgets::text_runs(ui, x, base, &runs);
+}
+
+const UNINSTALL_CONFIRM: &str = "Are you really sure you want to uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI and this screen, and turns automatic updates off. It also puts QIDI's firmware back on the toolhead board (THR), the mainboard, and the USB Boxes that run Valve Oil's. The QIDI firmware version stays as it is. Klipper and Moonraker restart several times while it runs, so the printer can't be used for up to ten minutes. Keep it powered on until it finishes.";
+const UNINSTALL_CONFIRM_RU: &str = "Вы действительно хотите удалить Valve Oil с этого принтера? Будут восстановлены все изменённые Valve Oil файлы QIDI: Fluidd, файлы Klipper и Moonraker, а также сенсорное приложение QIDI, которое снова предложит обновления прошивки QIDI. Valve Oil UI и этот экран будут удалены, автоматические обновления отключены. На плату печатающей головки (THR), основную плату и USB Box с прошивкой Valve Oil вернётся прошивка QIDI. Версия прошивки QIDI не изменится. Во время удаления Klipper и Moonraker несколько раз перезапустятся, поэтому принтер будет недоступен до десяти минут. Не выключайте принтер до завершения.";
