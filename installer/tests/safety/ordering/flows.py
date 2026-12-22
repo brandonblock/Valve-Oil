@@ -376,10 +376,11 @@ FLOWS = {flow.name: flow for flow in (
     # The bed soak test, which homes, wipes, levels, and meshes until the bed settles, about 18 minutes here.
     Flow("bed_soak", lambda run: [command("VO_BED_SOAK BED=60"), wait(1200.)], ("no_box",),
          printers=(*PRINTERS, Q2)),
-    # The Q2's own flows, as test_q2_cut_and_unload's: its cold cut, and the touchscreen's load after a print.
+    # The external spool's load after a print, as QIDI's three M604 commands. QIDI's own homed Z onto the part.
+    Flow("external_load", _box_command_steps("M604 T0 S220\nM604 T1 S220\nM604 T2 S220"),
+         ("external_motors_off_part",), printers=(*PRINTERS, Q2)),
+    # The Q2's cold cut, as test_q2_cut_and_unload's.
     Flow("q2_cut", _box_command_steps("VO_CUT_FILAMENT"), ("no_box", "motors_off_part"), printers=(Q2,)),
-    Flow("q2_load", _box_command_steps("M604 T0 S220\nM604 T1 S220\nM604 T2 S220"), ("motors_off_part",),
-         printers=(Q2,)),
 )}
 # Flows design.md lists that the stand-ins can't run, with why.
 NOT_RUN = {

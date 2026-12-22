@@ -215,42 +215,15 @@ class MacroContractTests(unittest.TestCase):
                                   if re.search(r"^\[gcode_macro (_VO_CUTTER_PRESS|CUT_FILAMENT_1|MOVE_TO_TRASH|"
                                                r"_VO_CHUTE_APPROACH)\]", path.read_text(encoding="utf-8"), re.M)])
 
-    def test_touchscreen_unload_keeps_qidis_states_on_every_printer(self):
-        # Every printer's M603 is one macro (its commands are the filament-change path contract's), which has to show
-        # QIDI's touchscreen the states and messages QIDI's own M603 sends on each printer.
-        unload = _commands(self._section_gcode(PRINTER_MACRO_ROOT.parent / "macros/filament.cfg", "gcode_macro M603"))
-        for printer, root in NEWEST_STOCK.items():
-            with self.subTest(printer=printer):
-                name = "gcode_macro.cfg" if printer == "q2" else "filament.cfg"
-                stock = _commands(self._section_gcode(root / "config/klipper-macros-qd" / name, "gcode_macro M603"))
-                self.assertEqual([line for line in unload if line.startswith(("SET_PRINT_", "M118"))],
-                                 [line for line in stock if line.startswith(("SET_PRINT_", "M118"))])
-                self.assertFalse([path for path in (PRINTER_MACRO_ROOT / printer).glob("*.cfg")
-                                  if "[gcode_macro M603]" in path.read_text(encoding="utf-8")])
-
-    def test_q2_touchscreen_load_never_homes_z(self):
-        # QIDI's Q2 M604 starts with _CG28, a full home that probes Z at the bed's centre, onto a print still on the
-        # plate. The load is QIDI's with its home only X and Y. E_LOAD, which no Q2 module registers, is gone.
-        path = PRINTER_MACRO_ROOT / "q2/stock_compat.cfg"
-        stock_load = _commands(self._q2_stock("M604"))
-        self.assertEqual(stock_load.count("_CG28"), 1)
-        box = next(i for i, line in enumerate(stock_load) if line.startswith("{% if printer.save_variables"))
-        self.assertEqual(stock_load[box + 1:box + 4], ["M118 check box filament", "E_LOAD SLOT=16 S={hotendtemp}",
-                                                     "{% endif %}"])
-        expected = stock_load[:box] + stock_load[box + 4:]
-        expected[expected.index("_CG28")] = "G28 O X Y"
-
-        def squeeze(lines):
-            # Spacing only: QIDI writes `mode ==1`.
-            return [re.sub(r"\s+", " ", re.sub(r"\s*==\s*", " == ", line)) for line in lines]
-
-        load = _commands(self._section_gcode(path, "gcode_macro M604"))
-        # QIDI's two mode == 0 blocks, which nothing between them separates any more, are one here.
-        merged = squeeze(expected)
-        first_end = merged.index("{% endif %}")
-        self.assertEqual(merged[first_end + 1], "{% if mode == 0 %}")
-        del merged[first_end:first_end + 2]
-        self.assertEqual(squeeze(load), merged)
+    def test_m603_and_m604_are_the_same_macros_on_every_printer(self):
+        # Their commands are the filament-change path contract's. A printer's own copy would replace the common one.
+        common = (PRINTER_MACRO_ROOT.parent / "macros/filament.cfg").read_text(encoding="utf-8")
+        for name in ("M603", "M604"):
+            self.assertEqual(common.count(f"[gcode_macro {name}]"), 1)
+            for printer in NEWEST_STOCK:
+                with self.subTest(printer=printer, macro=name):
+                    self.assertFalse([path for path in (PRINTER_MACRO_ROOT / printer).glob("*.cfg")
+                                      if f"[gcode_macro {name}]" in path.read_text(encoding="utf-8")])
 
     def test_q2_chute_wiper_and_scrape_moves_follow_qidis_q2_macros(self):
         km = self._km_globals("q2")

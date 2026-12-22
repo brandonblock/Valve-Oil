@@ -133,8 +133,6 @@ def _flow_runs(printers, options):
                     continue
                 if not flows.applies(flow, start, printer_id):
                     continue
-                if start.needs_box and printer_id == flows.Q2:
-                    continue
                 runs.append((printer_id, flow, start))
     if options.shard:
         index, count = (int(part) for part in options.shard.split("/"))

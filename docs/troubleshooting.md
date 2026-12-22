@@ -42,13 +42,13 @@ Automatic updates and **Update now** don't install anything while Klipper isn't 
 
 ## The USB installer
 
-**The Valve Oil package isn't listed under Firmware → Offline Update.** The drive must be formatted FAT32, with the `QD_Update` folder at its top level as the zip has it. Each printer lists only its own package, named `QD_MAX4_…` on the Max 4, `QD_PLUS5_…` on the Plus 5, `S5_…` on the Smart 5, and `QD_Q2_…` on the Q2.
+**The Valve Oil package isn't listed under Firmware → Offline Update in QIDI's app.** The drive must be formatted FAT32, with the `QD_Update` folder at its top level as the zip has it. Each printer lists only its own package, named `QD_MAX4_…` on the Max 4, `QD_PLUS5_…` on the Plus 5, `S5_…` on the Smart 5, and `QD_Q2_…` on the Q2.
 
 **QIDI's app came back after the package installed, and Valve Oil's installer never appeared.** The installer can take several minutes to appear while the touchscreen app restarts and Klipper gets ready. If it never does, the drive has a log of why in `valve-oil/logs`, and the printer has one in `~/printer_data/logs`.
 
 **The touchscreen says QIDI's update files are missing.** QIDI's Offline Update empties `/home/qidi/update` before it runs any package, and neither the drive, the copy Valve Oil keeps, nor this project's mirror had QIDI's files for this printer's firmware. Nothing else was changed. See [QIDI's update folder is empty](#qidis-update-folder-is-empty).
 
-**Install stopped.** The screen names the step that didn't finish, why, and what state the printer was left in. The log is on the drive as `valve-oil-install.log`. **Try again** runs the install again, and **Quit** gives the touchscreen back to QIDI's app.
+**Install stopped.** The screen names the step that didn't finish, why, and what state the printer was left in. The log is on the drive as `valve-oil-install.log`. **Try again** runs the install again, and **Quit** gives the touchscreen back to the VO screen, or to QIDI's app on a printer without Valve Oil.
 
 **The printer wasn't restarted.** The installer found that the printer would stop at its boot logo if it restarted. Don't turn the printer off. Run `~/valve-oil/install.sh` over SSH, which repairs it, then tap **Try again**, or see [Recovering a printer that won't boot](recovering-an-unbootable-printer.md).
 
@@ -108,19 +108,19 @@ On the Max 4, a QIDI firmware update updates the closed-loop motor drivers only 
 
 On the Max 4, the update stopped with `The closed-loop motor driver update failed:` and why. QIDI's firmware wasn't installed and the other driver wasn't touched. Klipper may say it can't reach the driver that failed. Run `./install.sh` again to retry. If it keeps failing, open the support issue the result links. If it also says Valve Oil couldn't reset the motor drivers' connection, turn the printer off and on before using it. Don't print until both drivers report their firmware again.
 
-## The touchscreen says "Printer service failed to start"
+<a id="the-touchscreen-says-printer-service-failed-to-start"></a>
 
-QIDI's touchscreen shows `Printer service failed to start` (`QDC_400_005_015_001`) when it couldn't reach Moonraker for a while, and keeps showing it after Moonraker is back. If Fluidd loads and shows the printer, restart the touchscreen app from Fluidd's power menu (see [Restart the touchscreen app](fluidd.md#restart-the-touchscreen-app)), or reboot the printer.
+## Fluidd and Valve Oil UI can't connect to the printer
 
-If Fluidd can't connect either, Moonraker isn't running. Over SSH, `systemctl status moonraker` shows why, and the end of `~/printer_data/logs/moonraker.log` usually names the error.
+If the pages load but can't connect, Moonraker isn't running. Over SSH, `systemctl status moonraker` shows why, and the end of `~/printer_data/logs/moonraker.log` usually names the error. If only the touchscreen is frozen, [restart it](fluidd.md#restart-the-touchscreen-app).
 
-## The touchscreen says "Update failed. Please ensure the MCU is properly connected"
+## Klipper says `Can not update MCU 'mcu' config as it is shutdown`
 
-QIDI's touchscreen shows `Update failed. Please ensure the MCU is properly connected, then click "Restart Firmware" or retry the update.` (`QDC_100_005_000_001`) when Klipper reports `Can not update MCU 'mcu' config as it is shutdown`. Nothing was being flashed. Klipper restarted while a heater was on, and the board running that heater shut down. Press **Restart Firmware** on the touchscreen, or run `FIRMWARE_RESTART` from Fluidd's console.
+Klipper restarted while a heater was on, and the board running that heater shut down. Tap **Firmware restart** on the touchscreen, or run `FIRMWARE_RESTART` from Fluidd's console.
 
 ## Klipper says `Option 'serial' in section 'mcu' must be specified`
 
-Klipper shows this, and the touchscreen shows it under `QDC_100_005_000_001`, when `~/printer_data/config/printer.cfg` is empty. A factory reset isn't needed. Over SSH, put back `printer.cfg` from the newest backup of a Valve Oil install or update, and run the installer again, which puts back its own changes to the file:
+Klipper and the touchscreen show this when `~/printer_data/config/printer.cfg` is empty. A factory reset isn't needed. Over SSH, put back `printer.cfg` from the newest backup of a Valve Oil install or update, and run the installer again, which puts back its own changes to the file:
 
 ```bash
 cd ~/printer_data && ls -t vo-before-install-*.zip | head -1
@@ -128,7 +128,7 @@ unzip -p <that backup>.zip config/printer.cfg > config/printer.cfg
 cd ~/valve-oil && ./install.sh
 ```
 
-Then press **Restart Firmware** on the touchscreen, or run `FIRMWARE_RESTART` from Fluidd's console. Calibration saved since that backup, such as an input shaper result, isn't in it, so run it again.
+Then tap **Firmware restart** on the touchscreen, or run `FIRMWARE_RESTART` from Fluidd's console. Calibration saved since that backup, such as an input shaper result, isn't in it, so run it again.
 
 ## The toolhead is stuck in the filament cutter
 

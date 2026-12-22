@@ -1,7 +1,10 @@
 # Changelog
 
+## 26.12.23.1
+- `M604` now loads the external spool in one command on every printer, as **Load** does in Valve Oil UI and on the VO screen. It homes only X and Y, heats the nozzle for the spool's filament, waits for you to push the filament in, purges it at the waste chute, and turns the nozzle off. Before, `M604` on the Max 4, Plus 5, and Smart 5 homed Z too when it wasn't homed, which could drive the nozzle onto a print still on the plate, and on every printer it left the nozzle hot until you sent `M604 T2`. `S` no longer sets the temperature.
+- Uninstalling now puts back QIDI's `BED_MESH_CALIBRATE` macro, or your own edited copy, after a power cut during an earlier install or update. On 26.12.21.1 and 26.12.22.1, if the power went out just after the installer replaced the macro, the next install took it for one you had removed, and uninstalling left the printer without it.
+
 ## 26.12.22.1
-- Uninstalling now puts back QIDI's `BED_MESH_CALIBRATE` macro, or your own edited copy, after a power cut during an earlier install or update. On 26.12.21.1, if the power went out just after the installer replaced the macro, the next install took it for one you had removed, and uninstalling left the printer without it.
 - An update no longer starts during a calibration. The installer only checked for a print and for heaters, so an automatic update could restart Klipper partway through phase correction, chopper tuning, or an input shaper calibration, which run with the heaters off. An install, update, or uninstall now doesn't start while Klipper is running any command, and a calibration doesn't start while one of them runs. An automatic update tries again at the next check. See [Automatic updates](docs/install.md#automatic-updates).
 
 ## 26.12.21.1

@@ -105,7 +105,7 @@ On a working printer:
 
 ### `sbin` is a folder instead of a link
 
-This is the cause found so far. QIDI's touchscreen app does it when **Format External Storage** is used on a printer that doesn't have the FAT formatting tools ([why](../scripts/RESCUE_KIT.md#why-sbin-breaks)). The folder then holds only `fatlabel`, `fsck.fat`, `mkfs.fat`, and their aliases, and the printer can't find `/sbin/init` when it boots.
+This is the cause found so far. QIDI's touchscreen app, which runs before Valve Oil is installed and after it's uninstalled, does it when **Format External Storage** is used on a printer that doesn't have the FAT formatting tools ([why](../scripts/RESCUE_KIT.md#why-sbin-breaks)). The folder then holds only `fatlabel`, `fsck.fat`, `mkfs.fat`, and their aliases, and the printer can't find `/sbin/init` when it boots.
 
 ```sh
 stat /mnt/root/sbin
@@ -152,10 +152,10 @@ dd if=/dev/zero of=/dev/mmcblk1p3 bs=512 count=128 && sync && reboot
 
 That clears misc, so the next boot is a normal one. Without the rescue shell, write `misc-clear.img` at `0x00004000` in maskrom the same way.
 
-The printer should show the boot animation, then QIDI's touchscreen, and join the network. Then:
+The printer should show the boot animation, then the VO screen, or QIDI's app on a printer without Valve Oil, and join the network. Then:
 
 1. SSH in and check `ls -ld /sbin` shows `/sbin -> usr/sbin`.
-2. If `/sbin.broken` exists, install QIDI's FAT tools the way dpkg expects, so the touchscreen app never unpacks them over `/sbin` again:
+2. If `/sbin.broken` exists, install QIDI's FAT tools the way dpkg expects, so QIDI's touchscreen app never unpacks them over `/sbin` again:
 
    ```sh
    sudo dpkg -i /home/qidi/QIDI_Client/resource/mkfs_tools/dosfstools_4.2-1_arm64.deb

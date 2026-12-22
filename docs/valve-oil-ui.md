@@ -17,7 +17,7 @@ The screens are along the left, or along the bottom on a phone with the rest und
 - **Console** sends G-code and shows Klipper's replies. It works while Klipper is stopped, to read why. **Flip layout** puts the newest line at the top, and search, filters, **Copy**, **Clear**, and the command list are there too. Home's console has the same controls.
 - **Tune** starts with **Full calibration**. It guides you through input shaper, optional [chopper tuning](tools.md#chopper-tuning) and phase correction where the printer has them, a full bed mesh, and the print Z offset, in that order, with the camera beside it. A warning after the toolhead firmware is flashed links straight to it. **Bed**, **Probe**, and **Motion** keep the individual tools below. **Bed** shows and calibrates the bed mesh, runs the [bed soak test](tools.md#bed-soak-test), and levels the bed, with the [bed screws](tools.md#bed-screws) check and its dial at each screw. **Probe** runs probe accuracy and charts each sample, and has the [load-cell check](tools.md#nozzle-load-cell-check) and the endstops. **Motion** runs [Shake&Tune](tools.md#shaketune), [chopper tuning](tools.md#chopper-tuning), and [phase correction](tools.md#phase-correction), and shows the toolhead's accelerometer live, on printers with a `[resonance_tester]` section. Each tool tab shows the camera beside its calibrations. The mesh's corners are named as you face the printer, and X0 Y0 is the front left on every supported printer.
 - **History**, **Queue**, and **Timelapse** are past prints, Moonraker's job queue, and timelapse videos.
-- **System** shows the printer's load, each board's firmware, services (including `qidi-client`, QIDI's touchscreen app), logs, and [Diagnostics](#diagnostics).
+- **System** shows the printer's load, each board's firmware, services, logs, and [Diagnostics](#diagnostics).
 - **Settings** has the printer's name, color, and icon, the language, theme, [Printer settings](#printer-settings), cameras, temperature presets, which can also set the auxiliary fan's speed, [Add-ons](addons.md), and [Network](#network).
 - **Updates** is covered [below](#updates).
 
@@ -82,7 +82,7 @@ Browsers don't offer to install it as an app, because the printer serves it over
 - When the page reaches the printer over Wi-Fi, it loses the printer during a join. If the join works, the printer has a new address on the new network, which the section shows when the page can still reach the printer, as over Ethernet. Otherwise, look for the printer on the new network, such as in your router's list of devices or on the touchscreen's Wi-Fi page. If the join fails, the printer is back within two minutes and the section says why.
 - Valve Oil UI doesn't join hidden, enterprise, or WEP networks.
 - It doesn't scan, join, or turn Wi-Fi off or on while a print is running or paused.
-- The switch on the **Wi-Fi** row turns the printer's Wi-Fi off and on, the same as the touchscreen's Wi-Fi switch and the one on the VO screen's **Settings → Network**. It's there to turn Wi-Fi off only while the printer is connected over Ethernet, so it can't take the printer off your network, and to turn Wi-Fi on whenever it's off. Wi-Fi stays off after a restart. With the VO screen on the touchscreen, a printer that starts without an Ethernet connection keeps Wi-Fi on. QIDI's touchscreen app turns Wi-Fi off at every start while its switch is off, Ethernet or not, so plug in Ethernet or turn Wi-Fi on before unplugging the cable.
+- The switch on the **Wi-Fi** row turns the printer's Wi-Fi off and on, the same as the switch on the VO screen's **Settings → Network**. It's there to turn Wi-Fi off only while the printer is connected over Ethernet, so it can't take the printer off your network, and to turn Wi-Fi on whenever it's off. Wi-Fi stays off after a restart. A printer that starts without an Ethernet connection keeps Wi-Fi on.
 - If the page reached the printer at its Wi-Fi address, turning Wi-Fi off loses it there, and the section links to its Ethernet address.
 
 ## Password
@@ -91,7 +91,7 @@ Browsers don't offer to install it as an app, because the printer serves it over
 
 ## Printer screen
 
-The screen button at the top of every screen opens the printer's touchscreen, live, in a window over the screen you're on. Drag the window by its title to move it and from its corner to resize it, and it stays open as you go between screens. On a phone it opens along the bottom. The lock button turns on control, after asking, so clicks and taps on the picture press the touchscreen, during a print too. The window remembers where it was. If the touchscreen freezes, restart `qidi-client` or the VO screen under **System → Services**.
+The screen button at the top of every screen opens the printer's touchscreen, live, in a window over the screen you're on. Drag the window by its title to move it and from its corner to resize it, and it stays open as you go between screens. On a phone it opens along the bottom. The lock button turns on control, after asking, so clicks and taps on the picture press the touchscreen, during a print too. The window remembers where it was. If the touchscreen freezes, [restart the VO screen](fluidd.md#restart-the-touchscreen-app).
 
 ## SSH console
 
@@ -112,8 +112,6 @@ When the power goes off during a print that got past its first layer, or Klipper
 - **Resume print** asks first, then heats up and carries on from a little before where the power went off. Before you confirm, check that the part is still on the bed and nothing is in the toolhead's way. It's refused while Valve Oil's installer or a QIDI firmware update runs, or while a Box dries.
 - **Discard** marks the print cancelled, so neither Valve Oil UI nor the touchscreen offers it again.
 - **Load filament first** means the toolhead's filament sensor sees no filament, as after a runout pause. Load the slot or the external spool, and **Resume print** comes back once the filament reaches the toolhead.
-
-The touchscreen can still show its own prompt after you've answered in Valve Oil UI. After resuming, **Cancel** there does no harm, and **Confirm** is refused because the print is already running. After discarding, tap **Cancel** to clear it.
 
 ## Language
 
