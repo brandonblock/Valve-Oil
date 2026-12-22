@@ -1,5 +1,8 @@
 # Changelog
 
+## 26.12.22.2
+- With Spoolman, a spool's tag now brings its spool to the Box slot when the reader misses the tag for a moment partway through the read. Before, the slot got the tag's filament and color, but the tag's serial number was never sent to Spoolman, and the slot kept no spool. See [Spools with tags](docs/spoolman.md#spools-with-tags).
+
 ## 26.12.22.1
 - An update no longer starts during a calibration. The installer only checked for a print and for heaters, so an automatic update could restart Klipper partway through phase correction, chopper tuning, or an input shaper calibration, which run with the heaters off. An install, update, or uninstall now doesn't start while Klipper is running any command, and a calibration doesn't start while one of them runs. An automatic update tries again at the next check. See [Automatic updates](docs/install.md#automatic-updates).
 
