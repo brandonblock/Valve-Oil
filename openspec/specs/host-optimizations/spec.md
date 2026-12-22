@@ -104,6 +104,7 @@ An install, update, or automatic-update check SHALL take a host file whose recor
 - **WHEN** a run finds a host file an earlier release changed, still as that release left it, and its own change doesn't recognize the file
 - **THEN** it leaves the file and its record as they are, and says so
 - **AND** a later run whose change recognizes the file updates it
+- **AND** where the record was rebuilt from what was there, the file is recorded as unsupported instead, so uninstall leaves it
 
 #### Scenario: A file the operator changed stays theirs
 - **WHEN** such a file matches no Valve Oil build

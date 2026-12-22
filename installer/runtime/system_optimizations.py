@@ -2884,9 +2884,11 @@ def apply_system_optimizations(
                                                                 block_qidi_updates=block_qidi_updates)
                 except InstallerError as exc:
                     reporter.line(getattr(exc, "message", str(exc)))
-                    if operation_id in restore_preimages:
+                    if (operation_id in restore_preimages
+                            and ledger.get("outcomes", {}).get(operation_id, {}).get("source") != "recovered"):
                         # The outcome still describes the file an earlier release wrote. Without it, a release that
-                        # recognizes the file would take it for the operator's.
+                        # recognizes the file would take it for the operator's. A recovered outcome records what was
+                        # there when the ledger was rebuilt, which can be the operator's own file.
                         continue
                     actions.append(
                         _action_record(
