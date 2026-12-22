@@ -17,6 +17,8 @@ MODULE = "moonraker.components.spoolman"
 # The last release that wrote each version of the file, the fixture its lookup is in, and the SHA-256 of the whole file
 # it wrote over STOCK.
 RELEASED = {
+    "26.12.22.3": ("moonraker_spoolman_26_12_21_1_lookup.py",
+                   "f4c6303eb12d945d41504ab86b1abde565427c970f8148d5fc5c72cb978ed659"),
     "26.12.20.1": ("moonraker_spoolman_26_12_19_1_lookup.py", 
                    "ab99349afb2a34e2bf4479ff04b9a6061eabe6c3220ee89c42e00e5255ce6fa7"),
     "26.12.18.1": ("moonraker_spoolman_26_12_17_2_lookup.py", 
@@ -253,10 +255,10 @@ class MoonrakerSpoolmanTests(unittest.TestCase):
             moonraker_spoolman.patch_spoolman(partial)
 
     def test_an_install_written_by_a_recent_release_upgrades_to_this_generation(self):
-        """Releases 26.12.19.1 and 26.12.20.1 wrote a lookup that let a failed spool-list check pass, 26.12.17.2
-        and 26.12.18.1 wrote one without card_uids, releases back to 26.12.14.1 wrote one that also refused slot 16,
-        and 26.12.06.1 wrote that one without OpenSpool tags. The whole file each release wrote is recognized and
-        upgraded, not refused."""
+        """Releases 26.12.21.1 through 26.12.22.3 wrote a scan that doesn't name Snapmaker tags, 26.12.19.1 and
+        26.12.20.1 wrote a lookup that let a failed spool-list check pass, 26.12.17.2 and 26.12.18.1 wrote one
+        without card_uids, releases back to 26.12.14.1 wrote one that also refused slot 16, and 26.12.06.1 wrote
+        that one without OpenSpool tags. The whole file each release wrote is recognized and upgraded, not refused."""
         for release, written in released_files(STOCK).items():
             with self.subTest(release=release):
                 patched = moonraker_spoolman.patch_spoolman(written)
@@ -269,7 +271,7 @@ class MoonrakerSpoolmanTests(unittest.TestCase):
         """An update refuses a file an earlier release wrote once the patch no longer recognizes it."""
         self.assertEqual(
             sha256(moonraker_spoolman.patch_spoolman(STOCK)),
-            "f4c6303eb12d945d41504ab86b1abde565427c970f8148d5fc5c72cb978ed659",
+            "a19f2e194d548564e5342b8a14ef649211f6df43bfbd40ad9a1d25ab7d951ad4",
             "The patch writes a different file. If a release wrote the one it replaces, add that one to earlier_scans in "
             "moonraker_spoolman.py and to RELEASED here, then update this hash.")
 
@@ -368,7 +370,8 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("POST", "spool", {"filament_id": 5, "initial_weight": 850}), self.calls)
 
     async def test_scans_name_the_tag_formats_spoolman_knows(self):
-        for layout, sent in (("openspool", "openspool"), ("tigertag", "tigertag"), ("something_else", None)):
+        for layout, sent in (("openspool", "openspool"), ("tigertag", "tigertag"), ("snapmaker", "snapmaker"),
+                             ("something_else", None)):
             await self.ask(weight=None, profile=dict(self.profile, format=layout))
             self.assertEqual([body for _, path, body in self.calls if path == "tag/scan"][-1].get("format"), sent)
 

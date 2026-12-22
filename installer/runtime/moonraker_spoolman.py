@@ -244,7 +244,7 @@ SCAN_PATCHED = tuple(r'''
         name = "External spool" if slot == 16 else f"QIDI Box {slot // 4 + 1} {pair}"
         scan = {"uid": uid, "reader_id": reader, "name": name}
         layout = profile.get("format") if isinstance(profile, dict) else None
-        if layout in ("qidi", "anycubic", "elegoo", "bambu", "creality", "tigertag", "opentag3d", "openspool"):
+        if layout in ("qidi", "anycubic", "elegoo", "bambu", "creality", "tigertag", "opentag3d", "openspool", "snapmaker"):
             scan["format"] = layout
 
         async def api(path, body=None):
@@ -440,17 +440,19 @@ def patch_spoolman(text: str) -> str:
     # Normalize a current install to the previous version for the same exact checks.
     scans = newline.join(SCAN_PATCHED) + newline
     remote = newline.join(SCAN_REMOTE) + newline
-    # The scan generations earlier releases installed. 26.12.19.1 and 26.12.20.1 installed one, 26.12.17.2 and
-    # 26.12.18.1 one without card_uids that still accepts slot 16, 26.12.14.1 through 26.12.17.1 one that rejects it,
-    # and 26.12.06.1 one that doesn't know OpenSpool tags either. Recognizing all of them lets an install written by
-    # any of them upgrade instead of being refused. A change to the scan adds the one it replaces here.
+    # The scan generations earlier releases installed. 26.12.21.1 through 26.12.22.3 installed one that doesn't name
+    # Snapmaker tags, 26.12.19.1 and 26.12.20.1 one, 26.12.17.2 and 26.12.18.1 one without card_uids that still
+    # accepts slot 16, 26.12.14.1 through 26.12.17.1 one that rejects it, and 26.12.06.1 one that doesn't know
+    # OpenSpool tags either. Recognizing all of them lets an install written by any of them upgrade instead of
+    # being refused. A change to the scan adds the one it replaces here.
     # test_moonraker_spoolman pins each one's shipped text.
+    scans_21_1_lf = _SCANS_LF.replace(', "snapmaker"):', "):", 1)
     scans_19_1_lf = (
-        _SCANS_LF.replace(_SCAN_CARD_UIDS, _SCAN_CARD_UIDS_19_1, 1)
+        scans_21_1_lf.replace(_SCAN_CARD_UIDS, _SCAN_CARD_UIDS_19_1, 1)
         .replace(_EXTRA_LIST, _EXTRA_LIST_19_1, 1)
     )
     scans_17_2_lf = (
-        _SCANS_LF.replace(_LOOKUP_CARD_UIDS, "", 1)
+        scans_21_1_lf.replace(_LOOKUP_CARD_UIDS, "", 1)
         .replace("        return await self._vo_extra(uid)\n", "        return 0\n", 1)
         .replace(_SCAN_CARD_UIDS, "", 1)
     )
@@ -467,6 +469,7 @@ def patch_spoolman(text: str) -> str:
     scans_06_1_lf = scans_pre_17_2_lf.replace('"opentag3d", "openspool"):', '"opentag3d"):', 1)
     earlier_scans = (
         (scans, remote),
+        (scans_21_1_lf[:-1].replace("\n", newline) + newline, remote),
         (scans_19_1_lf[:-1].replace("\n", newline) + newline, remote),
         (scans_17_2_lf[:-1].replace("\n", newline) + newline, remote),
         (scans_pre_17_2_lf[:-1].replace("\n", newline) + newline, remote),
