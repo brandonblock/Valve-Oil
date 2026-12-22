@@ -1178,8 +1178,10 @@ class TagReader(TagCard):
                 decoded = area is not None and decode_creality(area, self.owner.catalog)
                 if decoded:
                     return self._vendor(info, decoded)
+                # Valve Oil UI and the VO screen show a reason after "The tag" unless they have a message of their
+                # own for the layout, as they do for Bambu Lab's, so Snapmaker's takes the form the vendor tags' do.
                 for layout, keys, reason in (("bambu", bambu_keys, "a Bambu Lab tag"),
-                                             ("snapmaker", snapmaker_keys, "a Snapmaker tag")):
+                                             ("snapmaker", snapmaker_keys, "holds Snapmaker data")):
                     status, ident = self._reselect()
                     if status == 1 and self._login(ident, 4, keys(uid_tail(ident))[1]):
                         return dict(info, layout=layout, writable=False, reason=reason)

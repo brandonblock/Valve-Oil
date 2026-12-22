@@ -651,12 +651,14 @@ class BoxRfidTests(unittest.TestCase):
         self.module(snapSpeed)
         self.reader.lost_after = len(self.reader.log) + 9  # past every refused login, on the second sector's
         self.assertEqual(self.qidi_read(), {"oid": 21, "status": 0, "data": b""})
-        # Never written: the test tool and a report name it.
+        # Never written: the test tool and a report name it. The write dialog shows the reason after "The tag", as for
+        # the other brands' tags.
         before = {block: bytes(data) for block, data in snapSpeed.blocks.items()}
         module = self.module(snapSpeed)
         self.printer.commands["VO_BOX_RFID_TEST"](Gcmd(SLOT=7, ACTION="SCAN", SECONDS=1))
         seen, = module.get_status(0)["job"]["tags"]
-        self.assertEqual((seen["layout"], seen["writable"]), ("snapmaker", False))
+        self.assertEqual((seen["layout"], seen["writable"], seen["reason"]),
+                         ("snapmaker", False, "holds Snapmaker data"))
         self.assertEqual({block: bytes(data) for block, data in snapSpeed.blocks.items()}, before)
         self.printer.commands["VO_BOX_RFID_REPORT"](Gcmd(SLOT=7))
         report = json.loads(max(self.reports(), key=lambda p: p.stat().st_mtime_ns).read_text())
