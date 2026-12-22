@@ -335,7 +335,11 @@ Uninstall, from SSH or Valve Oil UI, SHALL put QIDI's stock firmware back on eac
 - **THEN** the uninstall stops with nothing else changed, until that board's rescue has run
 
 ### Requirement: Uninstall from the browser
-The status service SHALL start the installed bundle's uninstall when the operator asks from Valve Oil UI, with every question answered by the request, and SHALL refuse while the uninstall would refuse or stop at once. The uninstall SHALL run detached from the service, so it goes on when it stops and removes the service.
+The status service SHALL start the installed bundle's uninstall when the operator asks from Valve Oil UI, with every question answered by the request, and SHALL refuse while the uninstall would refuse or stop at once. The uninstall SHALL run detached from the service, so it goes on when it stops and removes the service. Valve Oil UI and the VO screen SHALL ask whether the operator is really sure before they send the request, and SHALL send it only once **Yes, Uninstall** has been held.
+
+#### Scenario: Yes, Uninstall is tapped or let go early
+- **WHEN** the operator taps **Uninstall**, then taps **Yes, Uninstall** or lets go of it before it has filled
+- **THEN** nothing is uninstalled and the question stays open
 
 #### Scenario: Operator uninstalls from Valve Oil UI
 - **WHEN** a marked, same-origin request asks to uninstall, keeping or undoing the OS optimizations

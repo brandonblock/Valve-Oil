@@ -237,7 +237,8 @@
   "uninstall": {
     "title": "Valve Oil をアンインストール",
     "button": "アンインストール",
-    "confirm": "このプリンターから Valve Oil をアンインストールしますか？Valve Oil が QIDI のファイルに加えた変更をすべて元に戻します。対象は QIDI の Fluidd、Klipper、Moonraker のファイルと、QIDI のファームウェアアップデートを再び提供する QIDI のタッチスクリーンアプリです。このページを含む Valve Oil UI を削除し、自動アップデートをオフにします。また、Valve Oil のファームウェアで動作しているツールヘッドボード (THR)、メインボード、USB 接続の Box に QIDI のファームウェアを戻します。QIDI ファームウェアのバージョンは変わりません。実行中は Klipper と Moonraker が何度か再起動するため、最大10分間プリンターを使用できません。完了するまで電源を入れたままにしてください。",
+    "confirm": "本当にこのプリンターから Valve Oil をアンインストールしますか？Valve Oil が QIDI のファイルに加えた変更をすべて元に戻します。対象は QIDI の Fluidd、Klipper、Moonraker のファイルと、QIDI のファームウェアアップデートを再び提供する QIDI のタッチスクリーンアプリです。このページを含む Valve Oil UI を削除し、自動アップデートをオフにします。また、Valve Oil のファームウェアで動作しているツールヘッドボード (THR)、メインボード、USB 接続の Box に QIDI のファームウェアを戻します。QIDI ファームウェアのバージョンは変わりません。実行中は Klipper と Moonraker が何度か再起動するため、最大10分間プリンターを使用できません。完了するまで電源を入れたままにしてください。",
+    "confirm_yes": "はい、アンインストール <hint>長押し</hint>",
     "undo_optimizations": "OS の最適化も元に戻す",
     "undo_optimizations_sub": "スワップ、CPU、ストレージ、パッケージソース、Valve Oil が停止したサービスについて、QIDI の設定に戻します。再起動が必要な場合は、アンインストールの完了後にプリンターが再起動します。",
     "running_title": "Valve Oil をアンインストール中",

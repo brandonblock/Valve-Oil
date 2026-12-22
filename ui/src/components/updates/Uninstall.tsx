@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { CircleCheck, CircleX, ExternalLink, LoaderCircle, Trash2, TriangleAlert } from 'lucide-react'
-import { Dialog, Notice } from '../ui'
+import { Dialog, HoldButton, Notice } from '../ui'
 import { CardRow } from './CardRow'
 import { LogoMark } from '../Logo'
 import { JobView, RunningBox } from '../settings/job-view'
@@ -17,6 +17,7 @@ import {
   UNINSTALL_POLL_MS,
 } from '../../state/uninstall'
 import { t, type MessageKey } from '../../i18n'
+import { tr } from '../../i18n/rich'
 
 // Uninstall's own reasons; the rest are Update now's, worded the same.
 const OWN_BLOCKERS = ['firmware_update_pending', 'installer_missing']
@@ -40,7 +41,7 @@ export function blockedText(blockedBy: VoStatusBlocker[], own: string[] = []) {
     .join(' ')
 }
 
-/** The Valve Oil card's last row: uninstalling, after a question that says what it does and asks about the OS optimizations. */
+/** The Valve Oil card's last row: uninstalling, after a question that says what it does and asks about the OS optimizations, and whose Yes is held. */
 export function UninstallRow({ s }: { s: ValveOilState }) {
   const u = useUninstall()
   const [confirm, setConfirm] = useState(false)
@@ -76,16 +77,15 @@ export function UninstallRow({ s }: { s: ValveOilState }) {
             <button className="btn" onClick={() => setConfirm(false)}>
               {t('common.cancel')}
             </button>
-            <button
-              className="btn btn-danger"
+            <HoldButton
               disabled={disabled}
-              onClick={() => {
+              onHold={() => {
                 setConfirm(false)
                 startUninstall(!undoOptimizations)
               }}
             >
-              {t('updates.uninstall.button')}
-            </button>
+              {tr('updates.uninstall.confirm_yes', {}, { hint: (c) => <span className="text-[11.5px] font-medium opacity-80">{c}</span> })}
+            </HoldButton>
           </>
         }
       >
