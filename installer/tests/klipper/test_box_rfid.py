@@ -153,7 +153,9 @@ class Reader:
             return {"status": 1, "data": b"\x04\x00" + part + bytes(10) + b"\x08\x00\x00"}
         one, two = b"\x88" + tag.uid[:3], tag.uid[3:]
         bcc = lambda p: bytes([p[0] ^ p[1] ^ p[2] ^ p[3]])
-        return {"status": 1, "data": b"\x44\x00" + one + bcc(one) + two + bcc(two) + bytes(5) + b"\x04\x00\x00"}
+        # Each cascade level's SAK follows: 0x04 says another level comes, and the last is the tag's own.
+        sak = b"\x08" if tag.kind == "classic" else b"\x00"
+        return {"status": 1, "data": b"\x44\x00" + one + bcc(one) + two + bcc(two) + bytes(5) + b"\x04" + sak + b"\x00"}
 
     def transceive(self, args):
         command, frame = args[1][0], bytes(args[1][2:])
@@ -168,9 +170,10 @@ class Reader:
         if self.halted or self.lost_after is not None and len(self.log) > self.lost_after:
             return reply(ok=False)
         if command == 0x0E:
-            # A refused login leaves the tag silent until it is selected again.
+            # A refused login leaves the tag silent until it is selected again. The frame names the last cascade
+            # level's four UID bytes, which is all of a four-byte UID.
             self.crypto = (tag.kind == "classic" and frame[2:8] == tag.sector_keys[frame[1] // 4]
-                           and frame[8:12] == tag.uid)
+                           and frame[8:12] == tag.uid[-4:])
             self.halted = not self.crypto
             return reply(ok=self.crypto)
         ack = {"status": 1, "data": bytes([0, 0x08 if self.crypto else 0, 4, 0, 0x0A])}
@@ -667,6 +670,30 @@ class BoxRfidTests(unittest.TestCase):
         sectors = report["read"]["readable_sectors"]
         self.assertEqual([sector["key_a"] for sector in sectors.values()], ["snapmaker"] * 16)
         self.assertNotIn("c0ffee42", json.dumps(report))
+
+    def test_snapmaker_keys_come_from_the_first_four_uid_bytes(self):
+        """The U1's firmware derives them from the first four UID bytes, whatever the UID's length, while the login
+        names the last cascade level's four, which are other bytes on a seven-byte UID."""
+        uid = bytes.fromhex("04a1b2c3d4e5f6")
+        self.assertEqual(box_rfid.snapmaker_keys(uid), box_rfid.snapmaker_keys(uid[:4]))
+        self.assertEqual(len(set(box_rfid.snapmaker_keys(uid))), 16)
+        self.assertNotEqual(box_rfid.snapmaker_keys(uid)[1], box_rfid.snapmaker_keys(uid[3:])[1])
+
+    def test_a_snapmaker_tag_with_a_seven_byte_uid_reads_too(self):
+        """The Box reads a Classic tag with a seven-byte UID by its SAK, the login names the last cascade level's four
+        UID bytes, and the keys come from the first four, so each step has to take its own four."""
+        tag = Tag("classic", blocks=SNAPMAKER_BLOCKS, snapmaker=True, uid=bytes.fromhex("04a1b2c3d4e5f6"))
+        module = self.module(tag)
+        self.assertEqual(self.qidi_read()["data"][:6], b"V" + bytes([0, 0x11]) + bytes.fromhex("1a2b3c"))
+        self.read_slot()
+        self.assertEqual(self.tags(module), {"slot7": "snapmaker"})
+        self.printer.commands["VO_BOX_RFID_TEST"](Gcmd(SLOT=7, ACTION="SCAN", SECONDS=1))
+        seen, = module.get_status(0)["job"]["tags"]
+        self.assertEqual((seen["layout"], seen["writable"]), ("snapmaker", False))
+        self.printer.commands["VO_BOX_RFID_REPORT"](Gcmd(SLOT=7))
+        report = json.loads(max(self.reports(), key=lambda p: p.stat().st_mtime_ns).read_text())
+        self.assertEqual(report["read"]["decoded"]["material"], "PLA SnapSpeed")
+        self.assertEqual([sector["key_a"] for sector in report["read"]["readable_sectors"].values()], ["snapmaker"] * 16)
 
     def test_qidi_tags_read_as_stock_and_unusable_tags_never_return_old_data(self):
         self.module(Tag("classic", block4=QIDI_BLOCK))

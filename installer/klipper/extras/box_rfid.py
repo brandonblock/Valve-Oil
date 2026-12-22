@@ -192,11 +192,11 @@ BAMBU_PRIVATE_BLOCKS = (9,)  # the spool's serial number, left out of reports
 CREALITY_KEYGEN = b"q3bu^t1nqfZ(pf$1"
 CREALITY_DATA_KEY = b"H@CFkRnz@KAtBJp2"
 # Snapmaker U1 tags: MIFARE Classic 1K whose sectors open with a key HKDF-SHA256
-# (RFC 5869) derives from the UID, with the salt below and the info
-# "key_a_<sector>". Block 1 names the vendor, block 4 holds the protocol version,
-# the filament's type and subtype, and its color count, and block 5 its colors,
-# three bytes each. The printer checks an RSA signature over sectors 0-9, which
-# isn't checked here. Layout from DnG-Crafts/U1-RFID, "U1 Tag Protocol".
+# (RFC 5869) derives from the first four UID bytes, with the salt below and the
+# info "key_a_<sector>". Block 1 names the vendor, block 4 holds the protocol
+# version, the filament's type and subtype, and its color count, and block 5 its
+# colors, three bytes each. The printer checks an RSA signature over sectors
+# 0-9, which isn't checked here. Layout from DnG-Crafts/U1-RFID, "U1 Tag Protocol".
 SNAPMAKER_SALT = b"Snapmaker_qwertyuiop[,.;]"
 SNAPMAKER_BLOCKS = (1, 4, 5)  # vendor, type and subtype, colors
 SNAPMAKER_TYPES = {1: "PLA", 2: "PETG", 3: "ABS", 4: "TPU", 5: "PVA"}
@@ -712,9 +712,10 @@ def decode_bambu(blocks, catalog):
 
 
 def snapmaker_keys(uid):
-    """Snapmaker U1's key A for each of the 16 sectors: HKDF-SHA256 (RFC 5869) of the tag's UID with Snapmaker's
-    salt, expanded under "key_a_<sector>"."""
-    prk = hmac.new(SNAPMAKER_SALT, uid, hashlib.sha256).digest()
+    """Snapmaker U1's key A for each of the 16 sectors: HKDF-SHA256 (RFC 5869) of the tag's first four UID bytes with
+    Snapmaker's salt, expanded under "key_a_<sector>". UID is the tag's whole UID, which may be longer than four
+    bytes; the login still names the last cascade level's four, as for every MIFARE Classic tag."""
+    prk = hmac.new(SNAPMAKER_SALT, uid[:4], hashlib.sha256).digest()
     return [hmac.new(prk, b"key_a_%d\x01" % sector, hashlib.sha256).digest()[:6] for sector in range(16)]
 
 
@@ -975,7 +976,7 @@ class TagCard:
                 status, ident = self._reselect()
                 if status != 1:
                     return TagRead(1, ident, "mifare_classic", "read_failed")
-                blocks, failure = self._keyed_blocks(ident, snapmaker_keys(uid_tail(ident)), SNAPMAKER_BLOCKS)
+                blocks, failure = self._keyed_blocks(ident, snapmaker_keys(uid_bytes(ident)), SNAPMAKER_BLOCKS)
                 if failure == "lost":
                     return TagRead(1, ident, "mifare_classic", "read_failed")
                 decoded = blocks and decode_snapmaker(blocks)
@@ -1180,10 +1181,10 @@ class TagReader(TagCard):
                     return self._vendor(info, decoded)
                 # Valve Oil UI and the VO screen show a reason after "The tag" unless they have a message of their
                 # own for the layout, as they do for Bambu Lab's, so Snapmaker's takes the form the vendor tags' do.
-                for layout, keys, reason in (("bambu", bambu_keys, "a Bambu Lab tag"),
-                                             ("snapmaker", snapmaker_keys, "holds Snapmaker data")):
+                for layout, keys, uid_of, reason in (("bambu", bambu_keys, uid_tail, "a Bambu Lab tag"),
+                                                     ("snapmaker", snapmaker_keys, uid_bytes, "holds Snapmaker data")):
                     status, ident = self._reselect()
-                    if status == 1 and self._login(ident, 4, keys(uid_tail(ident))[1]):
+                    if status == 1 and self._login(ident, 4, keys(uid_of(ident))[1]):
                         return dict(info, layout=layout, writable=False, reason=reason)
                 return dict(info, layout="locked", writable=False, reason="locked: the default key doesn't open it")
             area = self._classic_blocks((4, 5, 6))
@@ -1329,7 +1330,7 @@ class TagReader(TagCard):
         if sak & 0x08:
             sectors = {}
             keys = bambu_keys(uid_tail(ident))
-            snapmaker = snapmaker_keys(uid_tail(ident))
+            snapmaker = snapmaker_keys(uid_bytes(ident))
             creality = creality_key(uid_bytes(ident))
             for sector in range(16):
                 candidates = [(name, key, 0x60) for name, key in
