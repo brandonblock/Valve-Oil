@@ -51,6 +51,20 @@ Bootloader `46358f30…`, December 2026. The boxes below are ticked once the Sma
 - 4.5 passed with `open-valve-oil.2`. The part fan ran at 3,073, 5,263, and 7,658 rpm at 30, 60, and 100%, and at 0 when off, and the hotend fan at about 14,700 rpm. The hotend reached 60 °C in 5 s, peaked at 64.9 °C, and stayed between 60.8 and 64.1 °C over the last 40 s of a 60 s hold. It reached 250 °C in 43 s, peaked at 251.3 °C, and held between 249.3 and 250.8 °C. The filament switch followed filament in and out. There were no invalid bytes, and no resends after connecting.
 - 4.6 passed with `open-valve-oil.2`. Of 3,000 load cell readings on each image, 74 were spoiled on QIDI's `02.02.01.08` and none on `open-valve-oil.2`. The good readings had a standard deviation of 127 counts on QIDI's image and 114 on `open-valve-oil.2`, where the largest was 421 counts from the median. The 3,000 took 74 s on QIDI's image and 85 s on `open-valve-oil.2`. Another 13,496 readings at rest over six minutes had none spoiled, and drifted from −2.834 to −2.847 mV as the nozzle cooled. Three pushes up read +0.49, +0.67, and +0.76 mV and three pulls down −1.49, −1.78, and −1.94 mV, and the reading returned to rest each time.
 - 4.7 is not done. It needs the toolhead cover off.
+- The X and Y home of 5.1 passed with `open-valve-oil.2`. `G28 X Y` touched each axis twice, the bed stayed still, and there were no errors. The extrusion is open.
+- 5.2 is partly done with `open-valve-oil.2`, with `G28 Z` and pushes by hand instead of the bounded move. Six touches triggered within 10 s with the bed far below the nozzle, the seventh ended in `No trigger`, and homing started over (retry 1 of 5). The number of pushes wasn't confirmed. Homing takes its zero once, at the start, so one push held over several touches triggers each of them. The bounded move that ends without a trigger and the ten counted pushes haven't been run.
+- The home that started over raised the bed about 160 mm in 20 s, untouched, with no false trigger, and homed on a pad of paper. Its checking touches were at 4.9917 and 4.9870.
+- 5.4 is partly done with `open-valve-oil.2`. `G28` on the bare plate had no errors, with checking touches at 4.9906 and 4.9883. `PROBE_ACCURACY SAMPLES=20` ran three times at X160 Y160, cold, 60 touches without an error. The zeros of these homes and runs were −2.846, −2.843, −2.843, and then −2.844 mV three times. The same three runs on the patched image are open, here and in 3.2.
+
+  | Run | Range | Standard deviation | Touch height |
+  | --- | --- | --- | --- |
+  | 1 | 0.0163 | 0.0040 | −0.018, falling to about −0.031 over the first six touches |
+  | 1, from the sixth touch | 0.0044 | 0.0014 | |
+  | 2 | 0.0036 | 0.0013 | about −0.034 on average |
+  | 3 | 0.0034 | 0.0011 | −0.033 on average |
+
+  The fall didn't come back in runs 2 and 3, and its cause is unknown. The touches were about 0.033 mm below the home's, at a point 3 mm and 7 mm away in X and Y. "Touch height after a home" below says what that can come from.
+- The THR link had no invalid bytes and no new resends during the homing and probing.
 - Accelerometer noise was 1.18, 1.24, and 1.64 on `open-valve-oil.2`, 1.19 to 1.27, 1.25 to 1.28, and 1.64 to 1.72 on the patched image, and 4.76, 5.61, and 7.11 on QIDI's. `mcu_awake` during it was 1.06 on `open-valve-oil.2`.
 
 ## 3. Hardware rehearsal, before the open image is ever written
@@ -123,6 +137,21 @@ After step 4, or a false zero, Klipper takes the bed to be higher than it is. Mo
 5. After a completed home, `G1 Z100 F600` and `M400`. Take the pad off. Klipper's zero is now the pad's top, so clear Z again as in step 4, or go straight on when the motors are off.
 6. `G28` lowers the bed 5 mm, homes X and Y, homes Z on the plate, and lowers the bed 20 mm.
 7. `G1 X160 Y160 F6000`, `G1 Z10 F600`, and `PROBE_ACCURACY SAMPLES=20`. Each touch ends at Z −5 at the latest.
+
+### Touch height after a home
+
+A home puts its last touch at Z 0, not at `z_offset`. QIDI's `air.so` gives 0 as the endstop position whatever `z_offset` is, and nothing moves the zero afterwards. `PROBE` reports the touch itself as `probe at … is z=`, so at the same point that line should read 0. `z_offset` only goes into the `Result` and `probe accuracy results` lines, which are 0.075 mm higher than the touch.
+
+The board can't tell the two apart. The last homing touch and a `PROBE` touch both run at 5 mm/s and send the same commands, with a threshold of 80 µV. A delay in the board or the load cell shifts both alike and cancels out. What is left is one reading, 781 µs or 0.004 mm at 5 mm/s, so the board's timing can't make 0.033 mm. A touch that comes at a random moment within one reading gives a standard deviation of 0.0011 mm, which is about what runs 2 and 3 had.
+
+The plate can differ between the two points, but that isn't all of it. Run 1 fell 0.013 mm at one point, and the checking touches of the bare plate home were 0.009 and 0.012 mm below its first touch at one point, where equal touches read 5.000. The load cell's rest signal can also move between the zero and the touch, which nothing logs. The zeros of the three runs were the same within 0.001 mV.
+
+To tell them apart, cold and on the bare plate, with one image and then the other:
+
+1. `SET_GCODE_VARIABLE MACRO=_vo_globals VARIABLE=z_home_randomize_enable VALUE=0` makes Z home at exactly X160 Y160 until Klipper restarts.
+2. `G28`, `G1 Z10 F600`, and `PROBE_ACCURACY SAMPLES=20`, without moving X or Y. Do it three times. Touches near 0 mean that the plate made the difference. Touches still near −0.03 mean that it comes from homing, or from the nozzle, plate, or load cell settling.
+3. Without homing again, `G1 Z10 F600`, `G1 X157 Y153 F6000`, and `PROBE_ACCURACY SAMPLES=20`, then the same back at X160 Y160. The difference between the points is the plate. Use the X and Y of the earlier home if they are known.
+4. At X160 Y160, `PROBE_ACCURACY SAMPLES=20 PROBE_SPEED=2`, then with `PROBE_SPEED=8`. A delay makes the faster touches read lower, by 0.006 mm for each millisecond. The touch is otherwise the same on both images, so a difference between the images here comes from the firmware.
 
 ## 6. After the tests
 
