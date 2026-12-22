@@ -28,8 +28,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from installer.runtime import (board_firmware, box_config, filament_library, firmware_update, install_flow,
-                               install_screen, klipper_tree, qidi_package, safety, sudo, touchscreen, update_screen,
-                               valve_oil_status)
+                               install_screen, klipper_tree, qidi_package, safety, sudo, thr_firmware, touchscreen,
+                               update_screen, valve_oil_status)
 from installer.runtime.host_reboot import recommend_reboot
 from installer.runtime.state_file import state_present
 from installer.runtime.system_optimizations import CARRIED_LEDGER_FILE
@@ -539,6 +539,10 @@ class Printer:
         assert kwargs["services_stopped"] is True
         if self.paths.restart_marker_path.exists():
             raise ThrFirmwareError("Complete pending Klipper source activation before THR firmware programming.")
+        if self.thr == "silent":
+            _write_json(self.home / "printer_data" / safety.THR_RECOVERY_MARKER,
+                        {"phase": "programming", "target_sha256": "0" * 64})
+            raise ThrFirmwareError("the THR isn't answering")
         self.event("deliver", self.services["klipper.service"], self.update_firmware())
         self.box_cfg_at_boards = (self.home / "printer_data/config/box.cfg").read_text()
         outcome, self.thr = ("current" if self.thr == "patched" else "flashed"), "patched"
@@ -1425,6 +1429,16 @@ class FirmwareUpdateTests(unittest.TestCase):
         printer.mainboard, printer.mcu_outcome = "02.01.01.12", "flashed"
         self.assertEqual(printer.resume(), 0, printer.output.getvalue())
         self.assert_updated(printer)
+
+        # A THR left unfinished is finished by turning the printer off and on, so the message doesn't forbid that.
+        printer = Printer()
+        printer.thr = "silent"
+        self.assertEqual(printer.start().state, firmware_update.FAILED)
+        message = printer.record()["message"]
+        self.assertIn(thr_firmware.POWER_CYCLE, message)
+        self.assertIn("run ./install.sh to finish the update", message)
+        self.assertNotIn("Don't turn the printer off", message)
+        self.assertEqual({unit for unit, state in printer.services.items() if state == "active"}, {"moonraker.service"})
 
     def test_an_error_in_the_failure_path_or_a_crash_at_every_boot_still_ends_in_a_recorded_failure(self):
         printer = Printer()

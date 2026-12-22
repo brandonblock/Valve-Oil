@@ -81,6 +81,7 @@ What it says, and what to do:
 
 - **`Installing QIDI firmware … failed`** or **`The board firmware could not be updated (…); no board was written.`**: run `./install.sh` to try again.
 - **`A board firmware write could not be verified`**: the board may hold part of an image. See [A board flash couldn't be verified](#a-board-flash-couldnt-be-verified), then run `./install.sh` to finish the update.
+- **`The THR firmware could not be verified`**: turn the printer off with its power switch, wait 10 seconds, and turn it on again. Then run `./install.sh` to finish the update. This one is safe to turn off, whatever the touchscreen says.
 - **`The mainboard was not found on USB`**: check that the printer is fully powered, then run `./install.sh`.
 - **`The mainboard still runs firmware …, which the Klipper in QIDI firmware … can't use`**: run `./install.sh` again, which updates the mainboard and finishes the update. If the mainboard still isn't updated, [report it](#reporting-a-problem).
 - **`QIDI firmware … and the board firmware are installed, but installing Valve Oil for it failed`**: run `./install.sh` again.
@@ -92,7 +93,7 @@ The update's log is `~/.cache/valve-oil/firmware-update/update.log`, with QIDI's
 
 ### A board flash couldn't be verified
 
-The board may hold part of an image. Klipper and the touchscreen stay stopped, and other installer commands refuse to run until the board is rescued. **Don't turn the printer off.** Run the command the installer printed, from `~/valve-oil`:
+The board may hold part of an image. Klipper and the touchscreen stay stopped, and other installer commands refuse to run until the board is rescued. **Don't turn the printer off** unless the THR is the only board named. Run the command the installer printed, from `~/valve-oil`:
 
 - Mainboard: `./mainboard-firmware.sh rescue`. See [If a flash fails](../firmware/MAINBOARD_FIRMWARE.md#if-a-flash-fails).
 - USB Box: `./box-firmware.sh rescue --box N`. See [If a flash fails](../firmware/BOX_FIRMWARE.md#if-a-flash-fails).

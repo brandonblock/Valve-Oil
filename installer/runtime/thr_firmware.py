@@ -446,6 +446,19 @@ def next_step(record, manifest) -> str:
     return POWER_CYCLE if _silent_image(record, manifest) is None else PUT_BACK
 
 
+def pending_step(paths) -> str | None:
+    """What the operator does about an unfinished flash; None without one."""
+    if not (paths.printer_data_root / THR_RECOVERY_MARKER).exists():
+        return None
+    record = _record(paths)
+    try:
+        if record is None or record["phase"] != "programming":
+            return POWER_CYCLE
+        return next_step(record, _manifest(paths, record))
+    except ThrFirmwareError:
+        return POWER_CYCLE
+
+
 def _note_unanswered(paths, record, manifest) -> None:
     """After a read the THR didn't answer: note the image, when it was written whole (UNANSWERED_FILE)."""
     image = _silent_image(record, manifest)
@@ -926,8 +939,7 @@ def run_thr_firmware(*, paths, reporter, action, input_stream=None, environ=None
     version = _thr_version(paths, urlopen)
     reporter.line("THR: " + _describe(version, thr))
     if action == "status":
-        record = _record(paths)
-        if record is not None and record["phase"] == "programming" and next_step(record, board) == PUT_BACK:
+        if pending_step(paths) == PUT_BACK:
             reporter.line(PUT_BACK)
         elif (paths.printer_data_root / THR_RECOVERY_MARKER).exists():
             reporter.line("A THR firmware flash didn't finish. Turn the printer off and on, or run "

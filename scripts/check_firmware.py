@@ -87,9 +87,9 @@ def main() -> int:
         stock_thr = BUILD / "stock-thr.bin"
         stock_thr.write_bytes(release.read(manifest["thr"]["member"]))
         for kept in manifest["thr"]["original_bytes"]:
-            original = bytes.fromhex(kept["bytes"])
-            if stock_thr.read_bytes()[kept["offset"]:][:len(original)] != original:
-                raise SystemExit(f"{THR_MANIFEST.name} keeps bytes at {kept['offset']:#x} that QIDI's image doesn't have")
+            offset, original = int(kept["offset"], 0), bytes.fromhex(kept["bytes"])
+            if stock_thr.read_bytes()[offset:][:len(original)] != original:
+                raise SystemExit(f"{THR_MANIFEST.name} keeps bytes at {offset:#x} that QIDI's image doesn't have")
         # QIDI's Max 4 release holds the Box and mainboard images too; each manifest names its own by hash.
         images = {hashlib.sha256(release.read(name)).hexdigest(): release.read(name)
                   for name in release.namelist() if name.endswith(".bin")}
