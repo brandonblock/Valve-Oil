@@ -118,7 +118,7 @@
     "turn_off": "Turn off",
     "box_locked": "The filament loaded in this Box can’t be heated.",
     "target_positive": "Enter a target above 0 °C.",
-    "breakpoints_error": "Enter a number above 0, or leave it empty.",
+    "breakpoints_error": "Enter a whole number from 2 to 11, or leave it empty.",
     "calibrate_title": "{{kind}} calibrate {{name}}",
     "calibrate": "Calibrate",
     "target_temperature": "Target temperature (°C)",

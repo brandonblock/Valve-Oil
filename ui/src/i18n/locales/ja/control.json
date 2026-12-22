@@ -118,7 +118,7 @@
     "turn_off": "オフにする",
     "box_locked": "この Box にロードされたフィラメントは加熱できません。",
     "target_positive": "0 °C より大きい目標温度を入力してください。",
-    "breakpoints_error": "0 より大きい数値を入力するか、空欄のままにしてください。",
+    "breakpoints_error": "2～11 の整数を入力するか、空欄のままにしてください。",
     "calibrate_title": "{{name}} の {{kind}} キャリブレーション",
     "calibrate": "キャリブレーション",
     "target_temperature": "目標温度 (°C)",

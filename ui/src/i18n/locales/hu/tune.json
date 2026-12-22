@@ -87,7 +87,7 @@
     "pending_shaper": "Rezgéskompenzáció",
     "pending_probe": "Szonda Z-eltolása",
     "pending_endstop": "Z-végállás helye",
-    "pending_pid": "{{name}} PID",
+    "pending_heater": "{{name}} {{kind}}",
     "button": "Beállítások mentése",
     "confirm_body": "A Klipper a printer.cfg fájlba menti a változásokat és újraindul. A fűtés kikapcsol, újra kell nullázni.",
     "waiting": "Várakozás a beállítások mentésére",

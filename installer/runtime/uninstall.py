@@ -1026,11 +1026,11 @@ def _build_uninstall_file_changes(
         if new_text != text:
             file_plan.replace_text(path, new_text)
     # Chopper tuning's X/Y registers leave printer.cfg's SAVE_CONFIG block with its module, which homed X/Y on the
-    # stock registers.
+    # stock registers. The nozzle goes back to PID, since QIDI's Klipper has no MPC.
     path = paths.printer_data_root / "config/printer.cfg"
     if path.exists():
         text = file_plan.text(path)
-        new_text = saved_calibration.without_chopper_registers(text)
+        new_text = saved_calibration.without_mpc(saved_calibration.without_chopper_registers(text))
         if new_text != text:
             file_plan.replace_text(path, new_text)
     return file_plan.changes()

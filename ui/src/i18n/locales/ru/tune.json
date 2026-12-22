@@ -87,7 +87,7 @@
     "pending_shaper": "Input shaper",
     "pending_probe": "Смещение Z датчика стола",
     "pending_endstop": "Положение концевика Z",
-    "pending_pid": "PID {{name}}",
+    "pending_heater": "{{kind}} {{name}}",
     "button": "Сохранить конфиг",
     "confirm_body": "Klipper запишет ожидающие изменения в printer.cfg и перезапустится. Нагреватели выключатся, и принтеру понадобится повторное базирование.",
     "waiting": "Несохранённые изменения",

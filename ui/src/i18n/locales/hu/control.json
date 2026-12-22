@@ -118,7 +118,7 @@
     "turn_off": "Kikapcsolás",
     "box_locked": "A Boxban lévő szál nem melegíthető.",
     "target_positive": "Adj meg 0 °C feletti célértéket.",
-    "breakpoints_error": "Adj meg pozitív számot, vagy hagyd üresen.",
+    "breakpoints_error": "Adj meg egész számot 2 és 11 között, vagy hagyd üresen.",
     "calibrate_title": "{{name}} kalibrálása · {{kind}}",
     "calibrate": "Kalibrálás",
     "target_temperature": "Célhőmérséklet (°C)",

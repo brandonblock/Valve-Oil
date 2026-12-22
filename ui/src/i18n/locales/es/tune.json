@@ -87,7 +87,7 @@
     "pending_shaper": "Input shaper",
     "pending_probe": "Offset Z de la sonda",
     "pending_endstop": "Posición del final de carrera Z",
-    "pending_pid": "PID de {{name}}",
+    "pending_heater": "{{kind}} de {{name}}",
     "button": "Guardar config",
     "confirm_body": "Klipper escribe los cambios pendientes en printer.cfg y se reinicia. Los calentadores se apagan y la impresora tiene que volver a hacer home.",
     "waiting": "Esperando a Guardar config",

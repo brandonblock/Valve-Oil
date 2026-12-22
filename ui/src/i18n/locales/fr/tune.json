@@ -87,7 +87,7 @@
     "pending_shaper": "Input shaper",
     "pending_probe": "Offset Z de la sonde",
     "pending_endstop": "Position de la butée Z",
-    "pending_pid": "PID de {{name}}",
+    "pending_heater": "{{kind}} de {{name}}",
     "button": "Enregistrer la config",
     "confirm_body": "Klipper écrit les changements en attente dans printer.cfg et redémarre. Les chauffages s’éteignent et l’imprimante devra reprendre son origine.",
     "waiting": "En attente d’enregistrement",

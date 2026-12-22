@@ -15,7 +15,7 @@ import unittest
 
 from installer.tests.helpers import REPO_ROOT, load_source
 from installer.tests.klipper.test_step_underrun import toolhead
-from installer.tests.klipper_fakes import NEVER, Reactor, load_extra
+from installer.tests.klipper_fakes import NEVER, Reactor, load_extra, load_heaters
 
 KLIPPY = REPO_ROOT / "klipper/klippy"
 STOCK = REPO_ROOT / "installer/stock"
@@ -27,7 +27,7 @@ INFINITE_TEXT = ("inf", "-inf", "infinity", "1e999", "9" * 400)
 
 gcode = load_source("vo_test_heaters_gcode", KLIPPY / "gcode.py")
 configfile = load_source("vo_test_heaters_configfile", KLIPPY / "configfile.py")
-heaters = load_source("vo_test_heaters_heaters", KLIPPY / "extras/heaters.py")
+heaters, control_mpc = load_heaters("vo_test_heaters_heaters")
 verify_heater = load_source("vo_test_heaters_verify", KLIPPY / "extras/verify_heater.py")
 gcode_move = load_source("vo_test_heaters_gcode_move", KLIPPY / "extras/gcode_move.py")
 extruder = load_source("vo_test_heaters_extruder", KLIPPY / "kinematics/extruder.py",
@@ -88,7 +88,8 @@ class Printer:
     command_error = gcode.CommandError
     config_error = configparser.Error
 
-    def __init__(self, section="extruder", stock="qidi-max4-defaults/firmwares/01.01.07.01", check=None):
+    def __init__(self, section="extruder", stock="qidi-max4-defaults/firmwares/01.01.07.01", check=None,
+                 options=None):
         self.reactor, self.mcu = Reactor(), Mcu()
         self.shutdowns, self.console, self.events = [], [], []
         self.objects = {
@@ -98,10 +99,13 @@ class Printer:
             "pins": types.SimpleNamespace(setup_pin=lambda kind, pin: self.mcu),
             "gcode": types.SimpleNamespace(register_mux_command=lambda *args, **kwargs: None,
                                            respond_info=self.console.append),
+            "configfile": types.SimpleNamespace(runtime_warning=self.console.append),
         }
         stock_config = configparser.RawConfigParser(strict=False, inline_comment_prefixes=(";", "#"))
         stock_config.read(STOCK / stock / "config/printer.cfg", encoding="utf-8")
-        self.heater = heaters.Heater(configfile.ConfigWrapper(self, stock_config, {}, section), Sensor())
+        stock_config.read_dict({section: options or {}})
+        self.config = configfile.ConfigWrapper(self, stock_config, {}, section)
+        self.heater = heaters.Heater(self.config, Sensor())
         self.name = self.heater.short_name
         self.pheaters = self.objects["heaters"] = types.SimpleNamespace(
             heaters={self.name: self.heater}, lookup_heater=lambda name: self.pheaters.heaters[name],
