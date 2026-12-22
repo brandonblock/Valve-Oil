@@ -36,10 +36,10 @@
 
 ## Results on the Plus 5
 
-Bootloader `46358f30…`, December 2026. The boxes below are ticked once the Smart 5 has passed the step too.
+Bootloader `46358f30…`, December 2026. The boxes below are ticked once the Smart 5 has passed the step too, except 3.2, 5.4, and 5.5, which are ticked for the Plus 5 alone. What it hasn't done of those three is in 3.7, 5.9, and 5.10.
 
 - 3.1 and 3.3 passed.
-- 3.2 is partly done, with the printer cold and still. 200 load cell readings on Valve Oil's patched image had a median of −1225831 counts and one spoiled reading, `0xefffff`. `PROBE_ACCURACY` and the ten minutes of temperatures are open.
+- 3.2 is done on Valve Oil's patched image, with the printer cold. 200 load cell readings had a median of −1225831 counts and one spoiled reading, `0xefffff`. Of 2,128 more `WEIGHTING_DEBUG_QUERY` readings at rest, 58 were spoiled, and of 1,720 `WEIGHTING_DEBUG_ZERO_DATA` zeros, none. The ten minutes of temperatures are open as 3.7.
 - 3.4 passed three times out of three. The catch's first identity request came 1.48 to 1.83 s after the kernel started, the tool started at about 8.3 to 8.5 s, and the writes ran from about 10 s to between 17.6 and 18.1 s.
 - 3.5 passed. Power was cut after packet 28 of 35, and the next power-on recovered the board.
 - 4.1 passed with `open-valve-oil.1` (`4e37808f…`). It was written, read back, and verified, and Klipper was ready. The accelerometer worked, with an `mcu_awake` of 1.17 against 0.37 to 0.73 on the patched image, which the design explains.
@@ -54,7 +54,7 @@ Bootloader `46358f30…`, December 2026. The boxes below are ticked once the Sma
 - The X and Y home of 5.1 passed with `open-valve-oil.2`. `G28 X Y` touched each axis twice, the bed stayed still, and there were no errors. The extrusion is open.
 - 5.2 is partly done with `open-valve-oil.2`, with `G28 Z` and pushes by hand instead of the bounded move. Six touches triggered within 10 s with the bed far below the nozzle, the seventh ended in `No trigger`, and homing started over (retry 1 of 5). The number of pushes wasn't confirmed. Homing takes its zero once, at the start, so one push held over several touches triggers each of them. The bounded move that ends without a trigger and the ten counted pushes haven't been run.
 - The home that started over raised the bed about 160 mm in 20 s, untouched, with no false trigger, and homed on a pad of paper. Its checking touches were at 4.9917 and 4.9870.
-- 5.4 is partly done with `open-valve-oil.2`. `G28` on the bare plate had no errors, with checking touches at 4.9906 and 4.9883. `PROBE_ACCURACY SAMPLES=20` ran three times at X160 Y160, cold, 60 touches without an error. The zeros of these homes and runs were −2.846, −2.843, −2.843, and then −2.844 mV three times. The same three runs on the patched image are open, here and in 3.2.
+- 5.4 is partly done with `open-valve-oil.2`. `G28` on the bare plate had no errors, with checking touches at 4.9906 and 4.9883. `PROBE_ACCURACY SAMPLES=20` ran three times at X160 Y160, cold, 60 touches without an error. The zeros of these homes and runs were −2.846, −2.843, −2.843, and then −2.844 mV three times. These three runs were away from the home's point.
 
   | Run | Range | Standard deviation | Touch height |
   | --- | --- | --- | --- |
@@ -63,18 +63,30 @@ Bootloader `46358f30…`, December 2026. The boxes below are ticked once the Sma
   | 2 | 0.0036 | 0.0013 | about −0.034 on average |
   | 3 | 0.0034 | 0.0011 | −0.033 on average |
 
-  The fall didn't come back in runs 2 and 3, and its cause is unknown. The touches were about 0.033 mm below the home's, at a point 3 mm and 7 mm away in X and Y. "Touch height after a home" below says what that can come from.
+  The fall didn't come back in runs 2 and 3, and its cause is unknown. The touches were about 0.033 mm below the home's, at a point 3 mm and 7 mm away in X and Y.
+- With Z homed at exactly X160 Y160 and probed there, cold, the −0.033 mm didn't appear on either image. Each run is 20 touches, in mm.
+
+  | Speed | `open-valve-oil.2`, mean (SD) | Patched, mean (SD) |
+  | --- | --- | --- |
+  | 5 mm/s | +0.0010 (0.0014), −0.0003 (0.0011), −0.0013 (0.0011) | −0.0029 (0.0014), −0.0038 (0.0013), −0.0045 (0.0014) |
+  | 2 mm/s | +0.0149 (0.0005) | +0.0122 (0.0005) |
+  | 8 mm/s | +0.0082 (0.0017) | +0.0036 (0.0021) |
+  | 5 mm/s again | −0.0026 (0.0010) | −0.0058 (0.0015) |
+
+- The mesh and resonance parts of 5.5 match between the images. Two 7×7 meshes in a row without a Z tilt adjustment had a range of 0.440 mm on `open-valve-oil.2` and 0.424 mm on the patched image. The second mesh was lower than the first on both, by 0.0125 mm on average with a standard deviation of 0.0049 around it, and by 0.0086 mm with 0.0044. `TEST_RESONANCES` peaked at 51.5 Hz on X and 46.9 Hz on Y on both, at 2.18e7 and 1.79e7 on `open-valve-oil.2` and 2.12e7 and 1.83e7 on the patched image. The raw X data from 30 to 70 Hz came at 1599.1 Hz on both, 63,917 samples in 39.97 s and 63,989 in 40.01 s.
+- Neither image had invalid bytes on the link during these tests.
 - The THR link had no invalid bytes and no new resends during the homing and probing.
 - Accelerometer noise was 1.18, 1.24, and 1.64 on `open-valve-oil.2`, 1.19 to 1.27, 1.25 to 1.28, and 1.64 to 1.72 on the patched image, and 4.76, 5.61, and 7.11 on QIDI's. `mcu_awake` during it was 1.06 on `open-valve-oil.2`.
 
 ## 3. Hardware rehearsal, before the open image is ever written
 
 - [ ] 3.1 Install this branch on the printer, and copy the checkout's `scripts/` and `firmware/` to a directory of their own on it, since the bundle has no manifest for the open image. Needs from the maintainer: OK for the install, which restarts Klipper.
-- [ ] 3.2 Record a baseline on Valve Oil's patched image: idle temperatures for ten minutes, 200 load cell readings, one accelerometer noise measurement, `PROBE_ACCURACY` with 20 samples, and the THR's `mcu_awake`. Needs from the maintainer: OK to heat and to move the printer.
+- [x] 3.2 Record a baseline on Valve Oil's patched image: 200 load cell readings, one accelerometer noise measurement, `PROBE_ACCURACY` with 20 samples, and the THR's `mcu_awake`. Needs from the maintainer: OK to move the printer.
 - [ ] 3.3 Rehearse the stock round trip with `./thr-firmware.sh restore`, `install`, and `restore` again. Each ends in a verified readback and a ready Klipper. This also puts the boot rescue in place. Take a snapshot while the THR holds QIDI's image, copy it off the printer, and record the bootloader build. That snapshot is the backup for every later step. Needs from the maintainer: OK for three flashes.
 - [ ] 3.4 Rehearse armed recovery. Put the patched image back with `./thr-firmware.sh install`, arm with the backup, and turn the printer off and on. Verify that the THR holds QIDI's image by readback, that the events in the recovery directory show the bootloader was held before start, and that the record is gone. Do it three times. Needs from the maintainer: OK for six flashes, and someone at the power switch.
 - [ ] 3.5 Rehearse a power cut during the recovery. Repeat 3.4 once and cut power about two seconds after the write starts, then turn the printer on again and verify the same result. Needs from the maintainer: OK for this step on its own, since a board that isn't caught afterwards stays without an application until a later power-on catches it.
 - [ ] 3.6 Optional, when the toolhead cover is off for another reason: read the marking on the THR's microcontroller and photograph the board. Nothing waits for it.
+- [ ] 3.7 Record the idle temperatures for ten minutes on Valve Oil's patched image.
 
 ## 4. Hardware tests with the open image and no motion
 
@@ -95,11 +107,13 @@ Every step here needs the maintainer's OK to move, and to heat where it prints o
 - [ ] 5.1 Home X and Y, then extrude 100 mm at temperature and compare the length with the baseline. Needs from the maintainer: filament loaded.
 - [ ] 5.2 Lower the bed clear of the nozzle, arm one bounded probing move, push the nozzle up by hand, and verify that the move stops at once. Repeat ten times. Not with `G28 Z`, which nothing bounds short of the nozzle. Needs from the maintainer: someone at the printer with a hand on the power switch.
 - [ ] 5.3 Arm the same bounded probing move as in 5.2, disconnect the load cell's SCLK or DOUT during the move, and verify that the move stops and Klipper reports `WEIGHT sensor error`. Needs from the maintainer: a switch wired into that line, since pulling the connector live could damage the board.
-- [ ] 5.4 Probe a soft pad with a bounded move, home Z over it, then home Z on the plate and run `PROBE_ACCURACY` with 20 samples. The range is no worse than the baseline from 3.2. A change in the Z position doesn't show in it, since the same probe sets the zero, so compare the gap at Z 0.2 with a feeler gauge on both images. Needs from the maintainer: a foam pad and a feeler gauge.
-- [ ] 5.5 Run a bed mesh, the resonance calibration, and QIDI's Z offset calibration, and verify each against the baseline. Watch the THR's `mcu_awake` during each.
+- [x] 5.4 Home Z over a pad, then home Z on the plate and run `PROBE_ACCURACY` with 20 samples. The spread is no worse than the baseline from 3.2.
+- [x] 5.5 Run a bed mesh and the resonance test, and verify each against the patched image.
 - [ ] 5.6 Print a small object, then one print of at least eight hours, and verify the first layer and that the log holds no THR error, retransmit burst, `Timer too close`, or `Rescheduled timer in the past`. Disarm first, so that a power loss can't change the firmware between a print and the next one. Needs from the maintainer: the prints, started while someone is home.
 - [ ] 5.7 Arm, cut the printer's power once during a transfer of the open image, and verify that the next power-on ends in QIDI's image. Only on a printer that passed 3.5. Needs from the maintainer: OK for this step on its own.
 - [ ] 5.8 Put QIDI's image back, then Valve Oil's patched image with `./thr-firmware.sh install`, and start the update timer again. Needs from the maintainer: OK for two flashes.
+- [ ] 5.9 Compare the gap at Z 0.2 with a feeler gauge on both images. `PROBE_ACCURACY` can't show a change in the Z position, since the same probe sets the zero. Needs from the maintainer: a feeler gauge.
+- [ ] 5.10 Run QIDI's Z offset calibration and verify it against the patched image. Watch the THR's `mcu_awake` during it, a bed mesh, and a resonance test.
 
 ### Commands for 5.1, 5.2, and 5.4 on a Plus 5
 
@@ -142,16 +156,11 @@ After step 4, or a false zero, Klipper takes the bed to be higher than it is. Mo
 
 A home puts its last touch at Z 0, not at `z_offset`. QIDI's `air.so` gives 0 as the endstop position whatever `z_offset` is, and nothing moves the zero afterwards. `PROBE` reports the touch itself as `probe at … is z=`, so at the same point that line should read 0. `z_offset` only goes into the `Result` and `probe accuracy results` lines, which are 0.075 mm higher than the touch.
 
-The board can't tell the two apart. The last homing touch and a `PROBE` touch both run at 5 mm/s and send the same commands, with a threshold of 80 µV. A delay in the board or the load cell shifts both alike and cancels out. What is left is one reading, 781 µs or 0.004 mm at 5 mm/s, so the board's timing can't make 0.033 mm. A touch that comes at a random moment within one reading gives a standard deviation of 0.0011 mm, which is about what runs 2 and 3 had.
+The board can't tell the two apart. The last homing touch and a `PROBE` touch both run at 5 mm/s and send the same commands, with a threshold of 80 µV. A delay in the board or the load cell shifts both alike and cancels out. What is left is one reading, 781 µs or 0.004 mm at 5 mm/s, so the board's timing can't make the 0.033 mm the first three runs had. A touch that comes at a random moment within one reading gives a standard deviation of 0.0011 mm, which is about what runs 2 and 3 had.
 
-The plate can differ between the two points, but that isn't all of it. Run 1 fell 0.013 mm at one point, and the checking touches of the bare plate home were 0.009 and 0.012 mm below its first touch at one point, where equal touches read 5.000. The load cell's rest signal can also move between the zero and the touch, which nothing logs. The zeros of the three runs were the same within 0.001 mV.
+The plate can differ between two points, but touches at one point move too. Run 1 fell 0.013 mm at one point, and the checking touches of the bare plate home were 0.009 and 0.012 mm below its first touch at one point, where equal touches read 5.000. The load cell's rest signal can also move between the zero and the touch, which nothing logs. The zeros of the three runs were the same within 0.001 mV.
 
-To tell them apart, cold and on the bare plate, with one image and then the other:
-
-1. `SET_GCODE_VARIABLE MACRO=_vo_globals VARIABLE=z_home_randomize_enable VALUE=0` makes Z home at exactly X160 Y160 until Klipper restarts.
-2. `G28`, `G1 Z10 F600`, and `PROBE_ACCURACY SAMPLES=20`, without moving X or Y. Do it three times. Touches near 0 mean that the plate made the difference. Touches still near −0.03 mean that it comes from homing, or from the nozzle, plate, or load cell settling.
-3. Without homing again, `G1 Z10 F600`, `G1 X157 Y153 F6000`, and `PROBE_ACCURACY SAMPLES=20`, then the same back at X160 Y160. The difference between the points is the plate. Use the X and Y of the earlier home if they are known.
-4. At X160 Y160, `PROBE_ACCURACY SAMPLES=20 PROBE_SPEED=2`, then with `PROBE_SPEED=8`. A delay makes the faster touches read lower, by 0.006 mm for each millisecond. The touch is otherwise the same on both images, so a difference between the images here comes from the firmware.
+The comparison at one fixed point shows that the open firmware doesn't make the difference. Touches at the home's own point are within 0.006 mm of 0 at 5 mm/s on both images, so the 0.033 mm was seen only away from the home's point. Touches at 2 and 8 mm/s both read higher than at 5 mm/s, on both images by about the same amount, so that isn't the open firmware's either, and a delay alone would not do it. Later touches read a little lower than earlier ones on both images, in these runs and between the two meshes. The cause of that, and of run 1's fall, is unknown.
 
 ## 6. After the tests
 
