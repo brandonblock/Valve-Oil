@@ -285,7 +285,7 @@
         "_VO_ENSURE_TOOL_MAPPINGS",
         "SET_GCODE_VARIABLE MACRO=OPTIMIZED_END_NOZZLE_COOLDOWN_START VARIABLE=reset_tool_mappings VALUE=0",
         "SAVE_VARIABLE VARIABLE=retained_tool_ready VALUE=0",
-        "_VO_START_PLAN BED={bed_target} CHAMBER={chamber_target} NOZZLE={first_layer_temp} PREP={\"reuse\" if reuse_loaded else (\"load\" if box_enabled else \"clean\")}"
+        "_VO_START_PLAN BED={bed_target} CHAMBER={chamber_target} NOZZLE={first_layer_temp} PREP={\"reuse\" if reuse_loaded else (\"load\" if box_enabled else \"clean\")} MEASURE_Z={svv.vo_measure_z_offset|default(0)|int}"
       ],
       "must_not_include": [
         "BOX_PRINT_START",
@@ -383,6 +383,7 @@
         "_VO_PREPARE_PRINT_MESH",
         "_VO_PRINT_POLAR_COOLER",
         "M1002 A1",
+        "_VO_MEASURE_START_Z_OFFSET TEMP={first_layer_temp}",
         "ENABLE_ALL_SENSOR"
       ],
       "must_not_include": [
@@ -474,6 +475,7 @@
         "_VO_PREPARE_PRINT_MESH",
         "_VO_PRINT_POLAR_COOLER",
         "M1002 A1",
+        "_VO_MEASURE_START_Z_OFFSET TEMP={first_layer_temp}",
         "ENABLE_ALL_SENSOR"
       ],
       "must_not_include": [
@@ -538,6 +540,7 @@
         "_VO_PREPARE_PRINT_MESH",
         "_VO_PRINT_POLAR_COOLER",
         "M1002 A1",
+        "_VO_MEASURE_START_Z_OFFSET TEMP={first_layer_temp}",
         "ENABLE_ALL_SENSOR",
         "_VO_START_STAGE STAGE=prime DETAIL={first_layer_temp}"
       ],

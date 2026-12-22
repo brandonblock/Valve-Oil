@@ -12,6 +12,7 @@
       "level": "Leveling",
       "home_z": "Homing Z",
       "mesh": "Bed mesh",
+      "measure_z": "Measuring the Z offset",
       "prime": "Heating and prime line"
     },
     "stage_temp": "{{temp}}°",

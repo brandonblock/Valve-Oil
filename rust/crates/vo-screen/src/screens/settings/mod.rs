@@ -296,6 +296,8 @@ pub enum Act {
     AlertLight(bool),
     /// The RGB light breathing when a print finishes.
     FinishLight(bool),
+    /// Measure the Z offset before each print.
+    MeasureZOffset(bool),
     /// Polar cooler attached.
     PolarCoolerAttached(bool),
     /// What a Box slot runout does.

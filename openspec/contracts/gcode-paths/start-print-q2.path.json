@@ -334,6 +334,7 @@
         "_VO_HOME_Z_FROM_SAFE_POINT",
         "_VO_PREPARE_PRINT_MESH",
         "M1002 A1",
+        "_VO_MEASURE_START_Z_OFFSET TEMP={first_layer_temp}",
         "ENABLE_ALL_SENSOR"
       ],
       "must_not_include": [
@@ -418,6 +419,7 @@
         "_VO_HOME_Z_FROM_SAFE_POINT",
         "_VO_PREPARE_PRINT_MESH",
         "M1002 A1",
+        "_VO_MEASURE_START_Z_OFFSET TEMP={first_layer_temp}",
         "ENABLE_ALL_SENSOR"
       ],
       "must_not_include": [
@@ -476,6 +478,7 @@
         "_VO_HOME_Z_FROM_SAFE_POINT",
         "_VO_PREPARE_PRINT_MESH",
         "M1002 A1",
+        "_VO_MEASURE_START_Z_OFFSET TEMP={first_layer_temp}",
         "ENABLE_ALL_SENSOR"
       ],
       "must_not_include": [

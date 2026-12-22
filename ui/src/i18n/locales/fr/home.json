@@ -12,6 +12,7 @@
       "level": "Mise à niveau",
       "home_z": "Origine Z",
       "mesh": "Maillage du plateau",
+      "measure_z": "Mesure de l’offset Z",
       "prime": "Chauffe et ligne d’amorce"
     },
     "stage_temp": "{{temp}}°",

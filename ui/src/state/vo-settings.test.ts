@@ -146,7 +146,7 @@ describe('Valve Oil settings', () => {
 
   it('leaves out settings the printer has no use for', () => {
     const shown = (c: VoSettingContext) => VO_SETTINGS.filter((s) => !s.when || s.when(c)).map((s) => s.name)
-    const max4 = shown({ closedLoop: true, box: true, meshGrid: true, objects: ['heater_generic chamber', 'fan_generic auxiliary_cooling_fan', 'fan_generic chamber_circulation_fan', 'output_pin caselight', 'output_pin polar_cooler', 'vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_box_humidity', 'vo_box_circulation', 'vo_resonance_sweep', 'vo_box_link_monitor', 'vo_load_alert', 'vo_finish_light', 'neopixel RGB', 'vo_motors_off', 'vo_max4_fans', 'vo_box_runout_continue', 'vo_quiet_hours', 'vo_beeper'] })
+    const max4 = shown({ closedLoop: true, box: true, meshGrid: true, objects: ['heater_generic chamber', 'fan_generic auxiliary_cooling_fan', 'fan_generic chamber_circulation_fan', 'output_pin caselight', 'output_pin polar_cooler', 'vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_box_humidity', 'vo_box_circulation', 'vo_resonance_sweep', 'vo_box_link_monitor', 'vo_load_alert', 'vo_finish_light', 'neopixel RGB', 'vo_motors_off', 'vo_max4_fans', 'vo_box_runout_continue', 'vo_quiet_hours', 'vo_beeper', 'vo_measure_z_offset'] })
     expect(max4).toHaveLength(VO_SETTINGS.length)
     const plus5NoBox = shown({ closedLoop: false, box: false, objects: ['heater_generic chamber', 'fan_generic auxiliary_cooling_fan', 'vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_resonance_sweep', 'vo_motors_off'] })
     expect(plus5NoBox).toEqual(['vo_start_bed_mesh_profile', 'vo_staggered_start_heating', 'vo_staggered_start_heating_dwell_seconds', 'vo_chamber_heat_aux_fan', 'vo_pause_timeout_hours', 'vo_bed_mesh_fade_end', 'vo_motors_off_minutes', 'vo_resonance_sweep'])

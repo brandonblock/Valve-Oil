@@ -61,6 +61,11 @@ Valve Oil's configuration SHALL reduce homing, probing, mesh, and filament-trans
 - **AND** adjustments from the touchscreen, Valve Oil UI, Fluidd, or the console during the print are still saved
 - **AND** an absolute Z offset set from anywhere replaces the earlier adjustments, so only the file's adjustments after it are left out
 
+#### Scenario: A print with a measured Z offset ends
+- **WHEN** a print that used a measured Z offset ends, finished or cancelled
+- **THEN** the saved `z_offset` is unchanged, and only the operator's adjustment to the measured offset is saved, without the print file's own adjustments
+- **AND** one resumed after a power cut or a Klipper restart saves nothing
+
 ### Requirement: X/Y top speed within each motor's limit
 On the Max 4, the toolhead top speed SHALL keep every CoreXY motor at or below 800 mm/s of belt in any direction: `max_velocity`, Z tilt `speed`, and bed mesh `speed` SHALL be at most 565 mm/s, Valve Oil macros and guarded speed patches SHALL not move X/Y faster than that, and `SET_VELOCITY_LIMIT VELOCITY=` SHALL not raise the limit above the configured `max_velocity`.
 

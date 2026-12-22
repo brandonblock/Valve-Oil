@@ -82,6 +82,7 @@ export const VO_SETTINGS: VoSetting[] = [
   { name: 'vo_bed_mesh_min', group: 'print', kind: 'grid', option: 'mesh_min', default: null, restart: true, bare: true, when: (c) => !!c.meshGrid, doc: 'print-start.md#bed-mesh-area-and-probe-points' },
   { name: 'vo_bed_mesh_max', group: 'print', kind: 'grid', option: 'mesh_max', default: null, restart: true, bare: true, when: (c) => !!c.meshGrid, doc: 'print-start.md#bed-mesh-area-and-probe-points' },
   { name: 'vo_bed_mesh_probe_count', group: 'print', kind: 'grid', option: 'probe_count', default: null, restart: true, bare: true, when: (c) => !!c.meshGrid, doc: 'print-start.md#bed-mesh-area-and-probe-points' },
+  { name: 'vo_measure_z_offset', group: 'print', kind: 'switch', default: false, when: has('vo_measure_z_offset'), doc: 'print-start.md#measure-the-z-offset-before-each-print' },
   { name: 'vo_polar_cooler_attached', group: 'print', kind: 'switch', default: true, when: has('output_pin polar_cooler'), doc: 'print-start.md#polar-cooler' },
   { name: 'vo_keep_loaded_between_prints', group: 'print', kind: 'switch', default: true, bare: true, when: (c) => c.box, doc: 'print-start.md#end-of-print-filament' },
 

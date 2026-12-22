@@ -12,6 +12,7 @@
       "level": "Nivelando",
       "home_z": "Haciendo home en Z",
       "mesh": "Malla de la cama",
+      "measure_z": "Midiendo el offset Z",
       "prime": "Calentando y línea de cebado"
     },
     "stage_temp": "{{temp}}°",

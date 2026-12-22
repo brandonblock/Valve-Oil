@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/save-variable.path.json`
 
 Condition: `a client saves enable_box while print start's external-tool marker is set`
 
-Source: `installer/klipper/macros/offset.cfg:48-53`
+Source: `installer/klipper/macros/offset.cfg:62-67`
 
 Direct visible macro calls in branch slice:
 
@@ -33,7 +33,7 @@ Forbidden patterns:
 
 Condition: `all variable saves; warn only for a numeric zero z_offset request`
 
-Source: `installer/klipper/macros/offset.cfg:54-65`
+Source: `installer/klipper/macros/offset.cfg:68-79`
 
 Direct visible macro calls in branch slice:
 

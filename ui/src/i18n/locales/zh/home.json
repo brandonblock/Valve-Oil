@@ -12,6 +12,7 @@
       "level": "调平",
       "home_z": "Z 轴回零",
       "mesh": "热床网格",
+      "measure_z": "正在测量 Z 偏移",
       "prime": "加热并绘制引料线"
     },
     "stage_temp": "{{temp}}°",

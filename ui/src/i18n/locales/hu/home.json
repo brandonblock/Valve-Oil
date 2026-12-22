@@ -12,6 +12,7 @@
       "level": "Szintezés",
       "home_z": "Z nullázása",
       "mesh": "Asztaltérkép",
+      "measure_z": "Z-eltolás mérése",
       "prime": "Fűtés és kezdőcsík"
     },
     "stage_temp": "{{temp}}°",

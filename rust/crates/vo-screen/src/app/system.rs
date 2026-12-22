@@ -1068,6 +1068,11 @@ impl App {
                     self.send(commands::vo_switch("vo_finish_light", on));
                 }
             }
+            Act::MeasureZOffset(on) => {
+                if self.state.printer.ready() {
+                    self.send(commands::vo_switch("vo_measure_z_offset", on));
+                }
+            }
             Act::PolarCoolerAttached(on) => {
                 if self.state.printer.ready() {
                     self.send(commands::vo_switch("vo_polar_cooler_attached", on));
@@ -2334,15 +2339,17 @@ mod tests {
         app.settings_act(Act::AlertLight(false));
         app.settings_act(Act::FinishLight(false));
         app.settings_act(Act::PolarCoolerAttached(false));
+        app.settings_act(Act::MeasureZOffset(true));
         app.settings_act(Act::BoxRunout(crate::data::box_model::RunoutMode::Type));
-        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 6);
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 7);
         app.state.printer.klippy = Klippy::Shutdown;
         app.settings_act(Act::PlayTune);
         app.settings_act(Act::AlertLight(true));
         app.settings_act(Act::FinishLight(true));
         app.settings_act(Act::PolarCoolerAttached(true));
+        app.settings_act(Act::MeasureZOffset(false));
         app.settings_act(Act::BoxRunout(crate::data::box_model::RunoutMode::Pause));
-        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 6, "nothing while Klipper isn't ready");
+        assert_eq!(asked(&app, |r| matches!(r, Req::Action)), 7, "nothing while Klipper isn't ready");
     }
 
     #[test]
