@@ -45,9 +45,9 @@ NICE = {
 # Nice= ranks only the processes of one service: Moonraker above the ffmpeg it starts, for example. Once any service has
 # a CPUQuota=, as Valve Oil's have, systemd shares a CPU between services by weight instead, 100 for each unless set. A
 # service at nice 10 then took half of a CPU from one at nice 0 (Smart 5). These are about the shares the nice values
-# mean. A higher weight for Moonraker slows the touchscreen while Moonraker's ffmpeg renders a timelapse: with both of
-# its CPUs busy, a tap took a median 28 ms and at worst 62 ms to show at 300, 50 ms and 112 ms at 500, and 74 ms and
-# 184 ms at 1000, against 29 to 33 ms and 68 to 81 ms before.
+# mean. A higher weight for Moonraker slows the touchscreen while work Moonraker starts keeps both of its CPUs busy, as
+# ffmpeg does rendering a timelapse. A tap then took a median 28 to 45 ms to show, and 93 ms at worst, at 300. It took 50
+# to 52 ms and 112 ms at 500, 74 ms and 184 ms at 1000, and 29 to 33 ms and 81 ms before.
 #
 # What SSH logins run is a slice of its own beside all the services together, so without a low weight one command took
 # half of a CPU from Klipper whatever Klipper's weight.
