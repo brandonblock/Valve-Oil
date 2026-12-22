@@ -972,6 +972,7 @@ class TagReader(TagCard):
         # QIDI's polls so far, and the latest one's tag (None without one) as the hash of its UID and the UID as
         # hex, for BoxRfid's read sessions; kept out of the status.
         self.polls, self.uid, self.uid_hex = 0, None, None
+        self.answered = False  # the latest poll answered QIDI with a block, which its confirmation counts
         self.blank = False  # the latest poll's tag is blank
         self.read_polls = []  # the current slot read's earlier polls, (tag, blank) each, from BoxRfid's session
         # The format of the block the latest poll gave QIDI, None without one or from QIDI's own read.
@@ -1029,16 +1030,19 @@ class TagReader(TagCard):
         with self.mutex:
             self.polls += 1
             self.uid = self.uid_hex = self.profile_block = self.layout = None
-            self.blank = False
+            self.blank = self.answered = False
             try:
                 answer = self._read(oid)
+                self.answered = answer["status"] == 1
                 if answer["status"] == 1 and any(answer["data"]):
                     self.profile_block, self.layout = answer["data"], self.last.get("layout")
                 return answer
             except Exception:
                 self.uid = self.uid_hex = self.layout = None
                 logging.exception("vo_box_rfid: %s read failed; using QIDI's read", self.name)
-                return self.original.send(data, *args, **kwargs)
+                answer = self.original.send(data, *args, **kwargs)
+                self.answered = answer["status"] == 1
+                return answer
 
     def spool_profile(self):
         """Use the block accepted for this read, never the slot's previous settings."""
@@ -1713,9 +1717,11 @@ class BoxRfid:
     def _follow_reads(self, reader):
         """Wrap QIDI's poll timer for READER's slot reads (box_rfid.so, harness 2026-12-03): start_rfid_read(stepper)
         saves the slot's box_stepper as rfid.stepper and the start time as rfid_read_start_time, then registers
-        _schedule_rfid_read, looked up on the instance, which polls the reader. Two identical blocks in a row set
+        _schedule_rfid_read, looked up on the instance, which polls the reader. Two identical blocks set
         had_get_value, save the slot's filament, and clear read_rfid_timer; a read that runs out clears it with
-        had_get_value still False. Without those names QIDI's read is left as it is and no slot read is reported."""
+        had_get_value still False. QIDI keeps the first block through polls that find no tag (harness 2026-12-22, all
+        four printers), as when the tag turns past the reader, so only polls that answered with a block confirm.
+        Without those names QIDI's read is left as it is and no slot read is reported."""
         rfid = reader.rfid
         schedule = getattr(rfid, "_schedule_rfid_read", None)
         if schedule is None or not all(hasattr(rfid, name) for name in ("read_rfid_timer", "had_get_value")):
@@ -1734,7 +1740,8 @@ class BoxRfid:
             reader.read_polls = session["polls"]
             result = schedule(eventtime)
             if reader.polls != polls:
-                session["uids"].append((reader.uid, reader.uid_hex))
+                if reader.answered:
+                    session["uids"].append((reader.uid, reader.uid_hex))
                 session["polls"].append((reader.uid, reader.blank))
                 session["layout"] = reader.layout
             if getattr(rfid, "read_rfid_timer", None) is None and slot is not None:
