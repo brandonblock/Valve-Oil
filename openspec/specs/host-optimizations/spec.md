@@ -319,6 +319,8 @@ Normal install and update SHALL run Klipper at a higher CPU priority than Moonra
 #### Scenario: Priorities and CPUs apply when each service starts
 - **WHEN** install or update adds or changes a service's priority drop-in
 - **THEN** systemd runs Klipper at nice -10 on CPUs 1–2, Moonraker at nice -5 on CPUs 0 and 3, the touchscreen app at nice 5, nginx at nice 1 and crowsnest at nice 2 on CPU 0, and `algo_app` at nice 19 on CPU 3, once each service restarts
+- **AND** when services want the same CPU, Klipper gets ten times another service's share of it and Moonraker three times
+- **AND** all that SSH logins run together gets a tenth of the services' share, without a restart
 - **AND** Moonraker runs with the glibc malloc settings Valve Oil's add-ons have, and Klipper with glibc's defaults
 - **AND** the installer restarts each changed service once, after every other host change in the transaction
 - **AND** it never restarts `algo_app` to apply its drop-in, and a crowsnest restart that fails does not fail the transaction

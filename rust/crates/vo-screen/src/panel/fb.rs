@@ -13,11 +13,16 @@ use crate::ui::frame::Panel;
 use std::fs::{File, OpenOptions};
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
+use std::time::{Duration, Instant};
 use vo_common::device;
 
 const FBIOGET_VSCREENINFO: u64 = 0x4600;
 const FBIOPUT_VSCREENINFO: u64 = 0x4601;
 const FBIOGET_FSCREENINFO: u64 = 0x4602;
+const FBIO_WAITFORVSYNC: u64 = 0x4004_4620;
+/// Rockchip's kernel gives up waiting for a refresh after 100 ms and still answers that one came. The panels refresh
+/// about every 17 ms.
+const NO_REFRESH: Duration = Duration::from_millis(90);
 /// `fb_var_screeninfo.activate`, as u32s in, and the flag that sets the mode now even when it is unchanged.
 const ACTIVATE: usize = 21;
 const FB_ACTIVATE_FORCE: u32 = 128;
@@ -135,8 +140,8 @@ pub struct Framebuffer {
     len: usize,
     file: File,
     path: std::path::PathBuf,
-    /// The turned copy's lines, kept between writes.
-    lines: Vec<u32>,
+    /// The display says when it refreshes, as far as is known.
+    refreshes: bool,
 }
 
 impl Framebuffer {
@@ -161,7 +166,7 @@ impl Framebuffer {
         if map == libc::MAP_FAILED {
             return Err(format!("mmap {}: {}", path.display(), std::io::Error::last_os_error()));
         }
-        Ok(Framebuffer { geometry, scale, map: map as *mut u8, len, file, path: path.to_path_buf(), lines: Vec::new() })
+        Ok(Framebuffer { geometry, scale, map: map as *mut u8, len, file, path: path.to_path_buf(), refreshes: true })
     }
 
     fn memory(&mut self) -> &mut [u8] {
@@ -180,9 +185,16 @@ impl Drop for Framebuffer {
 impl Panel for Framebuffer {
     fn write(&mut self, region: IRect, bgra: &[u8]) {
         let g = self.geometry;
-        let mut lines = std::mem::take(&mut self.lines);
-        blit_with(&g, self.memory(), region, bgra, &mut lines);
-        self.lines = lines;
+        blit(&g, self.memory(), region, bgra);
+    }
+
+    fn wait_refresh(&mut self) -> bool {
+        if self.refreshes {
+            let asked = Instant::now();
+            let waited = device::ioctl(&self.file, &self.path, FBIO_WAITFORVSYNC, &mut [0u8; 4]);
+            self.refreshes = waited.is_ok() && asked.elapsed() < NO_REFRESH;
+        }
+        self.refreshes
     }
 
     fn show(&mut self) -> Result<(), String> {
@@ -199,10 +211,8 @@ impl Panel for Framebuffer {
 /// canvas keeps its pixels.
 const BGRX: [(u32, u32); 3] = [(16, 8), (8, 8), (0, 8)];
 
-/// The canvas's fourth byte is 255 and the framebuffer's is left 0, as QIDI's app writes it.
-const RGB: u32 = u32::from_ne_bytes([255, 255, 255, 0]);
-
-/// [`RGB`] for four pixels.
+/// Four pixels' red, green, and blue. The canvas's fourth byte is 255 and the framebuffer's is left 0, as QIDI's app
+/// writes it.
 const MASK: u128 = u128::from_ne_bytes([255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0]);
 
 /// `dst` from `src`, less each pixel's fourth byte, four pixels at a time.
@@ -221,11 +231,6 @@ fn copy_rgb(dst: &mut [u8], src: &[u8]) {
 /// Copies an upright region (premultiplied opaque B, G, R, A bytes) into framebuffer memory, turning it when the
 /// panel is turned.
 pub fn blit(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8]) {
-    blit_with(g, memory, region, bgra, &mut Vec::new());
-}
-
-/// [`blit`], with the turned copy's lines in `lines`, kept by the caller between writes.
-fn blit_with(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8], lines: &mut Vec<u32>) {
     let (uw, uh) = g.upright();
     if !IRect::new(0, 0, uw as i32, uh as i32).contains_rect(&region) || bgra.len() < region.area() as usize * 4 {
         debug_assert!(false, "{region:?} is not inside the {uw}x{uh} screen");
@@ -250,57 +255,78 @@ fn blit_with(g: &Geometry, memory: &mut [u8], region: IRect, bgra: &[u8], lines:
         }
         return;
     }
-    // Turned: each upright column becomes a framebuffer row, read bottom to top.
-    if bgrx && rh > 0 {
-        lines.clear();
-        lines.resize(4 * rh, 0);
-        blit_turned_bgrx(g, memory, region, bgra, lines);
-        return;
-    }
-    let mut line = vec![0u8; rh * pb];
-    for x in 0..rw {
-        let ux = region.x as usize + x;
-        for y in 0..rh {
+    // Turned: each upright column becomes a framebuffer row, read bottom to top. On the printers whole squares of four
+    // by four pixels go first, and the columns and rows left over a pixel at a time.
+    #[cfg(target_arch = "aarch64")]
+    let (across, down) = if bgrx { squares::copy(g, memory, region, bgra) } else { (0, 0) };
+    #[cfg(not(target_arch = "aarch64"))]
+    let (across, down) = (0, 0);
+    for y in 0..rh {
+        for x in if y < down { across } else { 0 }..rw {
             let s = &bgra[(y * rw + x) * 4..][..4];
-            g.pack(s[2], s[1], s[0], &mut line[y * pb..(y + 1) * pb]);
+            let (fx, fy) = g.to_fb(region.x as usize + x, region.y as usize + y);
+            g.pack(s[2], s[1], s[0], &mut memory[g.start + fy * g.stride + fx * pb..][..pb]);
         }
-        let (fx, fy) = g.to_fb(ux, region.y as usize);
-        let at = g.start + fy * g.stride + fx * pb;
-        memory[at..at + rh * pb].copy_from_slice(&line);
     }
 }
 
-/// The turned copy for 32-bit BGRX, the Plus 5's and Smart 5's: four upright columns at a time, each upright row's four
-/// pixels read in one 16-byte load and spread over four lines, and each line written to its framebuffer row in one run.
-fn blit_turned_bgrx(g: &Geometry, memory: &mut [u8], region: IRect, src: &[u8], lines: &mut [u32]) {
-    let (rw, rh) = (region.w as usize, region.h as usize);
-    let mut x = 0;
-    while x < rw {
-        let n = 4.min(rw - x);
-        let (l0, rest) = lines.split_at_mut(rh);
-        let (l1, rest) = rest.split_at_mut(rh);
-        let (l2, l3) = rest.split_at_mut(rh);
-        if n == 4 {
-            let rows = src.chunks_exact(rw * 4).map(|row| &row[x * 4..x * 4 + 16]);
-            let lines = l0.iter_mut().zip(l1.iter_mut()).zip(l2.iter_mut()).zip(l3.iter_mut());
-            for (px, (((a, b), c), d)) in rows.zip(lines) {
-                let v = u128::from_ne_bytes(px.try_into().expect("16 bytes")) & MASK;
-                [*a, *b, *c, *d] = bytemuck::cast::<u128, [u32; 4]>(v);
-            }
-        } else {
-            for (k, line) in [l0, l1, l2].into_iter().take(n).enumerate() {
-                for (y, p) in line.iter_mut().enumerate() {
-                    let at = (y * rw + x + k) * 4;
-                    *p = u32::from_ne_bytes(src[at..at + 4].try_into().expect("4 bytes")) & RGB;
+/// The turned copy for 32-bit BGRX, the Plus 5's and Smart 5's, by squares of four by four pixels turned in NEON
+/// registers. The framebuffer isn't cached, so each of its rows gets up to four squares' pixels in one run.
+#[cfg(target_arch = "aarch64")]
+mod squares {
+    use super::{Geometry, IRect, MASK};
+    use std::arch::aarch64::*;
+
+    /// Copies the region's whole squares; the columns and rows copied.
+    pub fn copy(g: &Geometry, memory: &mut [u8], region: IRect, src: &[u8]) -> (usize, usize) {
+        let (row, down) = (region.w as usize * 4, region.h as usize / 4 * 4);
+        let mut y = 0;
+        while y < down {
+            let (src, at) = (&src[y * row..], IRect { y: region.y + y as i32, ..region });
+            // A copy of its own for each count of squares keeps them all in registers.
+            y += match (down - y) / 4 {
+                1 => strip::<1>(g, memory, at, src),
+                2 => strip::<2>(g, memory, at, src),
+                3 => strip::<3>(g, memory, at, src),
+                _ => strip::<4>(g, memory, at, src),
+            };
+        }
+        (region.w as usize / 4 * 4, down)
+    }
+
+    /// Copies `N` squares' rows from the region's top, across its whole squares; the rows copied.
+    #[inline(always)]
+    fn strip<const N: usize>(g: &Geometry, memory: &mut [u8], region: IRect, src: &[u8]) -> usize {
+        let row = region.w as usize * 4;
+        let rows: [[&[u8]; 4]; N] = std::array::from_fn(|n| std::array::from_fn(|k| &src[(n * 4 + k) * row..][..row]));
+        for x in (0..region.w as usize / 4 * 4).step_by(4) {
+            let turned: [_; N] = std::array::from_fn(|n| turn(rows[n].map(|row| &row[x * 4..])));
+            for column in 0..4 {
+                let (fx, fy) = g.to_fb(region.x as usize + x + column, region.y as usize);
+                let run = &mut memory[g.start + fy * g.stride + fx * 4..][..N * 16];
+                for (to, square) in run.chunks_exact_mut(16).zip(&turned) {
+                    let to: &mut [u8; 16] = to.try_into().expect("16 bytes");
+                    // SAFETY: stores 16 bytes in an array of 16.
+                    unsafe { vst1q_u8(to.as_mut_ptr(), square[column]) };
                 }
             }
         }
-        for (k, line) in lines.chunks_exact(rh).take(n).enumerate() {
-            let (fx, fy) = g.to_fb(region.x as usize + x + k, region.y as usize);
-            let at = g.start + fy * g.stride + fx * 4;
-            memory[at..at + rh * 4].copy_from_slice(bytemuck::cast_slice(line));
+        N * 4
+    }
+
+    /// The first four pixels of four rows, less each one's fourth byte, as their four columns.
+    #[inline(always)]
+    fn turn(rows: [&[u8]; 4]) -> [uint8x16_t; 4] {
+        let rows: [&[u8; 16]; 4] = rows.map(|row| row.first_chunk().expect("16 bytes"));
+        // SAFETY: every aarch64 target has NEON, and each load is of 16 bytes from an array of 16.
+        unsafe {
+            let mask = vreinterpretq_u32_p128(MASK);
+            let [a, b, c, d] = rows.map(|row| vandq_u32(vreinterpretq_u32_u8(vld1q_u8(row.as_ptr())), mask));
+            let (ab02, ab13) = (vreinterpretq_u64_u32(vtrn1q_u32(a, b)), vreinterpretq_u64_u32(vtrn2q_u32(a, b)));
+            let (cd02, cd13) = (vreinterpretq_u64_u32(vtrn1q_u32(c, d)), vreinterpretq_u64_u32(vtrn2q_u32(c, d)));
+            [vtrn1q_u64(ab02, cd02), vtrn1q_u64(ab13, cd13), vtrn2q_u64(ab02, cd02), vtrn2q_u64(ab13, cd13)]
+                .map(|column| vreinterpretq_u8_u64(column))
         }
-        x += n;
     }
 }
 
@@ -384,23 +410,24 @@ mod tests {
     }
 
     #[test]
-    fn the_turned_copy_by_tiles_matches_a_pixel_at_a_time() {
+    fn the_turned_copy_by_squares_matches_a_pixel_at_a_time() {
         let g = parse(&var(480, 800), &fix(1920)).unwrap();
-        // Widths that leave none to three columns over from the copy's groups of four.
-        for w in 40..44 {
-            let region = IRect::new(37, 11, w as i32, 23);
-            let bgra: Vec<u8> = (0..w * 23 * 4).map(|i| (i * 7 % 251) as u8).collect();
+        // Widths and heights that leave none to three columns and rows over from the copy's squares, in runs of one to
+        // four squares.
+        for (w, h) in (40..44).flat_map(|w| [1, 3, 4, 9, 12, 16, 17, 23, 38].map(|h| (w, h))) {
+            let region = IRect::new(37, 11, w as i32, h as i32);
+            let bgra: Vec<u8> = (0..w * h * 4).map(|i| (i * 7 % 251) as u8).collect();
             let mut tiled = vec![0u8; 1920 * 800];
             blit(&g, &mut tiled, region, &bgra);
             let mut reference = vec![0u8; 1920 * 800];
-            for y in 0..23 {
+            for y in 0..h {
                 for x in 0..w {
                     let s = &bgra[(y * w + x) * 4..][..4];
                     let (fx, fy) = g.to_fb(37 + x, 11 + y);
                     g.pack(s[2], s[1], s[0], &mut reference[fy * 1920 + fx * 4..][..4]);
                 }
             }
-            assert!(tiled == reference, "{w} wide");
+            assert!(tiled == reference, "{w}x{h}");
         }
     }
 
