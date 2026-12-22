@@ -1,5 +1,5 @@
 //! A small synchronous HTTP server for Valve Oil's services, standing in for Python's `ThreadingHTTPServer`: each
-//! request runs on a thread of its own.
+//! request runs on a thread of its own while it lasts.
 //!
 //! ```no_run
 //! use serde_json::json;
@@ -19,6 +19,7 @@ pub use action::{ActionCheck, HttpError};
 use std::io::{self, Cursor, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 
@@ -52,18 +53,19 @@ impl Server {
             .unwrap_or(0)
     }
 
-    /// Hand each request to `handler` on a thread of its own, until the process ends. The handler answers it with
-    /// [`Request::respond`] or takes the connection with [`Request::upgrade`].
+    /// Hand each request to `handler` on a thread no other request has meanwhile, until the process ends. The handler
+    /// answers it with [`Request::respond`] or takes the connection with [`Request::upgrade`].
     pub fn serve<H>(&self, handler: H)
     where
         H: Fn(Request) + Send + Sync + 'static,
     {
-        let handler = Arc::new(handler);
-        let port = self.port();
-        for request in self.inner.incoming_requests() {
-            let handler = Arc::clone(&handler);
-            thread::spawn(move || handler(Request { inner: request, port }));
-        }
+        let workers = Arc::new(Workers {
+            server: Arc::clone(&self.inner),
+            port: self.port(),
+            handler,
+            waiting: AtomicUsize::new(0),
+        });
+        workers.run(true);
     }
 
     /// Answer each request with the [`Reply`] `handler` returns.
@@ -75,6 +77,45 @@ impl Server {
             let reply = handler(&mut request);
             request.respond(reply);
         });
+    }
+}
+
+/// The threads that take requests and answer them. One always waits for the next request, and one more is kept waiting,
+/// so requests that come one at a time start no thread.
+struct Workers<H> {
+    server: Arc<tiny_http::Server>,
+    port: u16,
+    handler: H,
+    waiting: AtomicUsize,
+}
+
+impl<H> Workers<H>
+where
+    H: Fn(Request) + Send + Sync + 'static,
+{
+    /// Take and answer requests until the server fails, or, unless this thread `stays`, until two others wait.
+    fn run(self: Arc<Self>, stays: bool) {
+        loop {
+            self.waiting.fetch_add(1, Ordering::SeqCst);
+            let request = self.server.recv();
+            let last = self.waiting.fetch_sub(1, Ordering::SeqCst) == 1;
+            let Ok(request) = request else {
+                // Only one thread is told, so tell the next.
+                self.server.unblock();
+                return;
+            };
+            if last {
+                let workers = Arc::clone(&self);
+                thread::spawn(move || workers.run(false));
+            }
+            (self.handler)(Request {
+                inner: request,
+                port: self.port,
+            });
+            if !stays && self.waiting.load(Ordering::SeqCst) >= 2 {
+                return;
+            }
+        }
     }
 }
 

@@ -60,7 +60,6 @@ fn magnitudes(rows: &[Row]) -> (Vec<f64>, Vec<[f64; 3]>) {
 /// `np.percentile(values, q)` with numpy's linear method.
 pub fn percentile(values: &[f64], q: f64) -> f64 {
     let mut v = values.to_vec();
-    v.sort_by(f64::total_cmp);
     let n = v.len();
     if n == 0 {
         return f64::NAN;
@@ -69,7 +68,8 @@ pub fn percentile(values: &[f64], q: f64) -> f64 {
     let previous = virtual_index.floor();
     let gamma = virtual_index - previous;
     let i = (previous as usize).min(n - 1);
-    let (a, b) = (v[i], v[(i + 1).min(n - 1)]);
+    let (_, &mut a, above) = v.select_nth_unstable_by(i, f64::total_cmp);
+    let b = above.iter().copied().min_by(f64::total_cmp).unwrap_or(a);
     let diff = b - a;
     if gamma >= 0.5 {
         b - diff * (1.0 - gamma)

@@ -30,9 +30,7 @@ use vo_common::{command, pyjson};
 use super::body::{self, BUNDLE, INSTALLER_MISSING};
 use super::jobs::PYTHON;
 use super::live::{self, live_printer, Live};
-use super::util::{
-    host, is_file, log, now, printable, py_repr, read_json, record, records, text, Object, MAX_STATUS_BYTES,
-};
+use super::util::{host, is_file, log, now, printable, py_repr, record, records, text, Object};
 use super::Refusal;
 
 const NET_CLASS: &str = "/sys/class/net";
@@ -92,6 +90,7 @@ fn idle_scan() -> Object {
         &json!({"state": "idle", "started_at": null, "finished_at": null, "error": null, "current": null,
                         "networks": []}),
     ))
+    .clone()
 }
 
 fn idle_join() -> Object {
@@ -99,6 +98,7 @@ fn idle_join() -> Object {
         &json!({"state": "idle", "ssid": null, "started_at": null, "finished_at": null, "outcome": null,
                         "error": null, "address": null}),
     ))
+    .clone()
 }
 
 struct State {
@@ -292,8 +292,9 @@ impl Wifi {
     }
 
     fn join_network(&self, ssid: &str, password: Option<&str>) {
-        let found = run_join(ssid, password)
-            .unwrap_or_else(|error| record(Some(&json!({"outcome": "failed", "error": error, "address": null}))));
+        let found = run_join(ssid, password).unwrap_or_else(|error| {
+            record(Some(&json!({"outcome": "failed", "error": error, "address": null}))).clone()
+        });
         let joined = found["outcome"] == json!("joined");
         if joined {
             log(&format!(
@@ -528,11 +529,7 @@ fn blockers(adapter: bool, scanning: bool, live: &Live, joining: bool, switching
 /// Whether the printer has an Ethernet port an operator can reach, as the last update check recorded it from
 /// package.yaml; true until a check has run.
 fn ethernet_port() -> bool {
-    let printer = match read_json(body::STATUS_FILE, MAX_STATUS_BYTES) {
-        Some(Value::Object(data)) if super::util::py_equals(data.get("schema"), 1) => record(data.get("printer")),
-        _ => Object::new(),
-    };
-    printer.get("ethernet_port") != Some(&json!(false))
+    record(body::status_file().get("printer")).get("ethernet_port") != Some(&json!(false))
 }
 
 /// The Ethernet link, as GET api/wifi shows it: none on a printer without a port an operator can reach.
@@ -608,11 +605,10 @@ fn run_scan() -> Result<(Option<Object>, Vec<Object>), String> {
         }
     };
     let networks = records(answer.get("networks"))
-        .iter()
         .filter_map(network)
         .take(MAX_NETWORKS)
         .collect();
-    let current = network(&record(answer.get("current"))).map(|mut current| {
+    let current = network(record(answer.get("current"))).map(|mut current| {
         current.shift_remove("current");
         current
     });
@@ -666,9 +662,7 @@ fn run_join(ssid: &str, password: Option<&str>) -> Result<Object, String> {
         } else {
             Some(text(answer.get("error")).unwrap_or_else(|| "The network couldn't be joined.".into()))
         };
-        return Ok(record(Some(
-            &json!({"outcome": outcome, "error": error, "address": address}),
-        )));
+        return Ok(record(Some(&json!({"outcome": outcome, "error": error, "address": address}))).clone());
     }
     if let Some(error) = text(answer.get("error")) {
         return Err(error);
@@ -946,6 +940,7 @@ mod tests {
             record(Some(
                 &json!({"ssid": "Home", "signal": -48, "frequency": 2437, "security": "wpa", "current": true})
             ))
+            .clone()
             .into()
         );
         let odd = item(json!({"ssid": "Cafe", "frequency": "2412", "signal": true, "security": "psk", "current": 1}))

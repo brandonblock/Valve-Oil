@@ -2,13 +2,14 @@
 //!
 //! Python rounds the exact binary value to six decimal places, ties to even, and reads the decimal back as the nearest
 //! double. The fast path scales by 1e6 and rounds to an integer. It gives up when the scaled value lands so near a tie
-//! that the scaling's own rounding could have moved it across, and the exact path then formats and parses the decimal.
-
-use core::fmt::{self, Write};
+//! that the scaling's own rounding could have moved it across, and the exact path then scales the value's integer
+//! significand. Neither uses `core`'s formatting and parsing of floats, whose code and tables are about 40 kB.
 
 const SIGN: u64 = 1 << 63;
-/// 2^52, from which every double is an integer, so rounding leaves it as it is.
+/// 2^52, from which every double is an integer.
 const TWO_52: f64 = 4_503_599_627_370_496.0;
+/// 2^33, from which rounding leaves a double as it is.
+const TWO_33: f64 = 8_589_934_592.0;
 /// 2^50, the largest scaled value the fast path takes.
 const TWO_50: f64 = 1_125_899_906_842_624.0;
 /// 2^-50. Scaling by 1e6 is off by at most 2^-53 of the result, so a margin of 2^-50 of it is eight times that.
@@ -34,54 +35,41 @@ pub(crate) fn round6(x: f64) -> f64 {
 /// The fast path, or None where only the exact path can tell (near a tie, large, NaN, or infinite).
 pub(crate) fn round6_fast(x: f64) -> Option<f64> {
     let scaled = magnitude(x) * 1e6;
-    if !scaled.is_finite() || scaled >= TWO_50 {
+    if scaled.is_nan() || scaled >= TWO_50 {
         return None;
     }
-    // Adding and taking away 2^52 rounds a value below 2^52 to an integer, and the difference is exact.
+    // Adding and taking away 2^52 rounds a value below 2^52 to the nearest integer, and the difference is exact and at
+    // most a half.
     let whole = (scaled + TWO_52) - TWO_52;
     let off = magnitude(scaled - whole);
-    if magnitude(off - 0.5) <= scaled * MARGIN {
+    if 0.5 - off <= scaled * MARGIN {
         return None;
     }
     // The integer and 1e6 are both exact, so the division gives the double nearest the decimal, as Python's parse does.
     Some(with_sign_of(whole / 1e6, x))
 }
 
-/// The exact path. Rust's `{:.6}` rounds the exact binary value with ties to even, and `parse` is correctly rounded.
+/// The exact path, in integers.
 pub(crate) fn round6_exact(x: f64) -> f64 {
-    if !x.is_finite() || magnitude(x) >= TWO_52 {
+    // From 2^33 doubles are at least 2^-19 apart, so none is nearer the decimal, at most 5e-7 away, than `x` itself.
+    if !x.is_finite() || magnitude(x) >= TWO_33 {
         return x;
     }
-    let mut text = Text { bytes: [0; 40], len: 0 };
-    if write!(text, "{x:.6}").is_err() {
-        return x;
+    // |x| is mant * 2^-shift, and shift is at least 20 below 2^33.
+    let bits = x.to_bits() & !SIGN;
+    let mant = (bits & ((1 << 52) - 1)) | (1 << 52);
+    let shift = 1075 - (bits >> 52);
+    // The product is below 2^73, so a shift of 75 leaves less than half. A subnormal's shift is far above that.
+    if shift >= 75 {
+        return with_sign_of(0.0, x);
     }
-    match text.as_str().map(str::parse::<f64>) {
-        Some(Ok(rounded)) => with_sign_of(rounded, x),
-        _ => x,
-    }
-}
-
-/// A decimal on the stack. Below 2^52 it is at most 24 characters ("-4503599627370495.999999").
-struct Text {
-    bytes: [u8; 40],
-    len: usize,
-}
-
-impl Text {
-    fn as_str(&self) -> Option<&str> {
-        core::str::from_utf8(self.bytes.get(..self.len)?).ok()
-    }
-}
-
-impl Write for Text {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        let end = self.len.checked_add(s.len()).ok_or(fmt::Error)?;
-        let into = self.bytes.get_mut(self.len..end).ok_or(fmt::Error)?;
-        into.copy_from_slice(s.as_bytes());
-        self.len = end;
-        Ok(())
-    }
+    let scaled = u128::from(mant) * 1_000_000;
+    let whole = (scaled >> shift) as u64;
+    let rest = scaled & ((1 << shift) - 1);
+    let half = 1 << (shift - 1);
+    let up = rest > half || (rest == half && whole & 1 != 0);
+    // At most 2^33 * 1e6, below 2^53, so the integer is exact and the division rounds once, as in the fast path.
+    with_sign_of((whole + u64::from(up)) as f64 / 1e6, x)
 }
 
 #[cfg(test)]
@@ -123,6 +111,15 @@ mod tests {
         (0x3fbf9ad85dfa871a, 0x3fbf9acffa7eb6bf), // 0.1234565 -> 0.123456
     ];
 
+    /// The rounding from Rust's `{:.6}`, which rounds the exact binary value with ties to even, and `parse`, which is
+    /// correctly rounded, as Python's own `round` formats and parses.
+    fn round6_formatted(x: f64) -> f64 {
+        if !x.is_finite() || magnitude(x) >= TWO_52 {
+            return x;
+        }
+        with_sign_of(format!("{x:.6}").parse().unwrap(), x)
+    }
+
     const LIS2DW_SCALE: f64 = 9.80665 * 1.952 / 4.0;
 
     fn up(x: f64) -> f64 {
@@ -133,10 +130,11 @@ mod tests {
         f64::from_bits(x.to_bits() - 1)
     }
 
-    /// Checks the fast path against the exact path where it answers, and `round6` against the exact path always.
+    /// Checks the exact path and `round6` against the formatted decimal always, and the fast path where it answers.
     /// Returns whether the fast path answered.
     fn check(x: f64) -> bool {
-        let exact = round6_exact(x);
+        let exact = round6_formatted(x);
+        assert_eq!(round6_exact(x).to_bits(), exact.to_bits(), "round6_exact({x:e})");
         assert_eq!(round6(x).to_bits(), exact.to_bits(), "round6({x:e})");
         match round6_fast(x) {
             Some(fast) => {
@@ -153,6 +151,7 @@ mod tests {
             let x = f64::from_bits(x);
             assert_eq!(round6(x).to_bits(), rounded, "round6({x:e})");
             assert_eq!(round6_exact(x).to_bits(), rounded, "round6_exact({x:e})");
+            assert_eq!(round6_formatted(x).to_bits(), rounded, "round6_formatted({x:e})");
         }
     }
 
@@ -198,6 +197,16 @@ mod tests {
         assert_eq!(round6(-0.0).to_bits(), (-0.0f64).to_bits());
         assert_eq!(round6(-1e-9).to_bits(), (-0.0f64).to_bits());
         assert_eq!(round6(f64::MAX).to_bits(), f64::MAX.to_bits());
+        for x in [TWO_33, down(TWO_33), up(TWO_33), down(down(TWO_33)), up(up(TWO_33))] {
+            check(x);
+        }
+        // The least shift that rounds to zero without scaling, and the shifts next to it.
+        for exponent in 998..1003 {
+            let x = f64::from_bits(exponent << 52);
+            for x in [x, up(x), down(x), -x] {
+                check(x);
+            }
+        }
         assert_eq!(round6(f64::MIN_POSITIVE).to_bits(), 0.0f64.to_bits());
     }
 
@@ -229,6 +238,8 @@ mod tests {
             }
             check(rng.within(1.0));
             check(rng.within(1e-5));
+            // Either side of 2^33, where the exact path starts to leave values as they are.
+            check(rng.within(2e10));
             // Any finite double.
             let any = f64::from_bits(rng.next_u64());
             if any.is_finite() {

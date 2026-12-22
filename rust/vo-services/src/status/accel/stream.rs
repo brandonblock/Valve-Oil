@@ -3,14 +3,12 @@
 //! (the OpenSpec change `tune-motion-live`, "Interfaces between the parts").
 
 use std::collections::VecDeque;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use rustfft::num_complex::Complex;
-use rustfft::{Fft, FftPlanner};
 use serde_json::{json, Value};
 
-use crate::shaketune::dsp::kaiser;
+use crate::shaketune::dsp::{kaiser, PowerFft};
 
 pub const MAGIC: &[u8; 4] = b"VOA1";
 /// Frame types, the first byte of each binary frame.
@@ -45,8 +43,6 @@ const CENTRE_LEVELS: [f64; 5] = [0.3, 0.4, 0.5, 0.6, 0.7];
 pub const MAX_PEAKS: usize = 4;
 /// A gap this long between samples starts the window over.
 const GAP_SECONDS: f64 = 0.25;
-/// Samples kept: the spectrum's window, with room.
-const RING: usize = 4096;
 pub const AXES: [&str; 3] = ["x", "y", "z"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -279,59 +275,6 @@ fn truncate(text: &str, limit: usize) -> &str {
     &text[..end]
 }
 
-/// |X_k|² of `n` real values for the first bins, from one complex FFT of n/2 points: the even values as the real
-/// parts and the odd as the imaginary, separated after (the usual real-input FFT). It gives
-/// [`crate::shaketune::dsp::PowerFft`]'s values for half its work, which the printers feel ten times a second.
-struct RealPower {
-    half: usize,
-    fft: Arc<dyn Fft<f64>>,
-    buffer: Vec<Complex<f64>>,
-    scratch: Vec<Complex<f64>>,
-    /// e^(−2πik/n) for k in 0..=n/2.
-    twiddles: Vec<Complex<f64>>,
-}
-
-impl RealPower {
-    fn new(n: usize) -> RealPower {
-        let half = n / 2;
-        let fft = FftPlanner::new().plan_fft_forward(half);
-        let scratch = vec![Complex::new(0., 0.); fft.get_inplace_scratch_len()];
-        let twiddles = (0..=half)
-            .map(|k| Complex::from_polar(1., -2. * std::f64::consts::PI * k as f64 / n as f64))
-            .collect();
-        RealPower {
-            half,
-            fft,
-            buffer: vec![Complex::new(0., 0.); half],
-            scratch,
-            twiddles,
-        }
-    }
-
-    /// The power of bins 0 up to `out`'s length (at most n/2 + 1) of `input`, n values.
-    fn power(&mut self, input: &[f64], out: &mut [f64]) {
-        for (slot, pair) in self.buffer.iter_mut().zip(input.chunks_exact(2)) {
-            *slot = Complex::new(pair[0], pair[1]);
-        }
-        self.fft.process_with_scratch(&mut self.buffer, &mut self.scratch);
-        let half = self.half;
-        let (first, rest) = self.buffer.split_first().expect("an FFT of at least one point");
-        for (k, slot) in out.iter_mut().enumerate().take(half + 1) {
-            // Z wraps around: Z[half] is Z[0].
-            let z = if k == 0 || k == half { *first } else { rest[k - 1] };
-            let mirror = if k == 0 || k == half {
-                *first
-            } else {
-                rest[half - k - 1]
-            }
-            .conj();
-            let even = (z + mirror) * 0.5;
-            let odd = (z - mirror) * Complex::new(0., -0.5);
-            *slot = (even + self.twiddles[k] * odd).norm_sqr();
-        }
-    }
-}
-
 /// Klipper's `ShaperCalibrate._psd` of exactly one window: the mean removed, a Kaiser window (β 6), and the power
 /// scaled by the window's energy and the sample rate, doubled but for the first and last bins. It is
 /// [`crate::shaketune::dsp::psd`] for one window, with the window and the FFT made once.
@@ -339,8 +282,7 @@ pub struct Welch {
     n: usize,
     window: Vec<f64>,
     energy: f64,
-    fft: RealPower,
-    segment: Vec<f64>,
+    fft: PowerFft,
 }
 
 impl Welch {
@@ -351,8 +293,7 @@ impl Welch {
             n,
             window,
             energy,
-            fft: RealPower::new(n),
-            segment: vec![0.; n],
+            fft: PowerFft::new(n),
         }
     }
 
@@ -367,10 +308,7 @@ impl Welch {
         }
         let rest: f64 = values.chunks_exact(4).remainder().iter().sum();
         let mean = (sums.iter().sum::<f64>() + rest) / self.n as f64;
-        for ((slot, value), weight) in self.segment.iter_mut().zip(values).zip(&self.window) {
-            *slot = weight * (value - mean);
-        }
-        self.fft.power(&self.segment, out);
+        self.fft.windowed(values, mean, &self.window, out);
         let factor = 1. / self.energy / rate;
         let last = self.n / 2;
         for (k, slot) in out.iter_mut().enumerate() {
@@ -405,6 +343,17 @@ pub fn peaks_json(peaks: &[Peak]) -> Value {
     Value::Array(peaks.iter().map(Peak::json).collect())
 }
 
+/// The median of at least one value, which it reorders, as [`crate::shaketune::dsp::median`] gives it by sorting them
+/// all.
+fn median(values: &mut [f64]) -> f64 {
+    let odd = values.len() % 2 == 1;
+    let (below, middle, _) = values.select_nth_unstable_by(values.len() / 2, f64::total_cmp);
+    match below.iter().copied().max_by(f64::total_cmp) {
+        Some(before) if !odd => (before + *middle) / 2.,
+        _ => *middle,
+    }
+}
+
 /// Up to `limit` resonances of the spectra of x, y and z (bins `bin_width` apart from 0 Hz) between `low` and
 /// `high` Hz, the strongest first: local maxima above 12 × the median of their axis in that range. Each must also
 /// fall to half its power on both sides before rising above it, and have at least 1% of the strongest one's power,
@@ -419,13 +368,7 @@ pub fn find_peaks(spectra: [&[f64]; 3], bin_width: f64, (low, high): (f64, f64),
             continue;
         }
         let mut range = psd[first..=last].to_vec();
-        range.sort_by(f64::total_cmp);
-        let median = if range.len() % 2 == 1 {
-            range[range.len() / 2]
-        } else {
-            (range[range.len() / 2 - 1] + range[range.len() / 2]) / 2.
-        };
-        let threshold = PEAK_THRESHOLD * median;
+        let threshold = PEAK_THRESHOLD * median(&mut range);
         for index in first..=last {
             let power = psd[index];
             if power > threshold
@@ -697,9 +640,51 @@ impl Decimator {
     }
 }
 
+/// The last [`WINDOW`] samples, each value kept twice, at `at` and `at + WINDOW`, so they are always one slice.
+struct Window {
+    times: Vec<f64>,
+    axes: [Vec<f64>; 3],
+    at: usize,
+    len: usize,
+}
+
+impl Window {
+    fn new() -> Window {
+        let zeros = || vec![0.; 2 * WINDOW];
+        Window {
+            times: zeros(),
+            axes: [zeros(), zeros(), zeros()],
+            at: 0,
+            len: 0,
+        }
+    }
+
+    fn push(&mut self, sample: &Sample) {
+        let put = |values: &mut [f64], value| {
+            values[self.at] = value;
+            values[self.at + WINDOW] = value;
+        };
+        put(&mut self.times, sample.time);
+        for (values, value) in self.axes.iter_mut().zip(sample.accel) {
+            put(values, value);
+        }
+        self.at = (self.at + 1) % WINDOW;
+        self.len = (self.len + 1).min(WINDOW);
+    }
+
+    /// Where the samples are in each of the slices, oldest first.
+    fn range(&self) -> std::ops::Range<usize> {
+        self.at + WINDOW - self.len..self.at + WINDOW
+    }
+
+    fn times(&self) -> &[f64] {
+        &self.times[self.range()]
+    }
+}
+
 /// The stream's analysis: the samples of the last few seconds and what goes out from them.
 pub struct Analyzer {
-    ring: VecDeque<Sample>,
+    window: Window,
     sequence: Option<u32>,
     dropped: u32,
     frequency: f64,
@@ -710,8 +695,6 @@ pub struct Analyzer {
     fresh: usize,
     spectra: u32,
     welch: Welch,
-    /// The last window, an axis at a time.
-    window: [Vec<f64>; 3],
     psd: [Vec<f64>; 3],
     decimator: Decimator,
     /// The sum of the spectra since the last peaks, and how many.
@@ -725,7 +708,7 @@ pub struct Analyzer {
 impl Default for Analyzer {
     fn default() -> Analyzer {
         Analyzer {
-            ring: VecDeque::with_capacity(RING),
+            window: Window::new(),
             sequence: None,
             dropped: 0,
             frequency: f64::NAN,
@@ -735,7 +718,6 @@ impl Default for Analyzer {
             fresh: 0,
             spectra: 0,
             welch: Welch::new(WINDOW),
-            window: Default::default(),
             psd: Default::default(),
             decimator: Decimator::new(),
             peak_sum: Default::default(),
@@ -749,12 +731,11 @@ impl Default for Analyzer {
 impl Analyzer {
     /// The sample rate measured over the last window, or the chip's 1600 Hz before there is one.
     pub fn rate(&self) -> f64 {
-        let count = self.ring.len().min(WINDOW);
-        if count < 2 {
+        let times = self.window.times();
+        if times.len() < 2 {
             return NOMINAL_RATE;
         }
-        let span = self.ring[self.ring.len() - 1].time - self.ring[self.ring.len() - count].time;
-        let rate = (count - 1) as f64 / span;
+        let rate = (times.len() - 1) as f64 / (times[times.len() - 1] - times[0]);
         if rate.is_finite() && rate > 0. {
             rate
         } else {
@@ -763,8 +744,12 @@ impl Analyzer {
     }
 
     /// The samples kept, oldest first.
-    pub fn recent(&self) -> impl DoubleEndedIterator<Item = &Sample> {
-        self.ring.iter()
+    pub fn recent(&self) -> impl DoubleEndedIterator<Item = Sample> + '_ {
+        let axes = &self.window.axes;
+        self.window.range().map(|index| Sample {
+            time: self.window.times[index],
+            accel: [axes[0][index], axes[1][index], axes[2][index]],
+        })
     }
 
     /// Take in a batch, and add to `out` what goes to the viewers.
@@ -778,22 +763,20 @@ impl Analyzer {
         self.errors = batch.errors;
         self.overflows = batch.overflows;
         self.phase.clone_from(&batch.phase);
-        for &sample in &batch.samples {
+        for sample in &batch.samples {
             if self
-                .ring
-                .back()
-                .is_some_and(|last| !(0.0..GAP_SECONDS).contains(&(sample.time - last.time)))
+                .window
+                .times()
+                .last()
+                .is_some_and(|last| !(0.0..GAP_SECONDS).contains(&(sample.time - last)))
             {
                 // A gap, such as after a pause: the window starts over.
-                self.ring.clear();
+                self.window.len = 0;
                 self.decimator.reset();
                 self.fresh = 0;
             }
-            if self.ring.len() == RING {
-                self.ring.pop_front();
-            }
-            self.ring.push_back(sample);
-            self.decimator.push(&sample);
+            self.window.push(sample);
+            self.decimator.push(sample);
             self.fresh += 1;
         }
         let rate = self.rate();
@@ -812,7 +795,7 @@ impl Analyzer {
             self.spare_traces = traces.values;
             self.spare_traces.iter_mut().for_each(Vec::clear);
         }
-        if self.ring.len() >= WINDOW {
+        if self.window.len == WINDOW {
             out.push(Frame::Binary(self.spectrum(rate)));
             if self.peak_count == SPECTRA_PER_PEAKS {
                 let bin_width = rate / WINDOW as f64;
@@ -834,12 +817,10 @@ impl Analyzer {
     fn spectrum(&mut self, rate: f64) -> Vec<u8> {
         let bin_width = rate / WINDOW as f64;
         let bins = (((MAX_FREQ / bin_width) + 1e-9).floor() as usize + 1).min(WINDOW / 2 + 1);
-        let start = self.ring.len() - WINDOW;
-        for (axis, (psd, values)) in self.psd.iter_mut().zip(&mut self.window).enumerate() {
-            values.clear();
-            values.extend(self.ring.range(start..).map(|sample| sample.accel[axis]));
+        let range = self.window.range();
+        for (psd, values) in self.psd.iter_mut().zip(&self.window.axes) {
             psd.resize(bins, 0.);
-            self.welch.psd(values, rate, psd);
+            self.welch.psd(&values[range.clone()], rate, psd);
         }
         let mut levels = std::mem::take(&mut self.levels);
         levels.iter_mut().for_each(Vec::clear);
@@ -881,7 +862,7 @@ impl Analyzer {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::shaketune::dsp::psd;
+    use crate::shaketune::dsp::{self, psd};
     use vo_common::pyjson;
 
     /// A deterministic noise source: xorshift and Box–Muller.
@@ -930,6 +911,16 @@ pub mod tests {
                     .collect(),
             })
             .collect()
+    }
+
+    #[test]
+    fn the_median_is_the_sorted_one() {
+        let mut noise = Noise::new(5);
+        for count in [1, 2, 3, 8, 249, 250] {
+            let mut values: Vec<f64> = (0..count).map(|_| noise.gaussian()).collect();
+            let sorted = dsp::median(&values);
+            assert_eq!(median(&mut values), sorted, "{count} values");
+        }
     }
 
     #[test]

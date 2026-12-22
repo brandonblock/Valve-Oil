@@ -2,6 +2,8 @@
 //! keys in insertion order, non-ASCII escaped, `", "` and `": "` between items unless compact, and floats as Python's
 //! `repr` writes them.
 
+use std::fmt::Write;
+
 use serde_json::Value;
 
 /// `json.dumps(value)`.
@@ -37,7 +39,7 @@ pub fn dumps_indented(value: &Value, indent: usize, sort_keys: bool) -> String {
 fn write_indented(out: &mut String, value: &Value, indent: usize, sort_keys: bool, level: usize) {
     let newline = |out: &mut String, level: usize| {
         out.push('\n');
-        out.push_str(&" ".repeat(indent * level));
+        out.extend(std::iter::repeat_n(' ', indent * level));
     };
     match value {
         Value::Array(items) if !items.is_empty() => {
@@ -106,21 +108,7 @@ fn write_sorted_unicode(out: &mut String, value: &Value) {
 }
 
 fn unicode_string(out: &mut String, text: &str) {
-    out.push('"');
-    for character in text.chars() {
-        match character {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\u{0}'..='\u{1f}' => out.push_str(&format!("\\u{:04x}", character as u32)),
-            _ => out.push(character),
-        }
-    }
-    out.push('"');
+    quoted(out, text, false);
 }
 
 fn write(out: &mut String, value: &Value, item: &str, key: &str) {
@@ -129,8 +117,12 @@ fn write(out: &mut String, value: &Value, item: &str, key: &str) {
         Value::Bool(true) => out.push_str("true"),
         Value::Bool(false) => out.push_str("false"),
         Value::Number(number) => match (number.as_i64(), number.as_u64(), number.as_f64()) {
-            (Some(int), _, _) => out.push_str(&int.to_string()),
-            (_, Some(int), _) => out.push_str(&int.to_string()),
+            (Some(int), _, _) => {
+                let _ = write!(out, "{int}");
+            }
+            (_, Some(int), _) => {
+                let _ = write!(out, "{int}");
+            }
             (_, _, Some(float)) => out.push_str(&float_repr(float)),
             _ => out.push_str(&number.to_string()),
         },
@@ -161,8 +153,21 @@ fn write(out: &mut String, value: &Value, item: &str, key: &str) {
 }
 
 fn string(out: &mut String, text: &str) {
+    quoted(out, text, true);
+}
+
+/// `text` in quotes and escaped, with all but printable ASCII escaped when `ascii`. Runs that need no escape, which most
+/// text is whole, are copied at once.
+fn quoted(out: &mut String, text: &str, ascii: bool) {
     out.push('"');
-    for character in text.chars() {
+    let escaped = |byte: u8| matches!(byte, b'"' | b'\\' | 0..=0x1f) || (ascii && byte >= 0x7f);
+    let mut rest = text;
+    // The first byte to escape is always a character's first.
+    while let Some(at) = rest.bytes().position(escaped) {
+        out.push_str(&rest[..at]);
+        let mut characters = rest[at..].chars();
+        let character = characters.next().unwrap_or_default();
+        rest = characters.as_str();
         match character {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
@@ -171,15 +176,14 @@ fn string(out: &mut String, text: &str) {
             '\t' => out.push_str("\\t"),
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
-            ' '..='~' => out.push(character),
             _ => {
-                let mut units = [0u16; 2];
-                for unit in character.encode_utf16(&mut units) {
-                    out.push_str(&format!("\\u{unit:04x}"));
+                for unit in character.encode_utf16(&mut [0; 2]) {
+                    let _ = write!(out, "\\u{unit:04x}");
                 }
             }
         }
     }
+    out.push_str(rest);
     out.push('"');
 }
 
@@ -255,6 +259,57 @@ mod tests {
             dumps(&json!("a\"b\\c\n\u{1}\u{7f}😀")),
             r#""a\"b\\c\n\u0001\u007f\ud83d\ude00""#
         );
+    }
+
+    #[test]
+    fn every_character_is_escaped_or_not_as_pythons() {
+        // json.dumps(text), and with ensure_ascii=False, over each character alone and between others.
+        for code in (0..0x3000).chain(0xfff0..0x10010).chain([0x10ffff]) {
+            let Some(character) = char::from_u32(code) else {
+                continue;
+            };
+            let short = match character {
+                '"' => Some("\\\""),
+                '\\' => Some("\\\\"),
+                '\n' => Some("\\n"),
+                '\r' => Some("\\r"),
+                '\t' => Some("\\t"),
+                '\u{8}' => Some("\\b"),
+                '\u{c}' => Some("\\f"),
+                _ => None,
+            };
+            let units = || {
+                character
+                    .encode_utf16(&mut [0; 2])
+                    .iter()
+                    .map(|unit| format!("\\u{unit:04x}"))
+                    .collect::<String>()
+            };
+            let plain = character.to_string();
+            let ascii = match short {
+                Some(short) => short.to_string(),
+                None if (' '..='~').contains(&character) => plain.clone(),
+                None => units(),
+            };
+            let unicode = match short {
+                Some(short) => short.to_string(),
+                None if character < ' ' => units(),
+                None => plain.clone(),
+            };
+            for (before, after) in [("", ""), ("a", "b"), ("\u{7f}", "\"")] {
+                let text = format!("{before}{plain}{after}");
+                let around = |before: &str, middle: &str, after: &str| format!("\"{before}{middle}{after}\"");
+                let after = after.replace('"', "\\\"");
+                assert_eq!(
+                    dumps(&json!(text)),
+                    around(&before.replace('\u{7f}', "\\u007f"), &ascii, &after)
+                );
+                assert_eq!(
+                    dumps_compact_sorted_unicode(&json!(text)),
+                    around(before, &unicode, &after)
+                );
+            }
+        }
     }
 
     #[test]

@@ -46,6 +46,8 @@ const SERIAL_BY_ID: &str = "/dev/serial/by-id";
 const CPUINFO: &str = "/proc/cpuinfo";
 const RECONNECT_SECONDS: f64 = 2.0;
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// How the error of a call to a method Moonraker doesn't have starts.
+const METHOD_NOT_FOUND: &str = "-32601 ";
 
 fn log(message: &str) {
     println!("vo_qidi_agent: {message}");
@@ -224,9 +226,9 @@ impl Agent {
             .send((event, entry));
     }
 
-    /// Write a print_state row, after those before it.
-    fn write_print_state(&self, key: &'static str, value: String) {
-        self.writes.push(key, value);
+    /// Write a record's print_state rows, after those before them.
+    fn write_print_state(&self, rows: Vec<(&'static str, String)>) {
+        self.writes.push(rows);
     }
 
     // ---- Moonraker's side --------------------------------------------------------------------------------------
@@ -426,9 +428,9 @@ fn connect_once(agent: &Arc<Agent>, socket: &std::path::Path) -> Result<(), Stri
 }
 
 /// The print_state rows waiting to be written, in the order they were first asked for, with one value per key: a row
-/// asked for again before it was written is written once, with its newest value. When Moonraker keeps up, each row is
-/// written as it comes; after Moonraker stalled (issue #489), the rows asked for meanwhile go once each, not every
-/// value they held in turn.
+/// asked for again before it was written is written once, with its newest value. When Moonraker keeps up, each record's
+/// rows are written as they come; after Moonraker stalled (issue #489), the rows asked for meanwhile go once each, not
+/// every value they held in turn.
 #[derive(Default)]
 struct Writes {
     rows: Mutex<Vec<(&'static str, String)>>,
@@ -436,31 +438,59 @@ struct Writes {
 }
 
 impl Writes {
-    fn push(&self, key: &'static str, value: String) {
+    /// All of a record's rows at once, so they are written together.
+    fn push(&self, record: Vec<(&'static str, String)>) {
+        if record.is_empty() {
+            return;
+        }
         let mut rows = self.rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match rows.iter_mut().find(|(waiting, _)| *waiting == key) {
-            Some(row) => row.1 = value,
-            None => rows.push((key, value)),
+        for (key, value) in record {
+            match rows.iter_mut().find(|(waiting, _)| *waiting == key) {
+                Some(row) => row.1 = value,
+                None => rows.push((key, value)),
+            }
         }
         self.waiting.notify_one();
     }
 
-    /// The next row to write, waiting for one.
-    fn next(&self) -> (&'static str, String) {
+    /// Every row waiting to be written, waiting for one.
+    fn take(&self) -> Vec<(&'static str, String)> {
         let mut rows = self.rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         while rows.is_empty() {
             rows = self.waiting.wait(rows).unwrap_or_else(|poisoned| poisoned.into_inner());
         }
-        rows.remove(0)
+        std::mem::take(&mut *rows)
     }
 }
 
+/// Writes the rows that wait in one call, which QIDI's Moonraker saves in one transaction: a print saves a record about
+/// once a second, of three or four rows, and each transaction flushes the database to the eMMC. A Moonraker without
+/// that call gets them one at a time.
 fn writer(agent: Arc<Agent>) {
+    let mut batches = true;
     loop {
-        let (key, value) = agent.writes.next();
-        let params = json!({"section": "print_state", "key": key, "value": value});
-        if let Err(error) = agent.call("server.database.config.update", Some(params)) {
-            log(&format!("writing print_state.{key} failed: {error}"));
+        let rows = agent.writes.take();
+        let mut items: Vec<Value> = rows
+            .into_iter()
+            .map(|(key, value)| json!({"section": "print_state", "key": key, "value": value}))
+            .collect();
+        if batches {
+            match agent.call(
+                "server.database.config.update_batch",
+                Some(json!({"items": items.as_slice()})),
+            ) {
+                Err(error) if error.starts_with(METHOD_NOT_FOUND) => batches = false,
+                Err(error) => log(&format!("writing print_state failed: {error}")),
+                Ok(_) => {}
+            }
+        }
+        if !batches {
+            for item in items.drain(..) {
+                let key = item["key"].clone();
+                if let Err(error) = agent.call("server.database.config.update", Some(item)) {
+                    log(&format!("writing print_state.{key} failed: {error}"));
+                }
+            }
         }
     }
 }

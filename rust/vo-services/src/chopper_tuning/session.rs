@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::engine::{self, Engine, Measured, Record, Request, Stage, Stop};
+use super::engine::{self, Analyse, Engine, Measured, Record, Request, Stage, Stop};
 use super::metrics::{self, Row, MIN_STEADY_SAMPLES};
 use super::plan::{self, TRIM};
 use super::report;
@@ -65,7 +65,11 @@ impl State {
                 ])
             })
             .collect();
-        json!({"format": STATE_FORMAT, "version": 1, "run": self.run, "ended": self.ended, "records": records})
+        let mut state =
+            json!({"format": STATE_FORMAT, "version": 1, "run": self.run, "ended": self.ended, "records": null});
+        // Moved in, as json! copies what it is given
+        state["records"] = Value::Array(records);
+        state
     }
 
     fn from_json(v: &Value) -> Option<State> {
@@ -162,12 +166,12 @@ pub fn start(dir: &Path) -> Outcome {
     if let Err(e) = std::fs::create_dir_all(report::results_path(&setup, "")) {
         return Outcome::Fatal(format!("Can't create {}: {e}", setup.results_dir));
     }
-    let mut session = Session {
+    Session {
         dir: dir.to_path_buf(),
         setup,
         state: State::default(),
-    };
-    session.advance()
+    }
+    .advance(None)
 }
 
 /// `next <session-dir> <capture>`
@@ -186,25 +190,12 @@ pub fn next(dir: &Path, capture: &Path) -> Outcome {
         Ok(s) => s,
         Err(message) => return fail_without_session(dir, &message),
     };
-    let mut session = Session {
+    Session {
         dir: dir.to_path_buf(),
         setup,
         state,
-    };
-    let (_, stop) = engine::replay(&session.setup, &session.state.records);
-    let analysed = match stop {
-        Some(Stop::Need(request)) => session.analyse(capture, &request),
-        Some(Stop::Fail(message)) => Err(message),
-        None => Err("The session expects no capture.".into()),
-    };
-    let _ = std::fs::remove_file(capture);
-    match analysed {
-        Ok(record) => {
-            session.state.records.push(record);
-            session.advance()
-        }
-        Err(message) => session.fail(&message, Vec::new()),
     }
+    .advance(Some(capture))
 }
 
 /// Why a driver's status stops the session, or None.
@@ -236,10 +227,12 @@ impl Session {
         write_atomic(&self.dir.join("state.json"), &text)
     }
 
-    fn write_progress(&self, engine: &Engine, request: Option<&Request>, ended: Option<&str>) -> Result<(), String> {
+    /// Writes `progress.json` and gives back what it holds.
+    fn write_progress(&self, engine: &Engine, request: Option<&Request>, ended: Option<&str>) -> Result<Value, String> {
         let value = report::progress(engine, self.state.records.len(), request, ended);
         let text = serde_json::to_string(&value).map_err(|e| e.to_string())?;
-        write_atomic(&report::results_path(&self.setup, "progress.json"), &text)
+        write_atomic(&report::results_path(&self.setup, "progress.json"), &text)?;
+        Ok(value)
     }
 
     fn fail(&mut self, message: &str, messages: Vec<String>) -> Outcome {
@@ -252,10 +245,25 @@ impl Session {
         Outcome::Action(json!({"action": "fail", "message": message, "messages": messages}))
     }
 
-    /// Replays the session and answers with its next action.
-    fn advance(&mut self) -> Outcome {
-        let n = self.state.records.len();
-        let (engine, stop) = engine::replay(&self.setup, &self.state.records);
+    /// Replays the session, scores the capture just made and removes it, and answers with the next action.
+    fn advance(&mut self, capture: Option<&Path>) -> Outcome {
+        let n = self.state.records.len() + usize::from(capture.is_some());
+        let records = std::mem::take(&mut self.state.records);
+        let (setup, run) = (&self.setup, self.state.run);
+        let scored = capture.map(|path| move |request: &Request| analyse(setup, run, path, request));
+        let (mut engine, stop) = engine::replay_with(setup, records, scored.as_ref().map(|s| s as Analyse));
+        self.state.records = std::mem::take(&mut engine.records);
+        if let Some(path) = capture {
+            let _ = std::fs::remove_file(path);
+        }
+        if self.state.records.len() < n {
+            let message = match stop {
+                Some(Stop::Fail(message)) => message,
+                _ => "The session expects no capture.".into(),
+            };
+            drop(engine);
+            return self.fail(&message, Vec::new());
+        }
         let messages: Vec<String> = engine
             .messages
             .iter()
@@ -268,10 +276,10 @@ impl Session {
                 if let Err(e) = self.save_state() {
                     return Outcome::Fatal(e);
                 }
-                if let Err(e) = self.write_progress(&engine, Some(&request), None) {
-                    return Outcome::Fatal(e);
-                }
-                let progress = report::progress(&engine, n, Some(&request), None);
+                let progress = match self.write_progress(&engine, Some(&request), None) {
+                    Ok(p) => p,
+                    Err(e) => return Outcome::Fatal(e),
+                };
                 Outcome::Action(self.action(&engine, &request, &progress, messages))
             }
             Some(Stop::Fail(message)) => {
@@ -324,112 +332,110 @@ impl Session {
             }),
         }
     }
+}
 
-    /// Reads a capture, checks it is the run asked for, and scores it. A measurement that can't be scored comes back
-    /// as a failed attempt, and a capture of another run, or a driver too hot, ends the session.
-    fn analyse(&self, path: &Path, r: &Request) -> Result<Record, String> {
-        let file = File::open(path).map_err(|e| format!("Can't read the capture {}: {e}", path.display()))?;
-        let mut capture = Capture::open_as(Box::new(file), CAPTURE_FORMAT, "a chopper tuning capture")?;
-        let p = capture.params.clone();
-        let motor = r.motor.map(|i| self.setup.motors[i].name.clone());
-        let speed_ok = match r.speed {
-            None => p.get("speed").is_none_or(Value::is_null),
-            Some(v) => p
-                .get("speed")
-                .and_then(Value::as_f64)
-                .is_some_and(|s| (s - v as f64).abs() <= 1e-9 * (v as f64).max(1.0)),
-        };
-        let dir_ok = match r.dir {
-            0 => p.get("dir").is_none_or(Value::is_null),
-            d => p.get("dir").and_then(Value::as_i64) == Some(d as i64),
-        };
-        if p.get("run").and_then(Value::as_u64) != Some(self.state.run)
-            || p.get("motor").and_then(Value::as_str).map(str::to_string) != motor
-            || p.get("stage").and_then(Value::as_str) != Some(r.stage.name())
-            || p.get("kind").and_then(Value::as_str) != Some(if r.speed.is_some() { "stroke" } else { "rest" })
-            || !speed_ok
-            || !dir_ok
-        {
-            return Err(format!(
-                "The capture isn't run {} ({}, {}).",
-                self.state.run,
-                motor.as_deref().unwrap_or("at rest"),
-                r.stage.name()
-            ));
-        }
-        if let Some(why) = p.get("driver").and_then(overheating) {
-            let who = motor
-                .as_ref()
-                .map_or("A driver".to_string(), |m| format!("The driver of {m}"));
-            return Err(format!(
-                "{who} is overheating ({why}). Let the drivers cool before tuning again."
-            ));
-        }
-        let (t0, t1) = p
-            .get("move")
-            .and_then(Value::as_array)
-            .and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?)))
-            .filter(|w| w.0.is_finite() && w.1.is_finite() && w.1 > w.0)
-            .ok_or("The capture's move isn't [start, end].")?;
-        let failed = |why: String| Ok(Record::of(r, Err(why)));
-        if let Some(asked) = r.registers {
-            let read = p.get("registers").and_then(Chopper::from_json);
-            let matches = read.is_some_and(|c| {
-                c.tbl == asked.tbl
-                    && c.toff == asked.toff
-                    && c.hstrt == asked.hstrt
-                    && c.hend == asked.hend
-                    && (asked.tpfd.is_none() || c.tpfd == asked.tpfd)
-            });
-            if !matches {
-                return failed(format!(
-                    "the driver read back {} for {}",
-                    read.map_or("no registers".into(), |c| c.compact()),
-                    asked.compact()
-                ));
-            }
-        }
-        let names = capture.names();
-        let samples = match names.first() {
-            Some(name) => capture.load(name)?,
-            None => Default::default(),
-        };
-        let rows: Vec<Row> = (0..samples.len())
-            .map(|i| [samples.t[i], samples.x[i], samples.y[i], samples.z[i]])
-            .collect();
-        let measured = match r.speed {
-            None => {
-                let rest = metrics::window(&rows, t0, t1);
-                if rest.len() < MIN_STEADY_SAMPLES {
-                    return failed(format!("only {} samples at rest", rest.len()));
-                }
-                let score = metrics::vibration_score(&rest);
-                Measured {
-                    median: score.median,
-                    p95: score.p95,
-                    clicks: 0,
-                }
-            }
-            Some(v) => {
-                let (a, b) = metrics::steady_window(t1, v as f64, r.accel, r.cruise, TRIM);
-                let steady = metrics::window(&rows, a, b);
-                if steady.len() < MIN_STEADY_SAMPLES {
-                    return failed(format!("only {} samples in the steady window", steady.len()));
-                }
-                let score = metrics::vibration_score(&steady);
-                let (clicks, _) = metrics::transients(&metrics::window(&rows, t0, t1));
-                Measured {
-                    median: score.median,
-                    p95: score.p95,
-                    clicks,
-                }
-            }
-        };
-        if !(measured.median.is_finite() && measured.median > 0.0 && measured.median <= 1e9)
-            || !measured.p95.is_finite()
-        {
-            return failed("an invalid vibration reading".into());
-        }
-        Ok(Record::of(r, Ok(measured)))
+/// Reads a capture, checks it is the run asked for, and scores it. A measurement that can't be scored comes back
+/// as a failed attempt, and a capture of another run, or a driver too hot, ends the session.
+fn analyse(setup: &Setup, run: u64, path: &Path, r: &Request) -> Result<Record, String> {
+    let file = File::open(path).map_err(|e| format!("Can't read the capture {}: {e}", path.display()))?;
+    let mut capture = Capture::open_as(Box::new(file), CAPTURE_FORMAT, "a chopper tuning capture")?;
+    let p = capture.params.clone();
+    let motor = r.motor.map(|i| setup.motors[i].name.clone());
+    let speed_ok = match r.speed {
+        None => p.get("speed").is_none_or(Value::is_null),
+        Some(v) => p
+            .get("speed")
+            .and_then(Value::as_f64)
+            .is_some_and(|s| (s - v as f64).abs() <= 1e-9 * (v as f64).max(1.0)),
+    };
+    let dir_ok = match r.dir {
+        0 => p.get("dir").is_none_or(Value::is_null),
+        d => p.get("dir").and_then(Value::as_i64) == Some(d as i64),
+    };
+    if p.get("run").and_then(Value::as_u64) != Some(run)
+        || p.get("motor").and_then(Value::as_str).map(str::to_string) != motor
+        || p.get("stage").and_then(Value::as_str) != Some(r.stage.name())
+        || p.get("kind").and_then(Value::as_str) != Some(if r.speed.is_some() { "stroke" } else { "rest" })
+        || !speed_ok
+        || !dir_ok
+    {
+        return Err(format!(
+            "The capture isn't run {} ({}, {}).",
+            run,
+            motor.as_deref().unwrap_or("at rest"),
+            r.stage.name()
+        ));
     }
+    if let Some(why) = p.get("driver").and_then(overheating) {
+        let who = motor
+            .as_ref()
+            .map_or("A driver".to_string(), |m| format!("The driver of {m}"));
+        return Err(format!(
+            "{who} is overheating ({why}). Let the drivers cool before tuning again."
+        ));
+    }
+    let (t0, t1) = p
+        .get("move")
+        .and_then(Value::as_array)
+        .and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?)))
+        .filter(|w| w.0.is_finite() && w.1.is_finite() && w.1 > w.0)
+        .ok_or("The capture's move isn't [start, end].")?;
+    let failed = |why: String| Ok(Record::of(r, Err(why)));
+    if let Some(asked) = r.registers {
+        let read = p.get("registers").and_then(Chopper::from_json);
+        let matches = read.is_some_and(|c| {
+            c.tbl == asked.tbl
+                && c.toff == asked.toff
+                && c.hstrt == asked.hstrt
+                && c.hend == asked.hend
+                && (asked.tpfd.is_none() || c.tpfd == asked.tpfd)
+        });
+        if !matches {
+            return failed(format!(
+                "the driver read back {} for {}",
+                read.map_or("no registers".into(), |c| c.compact()),
+                asked.compact()
+            ));
+        }
+    }
+    let names = capture.names();
+    let samples = match names.first() {
+        Some(name) => capture.load(name)?,
+        None => Default::default(),
+    };
+    let rows: Vec<Row> = (0..samples.len())
+        .map(|i| [samples.t[i], samples.x[i], samples.y[i], samples.z[i]])
+        .collect();
+    let measured = match r.speed {
+        None => {
+            let rest = metrics::window(&rows, t0, t1);
+            if rest.len() < MIN_STEADY_SAMPLES {
+                return failed(format!("only {} samples at rest", rest.len()));
+            }
+            let score = metrics::vibration_score(&rest);
+            Measured {
+                median: score.median,
+                p95: score.p95,
+                clicks: 0,
+            }
+        }
+        Some(v) => {
+            let (a, b) = metrics::steady_window(t1, v as f64, r.accel, r.cruise, TRIM);
+            let steady = metrics::window(&rows, a, b);
+            if steady.len() < MIN_STEADY_SAMPLES {
+                return failed(format!("only {} samples in the steady window", steady.len()));
+            }
+            let score = metrics::vibration_score(&steady);
+            let (clicks, _) = metrics::transients(&metrics::window(&rows, t0, t1));
+            Measured {
+                median: score.median,
+                p95: score.p95,
+                clicks,
+            }
+        }
+    };
+    if !(measured.median.is_finite() && measured.median > 0.0 && measured.median <= 1e9) || !measured.p95.is_finite() {
+        return failed("an invalid vibration reading".into());
+    }
+    Ok(Record::of(r, Ok(measured)))
 }

@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use super::capture::Capture;
 use super::Output;
+use crate::phase_correction::num::significant;
 
 pub const FORMAT: &str = "vo-shaketune-result";
 pub const VERSION: u64 = 1;
@@ -27,8 +28,10 @@ pub fn document(capture: &Capture, name: &str, found: Output) -> Value {
         "params": capture.params,
         "summary": found.summary,
         "warnings": found.warnings,
-        "data": data,
+        "data": null,
     });
+    // Moved in, as json! copies what it is given
+    document["data"] = data;
     round(&mut document);
     document
 }
@@ -101,17 +104,15 @@ fn floats(v: &Value) -> Vec<f64> {
         .unwrap_or_default()
 }
 
-fn matrix(v: &Value) -> Vec<Vec<f64>> {
-    v.as_array()
-        .map(|rows| rows.iter().map(floats).collect())
-        .unwrap_or_default()
-}
-
 /// Max-pools `field` (rows along `row_axis`, columns along `column_axis`) to at most 300 × 300, and the axes to the
 /// mean of each pooled range. With `separate`, the pooled axes go in those fields and the originals stay.
 fn pool_spectrogram(data: &mut Value, field: &str, row_axis: &str, column_axis: &str, separate: Option<(&str, &str)>) {
     let Some(object) = data.as_object_mut() else { return };
-    let cells = matrix(object.get(field).unwrap_or(&Value::Null));
+    // Taken out, so each row's values are freed as its numbers are read
+    let cells: Vec<Vec<f64>> = match object.get_mut(field).map(Value::take) {
+        Some(Value::Array(rows)) => rows.into_iter().map(|row| floats(&row)).collect(),
+        _ => Vec::new(),
+    };
     let rows = floats(object.get(row_axis).unwrap_or(&Value::Null));
     let columns = floats(object.get(column_axis).unwrap_or(&Value::Null));
     let (pooled, pooled_rows, pooled_columns) = pool(&cells, &rows, &columns);
@@ -187,8 +188,7 @@ pub fn round_value(v: f64) -> Value {
     if v == 0. {
         return json!(0.0);
     }
-    let rounded: f64 = format!("{v:.4e}").parse().unwrap_or(v);
-    json!(rounded)
+    json!(significant(v, 5))
 }
 
 fn round(value: &mut Value) {

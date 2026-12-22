@@ -25,11 +25,9 @@ use std::thread;
 
 use serde_json::{json, Value};
 
-use super::body::{
-    blocker, compare_versions, recovery, version_key, BOOTSTRAP, FIRMWARE_UPDATE_RECORD, INSTALLER_MISSING,
-};
-use super::live::{self, Live};
-use super::util::{exists, host, is_file, log};
+use super::body::{blocker, compare_versions, version_key, Holds, INSTALLER_MISSING};
+use super::live;
+use super::util::{exists, host, log};
 
 pub const DRIVE: &str = "/home/qidi/printer_data/gcodes/USB";
 /// The launcher's folder while a USB installer runs (installer/usb/launch.sh RUN_DIR); its cleanup removes it.
@@ -340,16 +338,8 @@ fn hash(path: &PathBuf) -> Option<String> {
     }
 }
 
-/// The status's `usb_drive`, for the installed `printer` and release, with the printer's state and the actions'
-/// shared reasons (`busy` an update run, `locked` the installer lock, `checking` an update check).
-pub fn body(
-    printer: Option<&str>,
-    installed: Option<&str>,
-    live: &Live,
-    busy: bool,
-    locked: bool,
-    checking: bool,
-) -> Value {
+/// The status's `usb_drive`, for the installed `printer` and release, with what holds the actions back.
+pub fn body(printer: Option<&str>, installed: Option<&str>, holds: &Holds) -> Value {
     let (Some(printer), Some(device)) = (printer, mounted_device()) else {
         return Value::Null;
     };
@@ -358,7 +348,7 @@ pub fn body(
     let Some(newest) = found.first() else {
         return Value::Null;
     };
-    let printing = !matches!(live, Some(codes) if !codes.contains(&live::PRINTING));
+    let printing = !matches!(&holds.live, Some(codes) if !codes.contains(&live::PRINTING));
     let key = bundle_key(&drive, &device);
     let (sha256, hashing) = match &key {
         Some(key) => bundle_sha256(&drive, key, !printing),
@@ -394,7 +384,7 @@ pub fn body(
         "mixed"
     };
     let mut blocked = Vec::new();
-    match live {
+    match &holds.live {
         None => blocked.push(blocker(live::UNKNOWN, STATE_UNKNOWN)),
         Some(codes) if codes.contains(&live::PRINTING) => blocked.push(blocker(live::PRINTING, PRINTING)),
         Some(codes) => {
@@ -405,23 +395,23 @@ pub fn body(
             }
         }
     }
-    if busy {
+    if holds.busy {
         blocked.push(blocker("run_in_progress", super::body::RUN_IN_PROGRESS));
-    } else if locked {
+    } else if holds.locked {
         blocked.push(blocker("installer_busy", super::body::INSTALLER_BUSY));
-    } else if checking {
+    } else if holds.checking {
         blocked.push(blocker("check_running", super::body::CHECK_RUNNING));
     }
     if exists(RUN_DIR) {
         blocked.push(blocker("usb_installer_running", RUNNING));
     }
-    if exists(FIRMWARE_UPDATE_RECORD) {
+    if holds.firmware_update {
         blocked.push(blocker("firmware_update_pending", FIRMWARE_UPDATE));
     }
-    if let Some(message) = recovery(false) {
+    if let Some(message) = holds.recovery(false) {
         blocked.push(blocker("recovery_required", &message));
     }
-    if !is_file(BOOTSTRAP) {
+    if !holds.installer {
         blocked.push(blocker("installer_missing", INSTALLER_MISSING));
     }
     match state {

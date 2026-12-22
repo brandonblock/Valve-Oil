@@ -18,15 +18,13 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
     let params = capture.params.clone();
     let max_freq = param_f64(&params, "max_freq", 200.);
     let samples = capture.load(first)?;
-    let (pdata, bins, t) = spectrogram(&samples)?;
-    let keep = t.iter().take_while(|&&f| f <= max_freq).count();
-    let pdata: Vec<Vec<f64>> = pdata.into_iter().take(keep).collect();
+    let (pdata, bins, t) = spectrogram(&samples, max_freq)?;
     let field = |name: &str| params.get(name).cloned().unwrap_or(Value::Null);
     out.data = json!({
         "freq": field("freq"),
         "duration": field("duration"),
         "accel_per_hz": field("accel_per_hz"),
-        "t": &t[..keep],
+        "t": t,
         "bins": bins,
         "pdata": pdata,
         "max_freq": max_freq,

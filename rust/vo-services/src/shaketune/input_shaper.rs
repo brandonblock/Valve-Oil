@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use super::capture::{Capture, Samples};
 use super::common::{detect_peaks, shaper_resonance};
-use super::dsp::{bit_length, calc_freq_response, max, psd, spectrogram, CalibrationData};
+use super::dsp::{max, response_and_spectrogram, usual_window, CalibrationData, Welch};
 use super::shaper::{find_best_shaper, max_damping, top_test_freq, AUTOTUNE_SHAPERS, MAX_SHAPER_FREQ};
 use super::{param_f64, param_opt_f64, Output};
 
@@ -24,20 +24,12 @@ const SWEEP_CUTOFF_FACTOR: f64 = 1.5;
 /// The most the sweep may move, in Hz, inside one window of the damping ratio's PSD.
 const MAX_SWEEP_SMEAR_HZ: f64 = 1.3;
 
-/// The frequencies the analysis reads up to and the shaper search tries below: (analysis, search).
-fn frequency_limits(params: &Value, psd_reach: f64) -> (f64, f64) {
-    let max_freq = param_f64(params, "max_freq", 200.);
-    let tested = params
+/// The frequency the test swept up to.
+fn tested_freq(params: &Value) -> Option<f64> {
+    params
         .get("test_params")
         .and_then(|t| param_opt_f64(t, "max_freq"))
-        .filter(|f| f.is_finite() && *f > 0.);
-    match tested {
-        Some(end) => (
-            max_freq.max(end * SWEEP_CUTOFF_FACTOR),
-            end.min(psd_reach).max(MAX_SHAPER_FREQ),
-        ),
-        None => (max_freq, MAX_SHAPER_FREQ),
-    }
+        .filter(|f| f.is_finite() && *f > 0.)
 }
 
 /// The normalized PSD the damping ratio is read from: with twice the usual window when the sweep moves at most
@@ -46,21 +38,11 @@ fn damping_spectrum(samples: &Samples, hz_per_sec: Option<f64>) -> Option<Calibr
     let rate = hz_per_sec.filter(|r| r.is_finite() && *r > 0.)?;
     let n = samples.len();
     let fs = n as f64 / (samples.t[n - 1] - samples.t[0]);
-    let window = (1usize << bit_length(fs * 0.5 - 1.)) * 2;
+    let window = usual_window(fs) * 2;
     if window as f64 / fs * rate > MAX_SWEEP_SMEAR_HZ || n <= window {
         return None;
     }
-    let (freqs, px) = psd(&samples.x, fs, window);
-    let (_, py) = psd(&samples.y, fs, window);
-    let (_, pz) = psd(&samples.z, fs, window);
-    let psd_sum = px.iter().zip(&py).zip(&pz).map(|((a, b), c)| a + b + c).collect();
-    let mut data = CalibrationData {
-        freq_bins: freqs,
-        psd_sum,
-        psd_x: px,
-        psd_y: py,
-        psd_z: pz,
-    };
+    let mut data = Welch::new(window).calibration(samples, fs);
     data.normalize_to_frequencies();
     Some(data)
 }
@@ -81,29 +63,32 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
     let hz_per_sec = params.get("test_params").and_then(|t| param_opt_f64(t, "hz_per_sec"));
 
     // _calibrate_shaper
-    let mut calibration = calc_freq_response(&samples)?;
+    let tested = tested_freq(&params);
+    let max_freq = param_f64(&params, "max_freq", 200.);
+    let max_freq = tested.map_or(max_freq, |end| max_freq.max(end * SWEEP_CUTOFF_FACTOR));
+    let (mut calibration, spectrogram) = response_and_spectrogram(&samples, max_freq)?;
     calibration.normalize_to_frequencies();
     let reach = calibration.freq_bins.last().copied().unwrap_or(0.);
-    let (max_freq, search_end) = frequency_limits(&params, reach);
+    let search_end = tested.map_or(MAX_SHAPER_FREQ, |end| end.min(reach).max(MAX_SHAPER_FREQ));
     let flat = !calibration
         .freq_bins
         .iter()
         .zip(&calibration.psd_sum)
         .any(|(f, p)| *f <= max_freq && *p > 0.);
     if flat {
-        let (pdata, bins, t) = spectrogram(&samples)?;
         return Ok(flat_result(
             out,
             &params,
             &calibration.cut(max_freq),
             max_freq,
-            (pdata, bins, t),
+            spectrogram,
         ));
     }
     let mechanical = match damping_spectrum(&samples, hz_per_sec) {
         Some(long) => shaper_resonance(&long.psd_sum, &long.freq_bins),
         None => shaper_resonance(&calibration.psd_sum, &calibration.freq_bins),
     };
+    drop(samples);
     let fr = mechanical.fr;
     let zeta = mechanical.zeta.unwrap_or(0.1);
     let (names, unfitted): (Vec<&str>, Vec<&str>) = AUTOTUNE_SHAPERS.iter().partition(|name| zeta < max_damping(name));
@@ -129,11 +114,8 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
             max_damping(name)
         ));
     }
-    let top = top_test_freq(&choice.name, search_end);
+    let top = top_test_freq(choice.name, search_end);
     let at_search_limit = (choice.freq - top).abs() < 0.1;
-
-    let (pdata, bins, t) = spectrogram(&samples)?;
-    drop(samples);
 
     let cd = calibration.cut(max_freq);
     let freqs = &cd.freq_bins;
@@ -156,21 +138,22 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
     let mut klipper_freq = 0.;
     let mut klipper_accel = 0.;
     for s in &shapers {
-        let vals = s.vals_on(freqs);
+        let vals = s.vals_on(&calibration.freq_bins, freqs);
+        let max_accel = s.max_accel(scv);
         table.push(
             json!({"type": s.name.to_uppercase(), "frequency": s.freq, "vibrations": s.vibrs,
-            "smoothing": s.smoothing, "max_accel": s.max_accel}),
+            "smoothing": s.smoothing, "max_accel": max_accel}),
         );
         shapers_json.push(json!({"name": s.name, "freq": s.freq, "vals": vals, "vibrs": s.vibrs,
-            "smoothing": s.smoothing, "score": s.score, "max_accel": s.max_accel}));
+            "smoothing": s.smoothing, "score": s.score, "max_accel": max_accel}));
         max_smoothing_computed = max_smoothing_computed.max(s.smoothing);
         if s.name == choice.name {
             klipper_freq = s.freq;
-            klipper_accel = s.max_accel;
+            klipper_accel = max_accel;
         }
-        if perf_accel < s.max_accel && s.vibrs * 100. < MAX_VIBRATIONS {
-            perf = Some((&s.name, s.max_accel, s.freq));
-            perf_accel = s.max_accel;
+        if perf_accel < max_accel && s.vibrs * 100. < MAX_VIBRATIONS {
+            perf = Some((s.name, max_accel, s.freq));
+            perf_accel = max_accel;
         }
     }
 
@@ -212,8 +195,7 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
         ));
     }
 
-    let keep = t.iter().take_while(|&&f| f <= max_freq).count();
-    let pdata: Vec<Vec<f64>> = pdata.into_iter().take(keep).collect();
+    let (pdata, bins, t) = spectrogram;
     out.data = json!({
         "axis": params.get("axis").cloned().unwrap_or(Value::Null),
         "calibration_data": {"freq_bins": cd.freq_bins, "psd_sum": cd.psd_sum, "psd_x": cd.psd_x,
@@ -227,7 +209,7 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
         "peaks_threshold": peaks_threshold,
         "fr": fr,
         "zeta": zeta,
-        "t": &t[..keep],
+        "t": t,
         "bins": bins,
         "pdata": pdata,
         "test_params": params.get("test_params").cloned().unwrap_or(Value::Null),
@@ -255,8 +237,6 @@ fn flat_result(
     (pdata, bins, t): (Vec<Vec<f64>>, Vec<f64>, Vec<f64>),
 ) -> Output {
     out.warn("The recording is flat. The accelerometer measured no vibration, so no shaper can be fitted.");
-    let keep = t.iter().take_while(|&&f| f <= max_freq).count();
-    let pdata: Vec<Vec<f64>> = pdata.into_iter().take(keep).collect();
     out.data = json!({
         "axis": params.get("axis").cloned().unwrap_or(Value::Null),
         "calibration_data": {"freq_bins": cd.freq_bins, "psd_sum": cd.psd_sum, "psd_x": cd.psd_x,
@@ -270,7 +250,7 @@ fn flat_result(
         "peaks_threshold": [0.0, 0.0],
         "fr": null,
         "zeta": null,
-        "t": &t[..keep],
+        "t": t,
         "bins": bins,
         "pdata": pdata,
         "test_params": params.get("test_params").cloned().unwrap_or(Value::Null),
@@ -383,7 +363,8 @@ mod tests {
                 json!({"sweep": {"f_start": 30.0, "f_end": 70.0,
                 "accel_per_hz": 60.0, "modes": modes}}),
             );
-            let calibration = calc_freq_response(&super::super::reference::synth(&spec)).unwrap();
+            let calibration =
+                super::super::dsp::calc_freq_response(&mut None, &super::super::reference::synth(&spec)).unwrap();
             let mut calibration = calibration;
             calibration.normalize_to_frequencies();
             super::super::common::compute_mechanical_parameters(&calibration.psd_sum, &calibration.freq_bins, None)

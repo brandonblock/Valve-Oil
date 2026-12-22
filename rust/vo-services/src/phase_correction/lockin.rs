@@ -102,12 +102,12 @@ impl Cruise {
         let r = self.range();
         let a = &self.acc[r.clone()];
         let th = &self.theta[r];
-        let out = harmonic_lockin(a, th, hs, fe);
         let ad = detrend(a);
+        let out = lockin_detrended(&ad, th, hs, fe);
         let noise: Vec<f64> = NOISE_ORDERS
             .iter()
             .filter(|&&q| q * fe <= self.fmax())
-            .map(|&q| (demodulate(&ad, th, q).scale(2.0)).norm())
+            .map(|&q| (demodulate(&ad, &turns(th, q)).scale(2.0)).norm())
             .collect();
         let noise = if noise.is_empty() { vec![0.0] } else { noise };
         let rms = (sum(noise.iter().map(|x| x * x)) / noise.len() as f64).sqrt();
@@ -127,7 +127,10 @@ impl Cruise {
         let th = &self.theta[r.clone()];
         let cols = [0, 1, 2].map(|i| detrend(&self.xyz[i][r.clone()]));
         hs.iter()
-            .map(|&h| (h, [0, 1, 2].map(|i| demodulate(&cols[i], th, h as f64).scale(2.0))))
+            .map(|&h| {
+                let turns = turns(th, h as f64);
+                (h, [0, 1, 2].map(|i| demodulate(&cols[i], &turns).scale(2.0)))
+            })
             .collect()
     }
 
@@ -157,13 +160,20 @@ pub fn detrend(a: &[f64]) -> Vec<f64> {
     (0..n).map(|i| a[i] - (slope * i as f64 + intercept)).collect()
 }
 
-/// mean(a · e^(−j·order·θ))
-fn demodulate(a: &[f64], theta: &[f64], order: f64) -> C {
-    let n = a.len() as f64;
-    csum(a.iter().zip(theta).map(|(&x, &th)| {
-        let ang = order * th;
-        C::new(x * ang.cos(), -(x * ang.sin()))
-    })) / n
+/// The cosine and sine of order·θ at each sample.
+fn turns(theta: &[f64], order: f64) -> Vec<C> {
+    theta
+        .iter()
+        .map(|&th| {
+            let ang = order * th;
+            C::new(ang.cos(), ang.sin())
+        })
+        .collect()
+}
+
+/// mean(a · e^(−j·order·θ)), from the order's [`turns`]
+fn demodulate(a: &[f64], turns: &[C]) -> C {
+    csum(a.iter().zip(turns).map(|(&x, e)| C::new(x * e.re, -(x * e.im)))) / a.len() as f64
 }
 
 /// The Hann weights of `harmonic_lockin`: `np.hanning(n + 2)[1:-1]`, scaled to a mean of 1.
@@ -181,8 +191,13 @@ fn hann_inner(n: usize) -> Vec<f64> {
 
 /// `harmonic_lockin`: the complex amplitude of each harmonic of the detrended samples at the angle θ, Hann
 /// weighted below `WINDOW_BELOW_HZ`.
+#[cfg(test)]
 pub fn harmonic_lockin(a: &[f64], theta: &[f64], hs: &[u32], fe: f64) -> Vec<(u32, C)> {
-    let ad = detrend(a);
+    lockin_detrended(&detrend(a), theta, hs, fe)
+}
+
+/// [`harmonic_lockin`] of samples already detrended.
+fn lockin_detrended(ad: &[f64], theta: &[f64], hs: &[u32], fe: f64) -> Vec<(u32, C)> {
     let mut window: Option<Vec<f64>> = None;
     hs.iter()
         .map(|&h| {
@@ -196,7 +211,7 @@ pub fn harmonic_lockin(a: &[f64], theta: &[f64], hs: &[u32], fe: f64) -> Vec<(u3
                     e.scale(x)
                 })) / n
             } else {
-                demodulate(&ad, theta, h_f)
+                demodulate(ad, &turns(theta, h_f))
             };
             (h, z.scale(2.0))
         })
@@ -264,17 +279,24 @@ pub fn axes_lockin(
     let along: Vec<f64> = (0..n).map(|i| xyz[0][i] * e[0] + xyz[1][i] * e[1]).collect();
     let across: Vec<f64> = (0..n).map(|i| -xyz[0][i] * e[1] + xyz[1][i] * e[0]).collect();
     let fe = v / period;
-    let hs: Vec<f64> = harmonics.iter().map(|&h| h as f64).filter(|h| h * fe <= fmax).collect();
-    let qs: Vec<f64> = NOISE_ORDERS.iter().copied().filter(|q| q * fe <= fmax).collect();
+    let measured = |orders: &mut dyn Iterator<Item = f64>| -> Vec<(f64, Vec<C>)> {
+        orders
+            .filter(|order| order * fe <= fmax)
+            .map(|order| (order, turns(theta, order)))
+            .collect()
+    };
+    let hs = measured(&mut harmonics.iter().map(|&h| h as f64));
+    let qs = measured(&mut NOISE_ORDERS.iter().copied());
     let one = |a: &[f64]| -> (f64, f64) {
         let m = sum(a.iter().copied()) / n as f64;
         let a: Vec<f64> = a.iter().map(|x| x - m).collect();
-        let disp = |order: f64| displacement_um(demodulate(&a, theta, order).scale(2.0), order, v, period);
-        let value = sum(hs.iter().map(|&h| disp(h).powi(2))).sqrt();
+        let disp =
+            |(order, turns): &(f64, Vec<C>)| displacement_um(demodulate(&a, turns).scale(2.0), *order, v, period);
+        let value = sum(hs.iter().map(|h| disp(h).powi(2))).sqrt();
         let noise = if qs.is_empty() {
             0.0
         } else {
-            (hs.len() as f64 * (sum(qs.iter().map(|&q| disp(q).powi(2))) / qs.len() as f64)).sqrt()
+            (hs.len() as f64 * (sum(qs.iter().map(|q| disp(q).powi(2))) / qs.len() as f64)).sqrt()
         };
         (value, noise)
     };

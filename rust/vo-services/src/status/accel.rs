@@ -59,6 +59,8 @@ const PING_INTERVAL: Duration = Duration::from_secs(3);
 const SILENCE: Duration = Duration::from_secs(8);
 /// A viewer's unsent frames, past which the oldest picture goes.
 const OUTBOX: usize = 32;
+/// The messages written at once: a tick's traces, spectrum, and peaks.
+const WRITTEN: usize = 3;
 /// The largest datagram taken: about 8 s of samples.
 const DATAGRAM: usize = 256 * 1024;
 /// The longest the socket thread waits for a datagram before it looks for a tap test or the session's end.
@@ -236,10 +238,10 @@ impl Hub {
             viewer.heard();
             match opcode {
                 OP_CLOSE => {
-                    let _ = viewer.write(&mut Vec::new(), OP_CLOSE, &1000u16.to_be_bytes());
+                    let _ = viewer.write(&websocket::frame(OP_CLOSE, &1000u16.to_be_bytes()));
                     return Ok(());
                 }
-                OP_PING => viewer.send(OP_PONG, Arc::new(payload)),
+                OP_PING => viewer.send(&[(OP_PONG, Arc::new(payload))]),
                 OP_TEXT => {
                     let message: Value = std::str::from_utf8(&payload)
                         .ok()
@@ -295,19 +297,19 @@ impl Hub {
         self.changed.notify_all();
     }
 
-    fn broadcast(&self, session: u64, opcode: u8, payload: Vec<u8>) {
-        let payload = Arc::new(payload);
+    /// Send the viewers `messages`, which wake each sender once.
+    fn broadcast(&self, session: u64, messages: &[Message]) {
         let shared = self.lock();
         if shared.session != session {
             return;
         }
         for viewer in &shared.viewers {
-            viewer.send(opcode, Arc::clone(&payload));
+            viewer.send(messages);
         }
     }
 
     fn broadcast_json(&self, session: u64, message: &Value) {
-        self.broadcast(session, OP_TEXT, pyjson::dumps_compact(message).into_bytes());
+        self.broadcast(session, &[text_message(message)]);
     }
 
     /// The session's socket: bound while it lasts, each datagram analyzed and its frames sent, and tap tests run.
@@ -363,7 +365,6 @@ impl Hub {
                     .recent()
                     .rev()
                     .take_while(|sample| sample.time > last - tap::BASELINE_SECONDS)
-                    .copied()
                     .collect();
                 primed.reverse();
                 self.feed_tap(session, &mut tap, &primed);
@@ -389,11 +390,15 @@ impl Hub {
                 analyzer.push(&batch, &mut frames);
                 playout.recycle(batch);
             }
-            for frame in frames.drain(..) {
-                match frame {
-                    Frame::Binary(bytes) => self.broadcast(session, OP_BINARY, bytes),
-                    Frame::Text(message) => self.broadcast_json(session, &message),
-                }
+            if !frames.is_empty() {
+                let messages: Vec<Message> = frames
+                    .drain(..)
+                    .map(|frame| match frame {
+                        Frame::Binary(bytes) => (OP_BINARY, Arc::new(bytes)),
+                        Frame::Text(message) => text_message(&message),
+                    })
+                    .collect();
+                self.broadcast(session, &messages);
             }
         }
         drop(socket);
@@ -564,14 +569,15 @@ impl Hub {
         };
         let objects =
             json!({"objects": {"print_stats": ["state"], "webhooks": ["state"], "vo_shaketune": ["phase", "hold"]}});
-        let status = match link.request("objects/query", objects) {
-            Ok(answer) => record(answer.get("status")),
+        let answer = match link.request("objects/query", objects) {
+            Ok(answer) => answer,
             Err(Error::Rpc(_)) => {
                 end(link, leased);
                 return Ok(State::new("unavailable", Some(NOT_READY)));
             }
             Err(_) => return Err(State::new("unavailable", Some(NO_KLIPPER))),
         };
+        let status = record(answer.get("status"));
         if text(record(status.get("webhooks")).get("state")).as_deref() != Some("ready") {
             end(link, leased);
             return Ok(State::new("unavailable", Some(NOT_READY)));
@@ -720,9 +726,16 @@ struct Viewer {
     heard: Mutex<Instant>,
 }
 
+/// A WebSocket message: its opcode and payload.
+type Message = (u8, Arc<Vec<u8>>);
+
+fn text_message(message: &Value) -> Message {
+    (OP_TEXT, Arc::new(pyjson::dumps_compact(message).into_bytes()))
+}
+
 #[derive(Default)]
 struct Outbox {
-    messages: std::collections::VecDeque<(u8, Arc<Vec<u8>>)>,
+    messages: std::collections::VecDeque<Message>,
     closed: bool,
 }
 
@@ -746,21 +759,23 @@ impl Viewer {
         *self.heard.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Instant::now();
     }
 
-    /// Queue a message. A viewer that falls behind loses its oldest pictures, never a text message.
-    fn send(&self, opcode: u8, payload: Arc<Vec<u8>>) {
+    /// Queue messages. A viewer that falls behind loses its oldest pictures, never a text message.
+    fn send(&self, messages: &[Message]) {
         let mut outbox = self.outbox();
-        if outbox.messages.len() >= OUTBOX {
-            if let Some(index) = outbox.messages.iter().position(|(opcode, _)| *opcode == OP_BINARY) {
-                outbox.messages.remove(index);
+        for message in messages {
+            if outbox.messages.len() >= OUTBOX {
+                if let Some(index) = outbox.messages.iter().position(|(opcode, _)| *opcode == OP_BINARY) {
+                    outbox.messages.remove(index);
+                }
             }
+            outbox.messages.push_back(message.clone());
         }
-        outbox.messages.push_back((opcode, payload));
         drop(outbox);
         self.ready.notify_one();
     }
 
     fn send_json(&self, message: &Value) {
-        self.send(OP_TEXT, Arc::new(pyjson::dumps_compact(message).into_bytes()));
+        self.send(&[text_message(message)]);
     }
 
     /// End the session: the sender stops and the reader's read fails.
@@ -775,6 +790,7 @@ impl Viewer {
         let mut pinged = Instant::now();
         // One buffer for every frame written, which musl's allocator would otherwise map and unmap each time.
         let mut buffer = Vec::new();
+        let mut messages: Vec<Message> = Vec::with_capacity(WRITTEN);
         loop {
             let outbox = self.outbox();
             let wait = PING_INTERVAL
@@ -787,34 +803,33 @@ impl Viewer {
             if outbox.closed {
                 return;
             }
-            let message = outbox.messages.pop_front();
+            let count = outbox.messages.len().min(WRITTEN);
+            messages.extend(outbox.messages.drain(..count));
             drop(outbox);
             let heard = *self.heard.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if heard.elapsed() >= SILENCE {
                 self.close();
                 return;
             }
-            let mut written = Ok(());
+            buffer.clear();
             if pinged.elapsed() >= PING_INTERVAL {
                 pinged = Instant::now();
-                written = self.write(&mut buffer, OP_PING, &[]);
+                websocket::frame_into(&mut buffer, OP_PING, &[]);
             }
-            if let Some((opcode, payload)) = message {
-                written = written.and_then(|_| self.write(&mut buffer, opcode, &payload));
+            for (opcode, payload) in messages.drain(..) {
+                websocket::frame_into(&mut buffer, opcode, &payload);
             }
-            if written.is_err() {
+            if !buffer.is_empty() && self.write(&buffer).is_err() {
                 self.close();
                 return;
             }
         }
     }
 
-    fn write(&self, buffer: &mut Vec<u8>, opcode: u8, payload: &[u8]) -> io::Result<()> {
-        buffer.clear();
-        websocket::frame_into(buffer, opcode, payload);
+    fn write(&self, frames: &[u8]) -> io::Result<()> {
         self.writer
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .write_all(buffer)
+            .write_all(frames)
     }
 }
