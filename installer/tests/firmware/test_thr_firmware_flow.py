@@ -247,7 +247,7 @@ class ThrFirmwareFlowTests(unittest.TestCase):
         manifest = harness.synthetic_thr_manifest('thr-02.02.01.08.json')[0]
         whole, stock_whole = (len(OPEN_IMAGE) + 1023) // 1024, (manifest['thr']['size'] + 1023) // 1024
         finish, overwrite, keep = protocol.FINISH, protocol.OVERWRITE, protocol.KEEP
-        earlier = manifest['thr']['superseded'][1]['sha256']
+        earlier = manifest['thr']['superseded'][-3]['sha256']
         cases = {
             'nothing erased': ({}, {}, (finish, 'open'), (finish, 'open')),
             'start not acknowledged': ({'image': 'patched_sha256', 'next_packet': None}, {}, (overwrite, 'qidi'), (finish, 'open')),
@@ -354,11 +354,11 @@ class ThrFirmwareFlowTests(unittest.TestCase):
 
     def test_a_calibration_is_asked_for_only_between_qidis_image_and_valve_oils(self):
         saved = '#*# <-- SAVE_CONFIG -->\n#*# [input_shaper]\n#*# shaper_freq_x = %s\n#*# shaper_freq_y = 46.9\n'
-        cases = (('from stock', {}, {}, True), ('from the patched image', {'superseded': 1}, {}, False),
-                 ('from the first fix', {'superseded': 3}, {}, False),
-                 ('a failed update from the patched image', {'superseded': 1, 'failure': 'fell-back'}, {}, True),
+        cases = (('from stock', {}, {}, True), ('from the patched image', {'superseded': -3}, {}, False),
+                 ('from the first fix', {'superseded': -1}, {}, False),
+                 ('a failed update from the patched image', {'superseded': -3, 'failure': 'fell-back'}, {}, True),
                  ('a failed update from stock', {'failure': 'fell-back'}, {}, False),
-                 ('a restore', {'superseded': 1}, {'restore': True}, True))
+                 ('a restore', {'superseded': -3}, {'restore': True}, True))
         for name, printer_options, options, due in cases:
             for already in (False, True):
                 with self.subTest(name, already=already):
@@ -773,10 +773,10 @@ class ThrFirmwareScriptTests(ThrFirmwareFlowTests.__base__):
         self.assertEqual((printer.image, printer.states), (printer.stock, printer.original))
 
     def test_a_board_reporting_qidis_version_is_read_since_the_earlier_fix_reports_it_too(self):
-        for superseded in (None, 3):
+        for superseded in (None, -1):
             with self.subTest(superseded=superseded):
                 paths, printer, reporter = self.fixture(superseded=superseded)
-                self.assertEqual(printer.manifest['thr']['superseded'][3]['version'],
+                self.assertEqual(printer.manifest['thr']['superseded'][-1]['version'],
                                  printer.manifest['thr']['stock_version'])
                 if superseded is not None:
                     self.qidi_image_in_update(paths, printer)
@@ -787,12 +787,12 @@ class ThrFirmwareScriptTests(ThrFirmwareFlowTests.__base__):
     def test_a_board_on_the_earlier_valve_oil_build_is_restored_or_updated(self):
         for action in ('status', 'restore', 'install'):
             with self.subTest(action=action):
-                paths, printer, reporter = self.fixture(superseded=1)
-                earlier = printer.manifest['thr']['superseded'][1]['version']
+                paths, printer, reporter = self.fixture(superseded=-3)
+                earlier = printer.manifest['thr']['superseded'][-3]['version']
                 self.assertEqual(earlier, '02.02.01.08-valve-oil.2')
                 self.assertEqual(self.script(paths, printer, reporter, action), 0)
                 self.assertIn(earlier, reporter.stream.getvalue())
-                image = {'status': harness.earlier_thr_image(printer.stock, printer.manifest['thr'], 1),
+                image = {'status': harness.earlier_thr_image(printer.stock, printer.manifest['thr'], -3),
                          'restore': printer.stock, 'install': OPEN_IMAGE}[action]
                 self.assertEqual((printer.image, printer.transfers, printer.states),
                                  (image, int(action != 'status'), printer.original))

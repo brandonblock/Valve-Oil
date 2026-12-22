@@ -151,7 +151,9 @@ def superseded_image(stock, index=0):
 
 def earlier_thr_image(stock, spec, index=0):
     """An earlier Valve Oil THR image: the manifest's superseded entry `index`. An open image of its own size, or QIDI's
-    with an edit where the manifest keeps QIDI's bytes."""
+    with an edit where the manifest keeps QIDI's bytes. Newer images go in front, so a negative index names the same patched
+    image in every release."""
+    index %= len(spec["superseded"])
     entry = spec["superseded"][index]
     if "size" in entry:
         return bytes([0x10 + index]) * entry["size"]

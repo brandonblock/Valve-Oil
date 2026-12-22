@@ -1,5 +1,9 @@
 # THR firmware changelog
 
+## open-valve-oil.4
+
+- Each sample of an analog pin is the middle one of three conversions, because spikes shorter than 1 µs reach about 0.6% of conversions of the Smart 5's hotend thermistor. A reading takes 0.3 ms longer. The chip's own temperature, the only analog input the other printers use, is read as before.
+
 ## open-valve-oil.2
 
 - The THR runs an image built from Klipper's source instead of a patched QIDI image, the same on every printer. The sources are in [`thr-open/`](thr-open/README.md).

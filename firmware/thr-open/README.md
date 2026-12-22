@@ -5,7 +5,7 @@ This builds the toolhead board (THR) firmware from Klipper's source. One image s
 - `klipper.patch` changes Klipper for this board. The base is the commit QIDI's own Klipper is built on.
 - `qidi_thr.c` answers the load cell commands QIDI's Klipper modules send. It is written from the protocol, not from QIDI's code.
 - `thr.config` is Klipper's build configuration.
-- `open-valve-oil.2.bin` is the image. The release bundle carries it with the sources above, and the [THR manifests](../README.md#the-manifests) pin it.
+- `open-valve-oil.4.bin` is the image. The release bundle carries it with the sources above, and the [THR manifests](../README.md#the-manifests) pin it.
 
 ## Build and check
 
@@ -29,4 +29,4 @@ It runs this image and QIDI's in emulation and compares them. CI runs it on the 
 
 ## Transfers and recovery
 
-`scripts/check_thr_flashing.py` and `scripts/check_thr_recovery.py` check transfers and recovery with this image. Give them the manifest for the stock image, `--stock-image`, `--patched-image firmware/thr-open/open-valve-oil.2.bin`, and a captured `--bootloader-backup`. CI has no captured bootloaders, so run both here after a change to the transfer tool.
+`scripts/check_thr_flashing.py` and `scripts/check_thr_recovery.py` check transfers and recovery with this image. Give them the manifest for the stock image, `--stock-image`, `--patched-image firmware/thr-open/open-valve-oil.4.bin`, and a captured `--bootloader-backup`. CI has no captured bootloaders, so run both here after a change to the transfer tool.

@@ -1,6 +1,6 @@
 # THR firmware
 
-Valve Oil's toolhead board (THR) firmware is `open-valve-oil.2`, built from Klipper's source in [`thr-open/`](thr-open/README.md). Every supported printer gets the same image, on every admitted bootloader. Its SHA-256 is `f0680f70e6788a147383b4ef6c5e16064361d6db4fe003a1603e6f64c6764a29`. What it does differently from QIDI's is in [Toolhead board firmware](../docs/firmware.md#toolhead-board-firmware), and why it is built this way is in its [design](../openspec/changes/archive/2026-12-22-open-thr-firmware/design.md).
+Valve Oil's toolhead board (THR) firmware is `open-valve-oil.4`, built from Klipper's source in [`thr-open/`](thr-open/README.md). Every supported printer gets the same image, on every admitted bootloader. Its SHA-256 is `68a9666b9f023f9c48ddaf1076ea4f8b1962fd050d2dc43a7a65fbef2ed4dd96`. What it does differently from QIDI's is in [Toolhead board firmware](../docs/firmware.md#toolhead-board-firmware), and why it is built this way is in its [design](../openspec/changes/archive/2026-12-22-open-thr-firmware/design.md).
 
 ## The manifests
 
@@ -8,13 +8,14 @@ There is one manifest for each of QIDI's THR images, which is what a printer goe
 
 - QIDI's image, by size, version, and SHA-256;
 - the image to flash, the same in both, and the QIDI firmware it is flashed on (`targets`);
-- the earlier images a printer can still hold (`superseded`): `open-valve-oil.1` and the images Valve Oil made by patching QIDI's;
+- the earlier images a printer can still hold (`superseded`): `open-valve-oil.2`, `open-valve-oil.1`, and the images Valve Oil made by patching QIDI's;
 - `original_bytes`, QIDI's own bytes where any of those patches changed them.
 
 The patched images aren't built anymore. A printer that holds one moves to the open image. The flash needs QIDI's image to fall back to, and when no copy is in the THR firmware backups or `~/update`, it is rebuilt from the image on the board by putting `original_bytes` back. The result is used only when its SHA-256 is that of QIDI's image.
 
 | Earlier image | Reports | SHA-256 |
 |---|---|---|
+| `open-valve-oil.2` (never released) | `open-valve-oil.2` | `f0680f70…` |
 | `open-valve-oil.1` (test printers only) | `open-valve-oil.1` | `4e37808f…` |
 | `max4-thr-valve-oil-v2` | `02.02.01.08-valve-oil.2` | `7c53a555…` |
 | `max4-thr-valve-oil-v1` | `02.02.01.08-valve-oil.1` | `b6e39b1d…` |

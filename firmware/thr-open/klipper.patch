@@ -147,6 +147,70 @@ index 037e37bbe..8e5bd16f6 100644
  config STM32F103GD_DISABLE_SWD
      bool "Disable SWD at startup (for GigaDevice stm32f103 clones)"
      depends on MACH_STM32F103 && LOW_LEVEL_OPTIONS
+diff --git a/src/stm32/adc.c b/src/stm32/adc.c
+index 39d4f6432..15309a623 100644
+--- a/src/stm32/adc.c
++++ b/src/stm32/adc.c
+@@ -120,6 +120,39 @@ gpio_adc_setup(uint32_t pin)
+     return (struct gpio_adc){ .adc = adc, .chan = chan };
+ }
+ 
++// Spikes shorter than 1us reach about 0.6% of conversions of the Smart 5's
++// thermistor. So QIDI's THR converts a pin three times for each sample and takes
++// the middle value. The chip's own temperature has no spikes.
++static struct {
++    uint16_t values[2];
++    uint8_t count;
++} thr_adc;
++
++// Store a finished conversion if the sample needs more of them
++static uint_fast8_t
++thr_adc_store(struct gpio_adc g)
++{
++    if (!CONFIG_QIDI_THR || adc_pins[g.chan] == ADC_TEMPERATURE_PIN
++        || thr_adc.count >= ARRAY_SIZE(thr_adc.values))
++        return 0;
++    ADC_TypeDef *adc = g.adc;
++    thr_adc.values[thr_adc.count++] = adc->DR;
++    return 1;
++}
++
++// Finish a sample with its last conversion
++static uint16_t
++thr_adc_finish(uint16_t value)
++{
++    uint16_t a = thr_adc.values[0], b = thr_adc.values[1];
++    uint_fast8_t count = thr_adc.count;
++    thr_adc.count = 0;
++    if (!CONFIG_QIDI_THR || count < ARRAY_SIZE(thr_adc.values))
++        return value;
++    uint16_t low = a < b ? a : b, high = a < b ? b : a;
++    return value < low ? low : value > high ? high : value;
++}
++
+ // Try to sample a value. Returns zero if sample ready, otherwise
+ // returns the number of clock ticks the caller should wait before
+ // retrying this function.
+@@ -133,7 +166,9 @@ gpio_adc_sample(struct gpio_adc g)
+             // Conversion still in progress or busy on another channel
+             goto need_delay;
+         // Conversion ready
+-        return 0;
++        if (!thr_adc_store(g))
++            return 0;
++        adc->SR = ~ADC_SR_STRT;
+     }
+     // Start sample
+     adc->SQR3 = g.chan;
+@@ -149,7 +184,7 @@ gpio_adc_read(struct gpio_adc g)
+ {
+     ADC_TypeDef *adc = g.adc;
+     adc->SR = ~ADC_SR_STRT;
+-    return adc->DR;
++    return thr_adc_finish(adc->DR);
+ }
+ 
+ // Cancel a sample that may have been started with gpio_adc_sample()
 diff --git a/src/stm32/spi.c b/src/stm32/spi.c
 index 648e9bcd0..685a83c5a 100644
 --- a/src/stm32/spi.c
