@@ -2097,6 +2097,42 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual(check("error", last_run=None, installs=installs), "skipped-klipper-not-ready")
         self.assertEqual(len(installs), 1)
 
+    def test_an_install_waits_out_klippers_start_up_commands_but_not_a_calibration(self):
+        """Reading a board restarts Klipper, and the install's idle check took Klipper's own start-up commands for a
+        calibration, so every update that read a board was refused (issue #891)."""
+        for label, command_seconds in (("start-up commands", 6), ("a calibration", 3600)):
+            with self.subTest(label):
+                printer_root, paths, _ = self._fixture("01.01.06.03")
+                printer = self._fixture_urlopen(printer_root)
+                before = snapshot_runtime_tree(printer_data_root=printer_root, source_directory="config")
+                now = [0.0]
+
+                def urlopen(request, timeout=0):
+                    url = getattr(request, "full_url", str(request))
+                    if "webhooks&heaters&idle_timeout" in url:
+                        return _BytesResponse(json.dumps({"result": {"status": {
+                            "webhooks": {"state": "ready"}, "heaters": {"available_heaters": []},
+                            "idle_timeout": {"state": "Printing" if now[0] < command_seconds else "Ready"},
+                            "manual_probe": {}, "bed_screws": {}}}}).encode())
+                    return printer(request, timeout=timeout)
+
+                def sleep(seconds):
+                    now[0] += seconds
+
+                def install():
+                    clock = types.SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)
+                    with mock.patch("installer.runtime.safety.time", clock):
+                        run_install(paths, self.manifest, PlainReporter(io.StringIO()), urlopen=urlopen)
+
+                if command_seconds == 6:
+                    install()
+                    self.assertTrue((paths.config_root / "vo_state.json").exists())
+                else:
+                    with self.assertRaises(errors.CommandRunningError):
+                        install()
+                    self.assertEqual(snapshot_runtime_tree(printer_data_root=printer_root, source_directory="config"), before)
+                self.assertLess(now[0], 300)
+
     def test_new_release_waits_while_a_heater_is_on_outside_a_print(self):
         # Restarting Klipper with a heater on shuts its MCU down until a firmware restart.
         printer_root, paths, _ = self._fixture("01.01.06.03")

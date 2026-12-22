@@ -11,6 +11,9 @@
 - Uninstalling now puts back QIDI's `BED_MESH_CALIBRATE` macro, or your own edited copy, after a power cut during an earlier install or update. On 26.12.21.1 and 26.12.22.1, if the power went out just after the installer replaced the macro, the next install took it for one you had removed, and uninstalling left the printer without it.
 - **Uninstall** in Valve Oil UI and on the VO screen now asks if you're really sure, and starts only once you hold **Yes, Uninstall** until it fills. Before, one tap on the question's button started it.
 
+## 26.12.22.3
+- An install or update no longer stops with `Cannot continue while Klipper is running a command, such as a calibration.` when nothing is running. Reading a board's firmware restarts Klipper, and the installer took Klipper's own start-up commands for a calibration, so every try failed the same way. A QIDI firmware update could be left waiting for the same reason. The installer now waits up to 4 minutes for a running command to finish. See [issue #891](https://github.com/thelegendtubaguy/valve-oil/issues/891).
+
 ## 26.12.22.2
 - With Spoolman, a spool's tag now brings its spool to the Box slot when the reader misses the tag for a moment partway through the read. Before, the slot got the tag's filament and color, but the tag's serial number was never sent to Spoolman, and the slot kept no spool. See [Spools with tags](docs/spoolman.md#spools-with-tags).
 
