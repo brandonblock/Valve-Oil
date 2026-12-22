@@ -98,6 +98,7 @@
       "check_running": "A Valve Oil frissítést keres. Várd meg a végét.",
       "printing": "Nyomtatás folyik vagy szünetel. Várd meg a végét.",
       "heaters_on": "Aktív a fűtés. Az összes fűtés leállítása után érhető el.",
+      "klipper_busy": "A Klipper parancsot futtat, például kalibrálást. A befejezése után érhető el.",
       "printer_state_unknown": "A Klipper még nem jelezte, hogy szabad-e a gép. Várj a készenlétre.",
       "installer_missing": "Hiányzik a telepítő. A Frissítés most gombhoz telepítsd újra a Valve Oilt."
     }

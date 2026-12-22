@@ -41,6 +41,7 @@ PENDING_KINDS = (RELEASE, FIRMWARE, BOARD)
 BLOCKERS = {
     "printing": "a print is running or paused",
     "heaters_on": "a heater is set to a temperature",
+    "klipper_busy": "Klipper is running a command, such as a calibration",
     "printer_state_unknown": "Klipper didn't report whether the printer is idle",
     "klipper_not_ready": "Klipper isn't ready; fix the error Fluidd shows, or run the Valve Oil installer",
     "free_space": "there isn't enough free space on the printer",

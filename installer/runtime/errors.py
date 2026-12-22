@@ -112,6 +112,13 @@ class HeaterOnError(ActivePrintError):
         InstallerError.__init__(self, messages.CANNOT_CONTINUE_HEATER_ON)
 
 
+class CommandRunningError(ActivePrintError):
+    """Klipper runs a command outside a print, such as a calibration, which a Klipper restart would cut off."""
+
+    def __init__(self):
+        InstallerError.__init__(self, messages.CANNOT_CONTINUE_COMMAND_RUNNING)
+
+
 class KlipperBusyError(InstallerError):
     def __init__(self):
         super().__init__(messages.KLIPPER_BUSY)

@@ -98,6 +98,8 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 - **THEN** Klipper takes the installer lock shared without waiting and holds it until the start command returns
 - **AND** a start while an installer run holds the lock exclusively stops with an error before any print side effect
 - **AND** an installer run that starts during the command fails to take the lock, and one that starts after it sees printing, paused, extracting, or active virtual SD work and changes nothing
+- **AND** a calibration, bed mesh, tilt, or probe command outside a print takes the lock the same way, so none starts while an installer run holds it and no installer run starts before it has finished
+- **AND** an installer run that finds Klipper running any other command, or a by-hand probe or bed screw adjustment waiting on the operator, changes nothing
 - **AND** a missing or malformed virtual SD state stops an installer run rather than reading as idle
 - **AND** a pending QIDI firmware update record stops a start across service restarts and reboots until the update finishes or is recovered
 - **AND** commands inside a print that has started, including resumes, are not held up
