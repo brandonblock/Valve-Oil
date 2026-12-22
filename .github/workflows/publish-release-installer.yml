@@ -95,6 +95,16 @@ jobs:
         with:
           script: |
             const tag = `v${process.env.PACKAGE_VERSION}`;
+            // GitHub's What's Changed list, edited afterwards; printers show it on the Updates page. The dev to main PR,
+            // titled with the version, isn't a change.
+            const notes = await github.rest.repos.generateReleaseNotes({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tag,
+              target_commitish: context.sha,
+            });
+            const releasePr = /^\* \d+(\.\d+){3}\S* by @\S+ in \S+\/pull\/\d+\s*$/;
+            const body = notes.data.body.split('\n').filter((line) => !releasePr.test(line)).join('\n');
             const response = await github.rest.repos.createRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -103,8 +113,7 @@ jobs:
               draft: true,
               prerelease: false,
               target_commitish: context.sha,
-              // GitHub's What's Changed list, edited afterwards; printers show it on the Updates page.
-              generate_release_notes: true,
+              body,
             });
             core.setOutput('release_id', response.data.id.toString());
             core.setOutput('upload_url', response.data.upload_url);
