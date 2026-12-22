@@ -394,6 +394,17 @@ fn sqrt_is_ieee() {
 }
 
 #[test]
+fn the_root_of_a_speeds_square_is_the_speed() {
+    let mut rng = Rng(0x0ddb_a115_eed5_1234);
+    for _ in 0..200_000 {
+        for scale in [1e-3, 1.0, 1e3, 1e100] {
+            let speed = rng.within(scale).abs().max(SNAP);
+            assert_eq!(sqrt(speed * speed).to_bits(), speed.to_bits(), "{speed:e}");
+        }
+    }
+}
+
+#[test]
 fn floor_and_abs_are_pythons() {
     let mut rng = Rng(7);
     let mut values = vec![

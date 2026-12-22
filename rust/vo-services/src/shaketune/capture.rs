@@ -23,6 +23,8 @@ pub const VERSION: u64 = 1;
 const SAMPLE_BYTES: u64 = 32;
 const MAX_HEADER: usize = 4 << 20;
 const MAX_RECORD: usize = 64 << 10;
+/// Several records, so a seek past one's samples mostly stays in the buffer
+const BUFFER: usize = 64 << 10;
 
 pub trait Source: Read + Seek {}
 impl<T: Read + Seek> Source for T {}
@@ -79,6 +81,8 @@ pub struct Capture {
     pub params: Value,
     measurements: Vec<Measurement>,
     source: BufReader<Box<dyn Source>>,
+    /// Where `source` is
+    position: u64,
 }
 
 impl Capture {
@@ -87,9 +91,12 @@ impl Capture {
     }
 
     /// A capture in this record format with another `format` (and version 1), such as phase correction's.
-    pub fn open_as(source: Box<dyn Source>, format: &str, what: &str) -> Result<Capture, String> {
-        let mut reader = BufReader::new(source);
-        let header = read_line(&mut reader, MAX_HEADER)?.ok_or("The capture is empty.")?;
+    pub fn open_as(mut source: Box<dyn Source>, format: &str, what: &str) -> Result<Capture, String> {
+        let size = source.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
+        source.rewind().map_err(|e| e.to_string())?;
+        let mut reader = BufReader::with_capacity(BUFFER, source);
+        let mut offset = 0;
+        let header = read_line(&mut reader, &mut offset, MAX_HEADER)?.ok_or("The capture is empty.")?;
         if header.get("format").and_then(Value::as_str) != Some(format) {
             return Err(format!("The file isn't {what}."));
         }
@@ -111,7 +118,7 @@ impl Capture {
         }
         let mut measurements: Vec<Measurement> = Vec::new();
         let mut ended = false;
-        while let Some(record) = read_line(&mut reader, MAX_RECORD)? {
+        while let Some(record) = read_line(&mut reader, &mut offset, MAX_RECORD)? {
             if record.get("end").and_then(Value::as_bool) == Some(true) {
                 ended = true;
                 break;
@@ -145,15 +152,14 @@ impl Capture {
                 .get("n")
                 .and_then(Value::as_u64)
                 .ok_or("A capture record has no sample count.")?;
-            let offset = reader.stream_position().map_err(|e| e.to_string())?;
             let bytes = count.checked_mul(SAMPLE_BYTES).ok_or("A capture record is too long.")?;
             let end = offset.checked_add(bytes).ok_or("A capture record is too long.")?;
-            let size = reader.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
             if end > size {
                 return Err("The capture is incomplete: its recording stopped partway.".into());
             }
-            reader.seek(SeekFrom::Start(end)).map_err(|e| e.to_string())?;
+            reader.seek_relative(bytes as i64).map_err(|e| e.to_string())?;
             measurements[index].chunks.push((offset, count));
+            offset = end;
         }
         if !ended {
             return Err("The capture is incomplete: its recording stopped partway.".into());
@@ -164,6 +170,7 @@ impl Capture {
             params,
             measurements,
             source: reader,
+            position: offset,
         })
     }
 
@@ -206,9 +213,13 @@ impl Capture {
             y: Vec::with_capacity(total),
             z: Vec::with_capacity(total),
         };
+        let mut finite = true;
         let mut buffer = vec![0u8; 32 * 4096];
         for (offset, count) in chunks {
-            self.source.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+            self.source
+                .seek_relative(offset as i64 - self.position as i64)
+                .map_err(|e| e.to_string())?;
+            self.position = offset + count * SAMPLE_BYTES;
             let mut left = count as usize;
             while left > 0 {
                 let take = left.min(4096);
@@ -218,29 +229,25 @@ impl Capture {
                     .map_err(|_| "The capture is incomplete.".to_string())?;
                 for sample in bytes.chunks_exact(32) {
                     let value = |i: usize| f64::from_le_bytes(sample[i * 8..i * 8 + 8].try_into().unwrap());
-                    samples.t.push(value(0));
-                    samples.x.push(value(1));
-                    samples.y.push(value(2));
-                    samples.z.push(value(3));
+                    let (t, x, y, z) = (value(0), value(1), value(2), value(3));
+                    finite &= t.is_finite() && x.is_finite() && y.is_finite() && z.is_finite();
+                    samples.t.push(t);
+                    samples.x.push(x);
+                    samples.y.push(y);
+                    samples.z.push(z);
                 }
                 left -= take;
             }
         }
-        if samples
-            .t
-            .iter()
-            .chain(&samples.x)
-            .chain(&samples.y)
-            .chain(&samples.z)
-            .any(|v| !v.is_finite())
-        {
+        if !finite {
             return Err(format!("Measurement {name} holds a value that isn't a number."));
         }
         Ok(samples)
     }
 }
 
-fn read_line(reader: &mut BufReader<Box<dyn Source>>, limit: usize) -> Result<Option<Value>, String> {
+/// The JSON of the line at `offset`, which moves past it.
+fn read_line(reader: &mut BufReader<Box<dyn Source>>, offset: &mut u64, limit: usize) -> Result<Option<Value>, String> {
     let mut line = Vec::new();
     let read = reader
         .by_ref()
@@ -250,6 +257,7 @@ fn read_line(reader: &mut BufReader<Box<dyn Source>>, limit: usize) -> Result<Op
     if read == 0 {
         return Ok(None);
     }
+    *offset += read as u64;
     if line.last() != Some(&b'\n') {
         if line.len() > limit {
             return Err("A capture record is too long.".into());

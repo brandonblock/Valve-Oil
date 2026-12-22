@@ -370,9 +370,14 @@ impl Jobs {
         Ok(jobs)
     }
 
-    /// The last job; `run` is the status file's run, which names the job that started or continued it.
-    pub fn current(&self, run: Option<&Value>) -> Option<Object> {
-        let mut job = self.files.read()?;
+    pub fn read(&self) -> Option<Object> {
+        self.files.read()
+    }
+
+    /// The last job, as the status shows it; `run` is the status file's run, which names the job that started or
+    /// continued it.
+    pub fn shown(&self, job: Option<Object>, run: Option<&Value>) -> Option<Object> {
+        let mut job = job?;
         let run = record(run);
         let names_this = run.get("job").is_some() && run.get("job") == job.get("id");
         if names_this && text(run.get("id")).is_some() && run.get("id") != job.get("run_id") {
@@ -402,7 +407,7 @@ impl Jobs {
             "finished_at".into(),
             job.get("finished_at").cloned().unwrap_or(Value::Null),
         );
-        let log = if log_wanted(&job, &run, unix_time()) {
+        let log = if log_wanted(&job, run, unix_time()) {
             json!(lines)
         } else {
             json!([])
@@ -428,8 +433,13 @@ impl Jobs {
     }
 
     pub fn busy(&self) -> bool {
-        self.files.read().is_some_and(|job| {
-            job.get("state") == Some(&json!("running")) && this_boot(&job) && py_int(job.get("pid")).is_some_and(alive)
+        Jobs::active(self.read().as_ref())
+    }
+
+    /// Whether `job` runs now.
+    pub fn active(job: Option<&Object>) -> bool {
+        job.is_some_and(|job| {
+            job.get("state") == Some(&json!("running")) && this_boot(job) && py_int(job.get("pid")).is_some_and(alive)
         })
     }
 
@@ -491,7 +501,7 @@ impl Jobs {
         });
         log(&format!("Started {}", kind.name()));
         drop(held);
-        Ok(self.current(None).unwrap_or_default())
+        Ok(self.shown(self.read(), None).unwrap_or_default())
     }
 
     fn finish(&self, id: &Value) {
@@ -546,7 +556,7 @@ fn check_log() -> PathBuf {
 
 /// When the status file's check was published.
 fn published_check() -> Option<String> {
-    let data = record(read_json(STATUS_FILE, super::util::MAX_STATUS_BYTES).as_ref());
+    let data = read_json(STATUS_FILE, super::util::MAX_STATUS_BYTES)?;
     text(record(data.get("check")).get("at"))
 }
 
@@ -576,7 +586,7 @@ impl CheckNow {
         Ok(checks)
     }
 
-    fn read(&self) -> Object {
+    pub fn read(&self) -> Object {
         match vo_common::jobs::read_json(&check_file(), MAX_BODY * 4) {
             Some(Value::Object(check)) if check.get("id").is_some_and(Value::is_string) => check,
             _ => Object::new(),
@@ -587,13 +597,13 @@ impl CheckNow {
         same_text(check.get("boot_id"), boot_id().as_deref()) && py_int(check.get("pid")).is_some_and(alive)
     }
 
-    pub fn current(&self) -> Option<Object> {
-        let check = self.read();
+    /// `check` as the status shows it.
+    pub fn shown(check: &Object) -> Option<Object> {
         if check.is_empty() {
             return None;
         }
         let mut state = check.get("state").cloned().unwrap_or(Value::Null);
-        if state == json!("running") && !Self::alive(&check) {
+        if state == json!("running") && !Self::alive(check) {
             state = json!("failed");
         }
         let mut out = Map::new();
@@ -604,15 +614,15 @@ impl CheckNow {
         Some(out)
     }
 
-    pub fn running(&self) -> bool {
-        let check = self.read();
-        check.get("state") == Some(&json!("running")) && Self::alive(&check)
+    /// Whether `check` runs now.
+    pub fn active(check: &Object) -> bool {
+        check.get("state") == Some(&json!("running")) && Self::alive(check)
     }
 
     pub fn start(&self, blocked: Vec<Value>) -> Result<Option<Object>, Refusal> {
         {
             let _held = lock(&self.lock);
-            let blocked = if self.running() {
+            let blocked = if CheckNow::active(&self.read()) {
                 vec![blocker("check_running", CHECK_RUNNING)]
             } else {
                 blocked
@@ -661,7 +671,7 @@ impl CheckNow {
             thread::spawn(move || waiter.wait(&check_id, child));
             log("Started an update check");
         }
-        Ok(self.current())
+        Ok(CheckNow::shown(&self.read()))
     }
 
     fn wait(&self, id: &Value, mut child: Child) {
@@ -855,7 +865,7 @@ impl Diagnostics {
         let outcome = run_diagnostics(since, installed.as_deref()).and_then(|mut result| {
             let report = format!(
                 "Printer details:\n{}\n\n{}",
-                support::printer_details(&status),
+                support::printer_details(&status, body::firmware_manifest().as_ref()),
                 result
                     .shift_remove("report")
                     .and_then(|report| report.as_str().map(str::to_string))

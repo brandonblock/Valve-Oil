@@ -4,7 +4,8 @@
 //! The app keeps the record it last wrote and the current one. Status fields fill the current record only while the
 //! print is printing, except the bed target and the absolute-coordinate flags, which fill in any state. Each status
 //! update carrying virtual_sdcard.file_position, once the file position has moved more than 1024 bytes past the record
-//! last written, writes every field that differs from it, one config update each, in [`FIELDS`] order. Moonraker sends
+//! last written, writes every field that differs from it, in [`FIELDS`] order. The app sent one config update each; they
+//! go in one call here, so Moonraker's database saves the record whole or not at all. Moonraker sends
 //! only the fields that changed, so when the print starts printing, or prints again after a pause, the current record
 //! is filled from all of Klipper's status, which carries the fields a print may never change, such as the flow, the
 //! speed factor, and the plate. Both records go back to the defaults when the print ends, is cancelled, fails, or goes
@@ -392,9 +393,7 @@ fn truthy(value: &Value) -> bool {
 
 pub fn update(agent: &Arc<Agent>, inner: &mut Inner, changes: &Map<String, Value>) {
     let rows = inner.print_state.update(changes, &inner.status);
-    for (key, value) in rows {
-        agent.write_print_state(key, value);
-    }
+    agent.write_print_state(rows);
 }
 
 #[cfg(test)]

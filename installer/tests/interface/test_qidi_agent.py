@@ -76,9 +76,13 @@ def printing(**fields) -> dict:
 class PrintState(AgentCase):
     """The print_state rows of QIDI's config table, which QIDI's power-loss resume reads."""
 
+    def records(self) -> list[list[tuple[str, str]]]:
+        """The rows of each call."""
+        return [[(item["key"], item["value"]) for item in params["items"] if item["section"] == "print_state"]
+                for params in self.moonraker.called("server.database.config.update_batch")]
+
     def written(self) -> list[tuple[str, str]]:
-        return [(params["key"], params["value"]) for params in self.moonraker.called("server.database.config.update")
-                if params["section"] == "print_state"]
+        return [row for record in self.records() for row in record]
 
     def settled(self, update: dict) -> None:
         """Send a status update and wait until the agent has taken it, by a call that comes after it."""
@@ -86,7 +90,7 @@ class PrintState(AgentCase):
         self.result("get_all_error_list")
 
     def wait_written(self, count: int) -> list[tuple[str, str]]:
-        self.moonraker.wait_for("server.database.config.update", count)
+        self.moonraker.wait_until(lambda: len(self.written()) >= count, message=f"{count} rows written")
         return self.written()
 
     def test_the_print_state_is_written_as_qidis_app_writes_it(self) -> None:
@@ -123,6 +127,8 @@ class PrintState(AgentCase):
         self.moonraker.status_update({"virtual_sdcard": {"file_position": 3100}})
         self.assertEqual(self.wait_written(len(first) + 2)[len(first):],
                          [("gcode_position", "[11.0,20.5,0.6,1300.0]"), ("file_position", "3100")])
+        # One call for each record, which Moonraker saves whole or not at all.
+        self.assertEqual([len(record) for record in self.records()], [len(first), 2])
 
     def test_a_print_records_the_fields_it_never_changes(self) -> None:
         # Moonraker sends only changes: flow, speed factor, plate, and no excluded objects come with the status read
@@ -162,24 +168,44 @@ class PrintStateBacklog(AgentCase):
             self.answering.wait(WAIT)
             return {"status": "success"}
 
-        return {**super().methods(), "server.database.config.update": update}
+        return {**super().methods(), "server.database.config.update_batch": update}
 
     def test_a_stalled_moonraker_gets_each_rows_newest_value_once(self) -> None:
         self.start()
         self.moonraker.status_update(printing(virtual_sdcard={"file_position": 2000}))
-        # Moonraker holds the first row's answer while the print moves on twice.
+        # Moonraker holds the first record's answer while the print moves on twice.
         self.assertTrue(self.asked.wait(WAIT))
         self.moonraker.status_update({"virtual_sdcard": {"file_position": 3100}})
         self.moonraker.status_update({"print_stats": {"info": {"current_layer": 5}},
                                       "virtual_sdcard": {"file_position": 4200}})
         time.sleep(0.3)
         self.answering.set()
-        for key, value in (("file_position", "4200"), ("current_layer", "5")):
-            self.moonraker.wait_for("server.database.config.update",
-                                    where=lambda params: (params["key"], params["value"]) == (key, value))
-        rows = [(params["key"], params["value"]) for params in self.moonraker.called("server.database.config.update")]
-        # The file position went from 2000 to 4200 while the first row waited; only 4200 is written.
-        self.assertEqual([value for key, value in rows if key == "file_position"], ["4200"])
+        calls = self.moonraker.wait_for("server.database.config.update_batch", 2)
+        # The file position went from 2000 to 4200 while the first record waited; only 4200 is written.
+        self.assertEqual([[(item["key"], item["value"]) for item in params["items"]] for params in calls],
+                         [[("current_layer", "3"), ("file_position", "2000")],
+                          [("file_position", "4200"), ("current_layer", "5")]])
+
+
+class PrintStateWithoutBatches(AgentCase):
+    """A Moonraker without the batch call still gets every row."""
+
+    def methods(self) -> dict:
+        methods = {**super().methods(), "server.database.config.update": {"status": "success"}}
+        del methods["server.database.config.update_batch"]
+        return methods
+
+    def test_the_rows_are_written_one_at_a_time(self) -> None:
+        self.start()
+        self.moonraker.status_update(printing(virtual_sdcard={"file_position": 2000}))
+        self.moonraker.wait_for("server.database.config.update", 2)
+        self.moonraker.status_update({"virtual_sdcard": {"file_position": 3100}})
+        rows = self.moonraker.wait_for("server.database.config.update", 3)
+        self.assertEqual([(params["section"], params["key"], params["value"]) for params in rows],
+                         [("print_state", "current_layer", "3"), ("print_state", "file_position", "2000"),
+                          ("print_state", "file_position", "3100")])
+        # It is asked for a batch once.
+        self.assertEqual(len(self.moonraker.called("server.database.config.update_batch")), 1)
 
 
 class ErrorResume(AgentCase):

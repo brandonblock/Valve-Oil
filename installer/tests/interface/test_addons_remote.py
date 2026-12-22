@@ -1,6 +1,6 @@
 """vo-addons reports and drives the remote-access add-ons for Valve Oil UI: OctoEverywhere through its plugin's local
-status and OctoEverywhere's service over HTTPS, Obico from its files, Tailscale through its CLI and tailscaled's
-socket, and ZeroTier through zerotier-one's CLI (openspec/specs/installer-core). These run it with the add-ons'
+status and OctoEverywhere's service over HTTPS, Obico from its files, and Tailscale and ZeroTier through their local
+APIs and CLIs (openspec/specs/installer-core). These run it with the add-ons'
 programs as fakes, OctoEverywhere's plugin on 127.0.0.1:7132, and OctoEverywhere's service as a local HTTPS stand-in
 reached through the printer's trust store."""
 from __future__ import annotations
@@ -189,6 +189,22 @@ class Remote(AddonsCase):
             "key_expiry": "2027-05-10T12:00:00Z", "problems": ["one", "two", "three", "four", "five"]})
         self.assertIn(self.tailscale("status", "--json", "--peers=false"), self.printer.calls("tailscale"))
 
+    def test_tailscale_is_asked_on_its_socket_without_starting_its_cli(self) -> None:
+        path = self.printer.path(f"{ADDONS_ROOT}/tailscale-data/tailscaled.sock")
+        path.parent.mkdir(parents=True)
+        status = "GET /localapi/v0/status?peers=false"
+        api = StandIn({status: RUNNING}, path=path)
+        self.addCleanup(api.close)
+        self.start()
+        self.assertEqual(self.statuses()["tailscale"]["tailnet"], "example.com")
+        self.assertEqual(self.printer.calls("tailscale"), [])
+        # tailscaled refuses any other host.
+        self.assertEqual(api.requests[0][2]["host"], "local-tailscaled.sock")
+        # When it refuses, its CLI is asked.
+        api.routes[status] = (403, {"error": "status access denied"})
+        self.wait_until(lambda: self.statuses() and self.printer.calls("tailscale"), "the CLI asked")
+        self.assertEqual(self.statuses()["tailscale"]["tailnet"], "example.com")
+
     def test_tailscale_reports_a_printer_that_needs_to_log_in(self) -> None:
         self.printer.set_fake_state("tailscale", {"status": {
             "BackendState": "NeedsLogin", "AuthURL": "https://login.tailscale.com/a/abc", "Health": ["x"],
@@ -260,6 +276,20 @@ class Remote(AddonsCase):
         self.printer.set_fake_state("zerotier-one", {"info": ZT_INFO})
         self.wait_until(lambda: self.statuses()["zerotier"] == {
             "unavailable": "ZeroTier isn't answering yet. It can take a few seconds after starting."}, "unavailable")
+
+    def test_zerotier_is_asked_on_its_port_without_starting_its_cli(self) -> None:
+        api = StandIn({"GET /status": ZT_INFO, "GET /network": ZT_NETWORKS})
+        self.addCleanup(api.close)
+        self.start()
+        through_cli = self.statuses()["zerotier"]
+        asked = len(self.printer.calls("zerotier-one"))
+        self.printer.write(f"{ADDONS_ROOT}/zerotier-data/zerotier-one.port", str(api.port))
+        self.printer.write(f"{ADDONS_ROOT}/zerotier-data/authtoken.secret", "secret-token")
+        # A join answers with the state read again.
+        self.assertEqual(self.post("/api/addons/zerotier/join", {"network": "8056c2e21c000001"}), (200, through_cli))
+        self.assertEqual([call[3:] for call in self.printer.calls("zerotier-one")[asked:]],
+                         [["join", "8056c2e21c000001"]])
+        self.assertEqual({request[2]["x-zt1-auth"] for request in api.requests}, {"secret-token"})
 
     def test_tailscale_and_zerotier_are_asked_once_a_poll(self) -> None:
         # Their CLIs give the state; another viewer, or the faster polls while a change runs, get the last poll's

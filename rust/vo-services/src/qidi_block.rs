@@ -52,6 +52,10 @@ const FRP_UNIT: &str = "frpc.service";
 /// systemd keeps a link per unit here naming its invocation, which is new at each start (also each restart).
 const UNITS: &str = "/run/systemd/units";
 const FRP_CGROUP: &str = "/sys/fs/cgroup/system.slice/frpc.service";
+/// The kernel's IPv4 routes, read without starting `ip`.
+const ROUTES: &str = "/proc/net/route";
+/// A route's flag there when it refuses connections (RTF_REJECT), as a prohibit route does.
+const ROUTE_REJECTS: u32 = 0x0200;
 const IP_TIMEOUT: Duration = Duration::from_secs(10);
 const SYSTEMCTL_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -138,6 +142,8 @@ pub struct Files {
     pub hosts: PathBuf,
     pub frpc: PathBuf,
     pub ip: PathBuf,
+    /// The kernel's IPv4 routes.
+    pub routes: PathBuf,
     pub systemctl: PathBuf,
     /// systemd's unit records, and frpc's control group.
     pub units: PathBuf,
@@ -151,6 +157,7 @@ impl Files {
             hosts: paths::host(HOSTS),
             frpc: paths::host(FRPC),
             ip: paths::host(IP),
+            routes: paths::host(ROUTES),
             systemctl: paths::host(SYSTEMCTL),
             units: paths::host(UNITS),
             frp_cgroup: paths::host(FRP_CGROUP),
@@ -333,16 +340,43 @@ pub fn wanted(settings: Option<&Settings>, frp: &str) -> (Vec<String>, Vec<IpAdd
     (names.into_iter().collect(), addresses.into_iter().collect())
 }
 
-/// QIDI's config table rows this needs, or None when the database can't be read.
-pub fn read_settings(database: &Path) -> Option<Settings> {
-    if !database.exists() {
-        return None;
+/// Moonraker's database, kept open between checks: a print changes it about once a second, and opening it reads its
+/// whole schema. A read holds its lock only until its rows are read, so Moonraker writes as if it weren't open here.
+#[derive(Default)]
+struct Database {
+    /// The open file's device and inode, which a restored database doesn't share.
+    open: Option<((u64, u64), rusqlite::Connection)>,
+}
+
+impl Database {
+    /// QIDI's config table rows this needs, or None when the database can't be read.
+    fn settings(&mut self, path: &Path) -> Option<Settings> {
+        let identity = fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()));
+        self.open.take_if(|(open, _)| Some(*open) != identity);
+        let identity = identity?;
+        if let Some((_, connection)) = &self.open {
+            if let Some(settings) = query_settings(connection) {
+                return Some(settings);
+            }
+            self.open = None;
+        }
+        let connection = open_database(path)?;
+        let settings = query_settings(&connection)?;
+        self.open = Some((identity, connection));
+        Some(settings)
     }
+}
+
+fn open_database(path: &Path) -> Option<rusqlite::Connection> {
     let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let connection = rusqlite::Connection::open_with_flags(database, flags).ok()?;
+    let connection = rusqlite::Connection::open_with_flags(path, flags).ok()?;
     connection.busy_timeout(Duration::from_secs(2)).ok()?;
+    Some(connection)
+}
+
+fn query_settings(connection: &rusqlite::Connection) -> Option<Settings> {
     let mut statement = connection
-        .prepare(
+        .prepare_cached(
             "SELECT section, key, value FROM config WHERE \
              (section = 'mqtt' AND key = 'ip') OR (section = 'p2p' AND key IN ('connect', 'peer'))",
         )
@@ -516,14 +550,37 @@ fn network_address(text: &str) -> Option<IpAddr> {
     }
 }
 
-/// The addresses this service has prohibit routes for.
-fn our_routes(host: &mut dyn Host, files: &Files) -> BTreeSet<IpAddr> {
+/// The addresses this service has prohibit routes for, and whether `ip` could tell.
+fn our_routes(host: &mut dyn Host, files: &Files) -> (BTreeSet<IpAddr>, bool) {
     let mut routes = BTreeSet::new();
+    let mut told = true;
     for family in ["-4", "-6"] {
         let output = ip(host, files, &[family, "route", "show", "proto", ROUTE_PROTOCOL]);
+        told &= output.success();
         routes.extend(prohibited(&output.stdout));
     }
-    routes
+    (routes, told)
+}
+
+/// Whether the kernel's routes refuse every one of `addresses`. Never for an IPv6 one, which only `ip` is asked about.
+fn refused(addresses: &[IpAddr], files: &Files) -> bool {
+    let Ok(table) = fs::read_to_string(&files.routes) else {
+        return false;
+    };
+    let hex = |text: &str| u32::from_str_radix(text, 16).ok();
+    let refusing: Vec<IpAddr> = table
+        .lines()
+        .filter_map(|line| {
+            // Interface, destination, gateway, flags, references, uses, metric, and mask, the addresses as the kernel
+            // holds them in memory.
+            let mut fields = line.split_ascii_whitespace().skip(1);
+            let destination = hex(fields.next()?)?;
+            let flags = hex(fields.nth(1)?)?;
+            let mask = hex(fields.nth(3)?)?;
+            (flags & ROUTE_REJECTS != 0 && mask == u32::MAX).then(|| IpAddr::from(destination.to_ne_bytes()))
+        })
+        .collect();
+    addresses.iter().all(|address| refusing.contains(address))
 }
 
 /// In the order Python's `sorted` puts their text in.
@@ -533,8 +590,9 @@ fn by_text(addresses: impl IntoIterator<Item = IpAddr>) -> Vec<IpAddr> {
     sorted
 }
 
-fn set_routes(addresses: &[IpAddr], host: &mut dyn Host, files: &Files) {
-    let current = our_routes(host, files);
+/// Whether no other route of this service's is left, as far as `ip` can tell.
+fn set_routes(addresses: &[IpAddr], host: &mut dyn Host, files: &Files) -> bool {
+    let (current, mut alone) = our_routes(host, files);
     let wanted: BTreeSet<IpAddr> = addresses.iter().copied().collect();
     for address in by_text(wanted.difference(&current).copied()) {
         let text = address.to_string();
@@ -557,7 +615,7 @@ fn set_routes(addresses: &[IpAddr], host: &mut dyn Host, files: &Files) {
     }
     for address in by_text(current.difference(&wanted).copied()) {
         let text = address.to_string();
-        ip(
+        let output = ip(
             host,
             files,
             &[
@@ -570,7 +628,9 @@ fn set_routes(addresses: &[IpAddr], host: &mut dyn Host, files: &Files) {
                 ROUTE_PROTOCOL,
             ],
         );
+        alone &= output.success();
     }
+    alone
 }
 
 // ---- QIDI's FRP client ----------------------------------------------------------------------------------------------
@@ -623,10 +683,10 @@ fn frp_due(files: &Files, invocation: &Invocation, last: &Option<(f64, Invocatio
 
 // ---- The service ----------------------------------------------------------------------------------------------------
 
+/// Whether no other route of this service's is left ([`set_routes`]).
 fn apply(names: &[String], addresses: &[IpAddr], files: &Files, host: &mut dyn Host) -> io::Result<bool> {
-    let changed = write_hosts(names, &files.hosts)?;
-    set_routes(addresses, host, files);
-    Ok(changed)
+    write_hosts(names, &files.hosts)?;
+    Ok(set_routes(addresses, host, files))
 }
 
 type Stamp = [Option<(i64, i64, u64, u64)>; 2];
@@ -644,6 +704,11 @@ pub fn run(files: &Files, host: &mut dyn Host) -> u8 {
     let mut current: Option<(Vec<String>, Vec<IpAddr>)> = None;
     let mut seen: Option<Stamp> = None;
     let mut refreshed: Option<f64> = None;
+    let mut database = Database::default();
+    // What was last read: the database's rows, and frpc's server.
+    let mut read: Option<(Option<Settings>, String)> = None;
+    // Whether the routes are the wanted ones and no others of this service's, so a refresh only looks for the wanted.
+    let mut routes_alone = false;
     let mut frp_checked: Option<(f64, Invocation)> = None;
     let mut ready = false;
     let mut status = 0;
@@ -652,23 +717,45 @@ pub fn run(files: &Files, host: &mut dyn Host) -> u8 {
         let new_stamp = stamp([&files.database, &files.frpc]);
         let due = refreshed.is_none_or(|at| now - at >= REFRESH_SECONDS);
         if seen != Some(new_stamp) || due {
-            let settings = read_settings(&files.database);
+            if due {
+                // One written over in place can look unchanged to an open connection.
+                database = Database::default();
+            }
+            let settings = database.settings(&files.database);
             // An unreadable database keeps the servers it named.
             if settings.is_some() || current.is_none() {
-                let desired = wanted(settings.as_ref(), &frp_server(&files.frpc));
-                if current.as_ref() != Some(&desired) || due {
-                    if current.is_none() {
-                        log("QIDI and third-party services blocked");
+                let readable = settings.is_some();
+                let frp = match &read {
+                    Some((_, frp)) if !due && seen.is_some_and(|seen| seen[1] == new_stamp[1]) => frp.clone(),
+                    _ => frp_server(&files.frpc),
+                };
+                let new_read = (settings, frp);
+                if due || read.as_ref() != Some(&new_read) {
+                    let desired = wanted(new_read.0.as_ref(), &new_read.1);
+                    let unchanged = current.as_ref() == Some(&desired);
+                    if !unchanged || due {
+                        if current.is_none() {
+                            log("QIDI and third-party services blocked");
+                        }
+                        let applied = if unchanged && routes_alone && refused(&desired.1, files) {
+                            write_hosts(&desired.0, &files.hosts).map(|_| true)
+                        } else {
+                            apply(&desired.0, &desired.1, files, host)
+                        };
+                        match applied {
+                            Ok(alone) => routes_alone = alone,
+                            Err(error) => {
+                                log(&format!("couldn't write {}: {error}", files.hosts.display()));
+                                status = 1;
+                                break;
+                            }
+                        }
+                        current = Some(desired);
+                        refreshed = Some(now);
                     }
-                    if let Err(error) = apply(&desired.0, &desired.1, files, host) {
-                        log(&format!("couldn't write {}: {error}", files.hosts.display()));
-                        status = 1;
-                        break;
-                    }
-                    current = Some(desired);
-                    refreshed = Some(now);
                 }
-                if settings.is_some() {
+                read = Some(new_read);
+                if readable {
                     seen = Some(new_stamp);
                 }
             }
@@ -862,6 +949,7 @@ mod tests {
                 hosts: dir.join("hosts"),
                 frpc: dir.join("frpc.json"),
                 ip: dir.join("ip"),
+                routes: dir.join("route"),
                 systemctl: dir.join("systemctl"),
                 units: dir.join("units"),
                 frp_cgroup: dir.join("frpc.service"),
@@ -1067,6 +1155,82 @@ mod tests {
                 .count(),
             6
         );
+    }
+
+    #[test]
+    fn a_refresh_starts_ip_only_when_the_kernels_routes_lack_one() {
+        // The kernel's own route, one that refuses a network, and `refused`, as /proc/net/route lists them.
+        let table = |refused: &[&str]| {
+            let hex = |address: &str| {
+                format!(
+                    "{:08X}",
+                    u32::from_ne_bytes(address.parse::<std::net::Ipv4Addr>().unwrap().octets())
+                )
+            };
+            let mut table =
+                String::from("Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n");
+            table += &format!(
+                "wlan0\t{}\t00000000\t0001\t0\t0\t600\t{}\t0\t0\t0\n",
+                hex("192.168.1.0"),
+                hex("255.255.255.0")
+            );
+            for address in refused {
+                table += &format!("*\t{}\t00000000\t0205\t0\t0\t0\tFFFFFFFF\t0\t0\t0   \n", hex(address));
+            }
+            table
+        };
+        let scratch = Scratch::new();
+        let routes = scratch.files.routes.clone();
+        fs::write(&routes, table(ADDRESSES)).unwrap();
+        // A route left from an earlier run, which only `ip` can tell is this service's.
+        let mut fake = Fake::new(&scratch.files, 181);
+        fake.routes.insert(("1.2.3.4".into(), ROUTE_PROTOCOL.into()));
+        let calls = |fake: &Fake| fake.calls.iter().filter(|call| call[0].starts_with('-')).count();
+        fake.on_wait = Some(Box::new(move |waited| {
+            if waited == 100 {
+                fs::write(&routes, table(&ADDRESSES[1..])).unwrap();
+            }
+        }));
+        run(&scratch.files, &mut fake);
+        // The first check lists both families, adds three and removes one; the refresh at 300 s finds all three in the
+        // kernel's list; those at 600 and 900 s don't, so they list both families; and the stop lists and removes.
+        assert_eq!(calls(&fake), 6 + 2 + 2 + 5);
+        assert_eq!(fake.blocked(), BTreeSet::new());
+    }
+
+    #[test]
+    fn a_database_put_in_the_others_place_is_read_and_both_stay_writable() {
+        let scratch = Scratch::new();
+        let mut database = Database::default();
+        let peer = |settings: Option<Settings>| settings?.remove(&("p2p".into(), "peer".into()));
+        scratch.set("p2p", "peer", "relay1.example.com");
+        let path = scratch.files.database.clone();
+        assert_eq!(peer(database.settings(&path)).as_deref(), Some("relay1.example.com"));
+        // A commit takes the database to itself, so no lock may be left by the read before it.
+        scratch.set("p2p", "peer", "relay2.example.com");
+        assert_eq!(peer(database.settings(&path)).as_deref(), Some("relay2.example.com"));
+        let restored = scratch.dir.join("restored.db");
+        fs::copy(&path, &restored).unwrap();
+        rusqlite::Connection::open(&restored)
+            .unwrap()
+            .execute("UPDATE config SET value = 'relay3.example.com' WHERE key = 'peer'", [])
+            .unwrap();
+        fs::rename(&restored, &path).unwrap();
+        assert_eq!(peer(database.settings(&path)).as_deref(), Some("relay3.example.com"));
+        scratch.set("p2p", "peer", "relay4.example.com");
+        assert_eq!(peer(database.settings(&path)).as_deref(), Some("relay4.example.com"));
+        // Gone, then written over with something else, then back.
+        let kept = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(database.settings(&path), None);
+        fs::write(
+            &path,
+            "not a database, but long enough to be taken for one's header page",
+        )
+        .unwrap();
+        assert_eq!(database.settings(&path), None);
+        fs::write(&path, kept).unwrap();
+        assert_eq!(peer(database.settings(&path)).as_deref(), Some("relay4.example.com"));
     }
 
     #[test]

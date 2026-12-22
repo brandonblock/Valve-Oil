@@ -63,7 +63,9 @@ fn from_bits(v: &Value) -> Option<f64> {
 }
 
 impl State {
-    fn to_json(&self, mode: Mode) -> Value {
+    /// The state as its file holds it. The log and the rows move into it rather than being copied, as saving is the
+    /// last thing a run does with them.
+    fn take_json(&mut self, mode: Mode) -> Value {
         let records: Vec<Value> = self
             .records
             .iter()
@@ -87,13 +89,24 @@ impl State {
             .iter()
             .map(|(k, v)| (k.clone(), Value::Array(v.iter().map(|a| a.to_json()).collect())))
             .collect();
-        json!({"format": STATE_FORMAT, "version": 1, "mode": mode.name(), "run": self.run, "ended": self.ended,
-            "seed": self.seed, "records": records, "log": self.log, "rows": self.rows, "spectra": spectra,
-            "axes": axes, "warnings": self.warnings, "gap_warned": self.gap_warned, "emitted": self.emitted,
-            "warned": self.warned, "rates": self.rates})
+        let mut state = json!({"format": STATE_FORMAT, "version": 1, "mode": mode.name(), "run": self.run,
+            "ended": self.ended, "seed": self.seed, "records": null, "log": null, "rows": null, "spectra": null,
+            "axes": null, "warnings": self.warnings, "gap_warned": self.gap_warned, "emitted": self.emitted,
+            "warned": self.warned, "rates": self.rates});
+        state["records"] = Value::Array(records);
+        state["log"] = Value::Array(std::mem::take(&mut self.log));
+        state["rows"] = Value::Array(std::mem::take(&mut self.rows));
+        state["spectra"] = Value::Object(spectra);
+        state["axes"] = Value::Object(axes);
+        state
     }
 
-    fn from_json(v: &Value) -> Option<State> {
+    fn from_json(mut v: Value) -> Option<State> {
+        let mut taken = |key: &str| match v.get_mut(key).map(Value::take) {
+            Some(Value::Array(a)) => Some(a),
+            _ => None,
+        };
+        let (log, rows) = (taken("log"), taken("rows"));
         if v.get("format")?.as_str()? != STATE_FORMAT || v.get("version")?.as_u64()? != 1 {
             return None;
         }
@@ -150,8 +163,8 @@ impl State {
             run: v.get("run")?.as_u64()?,
             ended: v.get("ended")?.as_str().map(str::to_string),
             records,
-            log: v.get("log")?.as_array()?.clone(),
-            rows: v.get("rows")?.as_array()?.clone(),
+            log: log?,
+            rows: rows?,
             spectra,
             seed: v.get("seed")?.as_u64()?,
             axes,
@@ -230,8 +243,8 @@ impl Session {
         format!("{}/{name}", self.setup.results_dir.trim_end_matches('/'))
     }
 
-    fn save_state(&self) -> Result<(), Fatal> {
-        let text = serde_json::to_string(&self.state.to_json(self.setup.mode)).map_err(|e| Fatal(e.to_string()))?;
+    fn save_state(&mut self) -> Result<(), Fatal> {
+        let text = serde_json::to_string(&self.state.take_json(self.setup.mode)).map_err(|e| Fatal(e.to_string()))?;
         write_atomic(&self.dir.join("state.json"), &text).map_err(Fatal)
     }
 }
@@ -277,7 +290,7 @@ pub fn next(dir: &Path, capture: &Path) -> Outcome {
         Ok(v) => v,
         Err(e) => return Outcome::Fatal(e),
     };
-    let Some(state) = State::from_json(&state_value) else {
+    let Some(state) = State::from_json(state_value) else {
         return Outcome::Fatal("The session's state isn't readable.".into());
     };
     if state.ended.is_some() {
@@ -322,11 +335,11 @@ fn random_seed() -> u64 {
 
 /// A failure before the session's state exists: an ended state, so `next` refuses too.
 fn fail_without_session(dir: &Path, message: &str) -> Outcome {
-    let state = State {
+    let mut state = State {
         ended: Some("fail".into()),
         ..State::default()
     };
-    let text = serde_json::to_string(&state.to_json(Mode::Calibrate)).unwrap_or_default();
+    let text = serde_json::to_string(&state.take_json(Mode::Calibrate)).unwrap_or_default();
     if let Err(e) = write_atomic(&dir.join("state.json"), &text) {
         return Outcome::Fatal(e);
     }
@@ -785,9 +798,12 @@ impl Session {
         } else {
             Value::Null
         };
-        let progress = json!({"format": PROGRESS_FORMAT, "version": 1, "session": self.setup.session,
+        let mut progress = json!({"format": PROGRESS_FORMAT, "version": 1, "session": self.setup.session,
             "mode": self.setup.mode.name(), "done": done, "total": total, "current": current,
-            "points": report::rounded(&Value::Array(points)), "runs": report::rounded(&Value::Array(runs))});
+            "points": null, "runs": null});
+        // Moved in, as json! copies what it is given
+        progress["points"] = report::rounded(Value::Array(points));
+        progress["runs"] = report::rounded(Value::Array(runs));
         let text = serde_json::to_string(&progress).map_err(|e| Failure(e.to_string()))?;
         write_atomic(&self.results_path("progress.json"), &text).map_err(Failure)
     }
