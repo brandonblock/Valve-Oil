@@ -43,7 +43,12 @@ Bootloader `46358f30…`, December 2026. The boxes below are ticked once the Sma
 - 3.4 passed three times out of three. The catch's first identity request came 1.48 to 1.83 s after the kernel started, the tool started at about 8.3 to 8.5 s, and the writes ran from about 10 s to between 17.6 and 18.1 s.
 - 3.5 passed. Power was cut after packet 28 of 35, and the next power-on recovered the board.
 - 4.1 passed with `open-valve-oil.1` (`4e37808f…`). It was written, read back, and verified, and Klipper was ready. The accelerometer worked, with an `mcu_awake` of 1.17 against 0.37 to 0.73 on the patched image, which the design explains.
-- 200 load cell readings on `open-valve-oil.1` had a median of −1226037 counts and the same noise of about 100 counts, but four outliers, `0xed7fff` twice, `0xfffed4`, and `0xffffb5`. `open-valve-oil.2` fixes the cause, and 4.1 is repeated with it.
+- 200 load cell readings on `open-valve-oil.1` had a median of −1226037 counts and the same noise of about 100 counts, but four outliers, `0xed7fff` twice, `0xfffed4`, and `0xffffb5`. `open-valve-oil.2` fixes the cause.
+- 4.1 passed with `open-valve-oil.2` (`f0680f70…`). It was written, read back, and verified, and Klipper was ready with no `CS1237 timeout`, so clock 27 leaves DOUT high on the real chip.
+- 4.2 passed with `open-valve-oil.1`. Three FIRMWARE_RESTART and three RESTART all connected, and Klipper then stayed ready for 30 minutes with no invalid bytes and no resends after connecting. `bytes_retransmit` was 9 from connecting on some starts and 0 on others.
+- 4.3 is half done, with `open-valve-oil.1`. Turning the printer off and on while armed put QIDI's image back, verified by readback with the bootloader unchanged.
+- 4.6 is partly done, cold and at rest. Of 3,000 load cell readings on each image, 74 were spoiled on QIDI's `02.02.01.08` and none on `open-valve-oil.2`. The good readings had a standard deviation of 127 counts on QIDI's image and 114 on `open-valve-oil.2`, where the largest was 421 counts from the median. The 3,000 took 74 s on QIDI's image and 85 s on `open-valve-oil.2`, which waits for the next reading. The push by hand is open.
+- Accelerometer noise was 1.18, 1.24, and 1.64 on `open-valve-oil.2`, 1.19 to 1.27, 1.25 to 1.28, and 1.64 to 1.72 on the patched image, and 4.76, 5.61, and 7.11 on QIDI's. `mcu_awake` during it was 1.06 on `open-valve-oil.2`.
 
 ## 3. Hardware rehearsal, before the open image is ever written
 

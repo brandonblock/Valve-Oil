@@ -101,11 +101,17 @@ The CS1237 has a new reading every 781 µs whether or not the last one was read,
 
 In `open-valve-oil.1` the first reading after polling starts could be a spoiled one. A single reading had nothing to protect it. The zero is a median of nine, which one spoiled reading can't move. Homing polls from before the clock it counts from, so the spoiled reading came too early to count unless homing began within a millisecond or so, or the board's main loop was held up for most of the chip's period. In emulation both gave false contacts, and neither does now.
 
-QIDI's image, and so Valve Oil's patched one, reads whenever DOUT is low, and has the same fault. At rest, 1 of 200 readings on the same Plus 5 was `0xefffff`. In emulation its homing gives a false contact when it counts from the first reading, or when a read is held up for about half a millisecond or more, and none when homing starts 5 ms or more after polling, which is how Klipper normally schedules it. Its zero uses the last of ten readings, which was never spoiled at any phase. The shipped image isn't changed here.
+QIDI's image, and so Valve Oil's patched one, reads whenever DOUT is low, and has the same fault. At rest, 74 of 3,000 readings on the same Plus 5 were spoiled on QIDI's image and none on `open-valve-oil.2`. What that means for homing, from emulation and Klipper's code:
+
+- **The first reading of a move doesn't count.** Klipper flushes its step queue before every homing or probing move, which puts the move's start, and the clock homing counts from, at least 0.25 s ahead. Polling starts when the command arrives. In emulation homing that counts from 5 ms or more after polling gives no false contact. Homing that counts from the first reading does in about 2% of starts, which would take a printer's computer that held the command up for a quarter of a second.
+- **Later readings are read within about a poll of the chip finishing.** One is spoiled only when the board holds a read up for about half a millisecond or more. Nothing found in the image takes that long while homing.
+- **The zero depends on the chip's clock.** QIDI's code takes ten readings 700 µs apart plus the time of a read, about 750 µs, and keeps the last. That misses the chip's updates at its nominal 781 µs. In emulation a chip that runs 4% fast or more spoils up to one zero in ten, and one more than 34,000 counts off gives contact as soon as homing counts. None of 1,600 zeros in 20 operator logs is near 0 mV, which many spoiled values are, so such a chip hasn't been seen. How fast the chip on a printer runs hasn't been measured.
+
+`open-valve-oil.2` has none of these at any chip speed tried, 10% fast to 8% slow. The shipped image isn't changed here.
 
 ### Accelerometer load
 
-`mcu_awake` on a Plus 5 was 1.17 s in a 5 s period while measuring the accelerometer, against 0.37 to 0.73 on the patched image. That is expected. The LIS2DW is on software SPI, 1,600 samples a second at 72 bits each. For one sample this image runs 4,030 instructions and QIDI's 2,480, because Klipper's build calls a function for each pin change and QIDI's has them inline. It is 23% of the processor and only while measuring, so nothing is changed for it.
+`mcu_awake` on a Plus 5 was 1.06 to 1.17 s in a 5 s period while measuring the accelerometer, against 0.37 to 0.73 on the patched image. That is expected. The LIS2DW is on software SPI, 1,600 samples a second at 72 bits each. For one sample this image runs 4,030 instructions and QIDI's 2,480, because Klipper's build calls a function for each pin change and QIDI's has them inline. It is 23% of the processor and only while measuring, so nothing is changed for it.
 
 ### Build and version
 
@@ -191,7 +197,7 @@ Upstream's drivers for displays and other sensors are in the image too. Leaving 
 
 The stock configurations of the Max 4, Plus 5, Q2, and Smart 5, without their Box sections, also load in Valve Oil's Klipper and in QIDI's Klipper against the image's data dictionary, with QIDI's compiled `air` and `cs1237` modules. The Q2 run used the Max 4's mainboard dictionary.
 
-A Plus 5 with the `46358f30…` bootloader has been through the stock round trip, armed recovery three times, and a power cut during the recovery, which the next power-on finished. It ran `open-valve-oil.1` with Klipper connected and the accelerometer working. `tasks.md` has the results.
+A Plus 5 with the `46358f30…` bootloader has been through the stock round trip, armed recovery three times, and a power cut during the recovery, which the next power-on finished. It ran `open-valve-oil.1` and `open-valve-oil.2` with Klipper connected and the accelerometer working, and `open-valve-oil.2` gave 3,000 load cell readings with none spoiled. `tasks.md` has the results.
 
 The emulator is not the chip. It takes interrupts between short runs of instructions, has no real bus timing or electrical behavior, and its CS1237 follows the datasheet and the exchanges QIDI's image makes.
 
@@ -216,6 +222,6 @@ The maintainer has answered every question so far. These are facts only a board 
 - Whether a held `a21a3019…` or `31f8344d…` bootloader answers a request with a wrong checksum as its code does in emulation, as `46358f30…` does on a Plus 5, and whether an `31f8344d…` board is caught in time. None of the test printers has that build.
 - Whether the load cell's DOUT has a pull-up or pull-down on the board. The prototype turns on the chip's own pull-up so that a missing load cell reads as never ready, and QIDI's turns on a pull-down.
 - What the CS1237 does with DOUT and its configuration when its power dips, and how many readings after a configuration change are unsettled. The prototype drops four.
-- Whether any spoiled reading is left with `open-valve-oil.2`.
+- How fast the CS1237 on a printer runs, which decides whether QIDI's image can spoil a zero.
 - The trigger's delay after contact and its effect on the Z position, compared with QIDI's image.
 - `mcu_awake`, serial retransmits, and late event reports during homing, resonance tests, and long prints.
