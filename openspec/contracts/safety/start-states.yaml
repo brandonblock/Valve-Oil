@@ -53,7 +53,8 @@ start_states:
       A release before 26.11.22.3: printer_data's files, printer.cfg's include, the macros folder, and the installed
       state under the earlier tltg names, as installer/tests/lifecycle/test_earlier_names.py ages a printer, with
       automatic updates on as releases up to 26.11.12.2 turned them on: their update check's units, without a marker,
-      and their enrollment file. The rest keeps this release's names (README.md, Not covered).
+      and their enrollment file. QIDI's touchscreen app is patched and still images are over its animations, as those
+      releases left them, with the record of both. The rest keeps this release's names (README.md, Not covered).
   - name: qidi_update
     builder: build_qidi_update
     printers: [max4, plus5, smart5, q2]

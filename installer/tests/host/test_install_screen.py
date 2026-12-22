@@ -314,8 +314,10 @@ class InstallScreenTests(unittest.TestCase):
     def test_a_screen_of_another_size_is_reported_whatever_its_pixel_format(self):
         framebuffer = temp_path("update-screen") / "fb0"
         framebuffer.write_bytes(b"")
-        for (width, height), bits, reason in (((480, 272), 8, "the touchscreen is 480x272"),
-                                              ((480, 272), 32, "the touchscreen is 480x272"),
+        # The boot logo is shrunk to fit a 480x272 screen.
+        for (width, height), bits, reason in (((1024, 600), 8, "the touchscreen is 1024x600"),
+                                              ((1024, 600), 32, "the touchscreen is 1024x600"),
+                                              ((480, 272), 8, None), ((480, 272), 32, None),
                                               ((480, 800), 8, None), ((480, 800), 32, None)):
             with self.subTest(size=(width, height), bits=bits):
                 def ioctl(fd, request, argument):
@@ -328,8 +330,6 @@ class InstallScreenTests(unittest.TestCase):
 
                 with mock.patch.object(fcntl, "ioctl", ioctl):
                     self.assertEqual(update_screen.unsupported_reason(str(framebuffer)), reason)
-                    # Images shrunk to the 480x272 screen, as the boot logo is, fit it.
-                    self.assertIsNone(update_screen.unsupported_reason(str(framebuffer), scaled=True))
         self.assertIsNone(update_screen.unsupported_reason(str(framebuffer.with_name("missing"))))
 
     def test_an_install_over_ssh_shows_its_still_and_progress_on_the_q2_panel(self):

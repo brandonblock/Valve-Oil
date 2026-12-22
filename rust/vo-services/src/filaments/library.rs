@@ -143,7 +143,7 @@ pub fn nozzle_max(entry: &Map<String, Value>) -> Option<i64> {
     }
 }
 
-/// What QIDI's touchscreen app and Fluidd's pickers are offered, in library order: the filaments whose nozzle maximum
+/// What the VO screen and Fluidd's pickers are offered, in library order: the filaments whose nozzle maximum
 /// the extruder's `max_temp` reaches, and every filament a saved slot holds, so it still resolves. Without `max_temp`,
 /// or for an entry whose maximum doesn't read, the filament is kept.
 pub fn offered(mut filaments: Vec<Filament>, max_temp: Option<f64>, held: &BTreeSet<String>) -> Vec<Filament> {
@@ -157,7 +157,7 @@ pub fn offered(mut filaments: Vec<Filament>, max_temp: Option<f64>, held: &BTree
     filaments
 }
 
-/// The touchscreen copy's text, which `/api/qidi.json` also serves: [`offered`] in the QIDI shape.
+/// The VO screen's copy's text, which `/api/qidi.json` also serves: [`offered`] in the QIDI shape.
 pub fn copy_text(filaments: Vec<Filament>, max_temp: Option<f64>, held: &BTreeSet<String>) -> String {
     qidi_text(offered(filaments, max_temp, held))
 }

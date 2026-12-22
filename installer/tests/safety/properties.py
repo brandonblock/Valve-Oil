@@ -265,9 +265,9 @@ def S1_3(checked: Checked) -> list[str]:
             if not _matches(checked, program, allow_start=False) and not (had and _matches(checked, program)):
                 problems.append(f"{unit} starts, and /{program} isn't the program Valve Oil installs")
         else:
-            from installer.runtime import qidiclient_firmware_popup
+            from installer.runtime import touchscreen_files
 
-            app = qidiclient_firmware_popup.FILE.lstrip("/")
+            app = touchscreen_files.APP.lstrip("/")
             if checked.baseline.start.get(app) and not _matches(checked, app):
                 problems.append(f"{unit} starts, and /{app} is neither QIDI's build nor Valve Oil's")
     # The boot animation is what reads an install's screen marker at boot (boot.step_boot_animation); without it the

@@ -111,7 +111,7 @@ git log --oneline --grep 'firmware' -- installer/stock/qidi-$PRINTER-defaults | 
    git grep -n '<previous version>' -- installer scripts firmware ':!installer/stock'
    ```
 
-   It usually turns up the Box module hashes in `installer/klipper/extras/` (`box_feed_motion.py`, `box_flow_recovery.py`, `box485_monitor.py`, `box_rfid.py`), the touchscreen app builds in `installer/runtime/qidiclient_firmware_popup.py`, `installer/runtime/boot_path.py`, `scripts/generate_box_firmware_manifest.py`, `scripts/generate_filament_catalog.py`, and the board firmware targets in `firmware/*.json`. A changed `.so` or touchscreen app needs its patch or guard checked against the new build, not just a new hash.
+   It usually turns up the Box module hashes in `installer/klipper/extras/` (`box_feed_motion.py`, `box_flow_recovery.py`, `box485_monitor.py`, `box_rfid.py`), `installer/runtime/boot_path.py`, `scripts/generate_box_firmware_manifest.py`, `scripts/generate_filament_catalog.py`, and the board firmware targets in `firmware/*.json`. A changed `.so` needs its patch or guard checked against the new build, not just a new hash.
 7. **Max 4 only.** When the new firmware becomes the Max 4's target, update `config/` to its stock files and point `openspec/contracts/stock-config.json` `stock` at the new snapshot.
 
 ## Follow behavior changes

@@ -18,7 +18,7 @@ from pathlib import Path
 
 FIXTURES_ROOT = Path(__file__).resolve().parent / "fixtures"
 BASE_RUNTIME_FIXTURE = FIXTURES_ROOT / "runtime" / "base"
-from installer.runtime import klipper_chelper, qidiclient_firmware_popup
+from installer.runtime import klipper_chelper, touchscreen_files
 from installer.runtime.manifest import load_manifest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -187,42 +187,9 @@ def build_env(printer_data_root: Path, *, moonraker_url: str) -> dict[str, str]:
 
 
 
-# The takeover site of the stand-in: the type the app identifies to Moonraker as.
-AGENT_TYPE, OTHER_TYPE = b"agent\x00\x00\x00", b"display\x00"
-
-
-def fake_qidiclient(variant: int = 0) -> tuple[bytes, bytes, bytes]:
-    # A small stand-in for QIDI's touchscreen executable, admitted as a reviewed build, with its patched forms with and
-    # without QIDI's package updates blocked. Each variant is a different build of the same size.
-    popup = qidiclient_firmware_popup
-    stock = (
-        b"\x7fELF\xff\xfe" + bytes([variant]) + bytes(57) + popup.BRANCH_IF_EQUAL + bytes(64) + popup.BRANCH_IF_EQUAL + bytes(60)
-        + popup.STORE_NEED_UPDATE + bytes(28) + popup.EXTRACT_PROLOGUE + bytes(24) + popup.DETECTOR_CHANGED + bytes(12)
-        + AGENT_TYPE + bytes(8)
-    )
-    sites = (
-        popup.Site(64, popup.BRANCH_IF_EQUAL, popup.BRANCH_IF_NOT_LONGER),
-        popup.Site(132, popup.BRANCH_IF_EQUAL, popup.BRANCH_IF_NOT_LONGER),
-        popup.Site(196, popup.STORE_NEED_UPDATE, popup.STORE_ZERO, blocking=True),
-        popup.Site(228, popup.EXTRACT_PROLOGUE, popup.RETURN_FALSE, retired=True),
-        popup.Site(260, popup.DETECTOR_CHANGED, popup.DETECTOR_UNCHANGED),
-        popup.Site(276, AGENT_TYPE, OTHER_TYPE, duty="agent"),
-    )
-    unblocked = stock.replace(popup.BRANCH_IF_EQUAL, popup.BRANCH_IF_NOT_LONGER).replace(
-        popup.DETECTOR_CHANGED, popup.DETECTOR_UNCHANGED).replace(AGENT_TYPE, OTHER_TYPE)
-    blocked = unblocked.replace(popup.STORE_NEED_UPDATE, popup.STORE_ZERO)
-    popup.BUILDS[hashlib.sha256(stock).hexdigest()] = popup.Build(
-        model="QD_TEST", size=len(stock), sites=sites,
-        patched_sha256=hashlib.sha256(unblocked).hexdigest(), blocked_sha256=hashlib.sha256(blocked).hexdigest(),
-        other_blocked_sha256=(hashlib.sha256(earlier_blocked_qidiclient(blocked)).hexdigest(),),
-    )
-    return stock, blocked, unblocked
-
-
-def earlier_blocked_qidiclient(blocked: bytes) -> bytes:
-    # The blocked form development builds wrote, which also stopped QIDI's USB and mandatory-file updates.
-    popup = qidiclient_firmware_popup
-    return blocked.replace(popup.EXTRACT_PROLOGUE, popup.RETURN_FALSE)
+# Stand-ins for QIDI's touchscreen app, and for the app as releases before 26.12.23.1 patched it.
+QIDI_APP = b"\x7fELF\xff\xfe QIDI's touchscreen app\n"
+PATCHED_QIDI_APP = b"\x7fELF\xff\xfe Valve Oil's patched app\n"
 
 
 def fake_system_root(
@@ -250,9 +217,9 @@ def fake_system_root(
     sshd_config.write_text(stock, encoding="utf-8")
     (root / "etc/ssh/sshd_config.d").mkdir()
     if include_qidiclient:
-        qidiclient = root / qidiclient_firmware_popup.FILE.lstrip("/")
+        qidiclient = root / touchscreen_files.APP.lstrip("/")
         qidiclient.parent.mkdir(parents=True)
-        qidiclient.write_bytes(fake_qidiclient()[0])
+        qidiclient.write_bytes(QIDI_APP)
         qidiclient.chmod(0o755)
     if qidi_kernel:
         zram = load_manifest(REPO_ROOT / "installer/package.yaml").system_optimizations.zram_swap
@@ -566,6 +533,81 @@ def fake_host_run(root: Path):
     from installer.tests.host.commands import HostCommands
 
     return HostCommands(root)
+
+
+# The animations of QIDI's touchscreen app that releases before 26.12.23.1 put still images over.
+QIDI_ANIMATIONS = (
+    "account/process.gif", "block_popup/loading.gif", "filament/process.gif", "filament/rfid.gif",
+    "network/process.gif", "network/wifi_scan.gif", "offline_update/process.gif", "set_filament/refresh.gif",
+    "set_filament/reset.gif", "startup/binding/process.gif",
+    *(f"startup/remove/remove_img_4/{number}.gif" for number in range(1, 8)),
+)
+
+
+def _still_image(name: str) -> bytes:
+    return f"Valve Oil's still image {name}\n".encode()
+
+
+def recognize_touchscreen_changes():
+    """A patch that has the installer take change_touchscreen_app's stand-ins for the files those releases wrote."""
+    from unittest import mock
+
+    def sha256(content: bytes) -> str:
+        return hashlib.sha256(content).hexdigest()
+
+    images = {sha256(_still_image(name)) for name in QIDI_ANIMATIONS}
+    return mock.patch.multiple(
+        touchscreen_files, IMAGES_SHA256=touchscreen_files.IMAGES_SHA256 | images,
+        PATCHED_APPS={**touchscreen_files.PATCHED_APPS, sha256(QIDI_APP): frozenset({sha256(PATCHED_QIDI_APP)})})
+
+
+def change_touchscreen_app(paths, manifest, env: dict[str, str]) -> dict:
+    """The installed printer as a release before 26.12.23.1 left QIDI's touchscreen app: the app patched, where the
+    fixture has it, and still images over its animations, and added where it has none, with the backups and the records
+    of them. Returns the records' preimages by operation."""
+    from installer.runtime import system_optimizations as host
+    from installer.runtime.state_file import load_installed_state, write_installed_state
+
+    root = Path(env[host.SYSTEM_ROOT_ENV])
+    backups = paths.printer_data_root / host.SYSTEM_BACKUP_DIR / "20261222-120000-000000"
+
+    def back_up(file: Path, backup: Path) -> dict:
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(file, backup)
+        stat = file.stat()
+        return {"mode": f"{stat.st_mode & 0o777:04o}", "uid": stat.st_uid, "gid": stat.st_gid,
+                "sha256": hashlib.sha256(file.read_bytes()).hexdigest()}
+
+    access = root / touchscreen_files.IMAGES.lstrip("/")
+    images = {"backup_dir": str(backups / "gifs"), "destination": touchscreen_files.IMAGES, "replaced": [],
+              "created": [], "files": {}, "restart_service": "qidi-client.service"}
+    for name in QIDI_ANIMATIONS:
+        image = access / name
+        if image.exists():
+            images["replaced"].append(name)
+            images["files"][name] = back_up(image, backups / "gifs" / name)
+        else:
+            images["created"].append(name)
+            image.parent.mkdir(parents=True, exist_ok=True)
+        image.write_bytes(_still_image(name))
+    preimages = {touchscreen_files.IMAGES_OPERATION: images}
+    app = root / touchscreen_files.APP.lstrip("/")
+    if app.exists():
+        backup = backups / "files" / touchscreen_files.APP.lstrip("/")
+        preimages[touchscreen_files.APP_OPERATION] = {
+            "path": touchscreen_files.APP, "exists": True, "type": "file", "backup_path": str(backup),
+            **back_up(app, backup)}
+        app.write_bytes(PATCHED_QIDI_APP)
+    state_path = paths.printer_data_root / manifest.state_file
+    state = load_installed_state(state_path)
+    ledger = state.system_ledger
+    ledger["restore_preimages"].update(preimages)
+    # What the update after the one that applied them recorded.
+    ledger["outcomes"].update({operation: {"status": "already_current", "desired": {}, "postflight": "ok",
+                                           "source": "interactive_install"} for operation in preimages})
+    write_installed_state(state_path, state)
+    host.keep_system_ledger_copy(paths, ledger, environ=env, patch_ledger=state.patch_ledger)
+    return preimages
 
 
 def as_earlier_releases_wrote_state(state_path: Path) -> None:

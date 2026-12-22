@@ -1,21 +1,18 @@
 """Valve Oil's stand-in for QIDI's touchscreen app's duties besides drawing the screen: the agent service and the USB
 drive mounter, their units and udev rules.
 
-Valve Oil's patch of the reviewed touchscreen app builds (qidiclient_firmware_popup.py) switches those duties off in
-the app. vo-qidi-agent.service does them instead, running `vo-services qidi-agent` (vo_services.py): the Moonraker
-agent QIDI's components call, the print state power-loss resume reads, resuming after the Klipper errors the app
-resumed from, box_count, the error list, the file and filament lists, .3mf files' plate thumbnails under
-gcodes/.thumbs, and LAN discovery, and also the camera's full
-capture for timelapse frames (camera.py). The app's QIDI cloud work, P2P remote access, and AI pause are patched out
-and done by nothing. Releases before the agent moved into vo-services ran it from /usr/local/lib/vo_qidi_agent.py with
-its helpers beside it (AGENT_PYTHON), which install and update remove.
+The app doesn't run while Valve Oil is installed. vo-qidi-agent.service does its duties instead, running `vo-services
+qidi-agent` (vo_services.py): the Moonraker agent QIDI's components call, the print state power-loss resume reads,
+resuming after the Klipper errors the app resumed from, box_count, the error list, the file and filament lists, .3mf
+files' plate thumbnails under gcodes/.thumbs, and LAN discovery, and also the camera's full capture for timelapse
+frames (camera.py). The app's QIDI cloud work, P2P remote access, and AI pause are done by nothing. Releases before the
+agent moved into vo-services ran it from /usr/local/lib/vo_qidi_agent.py with its helpers beside it (AGENT_PYTHON),
+which install and update remove.
 installer/system/vo_usb_mount.py mounts USB drives, started by Valve Oil's udev rule, and a rules file of the same name
 as QIDI's makerbase-automount rule switches that mounter off. The Box monitor (box_config.py) keeps MCU_ID.cfg.
 vo-qidi-block.service runs `vo-services qidi-block` (vo_services.py) as root, which keeps the printer from reaching QIDI
 and the third-party services QIDI's software uses, whichever app is on disk. Releases before it moved into vo-services
 ran it from /usr/local/lib/vo_qidi_block.py, which install and update remove.
-
-While Valve Oil is installed, its patch is on QIDI's app, so these always do the app's duties.
 """
 from __future__ import annotations
 

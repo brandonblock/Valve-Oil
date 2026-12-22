@@ -10,9 +10,8 @@
 #
 # QIDI's 01.01.07.02 touchscreen app raised "Closed-loop motor firmware
 # version error" for any driver without a version, the 6 s at each start
-# included, and Valve Oil's patch of the app stops that error
-# (installer/runtime/qidiclient_firmware_popup.py). This module says it
-# instead, once it means something: a driver without a version, or not ready,
+# included. That app doesn't run while Valve Oil is installed. This module says
+# it instead, once it means something: a driver without a version, or not ready,
 # for GRACE seconds, apart from while its firmware is being updated. It writes
 # one vo_closed_loop_watch line to klippy.log and the console, and
 # vo_printer_warnings shows it in Fluidd and Valve Oil UI until the driver

@@ -567,7 +567,6 @@ def _install_in_firmware_update(run: Run, environ, unit: _FirmwareUnit) -> None:
     from installer.runtime import install_flow, install_screen
     from installer.runtime.board_firmware import board_preflight, deliver_board_firmware
     from installer.runtime.cli import _refresh_update_folder_copy
-    from installer.runtime.runner import block_qidi_package_updates
 
     printer = run.printer
     from installer.runtime import earlier_names
@@ -584,7 +583,7 @@ def _install_in_firmware_update(run: Run, environ, unit: _FirmwareUnit) -> None:
         answers = install_flow.load_pending_answers(printer.paths)
         run_install(printer.paths, printer.manifest, run.reporter, urlopen=run.urlopen(), environ=environ,
                     system_options=SystemOptimizationCliOptions(), auto_updates=answers.auto_updates, run=unit,
-                    block_qidi_updates=block_qidi_package_updates(admission), input_stream=None)
+                    input_stream=None)
         deliver_board_firmware(paths=printer.paths, reporter=run.reporter, manifest=printer.manifest, printer=spec,
                                admission=admission, environ=environ, input_stream=None, run=unit,
                                urlopen=unit.urlopen, sleep=unit.clock.sleep, clock=unit.clock)

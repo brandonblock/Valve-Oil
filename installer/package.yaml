@@ -1311,6 +1311,8 @@ system_optimizations:
       - xl2tpd
       - bluetooth
       - algo_app.service
+  # Nothing reads this. Earlier releases' updaters load this file after they install this release, and refuse one without
+  # it (scripts/check_release_manifest_loads.py). The archive is gone (touchscreen_files.py).
   qidiclient_static_gifs:
     archive: system/qidiclient-static-gifs.tar.gz
     sha256: 616c11226addbc09c9d4dc83b0e1d359f15e2f4c1d84c1d8bb008f841d616fce

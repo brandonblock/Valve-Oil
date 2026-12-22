@@ -475,7 +475,7 @@ def _partition(paths, environ, *, reporter, input_stream, run) -> Partition | No
 def _unsupported_screen(environ) -> str | None:
     """Why the logo doesn't fit the touchscreen; None when it does, or when the framebuffer can't be read."""
     root = Path(environ.get(SYSTEM_ROOT_ENV) or "/")
-    return update_screen.unsupported_reason(str(root / update_screen.FRAMEBUFFER.lstrip("/")), scaled=True)
+    return update_screen.unsupported_reason(str(root / update_screen.FRAMEBUFFER.lstrip("/")))
 
 
 def install(paths, *, reporter, environ, input_stream=None, run=subprocess.run) -> None:

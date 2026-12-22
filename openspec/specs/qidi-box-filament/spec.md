@@ -677,12 +677,7 @@ On the Q2 and Q2C, whose Box feeds faster when its buffer runs low only while QI
 - **THEN** QIDI's pause turns buffer monitoring off and QIDI's resume turns it on again, as on stock
 
 ### Requirement: Valve Oil writes box.cfg for USB Boxes
-Valve Oil SHALL stop the touchscreen app from writing `box.cfg` or `MCU_ID.cfg` or restarting Klipper for the Boxes, and SHALL write `box.cfg` itself in the layout the printer's own touchscreen app writes for the USB Boxes connected whose firmware Klipper can use, and `MCU_ID.cfg` in the app's form for the mainboard connected. A USB Box whose firmware Klipper can't use MUST NOT stop Klipper from starting with the other Boxes.
-
-#### Scenario: The touchscreen app starts or sees a Box
-- **WHEN** the patched app starts, or a USB Box connects or disconnects
-- **THEN** the app writes no `box.cfg` or `MCU_ID.cfg`, saves no `box_count`, and restarts no Klipper for the Boxes
-- **AND** it still shows the Boxes' firmware versions and notices
+Valve Oil SHALL write `box.cfg` in the layout the printer's own touchscreen app writes for the USB Boxes connected whose firmware Klipper can use, and `MCU_ID.cfg` in the app's form for the mainboard connected. A USB Box whose firmware Klipper can't use MUST NOT stop Klipper from starting with the other Boxes.
 
 #### Scenario: Mainboard name changes
 - **WHEN** the mainboard's `/dev/serial/by-id` name differs from `MCU_ID.cfg`, as after a mainboard flash
@@ -712,12 +707,8 @@ Valve Oil SHALL stop the touchscreen app from writing `box.cfg` or `MCU_ID.cfg` 
 - **AND** the monitor names it again at each run, so the warning survives a restart of the monitor, Moonraker, or Klipper, and goes once the Box is disconnected or listed
 
 #### Scenario: box.cfg in another layout
-- **WHEN** `box.cfg` is neither in the layout the patched app writes nor lists no Box, such as a file edited by hand
+- **WHEN** `box.cfg` is neither in the layout the app writes nor lists no Box, such as a file edited by hand
 - **THEN** Valve Oil leaves it as it is, leaves no Box out of it, and restarts nothing
-
-#### Scenario: Unreviewed touchscreen app
-- **WHEN** Valve Oil is installed and the touchscreen app on disk isn't a reviewed build, or isn't running, as with the VO screen on the touchscreen
-- **THEN** Valve Oil's monitor still writes `box.cfg` and `MCU_ID.cfg`
 
 ### Requirement: Box numbers stay with each Box
 Each USB Box SHALL keep its number, and so its slots, wherever it is plugged in and whatever its firmware names it over USB, from a record Valve Oil keeps on the printer. A Box SHALL be told by the USB serial number in its `/dev/serial/by-id` name.
@@ -757,11 +748,11 @@ Valve Oil SHALL restart Klipper for a Box change only while no print runs or is 
 - **THEN** the monitor changes nothing, and it runs once after the operation ends
 
 ### Requirement: Uninstall gives box.cfg back to QIDI
-Uninstall SHALL remove the monitor and its record and restore the touchscreen app's original bytes.
+Uninstall SHALL remove the monitor and its record and let QIDI's touchscreen app run again.
 
 #### Scenario: Uninstall
 - **WHEN** Valve Oil is uninstalled
-- **THEN** the app is QIDI's original build again, the monitor's rule and service are gone, and the app rebuilds `box.cfg` at its next start
+- **THEN** QIDI's app runs again, the monitor's rule and service are gone, and the app rebuilds `box.cfg` at its next start
 
 ### Requirement: QIDI Box slot inserts grab at once
 When filament is inserted at a USB QIDI Box slot's inlet while a print is printing or between prints, Valve Oil's configuration SHALL grab it 50 mm into the slot at QIDI's grab speed and acceleration without holding back Klipper's G-code queue or the toolhead, keeping saved vendor Box state as QIDI does. Between prints, with tag reads on insertion on and the hub sensor clear, each slot inserted SHALL then run to the hub and park, one at a time in slot order, reading its tag.

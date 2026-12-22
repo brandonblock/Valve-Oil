@@ -91,12 +91,12 @@ def same_build(sha256: str, other_sha256: str) -> bool:
     return found is not None and found == _lookup(other_sha256)
 
 
-def patched_sha256(source_sha256: str, *, block: bool | None = None) -> str | None:
+def patched_sha256(source_sha256: str) -> str | None:
     found = _lookup(source_sha256)
     return found[1].patched_sha256 if found is not None else None
 
 
-def needs_patch(path: Path, *, block: bool | None = None) -> bool:
+def needs_patch(path: Path) -> bool:
     if path.stat().st_size in reviewed_sizes():
         sha256 = sha256_file(path)
         found = _lookup(sha256)
@@ -105,7 +105,7 @@ def needs_patch(path: Path, *, block: bool | None = None) -> bool:
     raise KlipperChelperError(UNREVIEWED)
 
 
-def write_patched(source: Path, destination: Path, *, block: bool | None = None) -> None:
+def write_patched(source: Path, destination: Path) -> None:
     found = _lookup(sha256_file(source))
     if found is None:
         raise KlipperChelperError(UNREVIEWED)
