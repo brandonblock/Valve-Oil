@@ -332,11 +332,11 @@ unreached:
     call: "atomic_write_text(...)"
     reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
   - file: installer/runtime/board_firmware.py
-    function: mark_thr_flashed
+    function: mark_thr_changed
     call: "target.parent.mkdir(...)"
     reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
   - file: installer/runtime/board_firmware.py
-    function: mark_thr_flashed
+    function: mark_thr_changed
     call: "atomic_write_text(...)"
     reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
   - file: installer/runtime/board_firmware.py
@@ -1174,6 +1174,18 @@ unreached:
   - file: installer/runtime/thr_firmware.py
     function: settle
     call: "atomic_write_text(...)"
+    reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
+  - file: installer/runtime/thr_firmware.py
+    function: _set_phase
+    call: "atomic_write_text(...)"
+    reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
+  - file: installer/runtime/thr_firmware.py
+    function: _note_unanswered
+    call: "atomic_write_text(...)"
+    reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
+  - file: installer/runtime/thr_firmware.py
+    function: _note_outcome
+    call: "atomic_delete(...)"
     reason: "board firmware flashing, which no lifecycle operation in the run list does on the fake printer's boards"
   - file: installer/runtime/thr_firmware.py
     function: _unit_active

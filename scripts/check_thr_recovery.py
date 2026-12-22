@@ -5,8 +5,10 @@ Each run transfers the patched image through the real bootloader code (check_thr
 and injects one fault:
   dead, lost-reply  the link drops both directions, or only replies, for a while; the transferring process carries on
   killed            the transferring process dies; a rescue (flash_thr_firmware run_rescue) starts some seconds later
-  power             the printer loses power; the board restarts from what its flash holds, and at boot the unit's catch
-                    (installer/system/vo_thr_catch.py) and then a rescue run
+  power             the printer loses power before a packet is sent; the board restarts from what its flash holds, and
+                    at boot the unit's catch (installer/system/vo_thr_catch.py) and then a rescue run
+  power-after       the same, once the board took the packet and before its reply is recorded
+What a rescue at boot does is flash_thr_firmware rescue_plan's choice, from the journal the runs before it left.
 Every run must end with the board running the patched or QIDI's stock image, except where the build makes it
 impossible, which the report counts separately:
   - a power loss with the application erased, when the rescue at boot can't take the board inside its startup window
@@ -14,10 +16,11 @@ impossible, which the report counts separately:
   - on FOURTH, which halts when a session goes quiet: the link dead for longer than a session, or the transferring
     process dying without a packet a rescue could resume from.
 
-It also runs armed recovery (flash_thr_firmware arm) with images made from the patched one that hang, fault, reset in a
-loop through the watchdog, or run without ever answering serial, each written completely. An armed boot must end in
-QIDI's stock image whenever its catch reaches the startup window, also after a power loss, dead link, or dying process
-during the recovery itself. A boot that misses the window must leave the flash alone, and the next one must recover it.
+It also runs power-ons with images made from the patched one that hang, fault, reset in a loop through the watchdog, or
+run without ever answering serial, each written completely. A power-on must end in QIDI's stock image whenever its catch
+reaches the startup window, also after a power loss, dead link, or dying process during that recovery. One that misses
+the window must leave the flash alone, and the next one must recover it. And a power-on with an image that was read back
+must leave it alone.
 """
 from __future__ import annotations
 
@@ -98,7 +101,7 @@ class TimedLink:
         self.resets = []
         self.rate = rate
         self.erased = False
-        self.dead_writer = False
+        self.dead_writer = self.last_packet = False
         self.pending = []  # (time due, reply bytes)
 
     def clock(self):
@@ -165,6 +168,7 @@ class TimedLink:
                 if mode in ("killed", "power"):
                     # The packet that triggers it is never sent.
                     raise Killed()
+                self.last_packet = mode == "power-after"
         self.advance(len(raw) * UART_SECONDS_PER_BYTE)
         if self.state == "bootloader" and not self.dropping("tx"):
             erases = len(self.board.erases)
@@ -176,6 +180,9 @@ class TimedLink:
             self.settle()
             if not self.dropping("rx"):
                 self.pending.append((self.now + pages * ERASE_SECONDS_PER_PAGE, b"".join(replies)))
+        if self.last_packet:
+            self.last_packet = False
+            raise Killed()
         return len(raw)
 
     def flush(self):
@@ -208,24 +215,46 @@ def catch(link, profile, powered, until):
     return profile.identity_reply.hex(), reply_at, client.last_sent
 
 
-def rescue(link, profile, stock, patched, manifest, journal, *, same_boot, boot_clock=None, caught=None,
-           erased=False):
-    """What run_rescue does, on the emulated board: the bootloader first, then the application, then a quiet wait."""
+def rescue(link, profile, stock, patched, manifest, journal, *, powered=None, caught=None):
+    """What run_rescue does with the record's journal, on the emulated board: the bootloader first, then the
+    application, then a quiet wait. powered: when the board was powered on, for the rescue at boot."""
+    link.dead_writer = False
     record = dict(journal.record)
-    resume = tool.resume_point(record, (patched, stock))
-    last_sent = record["sent_at"] + tool.JOURNAL_SLACK if same_boot and "sent_at" in record else None
-    client = tool.Bootloader(link, profile, link.clock, link.sleep, journal=journal, boot_clock=boot_clock)
+    mode, wanted = tool.rescue_plan(tool.digest(patched), manifest, record, verified=False, at_boot=powered is not None)
+    image = stock if wanted == tool.digest(stock) else patched
+    last_sent = record["sent_at"] + tool.JOURNAL_SLACK if powered is None and "sent_at" in record else None
+    boot_clock = None if powered is None else lambda: link.now - powered - KERNEL_AFTER_POWER
+
+    def bootloader():
+        return tool.Bootloader(link, profile, link.clock, link.sleep, journal=journal, boot_clock=boot_clock)
+    client = bootloader()
     try:
-        result = client.rescue(patched, stock, manifest, resume=resume, last_sent=last_sent, caught=caught,
-                               erased=erased)
+        if mode == tool.OVERWRITE:
+            result = client.overwrite(image, manifest, caught=caught)
+        else:
+            result = client.rescue(image, stock, manifest, resume=tool.resume_point(record, (image, stock)),
+                                   last_sent=last_sent, caught=caught, erased=tool.erased_point(record, (image, stock)))
         if result is None and link.state not in ("stock", "patched"):
             link.advance(APPLICATION_CHECK)
             heard = client.last_sent if client.last_sent is not None else last_sent
-            client = tool.Bootloader(link, profile, link.clock, link.sleep, journal=journal, boot_clock=boot_clock)
-            client.rescue_quiet(patched, stock, manifest, last_sent=heard)
+            client = bootloader()
+            if mode == tool.OVERWRITE:
+                client.overwrite(image, manifest)
+            else:
+                client.rescue_quiet(image, stock, manifest, last_sent=heard)
     except (TimeoutError, tool.RecoveryFailed):
         pass
-    return client.events
+    link.advance(12)
+
+
+def power_on(link, profile, stock, patched, manifest, journal, delays):
+    """The printer is turned off and on: the catch, then the rescue at boot."""
+    catch_at, tool_at = delays
+    link.power_cycle()
+    powered = link.now
+    link.advance(catch_at)
+    caught = catch(link, profile, powered, powered + tool_at)
+    rescue(link, profile, stock, patched, manifest, journal, powered=powered, caught=caught)
 
 
 def run(recovering, boot, stock, patched, manifest, fault, rate=1.0, rescue_delay=None):
@@ -249,21 +278,14 @@ def run(recovering, boot, stock, patched, manifest, fault, rate=1.0, rescue_dela
         # The installer reads the board back twelve seconds after the transfer, and rescues it when that fails.
         link.advance(12)
         if link.state not in ("stock", "patched"):
-            rescue(link, profile, stock, patched, manifest, journal, same_boot=True)
+            rescue(link, profile, stock, patched, manifest, journal)
     if killed:
         mode = fault[0]
-        if mode == "power":
-            catch_at, tool_at = rescue_delay
-            whole = link.board.application(len(stock)) in (stock, patched)
-            link.power_cycle()
-            powered = link.now
-            link.advance(catch_at)
+        if mode != "killed":
+            whole = link.holds() != "bricked"
             # Power was lost with the application not whole: only a first contact inside the startup window saves it.
-            unavoidable = not whole and catch_at >= profile.startup_ticks / 1000 / rate
-            caught = catch(link, profile, powered, powered + tool_at)
-            rescue(link, profile, stock, patched, manifest, journal, same_boot=False, caught=caught,
-                   erased=tool.erased_point(dict(journal.record), (patched, stock)),
-                   boot_clock=lambda: link.now - powered - KERNEL_AFTER_POWER)
+            unavoidable = not whole and rescue_delay[0] >= profile.startup_ticks / 1000 / rate
+            power_on(link, profile, stock, patched, manifest, journal, rescue_delay)
         else:
             link.advance(rescue_delay)
             # A FOURTH board in a data session halts once the session goes quiet; a rescue reaches it only through a
@@ -274,7 +296,7 @@ def run(recovering, boot, stock, patched, manifest, fault, rate=1.0, rescue_dela
             # A RESTARTS board that was left in a session restarts after it and jumps at the end of its startup window.
             unavoidable = unavoidable or (profile.after_session == RESTARTS and link.erased and rescue_delay
                                           >= (profile.session_ticks + profile.exit_ticks + profile.startup_ticks) / 1000 / rate)
-            rescue(link, profile, stock, patched, manifest, journal, same_boot=True)
+            rescue(link, profile, stock, patched, manifest, journal)
     if link.state == "bootloader":
         link.advance(30)
     if link.state in ("stock", "patched"):
@@ -291,7 +313,7 @@ def run(recovering, boot, stock, patched, manifest, fault, rate=1.0, rescue_dela
     return "bricked-unavoidable" if unavoidable else "bricked-avoidable"
 
 
-# ---- armed recovery ------------------------------------------------------------------------------------------------
+# ---- images that never answer ------------------------------------------------------------------------------------------------
 
 
 def broken_images(image):
@@ -332,34 +354,9 @@ def application_errors():
     return unicorn.UcError
 
 
-def armed_boot(link, profile, stock, manifest, delays):
-    """One power-on with recovery armed: the catch, then what run_rescue does with overwrite."""
-    catch_at, tool_at = delays
-    link.power_cycle()
-    powered = link.now
-    link.advance(catch_at)
-    armed_rescue(link, profile, stock, manifest, catch(link, profile, powered, powered + tool_at))
-
-
-def armed_rescue(link, profile, stock, manifest, caught=None):
-    link.dead_writer = False
-    for attempt in (caught, None):
-        client = tool.Bootloader(link, profile, link.clock, link.sleep, journal=Journal(link))
-        try:
-            if client.overwrite(stock, manifest, caught=attempt) is not None:
-                break
-        except tool.RecoveryFailed:
-            break
-        if link.state == "stock":
-            break
-        link.advance(APPLICATION_CHECK)
-    link.advance(12)
-
-
-def check_armed(boot, stock, patched, manifest, broken, *, quick):
-    """Counts of what ended how; raises on an armed recovery that didn't end as it must."""
+def check_silent(boot, stock, patched, manifest, broken, *, quick):
+    """Counts of what ended how; raises on a power-on that didn't end as it must."""
     profile = identify_bootloader(boot, admitted=False)
-    tool.check_armable(boot)
     startup = profile.startup_ticks / 1000
     # The measured catches, and one in the last second before the application, when every build answers but doesn't stay.
     delays = (*BOOT_DELAYS, (startup + 0.5, startup + 6.0))
@@ -367,59 +364,72 @@ def check_armed(boot, stock, patched, manifest, broken, *, quick):
     counts = collections.Counter()
 
     def link_for(name, fault=None, rate=1.0):
+        """A board the broken image was written to whole, and the journal of that transfer."""
         image, loops_after = broken[name]
-        return TimedLink(boot, stock, patched, fault, rate, holds=image, loops_after=loops_after)
+        link = TimedLink(boot, stock, patched, fault, rate, holds=image, loops_after=loops_after)
+        journal = Journal(link)
+        journal.packet(tool.digest(patched), (len(patched) + 1023) // 1024)
+        return link, journal
 
-    def finish(link, label, *context):
+    def finish(link, journal, label, *context):
         """Stock now, or untouched or partly written and stock after one more power-on."""
         assert not link.unheld_erases, ("Erased a board that wasn't held", label, *context)
         first = link.holds() if link.state != "stock" else "stock"
         if first != "stock":
-            armed_boot(link, profile, stock, manifest, best)
-        assert link.state == "stock" and not link.unheld_erases, ("Armed recovery failed", label, *context, link.state)
+            power_on(link, profile, stock, patched, manifest, journal, best)
+        assert link.state == "stock" and not link.unheld_erases, ("Recovery failed", label, *context, link.state)
         counts[label + (": stock" if first == "stock" else ": stock after one more power-on")] += 1
         return first
 
     for rate in (1.0,) if quick else (1.0, *SKEWED_RATES):
         for name in broken:
             for delay in delays:
-                link = link_for(name, rate=rate)
-                armed_boot(link, profile, stock, manifest, delay)
+                link, journal = link_for(name, rate=rate)
+                power_on(link, profile, stock, patched, manifest, journal, delay)
                 in_window = delay[0] < startup / rate
-                first = finish(link, name + (", caught" if in_window else ", catch too late"), rate, delay)
+                first = finish(link, journal, name + (", caught" if in_window else ", catch too late"), rate, delay)
                 # In the window it must work the first time; past it, only a board that keeps resetting gives another.
                 assert first == ("stock" if in_window or name == "resets" else "test"), (name, rate, delay, first)
+        for delay in delays:
+            # The image was read back, and the record is only waiting for Klipper. run_rescue sends nothing more.
+            link = TimedLink(boot, stock, patched, rate=rate, holds=patched)
+            catch_at, tool_at = delay
+            link.advance(catch_at)
+            catch(link, profile, 0.0, tool_at)
+            link.advance((profile.session_ticks + profile.exit_ticks) / 1000 / tool.Bootloader.MIN_CLOCK_RATE + 3)
+            assert link.state == "patched" and not link.erased, ("A power-on changed a good image", rate, delay, link.state)
+            counts["read back: kept"] += 1
     for trigger in triggers(stock):
         for delay in [delay for delay in BOOT_DELAYS if delay[0] < startup]:
             # Power is lost in the recovery, and again in the next one.
-            link = link_for("hangs")
+            link, journal = link_for("hangs")
             for _ in range(2):
                 link.fault, link.window = ("power", trigger, 0), None
                 try:
-                    armed_boot(link, profile, stock, manifest, delay)
+                    power_on(link, profile, stock, patched, manifest, journal, delay)
                 except Killed:
                     pass
                 else:
                     raise AssertionError(("The recovery never reached", trigger))
             link.fault = None
-            armed_boot(link, profile, stock, manifest, delay)
-            assert finish(link, "power lost twice in the recovery", trigger, delay) == "stock"
+            power_on(link, profile, stock, patched, manifest, journal, delay)
+            assert finish(link, journal, "power lost twice in the recovery", trigger, delay) == "stock"
         for delay in QUICK_DURATIONS if quick else RESCUE_DELAYS:
             # The recovery's process dies, and it is run again without a power cycle.
-            link = link_for("hangs", ("killed", trigger, 0))
+            link, journal = link_for("hangs", ("killed", trigger, 0))
             try:
-                armed_boot(link, profile, stock, manifest, best)
+                power_on(link, profile, stock, patched, manifest, journal, best)
             except Killed:
                 pass
             link.fault = None
             link.advance(delay)
-            armed_rescue(link, profile, stock, manifest)
-            finish(link, "process died in the recovery", trigger, delay)
+            rescue(link, profile, stock, patched, manifest, journal)
+            finish(link, journal, "process died in the recovery", trigger, delay)
         for mode in ("dead", "lost-reply"):
             for duration in QUICK_DURATIONS:
-                link = link_for("hangs", (mode, trigger, duration))
-                armed_boot(link, profile, stock, manifest, best)
-                finish(link, "link " + mode + " in the recovery", trigger, duration)
+                link, journal = link_for("hangs", (mode, trigger, duration))
+                power_on(link, profile, stock, patched, manifest, journal, best)
+                finish(link, journal, "link " + mode + " in the recovery", trigger, duration)
     return dict(sorted(counts.items()))
 
 
@@ -429,9 +439,9 @@ def main():
     parser.add_argument("--patched-image", required=True, type=Path)
     parser.add_argument("--bootloader-backup", required=True, type=Path, action="append",
                         help="captured image of a recoverable build; repeat for several")
-    parser.add_argument("--manifest", default=tool.MANIFEST.name, choices=(*tool.MANIFESTS, *tool.UNSHIPPED_MANIFESTS))
+    parser.add_argument("--manifest", default=tool.MANIFEST.name, choices=tool.MANIFESTS)
     parser.add_argument("--quick", action="store_true", help="3 s and 12 s faults only")
-    parser.add_argument("--armed-only", action="store_true", help="armed recovery only")
+    parser.add_argument("--silent-only", action="store_true", help="only images that never answer")
     args = parser.parse_args()
     manifest = json.loads((tool.FIRMWARE / args.manifest).read_text())
     stock, patched = (path.read_bytes() for path in (args.stock_image, args.patched_image))
@@ -443,9 +453,9 @@ def main():
         boot = path.read_bytes()
         profile = identify_bootloader(boot, admitted=False)
         assert profile.recoverable, "Bootloader has no validated recovery profile"
-        armed = check_armed(boot, stock, patched, manifest, broken, quick=args.quick)
-        if args.armed_only:
-            reports.append({"bootloader_sha256": tool.digest(boot), "armed": armed})
+        silent = check_silent(boot, stock, patched, manifest, broken, quick=args.quick)
+        if args.silent_only:
+            reports.append({"bootloader_sha256": tool.digest(boot), "silent": silent})
             continue
 
         def link_faults(durations):
@@ -453,7 +463,7 @@ def main():
                              for trigger in triggers(patched) for duration in durations]
         plans = [(1.0, link_faults(QUICK_DURATIONS if args.quick else DURATIONS), True)]
         plans += [(rate, link_faults(QUICK_DURATIONS), False) for rate in SKEWED_RATES]
-        report = {"bootloader_sha256": tool.digest(boot), "after_session": profile.after_session, "armed": armed,
+        report = {"bootloader_sha256": tool.digest(boot), "after_session": profile.after_session, "silent": silent,
                   "clock_rates": {}}
         for rate, rate_faults, compare in plans:
             outcomes = {"transfer_recovering": collections.Counter()}
@@ -470,7 +480,7 @@ def main():
                     avoidable.append((path.name, rate, fault))
             report["clock_rates"][str(rate)] = {"faults": len(rate_faults),
                                                 "outcomes": {name: dict(counter) for name, counter in outcomes.items()}}
-        for mode, delays in (("killed", RESCUE_DELAYS), ("power", BOOT_DELAYS)):
+        for mode, delays in (("killed", RESCUE_DELAYS), ("power", BOOT_DELAYS), ("power-after", BOOT_DELAYS)):
             counter = collections.Counter()
             for trigger in triggers(patched):
                 for delay in delays:

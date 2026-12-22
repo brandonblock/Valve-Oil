@@ -196,7 +196,8 @@ class Peer:
 
 def run_tool(manifest, arguments):
     """The flashing tool's main with the THR manifest the images belong to."""
-    return tool.main([*arguments, "--manifest", manifest["patch_id"] + ".json"])
+    name, _ = tool.manifest_for_stock(manifest["thr"]["stock_sha256"])
+    return tool.main([*arguments, "--manifest", name])
 
 
 def packets(image):
@@ -230,8 +231,6 @@ def check_admission(stock, patched, boot, manifest, profile):
                     with contextlib.redirect_stderr(io.StringIO()):
                         assert run_tool(manifest, args) == 1
             # A transfer for a target firmware programs only the image pinned for it or QIDI's stock image.
-            if manifest.get("needs_armed_recovery"):
-                check_unshipped(root, backup, stock_path, patched_path, manifest, profile)
             pinned = [firmware for firmware, build in manifest.get("targets", {}).items() if build == "patched"][:1]
             for firmware, image_path, reaches in (("09.09.09.09", patched_path, False), ("09.09.09.09", stock_path, False),
                                                    *((firmware, path, True) for firmware in pinned
@@ -286,32 +285,6 @@ def check_admission(stock, patched, boot, manifest, profile):
                 pass
             else:
                 raise AssertionError("Unadmitted profile was accepted")
-
-
-def check_unshipped(root, backup, stock_path, patched_path, manifest, profile):
-    """An image nothing ships is written only with recovery armed for this board."""
-    printer_data = root / "printer_data"
-    printer_data.mkdir()
-
-    def reaches_the_port(operation, image, *arguments):
-        with patch.object(tool, "require_ownership", side_effect=ValueError("stop before UART")) as ownership:
-            with contextlib.redirect_stderr(io.StringIO()):
-                assert run_tool(manifest, [operation, "--image", str(image), "--backup-dir", str(backup),
-                                           "--printer-idle-confirmed", *arguments]) == 1
-        return ownership.called
-
-    def run(operation, *arguments):
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            return run_tool(manifest, [operation, *arguments])
-    with patch.object(tool, "RECORD", printer_data / ".vo_thr_firmware_pending.json"), \
-            patch.object(tool, "check_boot_recovery"):
-        assert not reaches_the_port("transfer", patched_path, "--confirm-write")
-        assert reaches_the_port("transfer", stock_path, "--confirm-write")
-        assert not reaches_the_port("rescue", patched_path, "--output-dir", str(root / "rescue"))
-        assert run("arm", "--backup-dir", str(backup)) == 0 and tool.RECORD.exists()
-        assert reaches_the_port("transfer", patched_path, "--confirm-write")
-        assert run("disarm") == 0 and not tool.RECORD.exists()
-        assert not reaches_the_port("transfer", patched_path, "--confirm-write")
 
 
 def check_capture(stock, boot, manifest):
@@ -536,7 +509,7 @@ def main():
     parser.add_argument("--patched-image", required=True, type=Path)
     parser.add_argument("--bootloader-backup", type=Path, action="append", default=[],
                         help="captured image; repeat to check multiple exact profiles")
-    parser.add_argument("--manifest", default=tool.MANIFEST.name, choices=(*tool.MANIFESTS, *tool.UNSHIPPED_MANIFESTS),
+    parser.add_argument("--manifest", default=tool.MANIFEST.name, choices=tool.MANIFESTS,
                         help="THR manifest in firmware/ the images belong to (default: Max 4 and Plus 5)")
     args = parser.parse_args()
     manifest = json.loads((tool.FIRMWARE / args.manifest).read_text())
