@@ -476,8 +476,8 @@ class ThrFirmwareFlowTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 protocol.arm(backup)
             printer.enabled.add(thr_firmware.RESCUE_UNIT)
-            halts = replace(printer.profile, after_session=protocol.HALTS)
-            with patch.dict(protocol.thr_bootloaders.PROFILES, {halts.sha256: halts}), self.assertRaises(ValueError):
+            unproved = replace(printer.profile, exit_ticks=None)
+            with patch.dict(protocol.thr_bootloaders.PROFILES, {unproved.sha256: unproved}), self.assertRaises(ValueError):
                 protocol.arm(backup)
             self.assertFalse(protocol.RECORD.exists())
             protocol.arm(backup)

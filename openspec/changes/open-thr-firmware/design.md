@@ -9,7 +9,10 @@ See `proposal.md` for why. These facts shape the approach. Each was read from th
 - QIDI's compiled `cs1237` and `air` modules are the same bytes on every printer. Run against a stand-in board, they send the load cell commands listed below and raise `WEIGHT sensor error` for every endstop reason of 4 or above.
 - QIDI's THR reports a late timer and goes on, where upstream shuts down (`openspec/observations/qidi-platform.md`).
 - QIDI's Klipper is upstream `ca815f52c`, from August 2024 (`chelper/README.md`), and the THR's commands have that commit's formats. Upstream v0.14.0 changed or renamed seven of them, for analog inputs, the accelerometer, I2C, and software SPI. Valve Oil's Klipper accepts both forms, and QIDI's only its own.
-- QIDI's `31f8344d…` THR bootloader waits for the high-driver power mode of the GD32F30x, which an STM32F103 doesn't have, so a THR it runs on is a GD32F30x. One Q2, and Max 4s and Plus 5s, have that build. QIDI's application still runs the chip as an STM32F103 at 72 MHz.
+- The THRs read so far have the same chip identification, whichever bootloader they have.
+  - Measured: CPUID `0x410fc241` (Cortex-M4 r0p1), DBGMCU_IDCODE `0x21040414`, and 128 KiB of flash on the Plus 5 (`46358f30…`), the Smart 5 (`a21a3019…`), and operators' Max 4s with `31f8344d…` and `0302f39c…` (issue #346). An STM32F103 is a Cortex-M3, so none of these is one.
+  - Inferred: they are GD32F30x chips. Every captured bootloader turns on that family's high-driver power mode and waits for it, and PR 7369 (below) names a GD32F303CBT6 on a Q2. No register read here gives a vendor or part number.
+  - Inferred: the open image has already run on this chip, on the Plus 5 and the Smart 5. QIDI's application also runs it as an STM32F103 at 72 MHz.
 - Outside reports, not checked here: [Klipper PR 7369](https://github.com/Klipper3d/klipper/pull/7369) says the Q2's THR is a GD32F303CBT6 that has run plain STM32F103 Klipper for months, and [Qidi_Q2_Mainline_Klipper](https://github.com/MisterSheikh/Qidi_Q2_Mainline_Klipper) runs upstream Klipper with upstream's load cell probe on a Q2 and replaces QIDI's THR bootloader through SWD.
 
 ## Goals / Non-Goals
@@ -117,7 +120,9 @@ QIDI's image, and so Valve Oil's patched one, reads whenever DOUT is low, and ha
 
 Debian bullseye's packages at a pinned snapshot build the image, as they do `c_helper.so`. The sources are committed to a throwaway repository with a fixed author, date, and tag, because upstream stamps the build date and host name into an image built any other way. The manifests in `firmware/thr-open/` hold the size and checksum, and the build fails on any other image.
 
-The maintainer decided that one image serves every printer under a version of its own. It is `open-valve-oil.2`, named as `patched_version` is, with `open` where the patched images have QIDI's version. QIDI's touchscreen app, whose notice compares THR versions, doesn't run once Valve Oil is installed.
+The maintainer decided that Valve Oil ends up with one THR firmware, this image, on every supported printer and every admitted bootloader, `0302f39c…` included. The patched QIDI images go away, with their manifests and the THR part of `scripts/build_box_firmware.py`, once every supported board can move to this image and not before.
+
+The image has a version of its own. It is `open-valve-oil.2`, named as `patched_version` is, with `open` where the patched images have QIDI's version. QIDI's touchscreen app, whose notice compares THR versions, doesn't run once Valve Oil is installed.
 
 Nothing in the installer needs a THR version to start with QIDI's. `thr_firmware.py`, `board_restore.py`, and the uninstall compare the version Klipper reports with the exact strings in the printer's manifest, and decide what to write from the SHA-256 they read back. Shipping the image would have to change:
 
@@ -140,16 +145,15 @@ Today's rescue doesn't. It was built for transfers that stop partway. Once every
 
 - **An erase needs proof that the bootloader stays.** An identity reply isn't that proof. In the last 1,000 ticks before it starts the application, each captured build answers identity, takes a start, erases, and then starts the application anyway. So after the reply the tool goes on asking for longer than that takes at the slowest clock. A held bootloader ignores further identity requests, and answers one with a wrong checksum with an error, which erases nothing. Only then does the tool send start. A bootloader that restarted in between answers identity again, and the wait begins again.
 - **It has to be armed first.** The transfer tool writes the open image only while recovery is armed with the backup it was given, and checks again that the next power-on would run it. Arming refuses when the unit, generator, or compiled catch is missing or differs, or when the installed bundle has another version of the tool.
-- **`0302f39c…` is refused.** It halts after a quiet session, so neither arming nor the test flash accepts it.
+- **`0302f39c…` is accepted like the others.** It halts when a session goes quiet, so the recovery uses the transfer that never lets one go quiet. A flash interrupted there can leave the board halted until the next power-on, as with the patched image, and the maintainer accepts that.
 - **Disarming is a step of its own.** It is refused while a transfer is unfinished.
 
 `rescue` without an armed record does what it did.
 
 ### What software can't recover
 
-- A `0302f39c…` board whose session went quiet, or whose first packet's acknowledgement was lost. These tests refuse the build.
 - A board whose bootloader itself is damaged. No tool here writes to it.
-- A board whose power-on the catch always misses. Without a watchdog that restarts it, a board is reached only in its startup window, which is 4 s for `31f8344d…`, 5 s for `a21a3019…`, and 10 s for `46358f30…`. The compiled catch's first request was measured 3.3 s after power-on on a Max 4 and a Smart 5, and 3.9 s on a Plus 5. A miss erases nothing and the next power-on tries again, but a Plus 5 with `31f8344d…` has only 0.1 s to spare, and one whose bootloader clock runs 3% fast would miss every time.
+- A board whose power-on the catch always misses. Without a watchdog that restarts it, a board is reached only in its startup window, which is 4 s for `31f8344d…` and `0302f39c…`, 5 s for `a21a3019…`, and 10 s for `46358f30…`. The compiled catch's first request was measured 3.3 s after power-on on a Max 4 and a Smart 5, and 3.9 s on a Plus 5. A miss erases nothing and the next power-on tries again, but a Plus 5 with one of the 4 s builds has only 0.1 s to spare, and one whose bootloader clock runs 3% fast would miss every time.
 - A printer whose computer doesn't start, or a THR that keeps power when the printer is turned off.
 - Damage to the hardware. Recovery replaces firmware, and someone at the power switch protects the rest.
 
@@ -178,7 +182,7 @@ Upstream's drivers for displays and other sensors are in the image too. Leaving 
 `scripts/check_open_thr_firmware.py` runs both images from reset on an emulated STM32F103 and talks to them over the emulated serial port with Klipper's own protocol code. It shows that:
 
 - the image is smaller than QIDI's, starts at the same address, and uses no more RAM;
-- QIDI's `31f8344d…` bootloader starts it, and it then makes the same clock changes in the same order as QIDI's image and answers `identify` over serial;
+- each of the four captured bootloaders starts it, and it then makes the same clock changes in the same order as QIDI's image and answers `identify` over serial. All four hand over the same clock source, PLL, high-driver mode, flash, and serial settings. `46358f30…` and `a21a3019…` also leave the serial interrupt enabled, and `31f8344d…` and `0302f39c…` leave the stack pointer 8 bytes higher. The image clears the interrupts and sets the stack itself, and ends with the same registers after each. Emulation can't show how long the chip's clock and power modes take to settle or how much margin its flash has;
 - the clock, flash, serial, and watchdog registers, the converter, and SPI2 end up set as QIDI's image sets them, the heater pin stays an output, and `reset` resets the board;
 - the load cell's configuration, zero, and readings are the same bytes, and a push either way triggers homing within 1 ms, as on QIDI's image;
 - a load cell that dies, resets, reads only 0 or 1s, or reads its limit stops homing within 11 ms of the failure, while QIDI's image goes on;
@@ -187,7 +191,7 @@ Upstream's drivers for displays and other sensors are in the image too. Leaving 
 - a single late event, a burst of late steps, and a late event during homing run and are reported, at most once a second, and no step is lost;
 - the hotend heater turns off at its limit when its updates stop, also after a late one, and a homing move whose renewals stop ends at its limit.
 
-`scripts/check_thr_flashing.py` and `scripts/check_thr_recovery.py` run the transfer tool against captured `46358f30…`, `31f8344d…`, and `a21a3019…` bootloaders with this image:
+`scripts/check_thr_flashing.py` and `scripts/check_thr_recovery.py` run the transfer tool against captured `46358f30…`, `31f8344d…`, `0302f39c…`, and `a21a3019…` bootloaders with this image:
 
 - Snapshot, transfer, verify, and rescue work with an image shorter than QIDI's, and refuse every other image. The bootloaders compare what they received with the length start named, so this had to be shown.
 - An interrupted transfer ends in the open image or QIDI's wherever it does for the patched image.
@@ -220,8 +224,8 @@ Nothing migrates in this change. A printer changes to the open image, and back, 
 
 The maintainer has answered every question so far. These are facts only a board can give:
 
-- The exact microcontroller on the Max 4, Plus 5, and Smart 5 THR, and its RAM size. Two THRs measured here report an STM32F103xE's device ID and 128 KiB of flash.
-- Whether a held `a21a3019…` or `31f8344d…` bootloader answers a request with a wrong checksum as its code does in emulation, as `46358f30…` does on a Plus 5, and whether an `31f8344d…` board is caught in time. None of the test printers has that build.
+- The THR microcontroller's exact part number and its RAM size.
+- Whether a held `a21a3019…`, `31f8344d…`, or `0302f39c…` bootloader answers a request with a wrong checksum as its code does in emulation, as `46358f30…` does on a Plus 5. None of the test printers has the last two. Shipping doesn't wait for this. A board that doesn't answer it is left as it is, with nothing erased.
 - Whether the load cell's DOUT has a pull-up or pull-down on the board. The prototype turns on the chip's own pull-up so that a missing load cell reads as never ready, and QIDI's turns on a pull-down.
 - What the CS1237 does with DOUT and its configuration when its power dips, and how many readings after a configuration change are unsettled. The prototype drops four.
 - How fast the CS1237 on a printer runs, which decides whether QIDI's image can spoil a zero.

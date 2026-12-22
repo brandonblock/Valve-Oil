@@ -76,8 +76,8 @@ The THR transfer tool SHALL let a person arm recovery with QIDI's stock image an
 - **THEN** it stops, and the installer's own rescue doesn't act on the armed record
 
 #### Scenario: Bootloader that halts
-- **WHEN** a person arms recovery with the backup of a bootloader that halts after a quiet session
-- **THEN** arming is refused
+- **WHEN** recovery is armed on a board whose bootloader halts after a quiet session, and the next power-on holds it
+- **THEN** QIDI's image is written without letting the session go quiet, and a recovery that is cut off is tried again at the next power-on
 
 #### Scenario: The image never answers
 - **WHEN** a completely written image hangs, faults, keeps resetting, or never answers serial, and the printer is turned off and on with recovery armed
@@ -96,7 +96,7 @@ The THR transfer tool SHALL let a person arm recovery with QIDI's stock image an
 - **THEN** arming is refused and says what to do
 
 ### Requirement: The open THR image is written only with recovery armed
-The THR transfer tool SHALL write the open image only when a source checkout's manifest is named explicitly and recovery is armed with the same bootloader backup and QIDI image. It SHALL refuse the image for a bootloader that halts after a quiet session.
+The THR transfer tool SHALL write the open image only when a source checkout's manifest is named explicitly and recovery is armed with the same bootloader backup and QIDI image.
 
 #### Scenario: Not armed
 - **WHEN** a person transfers the open image without arming recovery

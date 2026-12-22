@@ -289,7 +289,7 @@ def check_admission(stock, patched, boot, manifest, profile):
 
 
 def check_unshipped(root, backup, stock_path, patched_path, manifest, profile):
-    """An image nothing ships is written only with recovery armed for this board, and never on a build that halts."""
+    """An image nothing ships is written only with recovery armed for this board."""
     printer_data = root / "printer_data"
     printer_data.mkdir()
 
@@ -308,11 +308,9 @@ def check_unshipped(root, backup, stock_path, patched_path, manifest, profile):
         assert not reaches_the_port("transfer", patched_path, "--confirm-write")
         assert reaches_the_port("transfer", stock_path, "--confirm-write")
         assert not reaches_the_port("rescue", patched_path, "--output-dir", str(root / "rescue"))
-        halts = profile.after_session == HALTS
-        assert run("arm", "--backup-dir", str(backup)) == (1 if halts else 0)
-        assert tool.RECORD.exists() != halts
-        assert reaches_the_port("transfer", patched_path, "--confirm-write") != halts
-        assert run("disarm") == (1 if halts else 0) and not tool.RECORD.exists()
+        assert run("arm", "--backup-dir", str(backup)) == 0 and tool.RECORD.exists()
+        assert reaches_the_port("transfer", patched_path, "--confirm-write")
+        assert run("disarm") == 0 and not tool.RECORD.exists()
         assert not reaches_the_port("transfer", patched_path, "--confirm-write")
 
 

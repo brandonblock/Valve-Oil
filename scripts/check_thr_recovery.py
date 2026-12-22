@@ -359,14 +359,7 @@ def armed_rescue(link, profile, stock, manifest, caught=None):
 def check_armed(boot, stock, patched, manifest, broken, *, quick):
     """Counts of what ended how; raises on an armed recovery that didn't end as it must."""
     profile = identify_bootloader(boot, admitted=False)
-    if profile.after_session == HALTS:
-        for refused in (lambda: tool.check_armable(boot), lambda: tool.Bootloader(None, profile).overwrite(stock, manifest)):
-            try:
-                refused()
-            except ValueError:
-                continue
-            raise AssertionError("Armed recovery was accepted on a build that halts")
-        return "refused"
+    tool.check_armable(boot)
     startup = profile.startup_ticks / 1000
     # The measured catches, and one in the last second before the application, when every build answers but doesn't stay.
     delays = (*BOOT_DELAYS, (startup + 0.5, startup + 6.0))

@@ -127,7 +127,7 @@ Arming touches no serial port and stops no service. It keeps a copy of the backu
 - It works only through a power-on, or while a watchdog keeps restarting the board. Restarting the printer's computer alone doesn't restart the THR.
 - It sends start only once the bootloader is proved to stay. In the last second before a bootloader starts the application, it answers identity, takes a start, erases, and leaves anyway. So the tool repeats the identity request for longer than that, which a held bootloader ignores, and sends one with a wrong CRC, which it answers with an error (`a5fe000101630e`).
 - Installs, updates, and uninstalls stop at an armed record.
-- It is refused on `0302f39c…`.
+- On `0302f39c…`, a write that is interrupted can leave the board halted until the next power-on, which tries again.
 
 A power-on whose catch comes too late erases nothing, and the next one tries again.
 

@@ -18,17 +18,16 @@
 ## 2. The way back, by software alone
 
 - [x] 2.1 Add manifests for the open image, one for each QIDI image a printer can go back to, that only a source checkout holds and only an explicit `--manifest` selects. Verify with `scripts/check_thr_flashing.py` that snapshot, transfer, verify, and rescue accept the image's own size and refuse any other image.
-- [x] 2.2 Run `scripts/check_thr_flashing.py` and `scripts/check_thr_recovery.py` with the open image and captured `46358f30…`, `31f8344d…`, and `a21a3019…` bootloaders. Verify that every interrupted transfer ends in the open image or QIDI's wherever it does for the patched image.
+- [x] 2.2 Run `scripts/check_thr_flashing.py` and `scripts/check_thr_recovery.py` with the open image and captured `46358f30…`, `31f8344d…`, `0302f39c…`, and `a21a3019…` bootloaders. Verify that every interrupted transfer ends in the open image or QIDI's wherever it does for the patched image.
 - [x] 2.3 Confirm that today's rescue leaves an image that was written completely and never answers.
 - [x] 2.4 Add `arm` and `disarm` to `scripts/flash_thr_firmware.py`, and refuse the open image unless recovery is armed. Verify with `test_thr_firmware_flow.py` that an armed record stops the installer and that only a verified QIDI image ends it.
 - [x] 2.5 Verify armed recovery in emulation on each of the three builds, from images that hang, fault, reset in a loop, and never answer serial, at the measured catch times, with a late catch, and with power lost during the recovery.
-- [x] 2.6 Refuse the `0302f39c…` build for arming and for the open image.
+- [x] 2.6 Accept the `0302f39c…` build for arming and for the open image, with a recovery that never lets its session go quiet.
 
 ## Rules for the hardware tests
 
 - The Plus 5 and the Smart 5 go first, one after the other. The Plus 5's `46358f30…` bootloader waits 10 s for a catch that comes after 3.9 s, and the Smart 5's `a21a3019…` waits 5 s for one that comes after 3.3 s, so the Plus 5 has the most to spare. The Max 4 is last and off limits until the maintainer allows it.
 - Every flash, every heated step, and every move needs the maintainer's explicit OK for that printer, asked for when the step comes up. An OK for one printer or step covers no other.
-- A printer whose THR has the `0302f39c…` bootloader isn't tested.
 - Someone who can cut the printer's power is at the printer for every step that flashes, heats, or moves.
 - The update timer stays stopped while the THR holds the open image. The installed tools don't know the image, and an update would stop Klipper to read it.
 - Recovery is armed whenever the open image is about to be used in a way it hasn't been. While it is armed, turning the printer off and on puts QIDI's image back.

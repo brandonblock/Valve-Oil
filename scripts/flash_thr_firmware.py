@@ -421,8 +421,6 @@ class Bootloader:
 
         caught: the boot unit's catch, as for rescue."""
         image_hash = self._recovery_images(stock, stock, manifest)
-        if self.profile.after_session == HALTS:
-            raise ValueError("Armed recovery is refused on a bootloader that halts after a quiet session")
         self._log("overwrite-start", boot_elapsed=self.boot_clock() if self.boot_clock else None)
         answered = (caught is not None and bytes.fromhex(caught[0]) == self.profile.identity_reply
                     and self.clock() < caught[2] + self.profile.session_ticks / 1000 / self.MAX_CLOCK_RATE - 1)
@@ -434,6 +432,10 @@ class Bootloader:
                     self._log("not-held")
                     continue
                 self._log("held")
+                if self.profile.after_session == HALTS:
+                    # Its session must never go quiet, so a start whose reply is lost isn't waited out as below.
+                    self.last_reply = self.clock()
+                    return self._recover(stock, stock, image_hash, started=False)
                 self._note(stock, None)
                 self._send(1, b"\x01\x00" + len(stock).to_bytes(4, "big"))
                 if self._wait(5, self._is_start):
@@ -443,7 +445,8 @@ class Bootloader:
             if self._answers_damaged():
                 # It answers, but not identity: a data session, of a transfer that died or of the start above. Every
                 # packet keeps it open, so it is left alone until it has ended at any clock rate. The board then waits,
-                # or is in its next startup window, which the slowest clock still leaves open.
+                # or is in its next startup window, which the slowest clock still leaves open. A HALTS board halts, and the
+                # next power-on recovers it.
                 self._log("session-open")
                 self.sleep((self.profile.session_ticks + self.profile.exit_ticks) / 1000 / self.MIN_CLOCK_RATE + 0.1)
                 end = max(end, self.clock() + self.OVERWRITE_SECONDS / 2)
@@ -1100,8 +1103,8 @@ def check_boot_recovery() -> None:
 
 def check_armable(boot: bytes) -> None:
     profile = identify_bootloader(boot)
-    if not profile.recoverable or profile.after_session == HALTS:
-        raise ValueError(f"Bootloader {profile.sha256[:8]} can't be recovered after a quiet session; this test is refused")
+    if not profile.recoverable:
+        raise ValueError(f"Transfer recovery is not validated for bootloader {profile.sha256[:8]}; this test is refused")
 
 
 def arm(backup: tuple[bytes, bytes]) -> dict:
