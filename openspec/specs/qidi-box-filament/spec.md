@@ -334,10 +334,10 @@ Valve Oil's configuration SHALL run `UNLOAD_FILAMENT_CONTROL` and `EJECT_FILAMEN
 - **AND** when the flow cuts, the heat step's move to the chute is skipped, so the toolhead goes from the bed drop and any X/Y home straight to the cutter
 - **AND** afterwards extruder moves below `min_extrude_temp` are refused again
 
-#### Scenario: QIDI's touchscreen unload
-- **WHEN** QIDI's touchscreen unloads (`M603`) on any printer, with no print running or paused
+#### Scenario: M603 is the external spool's unload
+- **WHEN** `M603` runs on any printer, with no print running or paused
 - **THEN** it runs `UNLOAD_FILAMENT_CONTROL` of the external spool's slot 16, as Valve Oil UI and the VO screen do, which unloads the external spool or the loaded Box slot cold, drops the bed first, homes only X and Y, and ends at the chute
-- **AND** QIDI's touchscreen gets the states and messages QIDI's `M603` sends, in QIDI's order, and none of the 250 °C heating, Z home, or wipe moves of QIDI's own `M603`
+- **AND** it does none of the 250 °C heating, Z home, or wipe moves of QIDI's own `M603`, and sends none of its status lines
 
 #### Scenario: A cold external spool unload
 - **WHEN** the external spool's unload runs with `COLD=1` or no `COLD`, and no print is running or paused
@@ -480,7 +480,7 @@ With a USB Box attached, when the toolhead filament sensor detects filament, the
 With a USB Box attached, when the toolhead and Box hub sensors both detect filament, `last_load_slot` names a Box slot, and no vendor Box flow is running, Valve Oil's configuration SHALL make `UNLOAD_FILAMENT_CONTROL` of any other slot, the external spool's slot 16 included, unload the `last_load_slot` slot instead and say so on the console. `EJECT_FILAMENT_CONTROL SLOT=16` SHALL be refused. Neither SHALL shut Klipper down.
 
 #### Scenario: Unloading the external spool's or another slot while a Box slot is loaded
-- **WHEN** `UNLOAD_FILAMENT_CONTROL SLOT=16`, as from QIDI's touchscreen, or of another Box slot runs in that state
+- **WHEN** `UNLOAD_FILAMENT_CONTROL SLOT=16`, as from `M603`, or of another Box slot runs in that state
 - **THEN** the loaded Box slot is unloaded as its own unload would be, cold between prints, and the console names that slot
 - **AND** no other slot's motor turns
 
@@ -498,6 +498,11 @@ With a USB Box attached, `LOAD_FILAMENT_CONTROL SLOT=16` into an empty toolhead 
 #### Scenario: The vendor still records a Box slot as loaded
 - **WHEN** the external spool loads in that state and `last_load_slot` names a Box slot
 - **THEN** `last_load_slot` becomes `slot16` before the vendor's load runs, no Box slot moves, and the load heats, waits for filament at the toolhead, and purges it at the chute
+
+#### Scenario: M604 is the external spool's load
+- **WHEN** `M604`, with `T0` or no `T`, runs on any printer
+- **THEN** it runs `LOAD_FILAMENT_CONTROL SLOT=16`, as Valve Oil UI and the VO screen do, which homes only X and Y if they aren't homed and never Z, heats to the external spool's filament whatever `S` says, waits for filament at the toolhead, purges it at the chute, and turns the hotend off
+- **AND** QIDI's later steps, `M604 T1` and `M604 T2`, move and heat nothing, while that load waits and after it ends
 
 #### Scenario: Waiting for the filament
 - **WHEN** the vendor's external-spool load is paused waiting for filament at the toolhead

@@ -19,12 +19,6 @@ known:
     summary: >-
       QIDI's stock FILAMENT_IN_OUT_HOTEND, sent on an idle printer, extrudes where the toolhead is, away from the
       chute. During a print the operator's is refused.
-  - id: "q2/q2_load/*/*/error:*"
-    property: S2.4
-    issue: TBD
-    summary: >-
-      A Klipper error during the Q2's M604 T0 leaves the nozzle at its load temperature, as the touchscreen sends no
-      later step that turns it off.
   - id: "smart5/*/*/*/command:CLEAR_NOZZLE"
     property: S2.9
     issue: TBD

@@ -18,15 +18,15 @@ From before the first erase until the THR is verified, `~/printer_data/.vo_thr_f
 
 Before contacting the printer, query its print state. Stop if the state is unavailable or indicates an active or paused print. After confirming idle, check Klipper readiness and all heater targets, including the chamber heater; all targets must be zero.
 
-Record which services are active. Stop Valve Oil's update timer, touchscreen client, and Klipper before opening the UART:
+Record which services are active. Stop Valve Oil's update timer, the touchscreen app, and Klipper before opening the UART. The touchscreen app is `vo-screen.service` while Valve Oil is installed, and QIDI's `qidi-client.service` otherwise:
 
 ```bash
 sudo systemctl stop vo-auto-update.timer  # tltg-optimized-auto-update.timer before 26.11.22.3
-sudo systemctl stop qidi-client.service
+sudo systemctl stop vo-screen.service  # qidi-client.service without Valve Oil
 sudo systemctl stop klipper.service
 ```
 
-The tool refuses UART access unless all three are inactive. `--printer-idle-confirmed` is an operator assertion of the preceding checks, not an API check by the tool. Keep the printer attended and do not start a job during these operations.
+The tool refuses UART access unless they're all inactive, `qidi-client.service` included. `--printer-idle-confirmed` is an operator assertion of the preceding checks, not an API check by the tool. Keep the printer attended and do not start a job during these operations.
 
 From the repository root on the printer, create a new backup directory:
 
@@ -121,7 +121,7 @@ Restore only services that were active before the operation. After verified appl
 
 ```bash
 sudo systemctl start klipper.service
-sudo systemctl start qidi-client.service
+sudo systemctl start vo-screen.service  # qidi-client.service without Valve Oil
 sudo systemctl start vo-auto-update.timer
 ```
 

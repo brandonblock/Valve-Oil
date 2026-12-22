@@ -7,7 +7,7 @@ package:
   # moves to this id (earlier_names).
   id: valve-oil
   display_name: Valve Oil
-  version: "26.12.22.1"
+  version: "26.12.23.1"
 # Each firmware version belongs to exactly one printer; patch variants are keyed by firmware version.
 # target_firmware is the QIDI firmware this release brings the printer to: its newest listed firmware, downloaded only
 # from this project's mirror release and checked against the archive's size and SHA-256. Every other listed firmware
@@ -1015,7 +1015,7 @@ patches:
         - firmwares: ["smart5-01.01.02.01"]
           expected_normalized_sha256: "946104d879cf23285845e33357c82a54c3c51307a542ee463dcc026b3c4ff4f0"
 
-    # QIDI's touchscreen unload heated to 250 °C. Valve Oil's (vo-macros/filament.cfg) runs cold between prints.
+    # QIDI's M603 unload heated to 250 °C. Valve Oil's (vo-macros/filament.cfg) runs cold between prints.
     - id: filament_m603
       file: "config/klipper-macros-qd/filament.cfg"
       section: "gcode_macro M603"
@@ -1026,6 +1026,18 @@ patches:
           expected_normalized_sha256: "1df2b6695daabffaddd5d82749b1e8cc1834822c92ede71218c49b1b1524f1da"
         - firmwares: ["smart5-01.01.02.01"]
           expected_normalized_sha256: "69e52085c89802f0b93f44bdffcd3f580c7bfce68a57901e67ae44476024e99a"
+
+    # QIDI's M604 load homes Z onto a print still on the plate. Valve Oil's (vo-macros/filament.cfg) homes only X and Y.
+    - id: filament_m604
+      file: "config/klipper-macros-qd/filament.cfg"
+      section: "gcode_macro M604"
+      variants:
+        - firmwares: ["01.01.06.03", "01.01.06.04", "01.01.06.05", "01.01.07.01", "01.01.07.02"]
+          expected_normalized_sha256: "c358185bc48d03f41e54430ae972e66276e56bc4a68bc55106da41648dc02413"
+        - firmwares: ["01.01.02.01", "01.01.02.02"]
+          expected_normalized_sha256: "d8367cb1b0b5c5914f972ae61466f4a5118cef6f8a1016b09b66d0a58376814a"
+        - firmwares: ["smart5-01.01.02.01"]
+          expected_normalized_sha256: "a3ab36c5b534c532323d5b36ee5a97575c6fd7ac8681af9dead20dc8ec88b542"
 
     - id: qd_macro_move_to_trash
       file: "config/klipper-macros-qd/qd_macro.cfg"
@@ -1212,9 +1224,8 @@ patches:
         - firmwares: ["q2-01.01.03.04", "q2c-01.01.03.04"]
           expected_normalized_sha256: "b64e0a065a7313762fee2249b5c3ad5c448d6421eda4e96e825788d182757768"
 
-    # QIDI's Q2 touchscreen unload and load start with _CG28, a full home that probes Z onto a print still on the
-    # plate. Valve Oil's home only X and Y, and its unload (vo-macros/filament.cfg, as on every printer) runs cold
-    # between prints. Its load is in vo-macros/stock_compat.cfg.
+    # QIDI's Q2 M603 unload and M604 load start with _CG28, a full home that probes Z onto a print still on the plate.
+    # Valve Oil's (vo-macros/filament.cfg, as on every printer) home only X and Y.
     - id: gcode_macro_m603
       file: "config/klipper-macros-qd/gcode_macro.cfg"
       section: "gcode_macro M603"

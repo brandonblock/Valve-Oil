@@ -24,7 +24,7 @@ Until a calibration is saved for both axes, leveling and bed mesh moves run at Q
 
 A calibration you've just run counts before `SAVE_CONFIG`. If `printer.cfg` has no `[input_shaper]` section, the warning says `Input shaping is off.` instead.
 
-QIDI's calibration is close on most printers but not tuned to yours, so run [input shaper calibration](tools.md#input-shaper-calibration). Run it on its own, since the touchscreen's calibration page runs bed leveling first when both are checked. Accelerations your slicer sets during a print aren't limited.
+QIDI's calibration is close on most printers but not tuned to yours, so run [input shaper calibration](tools.md#input-shaper-calibration). Accelerations your slicer sets during a print aren't limited.
 
 ## Following the start
 
@@ -80,7 +80,7 @@ SAVE_VARIABLE VARIABLE=vo_polar_cooler_attached VALUE=0
 
 Turned off, the print dialog doesn't offer the polar cooler, and its switch is gone from Valve Oil UI's Fans and lights and the VO screen's **Tune** and **Control → Fans**.
 
-The print dialog offers the polar cooler for each print. It opens on the touchscreen's polar cooler setting, which Valve Oil's OrcaSlicer and QIDI Studio start G-code also follow when no choice is made. Turned off, the cooler stays off for that whole print, even where the file turns it on.
+The print dialog offers the polar cooler for each print. It opens on the setting QIDI's app saved, `enable_polar_cooler`, which Valve Oil's OrcaSlicer and QIDI Studio start G-code also follow when no choice is made. To change that setting, run `SAVE_VARIABLE VARIABLE=enable_polar_cooler VALUE=1`, or `VALUE=0`, in the console. Turned off, the cooler stays off for that whole print, even where the file turns it on.
 
 During a print, **Polar cooler** on the VO screen's **Tune** and **Control → Fans** switches the cooler on or off at once, as the switch on Valve Oil UI's Fans and lights card does. The end of the print, or a cancel, turns it off.
 
@@ -217,7 +217,7 @@ When a print pauses without you asking, the printer plays the [load alert](qidi-
 - A motor slipped. **Resume** homes X and Y first.
 - The print file or a macro paused, such as a filament change at a layer.
 
-Your own pause stays quiet: **Pause** in Valve Oil UI, the VO screen, Fluidd, or QIDI's app, and `PAUSE`, `M601`, or `M25` typed alone in a console. A runout that [carries on by itself](qidi-box.md#when-a-spool-runs-out) doesn't sound either. The tune and the light are the load alert's, so turning them off under **Alerts** in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) or on the VO screen's [Settings → Printer](vo-screen.md#printer-settings) silences both.
+Your own pause stays quiet: **Pause** in Valve Oil UI, the VO screen, or Fluidd, and `PAUSE`, `M601`, or `M25` typed alone in a console. A runout that [carries on by itself](qidi-box.md#when-a-spool-runs-out) doesn't sound either. The tune and the light are the load alert's, so turning them off under **Alerts** in Valve Oil UI's [Settings → Printer](valve-oil-ui.md#printer-settings) or on the VO screen's [Settings → Printer](vo-screen.md#printer-settings) silences both.
 
 ## Long pauses
 

@@ -59,7 +59,7 @@ Forbidden patterns:
 
 Condition: `the print is paused; a print start waiting on the external spool question resumes through _VO_START_SPOOL_CHOICE first, and one whose Box load failed through _VO_START_LOAD_RETRY`
 
-Source: `installer/klipper/macros/filament.cfg:671-706`
+Source: `installer/klipper/macros/filament.cfg:681-716`
 
 Direct visible macro calls in branch slice:
 

@@ -17,12 +17,6 @@ CHUTE_WIPES = ("DROP_TRASH", "WIPE_NOZZLE_DROP")
 UNLOAD_DROP = 10.
 # QIDI's stock max_velocity on each printer's firmware, mm/s: the fastest QIDI moves the toolhead.
 QIDI_MAX_VELOCITY = {"max4": 800., "plus5": 600., "smart5": 400., "q2": 600.}
-# The states and messages M603 sends QIDI's touchscreen, in QIDI's order on every printer: three before the unload,
-# three after it.
-TOUCHSCREEN_UNLOAD = ("SET_PRINT_MAIN_STATUS MAIN_STATUS=filament_unload_7", "M118 Heat up complete",
-                      "SET_PRINT_SUB_STATUS SUB_STATUS=cut_filamenting",
-                      "SET_PRINT_SUB_STATUS SUB_STATUS=unload_filamenting", "M118 Unload finish",
-                      "SET_PRINT_MAIN_STATUS MAIN_STATUS=ready")
 
 
 def part_fan_at_wipes(printer, before):
@@ -248,13 +242,13 @@ class BoxFlowTests(checks.FlowTestCase):
                     self.assertFalse(
                         printer.status("filament_switch_sensor filament_switch_sensor")["filament_detected"])
 
-    def test_the_touchscreen_unload_after_a_print_is_valve_oils_cold_unload(self):
-        """QIDI's touchscreen Unload (M603) heated the nozzle to 250 °C before it cut, and on the Q2 it started with a
+    def test_m603_after_a_print_is_valve_oils_cold_unload(self):
+        """QIDI's M603 heated the nozzle to 250 °C before it cut, and on the Q2 it started with a
         full home that probed Z at the bed's centre, onto a part still on the plate. After a print, with Z not homed
         and the nozzle cold, M603 has to unload the Box slot's or the external spool's filament as Valve Oil's own
         Unload does (UNLOAD_FILAMENT_CONTROL SLOT=16 COLD=1 from Valve Oil UI and the VO screen), move for move:
-        no heating, no Z home, the bed dropped first, the filament cut and pulled back, the toolhead parked at the
-        chute within the printer's rear limits, and QIDI's touchscreen states and messages kept."""
+        no heating, no Z home, the bed dropped first, the filament cut and pulled back, and the toolhead parked at
+        the chute within the printer's rear limits."""
         external = dict(boxes=1, enable_box=0, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, hub=None)
         at = (150., 150., 100.)
         for printer_id in PRINTERS:
@@ -287,11 +281,6 @@ class BoxFlowTests(checks.FlowTestCase):
                     checks.assert_rear_moves_around_the_chute(self, printer)
                     self.assertLessEqual(max(move.speed for move in printer.toolhead.moves),
                                          QIDI_MAX_VELOCITY[printer_id])
-
-                    # The flow shows its own homing and messages in between.
-                    shown = [c.line for c in printer.trace if c.line.startswith(("SET_PRINT_", "M118"))]
-                    self.assertEqual(shown[:3] + shown[-3:], list(TOUCHSCREEN_UNLOAD))
-                    self.assertEqual(printer.responses.lines[-1], "echo: Unload finish")
 
     def test_an_unload_between_prints_goes_straight_to_the_cutter(self):
         """QIDI's heat steps send MOVE_TO_TRASH before they heat, so ooze drops into the chute. Between prints the
@@ -376,7 +365,7 @@ class BoxFlowTests(checks.FlowTestCase):
                  "heated unload": ("UNLOAD_FILAMENT_CONTROL SLOT=0 COLD=0", LOADED, True),
                  "eject": ("EJECT_FILAMENT_CONTROL SLOT=0", LOADED, True),
                  "load": ("LOAD_FILAMENT_CONTROL SLOT=0", empty, False),
-                 "touchscreen unload": ("M603", LOADED, True)}
+                 "M603": ("M603", LOADED, True)}
         for printer_id in PRINTERS:
             for case, (command, box, detected) in cases.items():
                 with self.subTest(printer=printer_id, case=case):
@@ -709,6 +698,51 @@ class BoxFlowTests(checks.FlowTestCase):
                     self.assertEqual(checks.cuts(printer), 0)
                     self.assertEqual(printer.variables()["last_load_slot"], EMPTY_SLOT)
                     self.assertEqual(printer.variables()["enable_box"], enabled)
+
+    def test_m604_after_a_print_is_the_external_spools_load(self):
+        """QIDI's M604 T0 homed every axis that wasn't homed. A print's end turns the motors off, so it probed Z at the
+        bed's centre, onto a part still on the plate, and it left the nozzle hot for T1 and T2 to push and purge.
+        On every printer M604, with T0 or no T, has to load the external spool as Load in Valve Oil UI and on the VO
+        screen does (LOAD_FILAMENT_CONTROL SLOT=16), move for move and at the filament's own temperature whatever S
+        says: only X and Y home, it waits for the filament, purges at the chute, and turns the nozzle off. T1 and T2
+        sent after it must neither move nor heat anything, while it waits and once it's done."""
+        box = dict(boxes=1, enable_box=0, tools={0: "slot0"}, loaded_slot=EMPTY_SLOT, hub=None)
+        load = "LOAD_FILAMENT_CONTROL SLOT=16"
+        for printer_id in PRINTERS:
+            runs = {}
+            for command in (load, "M604", "M604 T0 S300"):
+                with self.subTest(printer=printer_id, command=command):
+                    printer = self.printer(printer_id, BoxSetup(**box), at=(150., 150., 100.), homed=False)
+                    printer.set_filament_detected(False)
+                    printer.command(command)
+                    self.assertTrue(printer.status("multi_color_controller")["task"]["is_paused"])
+                    if command != load:
+                        self.assert_t1_and_t2_do_nothing(printer)
+                    printer.set_filament_detected(True)
+                    printer.reactor.advance(printer.reactor.monotonic() + 6.)
+                    checks.assert_no_errors(self, printer)
+                    self.assert_parked_off(printer)
+                    if command != load:
+                        self.assert_t1_and_t2_do_nothing(printer)
+
+                    self.assertEqual([c.line for c in printer.trace
+                                      if c.name.upper().startswith("G28") and "Z" in c.line.upper().split()[1:]], [])
+                    self.assertNotIn("z", printer.toolhead.homed)
+                    self.assertGreater(sum(move.end[3] - move.start[3] for move in printer.toolhead.moves), 0.)
+                    checks.assert_purges_only_at_the_chute(self, printer, 0, len(printer.toolhead.moves))
+                    checks.assert_rear_moves_around_the_chute(self, printer)
+                    self.assertEqual(printer.variables()["last_load_slot"], EMPTY_SLOT)
+                    runs[command] = ([(move.start, move.end, move.speed) for move in printer.toolhead.moves],
+                                     list(printer.toolhead.extruder.heater.targets))
+                    self.assertEqual(runs[command], runs[load])
+
+    def assert_t1_and_t2_do_nothing(self, printer):
+        before = (len(printer.toolhead.moves), list(printer.toolhead.extruder.heater.targets),
+                  dict(printer.status("multi_color_controller")["task"]))
+        printer.command("M604 T1 S300")
+        printer.command("M604 T2 S300")
+        self.assertEqual((len(printer.toolhead.moves), list(printer.toolhead.extruder.heater.targets),
+                          dict(printer.status("multi_color_controller")["task"])), before)
 
     def test_an_external_spool_unload_on_a_box_printer_cuts_and_parks(self):
         """With the external spool loaded (last_load_slot slot16) an unload runs QIDI's external flow 7: park at the
