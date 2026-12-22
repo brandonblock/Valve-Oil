@@ -11,6 +11,7 @@ from .manifest import active_patch_entries, select_patch_variant
 from .errors import PathSafetyError, PreflightTargetsError
 from .mirror import managed_tree_source_files
 from .state_file import state_paths
+from .thr_firmware import READY_TIMEOUT_SECONDS
 from .path_safety import (
     ensure_external_path_has_no_symlink_components,
     ensure_install_paths_safe,
@@ -46,6 +47,7 @@ def run_install_environment_preflight(
     (host_memory.ensure_enough_memory)."""
     ensure_install_paths_safe(paths=paths, manifest=manifest)
     printer_state = safety.ensure_printer_idle(paths.moonraker_url, urlopen=urlopen, allow_halted=allow_halted,
+                                               command_wait_seconds=READY_TIMEOUT_SECONDS,
                                                printer_data_root=paths.printer_data_root if allow_halted else None)
     source_files = managed_tree_source_files(paths.installer_root, manifest, detected_firmware)
     required_bytes = estimate_install_free_bytes(
