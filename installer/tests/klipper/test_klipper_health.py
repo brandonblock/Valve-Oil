@@ -5,6 +5,7 @@ import copy
 import importlib.util
 import json
 import random
+import re
 import sys
 import tempfile
 import types
@@ -318,6 +319,19 @@ class LoadCellProbeSyncFailureTest(unittest.TestCase):
         self.assertIn("on THR and mcu", self.messages[0])
         self.assertIn("30% busy", self.messages[0])
         self.assertIn("40 ms late", self.messages[0])
+
+    def test_a_load_cell_error_is_not_called_a_sync_failure(self) -> None:
+        # Valve Oil's THR firmware ends the probe with the reason after Klipper's timeout.
+        self.thr.start(100., 0., None, 0.050)
+        self.thr.reason, self.mcu.reason = 5, 2
+        self.endstop.error = "WEIGHT sensor error"
+
+        with self.assertRaisesRegex(RuntimeError, "^WEIGHT sensor error$"):
+            self.endstop.home_wait(3.)
+
+        self.assertIn("the load cell gave no usable readings", self.messages[0])
+        self.assertIn('"WEIGHT sensor error") on THR.', self.messages[0])
+        self.assertNotIn("sync", self.messages[0])
 
     def test_sync_failure_names_the_board_that_timed_out_and_report_gaps(self) -> None:
         # THR sends one report 20 ms after the last, across its 32-bit clock
@@ -637,6 +651,32 @@ class LateCommandTest(unittest.TestCase):
         self.assertEqual(len(logs.output), 2)
         self.assertIn("(4 more since the last report)", logs.output[1])
         self.assertEqual(len(self.sent), 6)
+
+
+class LateEventReportTest(unittest.TestCase):
+    def test_each_report_from_a_board_reaches_the_console_from_klippers_main_thread(self) -> None:
+        # Klipper's own message format and the texts the THR's source sends.
+        source = (REPO_ROOT / "firmware/thr-open/qidi_thr.c").read_text()
+        formats = re.findall(r'output\("([^"]+ events=%u worst_late_us=%u)"', source)
+        self.assertEqual(len(formats), 2)
+        logged, handlers, queued, messages = [], {}, [], []
+        serial = types.SimpleNamespace(handle_output=logged.append,
+                                       register_response=lambda handler, name: handlers.update({name: handler}))
+        health = object.__new__(klipper_health.KlipperHealth)
+        health.reactor = types.SimpleNamespace(register_async_callback=queued.append)
+        health.gcode = types.SimpleNamespace(respond_info=messages.append)
+        health._watch_output("THR", serial)
+        health._watch_output("mcu", None)
+        texts = [formats[0] % (1, 850), formats[1] % (3, 4210), "Timer too close"]
+        for text in texts:
+            handlers["#output"]({"#name": "#output", "#msg": text})
+
+        self.assertEqual([params["#msg"] for params in logged], texts)
+        self.assertEqual(messages, [])
+        for callback in queued:
+            callback(1.)
+        self.assertEqual(messages, ["THR ran 1 timed event late, by up to 0.8 ms, and carried on.",
+                                    "THR ran 3 timed events late, by up to 4.2 ms, and carried on."])
 
 
 class CommandStallTest(unittest.TestCase):

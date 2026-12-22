@@ -20,10 +20,11 @@
 # up or the main loop stays saturated, and logs that context when an
 # endstop sync times out, so the next such failure explains itself. QIDI's
 # load-cell probe (probe_air, extras/air) reports a failed endstop sync as
-# "WEIGHT sensor error", the timeout included; the THR firmware never sends
-# the probe's own sensor-error reason, so that error gets the context too. Its
-# status feeds the timer count and main-thread load to Fluidd's System
-# Utilization charts.
+# "WEIGHT sensor error", the timeout included, so that error gets the context
+# too. Valve Oil's THR firmware also ends a probe with the probe's own
+# sensor-error reason when the load cell stops giving usable readings, which
+# QIDI's never does, and the report then says so instead. Its status feeds the
+# timer count and main-thread load to Fluidd's System Utilization charts.
 #
 # Endstop syncs: a homing move across boards stays armed only while each
 # board's status reports, sent every 30% of the sync timeout (15 ms for
@@ -66,6 +67,11 @@
 # for, klippy.log gets a warning naming the MCU, the command, how late it
 # is, and the Python calls that sent it. Other commands are not wrapped.
 # Steps go out from Klipper's C code and are not checked.
+#
+# Late events on a board: Valve Oil's THR firmware runs an event that is past
+# its time, where upstream Klipper's shuts down, and reports how many there
+# were and how late, at most once a second. Klipper only logs such a message,
+# so each one also goes to the console.
 #
 # Command stalls: Klipper's serial code resends each board the commands it
 # hasn't acknowledged, and reports "Lost communication" only when nothing at
@@ -131,6 +137,7 @@ import copy
 import fcntl
 import logging
 import os
+import re
 import struct
 import sys
 import threading
@@ -160,6 +167,12 @@ HOMING_TIMEOUT = "Communication timeout during homing"
 PROBE_SYNC_ERROR = "WEIGHT sensor error"
 PROBE_SYNC_FAILURE = ("Load-cell probe endstop sync failure (QIDI reports it "
                       "as \"%s\")" % (PROBE_SYNC_ERROR,))
+PROBE_SENSOR_FAILURE = ("Load-cell probe stopped because the load cell gave "
+                        "no usable readings (QIDI reports it as \"%s\")"
+                        % (PROBE_SYNC_ERROR,))
+# What Valve Oil's THR firmware reports late events with (late_timer_task in
+# firmware/thr-open/qidi_thr.c).
+LATE_EVENTS = re.compile(r"events=(\d+) worst_late_us=(\d+)")
 # Status reports kept per endstop sync, about a second of QIDI's, and how
 # many of them klippy.log gets after a failure.
 SYNC_REPORTS = 64
@@ -775,6 +788,18 @@ def _timing_detail(figures):
     return "; ".join(entries)
 
 
+def _sensor_failures(trsyncs):
+    """The boards whose own sensor ended the sync with an error, the reason
+    after Klipper's timeout, as in upstream's trigger_analog."""
+    found = []
+    for name, trsync in trsyncs:
+        limit = getattr(trsync, "REASON_COMMS_TIMEOUT", None)
+        result = (getattr(trsync, "_vo_sync", None) or {}).get("result")
+        if None not in (limit, result) and result > limit:
+            found.append(name)
+    return found
+
+
 def _sync_detail(trsyncs):
     """The console summary of a failed sync's status reports, and the
     klippy.log list of each board's last reports."""
@@ -791,8 +816,7 @@ def _sync_detail(trsyncs):
     for name, trsync, sync in syncs:
         timeout = timeout or sync["timeout"]
         limit = getattr(trsync, "REASON_COMMS_TIMEOUT", None)
-        if limit is not None and sync["result"] is not None \
-                and sync["result"] >= limit:
+        if limit is not None and sync["result"] == limit:
             timed_out.append(name)
         reports = list(sync["reports"])
         try:
@@ -1397,6 +1421,7 @@ class KlipperHealth:
         self.command_stalls = []
         for _name, mcu in self.printer.lookup_objects("mcu"):
             serial = getattr(mcu, "_serial", None)
+            self._watch_output(mcu.get_name(), serial)
             if serial is None or getattr(serial, "stats", None) is None \
                     or getattr(mcu, "is_fileoutput", lambda: False)():
                 continue
@@ -1412,6 +1437,27 @@ class KlipperHealth:
                 logging.info("vo_klipper_health: this Klipper doesn't record"
                              " its main loop's passes; long blocks are not"
                              " sampled")
+
+    def _watch_output(self, name, serial):
+        """Show the board's late event reports in the console."""
+        log = getattr(serial, "handle_output", None)
+        if log is None:
+            return
+
+        # Runs on the board's serial thread.
+        def handle_output(params):
+            log(params)
+            late = LATE_EVENTS.search(params["#msg"])
+            if late is None:
+                return
+            count, worst = int(late.group(1)), int(late.group(2))
+            message = ("%s ran %d timed event%s late, by up to %.1f ms, and "
+                       "carried on."
+                       % (name, count, "" if count == 1 else "s",
+                          worst / 1000.))
+            self.reactor.register_async_callback(
+                lambda eventtime: self.gcode.respond_info(message))
+        serial.register_response(handle_output, "#output")
 
     def _disconnect(self):
         if self.block_watcher is not None:
@@ -1613,6 +1659,9 @@ class KlipperHealth:
     def note_homing_timeout(self, failure, trsyncs):
         eventtime = self.reactor.monotonic()
         mcus = [name for name, _trsync in trsyncs]
+        sensors = _sensor_failures(trsyncs)
+        if sensors:
+            failure, mcus = PROBE_SENSOR_FAILURE, sensors
         summary, detail = _sync_detail(trsyncs)
         figures, system = {}, ""
         if self._take_syncs(trsyncs):
