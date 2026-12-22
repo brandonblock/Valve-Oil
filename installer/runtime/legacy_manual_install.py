@@ -42,6 +42,10 @@ REMOVED_LEGACY_PATHS = ("config/vo-macros",)
 # no state are a Valve Oil install a power cut or a closed SSH session stopped, never a hand-copied one: the run that
 # wrote it had already reset any hand-copied macros, and the next install picks up where it stopped.
 INSTALL_STARTED_FILE = ".vo_install_started"
+# The text of each section an install or update is about to delete whatever it holds (even_if_edited), by patch id.
+# Written just before the config files change and removed once the installed state holds it: the run after a power cut
+# finds the section gone, and only this says what uninstall must put back.
+REPLACED_SECTIONS_FILE = ".vo_replaced_sections.json"
 
 
 class LegacyManualInstallError(InstallerError):
@@ -56,9 +60,14 @@ def mark_install_started(paths: RuntimePaths, package_version: str) -> None:
     atomic_write_text(install_started_path(paths), f"{package_version}\n", mode=0o644)
 
 
+def replaced_sections_path(paths: RuntimePaths) -> Path:
+    return paths.printer_data_root / REPLACED_SECTIONS_FILE
+
+
 def clear_install_started(paths: RuntimePaths) -> None:
-    if install_started_path(paths).exists():
-        atomic_delete(install_started_path(paths))
+    for path in (install_started_path(paths), replaced_sections_path(paths)):
+        if path.exists():
+            atomic_delete(path)
 
 
 @dataclass(frozen=True)

@@ -64,7 +64,12 @@ from .interaction import (
     maybe_restart_klipper,
     maybe_restart_pending_service_if_idle,
 )
-from .legacy_manual_install import clear_install_started, mark_install_started, maybe_reset_legacy_manual_install
+from .legacy_manual_install import (
+    clear_install_started,
+    mark_install_started,
+    maybe_reset_legacy_manual_install,
+    replaced_sections_path,
+)
 from .manifest import active_patch_entries
 from .mirror import (
     collect_source_hashes,
@@ -1000,6 +1005,7 @@ def _collect_install_patch_results(
     prior_state: InstalledState | None,
 ) -> tuple:
     results = []
+    replaced = _replaced_sections(paths)
     for patch in _active_install_patches(manifest, detected_firmware):
         path = paths.printer_data_root / patch.file
         text = klipper_cfg.read_text(path)
@@ -1021,6 +1027,10 @@ def _collect_install_patch_results(
             prior_state,
         )
         if (result.classification == patches.INSTALL_NOOP_DESIRED and patches.is_section_hash(result.expected)
+                and patch.id in replaced):
+            # Deleted by an install or update a power cut stopped before its state recorded what the section held.
+            result = replace(result, expected=replaced[patch.id])
+        if (result.classification == patches.INSTALL_NOOP_DESIRED and patches.is_section_hash(result.expected)
                 and patch.even_if_edited):
             # Gone before Valve Oil deleted it: the operator removed it, and uninstall leaves it removed.
             result = replace(result, expected=patches.SECTION_DELETED)
@@ -1036,8 +1046,26 @@ def _collect_install_patch_results(
     return tuple(results)
 
 
+def _replaced_sections(paths: RuntimePaths) -> dict[str, str]:
+    """The sections an install or update that didn't finish was replacing (REPLACED_SECTIONS_FILE)."""
+    try:
+        record = json.loads(replaced_sections_path(paths).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(record, dict):
+        return {}
+    return {patch_id: text for patch_id, text in record.items() if isinstance(text, str)}
+
+
 def _build_install_file_changes(*, paths: RuntimePaths, manifest: Manifest, patch_results, detected_firmware: str):
     file_plan = FileChangePlan()
+    even_if_edited = {patch.id for patch in manifest.patches.delete_sections if patch.even_if_edited}
+    replaced = {result.id: result.expected for result in patch_results
+                if result.id in even_if_edited and result.classification == patches.INSTALL_APPLIED}
+    if replaced:
+        # First, so it is on storage before the files it's about change.
+        file_plan.replace_text(replaced_sections_path(paths),
+                               json.dumps({**_replaced_sections(paths), **replaced}) + "\n")
     for result in patch_results:
         if result.classification != patches.INSTALL_APPLIED:
             continue
