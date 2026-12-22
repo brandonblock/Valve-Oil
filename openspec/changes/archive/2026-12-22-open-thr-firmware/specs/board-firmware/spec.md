@@ -83,6 +83,7 @@ From before its first erase until Klipper has connected to the THR on its new im
 #### Scenario: Power is lost during the flash
 - **WHEN** power is lost before the readback
 - **THEN** the next power-on finishes the image when it was partly written, and puts QIDI's back when it was whole or the reply to the erase never came
+- **AND** a flash that was stopped before its first erase leaves the THR as it was, and later runs aren't held up by it
 - **AND** a THR that ends on QIDI's image is shown as waiting for its firmware, and the next install or update flashes it
 
 #### Scenario: Power is lost during the recovery

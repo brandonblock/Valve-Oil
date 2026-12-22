@@ -146,7 +146,8 @@ The record goes from `programming` to `verified` with the readback, and is remov
 
 | Power is cut | The next power-on |
 |---|---|
-| Before the record, or before the erase | Changes nothing, or flashes the image |
+| While the THR is read | Changes nothing and removes the record |
+| Just before the erase | Keeps the image the THR has, or flashes the new one |
 | Between the erase and its reply | Writes QIDI's image |
 | During the packets | Finishes the image |
 | Between the last packet and the readback | Writes QIDI's image, and the next install or update flashes the open one |

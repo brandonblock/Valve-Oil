@@ -945,6 +945,12 @@ def read_catch(path: Path = CATCH) -> tuple[str, float, float] | None:
     return reply, reply_at, time.monotonic() - (boot_elapsed() - last_sent)
 
 
+def caught_seconds(profile) -> float:
+    """How long a bootloader the catch held, and nothing sent start to, takes at most to start the application. It
+    erases nothing first."""
+    return (profile.session_ticks + profile.exit_ticks) / 1000 / Bootloader.MIN_CLOCK_RATE + 3
+
+
 def run_rescue(image: bytes, backup: tuple[bytes, bytes], manifest: dict, output_dir: Path,
                progress_path: Path | None, *, caught: tuple[str, float, float] | None = None,
                mode: str = "finish") -> int:
@@ -988,9 +994,7 @@ def run_rescue(image: bytes, backup: tuple[bytes, bytes], manifest: dict, output
         return 0 if value == digest(image) else FELL_BACK
 
     if mode == KEEP:
-        # The catch holds the bootloader when it reached it. Without a start, and with nothing more sent, it starts the
-        # application, and erases nothing first.
-        time.sleep((profile.session_ticks + profile.exit_ticks) / 1000 / Bootloader.MIN_CLOCK_RATE + 3)
+        time.sleep(caught_seconds(profile))
         return read("application")
     overwrite = mode == OVERWRITE
     # The journal's time, on the Bootloader's clock.
@@ -1021,6 +1025,7 @@ RESCUE_RESULT = "rescue-result.json"
 # QIDI's image over whatever the THR holds. KEEP: read the THR and write nothing.
 FINISH, OVERWRITE, KEEP = "finish", "overwrite", "keep"
 VERIFIED = "verified"  # the record's phase once the new image was read back
+UNSTARTED = "stopping_services"  # the record's phase until just before the first erase
 
 
 def rescue_plan(job: str, manifest: dict, journal: dict, *, verified: bool, at_boot: bool) -> tuple[str, str]:
@@ -1051,6 +1056,10 @@ def rescue_from_record(args) -> int:
     print(f"THR rescue started {boot_elapsed():.2f} s after the kernel", file=sys.stderr, flush=True)
     try:
         record = json.loads(args.record.read_text(encoding="utf-8"))
+        if record["phase"] == UNSTARTED:
+            # Nothing was sent to the bootloader. The catch may hold it, and Klipper starts after this.
+            time.sleep(max(caught_seconds(profile) for profile in thr_bootloaders.PROFILES.values() if profile.recoverable))
+            return 0
         job = record["rescue"]
         directory = Path(record["backup_directory"])
     except (OSError, ValueError, KeyError, TypeError) as exc:

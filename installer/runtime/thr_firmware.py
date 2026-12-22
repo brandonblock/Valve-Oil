@@ -253,7 +253,7 @@ def flash_thr_firmware(
     backup_root.mkdir(mode=0o700, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="thr-", dir=backup_root))
     fsync_directory(backup_root)
-    record = {"backup_directory": str(directory), "services": states, "phase": "stopping_services"}
+    record = {"backup_directory": str(directory), "services": states, "phase": protocol.UNSTARTED}
     atomic_write_text(marker, json.dumps(record, indent=2) + "\n", mode=0o600)
     reporter.line("THR recovery files: " + str(directory))
     firmware_may_have_changed = False
@@ -544,6 +544,16 @@ def _record(paths):
     return record if isinstance(record, dict) and isinstance(record.get("rescue"), dict) else None
 
 
+def _unstarted(paths):
+    """The record of a flash that was stopped before its first erase, while it read the THR; None otherwise."""
+    from scripts import flash_thr_firmware as protocol
+    try:
+        record = json.loads((paths.printer_data_root / THR_RECOVERY_MARKER).read_text(encoding="utf-8"))
+        return record if record["phase"] == protocol.UNSTARTED and "rescue" not in record else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def _manifest_path(paths, record) -> Path:
     """This release's manifest for the record's stock image. An earlier release's record names one it had."""
     stock = hashlib.sha256((Path(record["rescue"]["backup"]) / "application.bin").read_bytes()).hexdigest()
@@ -572,21 +582,31 @@ def _unit_active(run) -> bool:
 def finish_pending(*, paths, reporter, environ=None, input_stream=None, run=None, urlopen=urllib.request.urlopen,
                    sleep=time.sleep, clock=time.monotonic) -> str | None:
     """A THR flash an earlier run left unfinished, finished before this run does anything else, as the boot unit would.
-    Returns FLASHED or FELL_BACK, or None when there is nothing to finish here. A record written before this release
-    has no rescue in it and stays for ensure_no_pending_firmware to stop at. Raises ThrFirmwareError when the flash
+    Returns FLASHED or FELL_BACK, or None when there is nothing to finish here, as after a flash that was stopped
+    before its first erase. A record an early release left after its erase has no rescue in it and stays for ensure_no_pending_firmware to stop at. Raises ThrFirmwareError when the flash
     can't be finished; the record stays."""
     from scripts import flash_thr_firmware as protocol
 
     run = subprocess.run if run is None else run
     env = {} if environ is None else environ
     marker = paths.printer_data_root / THR_RECOVERY_MARKER
-    if _record(paths) is None:
+    if _record(paths) is None and _unstarted(paths) is None:
         return None
     deadline = clock() + RESCUE_WAIT_SECONDS
     while _unit_active(run):
         if clock() >= deadline:
             raise ThrFirmwareError(f"{RESCUE_UNIT} is still finishing the THR firmware; try again when it has stopped.")
         sleep(5)
+    unstarted = _unstarted(paths)
+    if unstarted is not None:
+        # The THR holds what it held. Only the services that flash stopped are left to start.
+        password = authenticate_sudo(run=run, environ=env, reporter=reporter, input_stream=input_stream)
+        for service in SERVICES:
+            if (unstarted.get("services") or {}).get(service) == "active":
+                run_sudo(["systemctl", "start", service], run=run, password=password, timeout=60)
+        atomic_delete(marker)
+        reporter.line("An earlier THR firmware flash stopped before it changed anything.")
+        return None
     record = _record(paths)
     if record is None:
         return None  # the boot unit finished it
@@ -653,10 +673,12 @@ def boot_main(argv, *, bundle_root) -> int:
     from .cli import resolve_runtime_paths
 
     paths = resolve_runtime_paths(bundle_root=bundle_root, environ=dict(os.environ))
+    marker = paths.printer_data_root / THR_RECOVERY_MARKER
+    if _unstarted(paths) is not None:
+        atomic_delete(marker)
     record = _record(paths)
     if record is None:
         return 0
-    marker = paths.printer_data_root / THR_RECOVERY_MARKER
     try:
         manifest = _manifest(paths, record)
         try:

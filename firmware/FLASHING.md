@@ -18,6 +18,7 @@ What the record's rescue does depends on what is known (`rescue_plan` in `script
 
 | What is known | In the same start of the printer | At a power-on |
 |---|---|---|
+| The flash was stopped while it read the THR (phase `stopping_services`) | Starts the services it stopped, and removes the record | Removes the record |
 | Nothing was erased, or the image is partly written | Finishes the image, or falls back to QIDI's | The same |
 | The erase was requested and its reply never came | The same | Writes QIDI's image |
 | The image was written whole and not read back | Reads it, or asks for a power cycle | Writes QIDI's image |

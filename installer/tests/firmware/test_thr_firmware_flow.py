@@ -378,6 +378,27 @@ class ThrFirmwareFlowTests(unittest.TestCase):
                     self.assertEqual(thr_firmware.CALIBRATE in reporter.stream.getvalue(),
                                      due and printer_options.get('failure') is None)
 
+    def test_a_flash_stopped_before_its_first_erase_leaves_the_thr_alone(self):
+        # The installer was killed, or power was cut, while it stopped the services and read the boards.
+        paths, printer, reporter = self.fixture()
+        marker = paths.printer_data_root / THR_RECOVERY_MARKER
+        record = {'backup_directory': str(paths.printer_data_root), 'services': dict(printer.original), 'phase': protocol.UNSTARTED}
+        marker.write_text(json.dumps(record))
+        printer.states = {name: 'inactive' for name in printer.states}
+        with self.patched_profiles(printer):
+            self.assertIsNone(thr_firmware.finish_pending(paths=paths, reporter=reporter, **harness.seams(printer)))
+        self.assertEqual((printer.states, printer.rescues, marker.exists()), (printer.original, [], False))
+        # At a power-on the tool waits for a bootloader the catch holds to start the application, before Klipper starts.
+        marker.write_text(json.dumps(record))
+        with patch.object(protocol, 'run_rescue') as rescue, patch.object(protocol.time, 'sleep') as sleep, \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(protocol.main(['rescue', '--record', str(marker), '--at-boot', '--printer-idle-confirmed']), 0)
+        rescue.assert_not_called()
+        self.assertGreater(sleep.call_args.args[0], 11)
+        with patch.dict('os.environ', build_env(paths.printer_data_root, moonraker_url='http://printer.invalid')):
+            self.assertEqual(thr_firmware.boot_main([], bundle_root=paths.bundle_root), 0)
+        self.assertEqual((marker.exists(), printer.transfers), (False, 0))
+
     def test_a_record_from_an_earlier_release_ends_on_qidis_image(self):
         # It names a manifest this release doesn't have, and the patched image, which this release doesn't write.
         paths, printer, reporter = self.fixture()
