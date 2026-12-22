@@ -3,7 +3,8 @@ units and Python files of the services it replaces (openspec/specs/host-optimiza
 installed and removed with the package"). Each moved service gets the same tests: vo-qidi-block, a root Type=notify
 service, vo-remote-screen, a sandboxed one that ran from Moonraker's virtualenv, vo-qidi-agent, which ran from five
 Python files, and vo-addons and vo-status, whose jobs outlive them. vo-ssh-console, new with the program, starts from
-its socket, and vo-filaments, new with Valve Oil's filament library, runs the library's service."""
+its socket, vo-filaments, new with Valve Oil's filament library, runs the library's service, and vo-notify sends
+notifications."""
 from __future__ import annotations
 
 import dataclasses
@@ -20,6 +21,7 @@ from installer.runtime import (
     box_config,
     filaments_service,
     install_flow,
+    notify_service,
     qidi_agent,
     remote_screen,
     screen_switch,
@@ -683,12 +685,12 @@ class SshConsoleTests(unittest.TestCase):
         self.assertIn(f"\nListenStream=127.0.0.1:{ssh_console.LISTEN_PORT}\n", ssh_console.SOCKET_CONTENT)
 
 
-class FilamentsServiceTests(unittest.TestCase):
-    """The filament library's service (openspec/changes/add-valve-oil-filament-library, design "Contract"): it goes in
-    only with the program, starts at install, restarts when the program changes, keeps a unit an operator wrote, and
-    goes at uninstall."""
+class ServiceUnitCase:
+    """The unit of a service that is new with vo-services, `SERVICE`: it goes in only with the program, starts at install,
+    restarts when the program changes, keeps a unit an operator wrote, and goes at uninstall."""
 
-    OPERATIONS = (vo_services.OPERATION, filaments_service.UNIT_OPERATION)
+    SERVICE: types.ModuleType
+    OPERATIONS: tuple[str, ...]
 
     def setUp(self) -> None:
         printer_root = copy_base_runtime(homing_patched=True)
@@ -710,13 +712,13 @@ class FilamentsServiceTests(unittest.TestCase):
     def run_host(self, command, **kwargs):
         actual = list(command[4:] if list(command[:4]) == ["sudo", "-S", "-p", ""] else command)
         self.commands.append(actual)
-        if actual == ["systemctl", "restart", filaments_service.UNIT] and self.fail_start:
-            return CompletedProcess(command, 1, stdout=f"Job for {filaments_service.UNIT} failed.")
+        if actual == ["systemctl", "restart", self.SERVICE.UNIT] and self.fail_start:
+            return CompletedProcess(command, 1, stdout=f"Job for {self.SERVICE.UNIT} failed.")
         return fake_host_run(self.root)(command, **kwargs)
 
-    def apply(self, operations=OPERATIONS, restart_units=()) -> str:
+    def apply(self, operations=None, restart_units=()) -> str:
         output = io.StringIO()
-        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations):
+        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=operations or self.OPERATIONS):
             self.ledger = apply_system_optimizations(
                 paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
                 reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
@@ -735,25 +737,57 @@ class FilamentsServiceTests(unittest.TestCase):
 
     def test_the_unit_goes_in_only_with_the_program(self) -> None:
         self.apply(self.OPERATIONS[1:])
-        self.assertFalse(self.host(filaments_service.UNIT_FILE).exists())
+        self.assertFalse(self.host(self.SERVICE.UNIT_FILE).exists())
 
     def test_install_starts_the_service_a_new_program_restarts_it_and_uninstall_removes_it(self) -> None:
         with mock.patch.object(vo_services, "bundled", return_value=EARLIER_BUILD):
             self.apply()
-        self.assertEqual(self.host(filaments_service.UNIT_FILE).read_text(), filaments_service.UNIT_CONTENT)
-        self.assertIn(["systemctl", "enable", "--no-reload", filaments_service.UNIT], self.commands)
-        self.assertEqual(self.started().count(filaments_service.UNIT), 1)
+        self.assertEqual(self.host(self.SERVICE.UNIT_FILE).read_text(), self.SERVICE.UNIT_CONTENT)
+        self.assertIn(["systemctl", "enable", "--no-reload", self.SERVICE.UNIT], self.commands)
+        self.assertEqual(self.started().count(self.SERVICE.UNIT), 1)
 
         self.commands.clear()
         self.apply()
-        self.assertEqual(self.started().count(filaments_service.UNIT), 1)
+        self.assertEqual(self.started().count(self.SERVICE.UNIT), 1)
         self.commands.clear()
         self.apply()
         self.assertEqual(self.started(), [])
 
         self.uninstall()
-        self.assertIn(["systemctl", "disable", "--now", "--no-reload", filaments_service.UNIT], self.commands)
-        self.assertFalse(self.host(filaments_service.UNIT_FILE).exists())
+        self.assertIn(["systemctl", "disable", "--now", "--no-reload", self.SERVICE.UNIT], self.commands)
+        self.assertFalse(self.host(self.SERVICE.UNIT_FILE).exists())
+
+    def test_a_unit_an_operator_wrote_is_kept(self) -> None:
+        mine = "[Service]\nExecStart=/bin/true\n"
+        self.host(self.SERVICE.UNIT_FILE).parent.mkdir(parents=True, exist_ok=True)
+        self.host(self.SERVICE.UNIT_FILE).write_text(mine)
+        output = self.apply()
+        self.assertIn(f"Existing {self.SERVICE.UNIT_FILE} is unrecognized and was preserved.", output)
+        self.assertEqual(self.host(self.SERVICE.UNIT_FILE).read_text(), mine)
+        self.uninstall()
+        self.assertEqual(self.host(self.SERVICE.UNIT_FILE).read_text(), mine)
+
+    def test_a_service_that_doesnt_start_takes_the_install_back(self) -> None:
+        self.fail_start = True
+        with self.assertRaises(SystemOptimizationApplyError):
+            self.apply()
+        for path in (self.SERVICE.UNIT_FILE, PROGRAM):
+            self.assertFalse(self.host(path).exists(), path)
+
+
+def nginx_location(name: str) -> list[str]:
+    """A location's lines in the package's nginx block, without comments."""
+    block = remote_screen.NGINX_BLOCK
+    start = block.index(f"    location {name} {{\n")
+    return [line.strip() for line in block[start:block.index("\n    }\n", start)].splitlines()[1:]
+            if not line.strip().startswith("#")]
+
+
+class FilamentsServiceTests(ServiceUnitCase, unittest.TestCase):
+    """The filament library's service (openspec/changes/add-valve-oil-filament-library, design "Contract")."""
+
+    OPERATIONS = (vo_services.OPERATION, filaments_service.UNIT_OPERATION)
+    SERVICE = filaments_service
 
     def test_the_install_restarts_the_service_for_the_library_it_changed(self) -> None:
         # It reads the database and writes the touchscreen's copy when it starts, so the shipped filaments an install
@@ -765,23 +799,6 @@ class FilamentsServiceTests(unittest.TestCase):
         self.assertEqual(self.started(), [filaments_service.UNIT])
         self.assertTrue(self.host(filaments_service.UNIT_FILE).exists())
 
-    def test_a_unit_an_operator_wrote_is_kept(self) -> None:
-        mine = "[Service]\nExecStart=/bin/true\n"
-        self.host(filaments_service.UNIT_FILE).parent.mkdir(parents=True, exist_ok=True)
-        self.host(filaments_service.UNIT_FILE).write_text(mine)
-        output = self.apply()
-        self.assertIn(f"Existing {filaments_service.UNIT_FILE} is unrecognized and was preserved.", output)
-        self.assertEqual(self.host(filaments_service.UNIT_FILE).read_text(), mine)
-        self.uninstall()
-        self.assertEqual(self.host(filaments_service.UNIT_FILE).read_text(), mine)
-
-    def test_a_service_that_doesnt_start_takes_the_install_back(self) -> None:
-        self.fail_start = True
-        with self.assertRaises(SystemOptimizationApplyError):
-            self.apply()
-        for path in (filaments_service.UNIT_FILE, PROGRAM):
-            self.assertFalse(self.host(path).exists(), path)
-
     def test_the_service_runs_as_qidi_and_writes_only_the_library_folder(self) -> None:
         unit = filaments_service.UNIT_CONTENT
         for line in ("User=qidi", "ProtectSystem=strict", "ProtectHome=read-only", "NoNewPrivileges=yes",
@@ -791,18 +808,42 @@ class FilamentsServiceTests(unittest.TestCase):
         self.assertIn(filaments_service.UNIT, vo_services.UNITS)
 
     def test_nginx_authorizes_the_library_as_it_does_the_add_ons(self) -> None:
-        def location(name: str) -> list[str]:
-            block = remote_screen.NGINX_BLOCK
-            start = block.index(f"    location {name} {{\n")
-            return [line.strip() for line in block[start:block.index("\n    }\n", start)].splitlines()[1:]
-                    if not line.strip().startswith("#")]
-
-        addons, filaments = location("/vo-addons/"), location("/vo-filaments/")
+        addons, filaments = nginx_location("/vo-addons/"), nginx_location("/vo-filaments/")
         self.assertEqual(filaments[0], "auth_request /vo-filaments-auth;")
         self.assertEqual(filaments[1], f"proxy_pass http://127.0.0.1:{filaments_service.LISTEN_PORT}/;")
         self.assertIn("client_max_body_size 64k;", filaments)
-        self.assertEqual(location("= /vo-filaments-auth"), location("= /vo-addons-auth"))
+        self.assertEqual(nginx_location("= /vo-filaments-auth"), nginx_location("= /vo-addons-auth"))
         self.assertEqual(addons[0], "auth_request /vo-addons-auth;")
+
+
+class NotifyServiceTests(ServiceUnitCase, unittest.TestCase):
+    """The notifications service (openspec/specs/valve-oil-system, "The printer sends notifications")."""
+
+    OPERATIONS = (vo_services.OPERATION, notify_service.UNIT_OPERATION)
+    SERVICE = notify_service
+
+    def test_the_unit_runs_as_qidi_and_nginx_authorizes_it(self) -> None:
+        unit = notify_service.UNIT_CONTENT
+        for line in ("User=qidi", "ProtectSystem=strict", "NoNewPrivileges=yes", "ReadWritePaths=/home/qidi",
+                     "Nice=19", "CPUAffinity=0"):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertIn(f"\nExecStart={PROGRAM} notify\n", unit)
+        self.assertIn(notify_service.UNIT, vo_services.UNITS)
+        notify = nginx_location("/vo-notify/")
+        self.assertEqual(notify[0], "auth_request /vo-notify-auth;")
+        self.assertEqual(notify[1], f"proxy_pass http://127.0.0.1:{notify_service.LISTEN_PORT}/;")
+        self.assertEqual(nginx_location("= /vo-notify-auth"), nginx_location("= /vo-addons-auth"))
+
+    def test_uninstall_removes_the_cache_and_keeps_the_destinations(self) -> None:
+        cache = self.paths.printer_data_root.parent / notify_service.CACHE
+        (cache / "apprise-1").mkdir(parents=True)
+        destinations = self.paths.printer_data_root / "valve_oil/notifications.json"
+        destinations.parent.mkdir(exist_ok=True)
+        destinations.write_text("{}")
+        notify_service.remove_cache(self.paths)
+        self.assertFalse(cache.exists())
+        self.assertTrue(destinations.exists())
+        notify_service.remove_cache(self.paths)
 
 
 if __name__ == "__main__":

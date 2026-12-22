@@ -79,6 +79,10 @@
       "label": "Timelapse",
       "sub": "Camera, parking, render"
     },
+    "notifications": {
+      "label": "Notifications",
+      "sub": "Messages about prints"
+    },
     "addons": {
       "label": "Add-ons",
       "sub": "Remote access and networking"
@@ -299,6 +303,39 @@
     "updates": "Valve Oil updates",
     "github": "Valve Oil on GitHub",
     "open_fluidd": "Open Fluidd"
+  },
+  "notifications": {
+    "title": "Notifications",
+    "add": "Add service",
+    "empty": "Add a service, such as ntfy, Discord, or Telegram, to get messages about your prints.",
+    "choose": "Choose a service",
+    "change": "Change",
+    "guide": "How to set it up",
+    "by_link": "Link",
+    "by_details": "Details",
+    "link_from": "Link from {{service}}",
+    "apprise_address": "Apprise address",
+    "optional": "Optional",
+    "encrypted": "Encrypted connection",
+    "events": "Notify me when",
+    "photo": "Send a camera photo",
+    "test": "Send test",
+    "test_sent": "Test sent to {{name}}",
+    "last_failed": "The last message failed. {{error}}",
+    "remove_confirm": "{{service}} gets no more messages from this printer.",
+    "fields_missing": "Still needed: {{fields}}",
+    "fields_apart": "These fields don't go together. Clear the ones you don't use.",
+    "address_missing": "Enter the address.",
+    "name_missing": "Enter a name.",
+    "no_answer": "The notification service on the printer didn't answer.",
+    "event": {
+      "attention": "The print needs you",
+      "finished": "The print finished",
+      "failed": "The print failed or Klipper stopped",
+      "started": "The print started",
+      "cancelled": "The print was cancelled",
+      "resumed": "The print resumed"
+    }
   },
   "addons": {
     "title": "Add-ons",

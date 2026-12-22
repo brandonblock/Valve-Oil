@@ -1,6 +1,7 @@
 # Changelog
 
 ## 26.12.23.1
+- The printer can send you notifications when a print finishes, fails, or pauses and needs you, and why. Pick ntfy, Discord, Telegram, Pushover, email, Home Assistant, or any other service Apprise knows in Valve Oil UI under **Settings → Notifications**, choose the events for each, and add a camera photo if you like. See [Notifications](docs/notifications.md).
 - The toolhead board (THR) now runs firmware Valve Oil builds from Klipper's source, `open-valve-oil.2`, the same on every printer, in place of a patched copy of QIDI's. An update flashes it by itself, with Klipper and the touchscreen stopped for about a minute, so keep the printer powered on. If your THR already had Valve Oil's firmware, your input shaper calibration stays valid. Z homing now stops with `WEIGHT sensor error` when the load cell under the nozzle stops giving usable readings, where it used to go on moving toward the bed. See [Toolhead board firmware](docs/firmware.md#toolhead-board-firmware).
 - If a THR doesn't answer after its firmware was flashed, turning the printer off and on now puts QIDI's THR firmware back, and the installer says so. Before, only a flash that stopped partway was finished that way, and a board with firmware that never answered needed a programmer. See [If a THR flash is interrupted](docs/firmware.md#if-a-thr-flash-is-interrupted).
 - A THR on an earlier Valve Oil firmware can now be updated or put back to QIDI's when no copy of QIDI's THR firmware is left on the printer.

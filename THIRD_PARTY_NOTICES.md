@@ -313,6 +313,10 @@ Tailscale is not carried in release bundles. When the operator installs the Tail
 
 ZeroTier is not carried in release bundles either. When the operator installs the ZeroTier add-on, the printer downloads ZeroTier's own unmodified Debian 11 package for arm64 from <https://download.zerotier.com>, pinned by sha256 under `addons:`, and keeps only its `zerotier-one` program. ZeroTier's agent is licensed under the Mozilla Public License 2.0, and the other components in ZeroTier's build under the ZeroTier Source-Available License for Non-Commercial Use; its source and both licences are at <https://github.com/zerotier/ZeroTierOne>.
 
+## Apprise in release bundles
+
+Release bundles carry unmodified Python wheels from PyPI of [Apprise](https://github.com/caronc/apprise), licensed under the BSD 2-Clause License, and of the packages it needs, pinned under `system_optimizations.apprise` in [`installer/package.yaml`](installer/package.yaml). The bundle builder downloads them; they are not part of this repository. Each wheel carries its own license in its `.dist-info` directory.
+
 ## Montserrat
 
 - Source: <https://github.com/google/fonts/tree/main/ofl/montserrat> (`Montserrat[wght].ttf` at commit `76fca9fd0bb4ea46583f92e978660f3984ab9442`, font version 9.000), from <https://github.com/JulietaUla/Montserrat>
