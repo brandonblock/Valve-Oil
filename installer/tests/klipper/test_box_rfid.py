@@ -1656,6 +1656,28 @@ class BoxRfidTests(unittest.TestCase):
             self.assertLessEqual(len(area), 0x3E * 8, name)
             self.assertEqual(database.match(box_rfid.decode_openspool(area))[1], value["filament_id"], name)
 
+    def test_every_snapmaker_type_and_subtype_sets_a_snapmaker_filament(self):
+        """A Snapmaker tag names its filament by type and subtype, and a lookup that missed would fall back to
+        another brand's, so each pair the protocol defines finds a Snapmaker filament Valve Oil ships: the one of
+        that name, or the brand's plain one of the type."""
+        library = json.loads((Path(__file__).parents[3] / "installer/filaments/library.json").read_text())
+        entries = {f["name"]: f["entry"] for f in library["filaments"]}
+        database = box_rfid.FilamentDatabase(types.SimpleNamespace(
+            lookup_object=lambda name, default=None: Library(entries)), str(self.database), box_rfid.CATALOG)
+        snapmaker = {name: value["filament_id"] for name, value in entries.items()
+                     if value["filament_vendor"] == "Snapmaker"}
+        for main, kind in box_rfid.SNAPMAKER_TYPES.items():
+            for code, subtype in sorted(box_rfid.SNAPMAKER_SUBTYPES.items()) + [(0, None)]:
+                # Block 4: protocol version 1, the MAIN type, the subtype, tray 0, and one color.
+                header = bytes.fromhex("0100%02x00%02x0000000100" % (main, code)).ljust(16, b"\0")
+                decoded = box_rfid.decode_snapmaker({**SNAPMAKER_BLOCKS, 4: header})
+                name, filament_id = database.match(decoded)
+                named = "Snapmaker %s" % decoded.material
+                expected = named if named in snapmaker else "Snapmaker %s" % kind
+                with self.subTest("%s %s" % (kind, subtype)):
+                    self.assertEqual(decoded.kind, kind)
+                    self.assertEqual((name, filament_id), (expected, snapmaker[expected]))
+
 
 def fips197_aes128_ecb(key, data, decrypt=False):
     """AES-128-ECB straight from FIPS-197, multiplying in GF(2^8) bit by bit."""
