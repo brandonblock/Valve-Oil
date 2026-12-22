@@ -1,6 +1,7 @@
 # Changelog
 
 ## 26.12.22.1
+- Uninstalling now puts back QIDI's `BED_MESH_CALIBRATE` macro, or your own edited copy, after a power cut during an earlier install or update. On 26.12.21.1, if the power went out just after the installer replaced the macro, the next install took it for one you had removed, and uninstalling left the printer without it.
 - An update no longer starts during a calibration. The installer only checked for a print and for heaters, so an automatic update could restart Klipper partway through phase correction, chopper tuning, or an input shaper calibration, which run with the heaters off. An install, update, or uninstall now doesn't start while Klipper is running any command, and a calibration doesn't start while one of them runs. An automatic update tries again at the next check. See [Automatic updates](docs/install.md#automatic-updates).
 
 ## 26.12.21.1

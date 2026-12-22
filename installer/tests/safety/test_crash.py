@@ -237,6 +237,13 @@ class CounterexampleTests(_CounterexampleCuts):
                     if step.kind == "rename" and step.paths[-1] == "/home/qidi/printer_data/config/vo_state.yaml")
         self._holds(saved, ("S1.5", "S1.6"))
 
+    def test_a_section_replaced_whatever_it_holds_is_known_to_the_install_after_a_cut(self):
+        # The install after the cut found QIDI's BED_MESH_CALIBRATE gone, took it for one the operator had removed, and
+        # uninstall left bed_mesh.cfg without it.
+        deleted = self._index(lambda step: step.kind == "rename" and step.paths[-1]
+                              == "/home/qidi/printer_data/config/klipper-macros-qd/bed_mesh.cfg")
+        self._holds(self._index(lambda step: step.kind != "flush", deleted + 1), ("S1.4", "S1.6"))
+
     def test_a_staged_file_a_failed_rm_left_is_removed(self):
         # `rm -f` of a guarded patch's staged copy failed, and neither the install nor uninstall removed what it left.
         for path in ("/usr/local/lib/valve-oil/vo-services.vo-", "/etc/ssh/sshd_config.d/vo-limits.conf.vo-"):

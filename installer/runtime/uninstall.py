@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .addons_cli import maybe_remove_addons
 from . import boot_logo, box_config, camera, filament_database, filament_library, klipper_cfg, klipper_tree, messages, patches, saved_calibration, touchscreen
-from .legacy_manual_install import install_started_path
+from .legacy_manual_install import clear_install_started, install_started_path, replaced_sections_path
 from .auto_update import (
     auto_updates_configured,
     enrollment_path,
@@ -204,9 +204,8 @@ def run_uninstall(
             )
         if pending_saved_variables_marker.exists() and not dry_run:
             atomic_delete(pending_saved_variables_marker)
-        if install_started_path(paths).exists() and not dry_run:
-            atomic_delete(install_started_path(paths))
         if not dry_run:
+            clear_install_started(paths)
             # An earlier release's uninstall removed only the state's YAML copy.
             remove_stale_record(state_path)
             _remove_update_check(paths=paths, reporter=reporter, input_stream=input_stream, environ=env, run=run)
@@ -832,7 +831,8 @@ def _remove_records(paths: RuntimePaths, *, journal: RollbackJournal | None) -> 
     """The kept record of the host changes, once they are undone and the installed state is gone, and the markers an
     install left."""
     remove_system_ledger_copy(paths)
-    for marker in (saved_variable_verify_marker_path(paths), install_started_path(paths)):
+    for marker in (saved_variable_verify_marker_path(paths), install_started_path(paths),
+                   replaced_sections_path(paths)):
         if marker.exists():
             if journal is not None:
                 journal.note_write()
