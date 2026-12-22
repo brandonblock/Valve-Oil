@@ -152,6 +152,8 @@ class Board:
         self.messages, self.parser, self.seq, self.idle_clock = [], msgproto.MessageParser(), 0, 0
         self.reset_request = None
         self.writes: list[tuple[int, int]] = []  # Peripheral registers
+        self.voltage = lambda channel, conversion: 0  # What the converter finds, by channel and conversion number
+        self.conversions = 0
         uc = self.uc = unicorn.Uc(unicorn.UC_ARCH_ARM, unicorn.UC_MODE_THUMB | unicorn.UC_MODE_MCLASS)
         uc.mem_map(0x08000000, 0x20000)
         uc.mem_write(APP_BASE, image)
@@ -232,6 +234,8 @@ class Board:
         elif address == USART1 + 4:
             self.tx.append(value & 0xFF)
         elif address == ADC1 + 8 and value & (1 << 22):
+            self.write(ADC1 + 0x4C, self.voltage(self.read(ADC1 + 0x34) & 0x1F, self.conversions))
+            self.conversions += 1
             self.write(ADC1, 0x12)  # And a conversion
         elif address == SYSTICK + 8:
             load = self.read(SYSTICK + 4) & 0xFFFFFF
@@ -552,22 +556,61 @@ class Checks:
         require(stock == ours, f"QIDI's image gave {stock} and this one {ours}")
         return "PB15 stays a plain output, and SPI2 is set up as QIDI's image does"
 
-    def check_5_thermistor(self) -> str:
-        """The Smart 5 reads its hotend thermistor on PA4 with the chip's own converter."""
+    def analog(self, image: bytes, pin: str, voltage) -> Board:
+        """A board that has started reading a pin as Klipper does, with the Smart 5's hotend limits (0 to 315 C)."""
+        board = Board(image, Chip())
+        board.voltage = voltage
+        board.connect()
+        board.configure(f"config_analog_in oid=2 pin={pin}")
+        board.send(f"query_analog_in oid=2 clock={board.clock + 20 * MS} sample_ticks={MS} sample_count=8"
+                   f" rest_ticks={300 * MS} min_value=640 max_value=32240 range_check_count=4")
+        return board
+
+    def check_5_chip_temperature(self) -> str:
+        """The converter's only use on a printer with a thermocouple hotend."""
         def used(image):
-            board = Board(image, Chip())
-            board.connect()
-            board.configure("config_analog_in oid=2 pin=PA4")
-            start = board.clock + 20 * MS
-            board.send(f"query_analog_in oid=2 clock={start} sample_ticks=72000 sample_count=8 rest_ticks=21600000"
-                       " min_value=0 max_value=65535 range_check_count=0")
-            board.run(60 * MS)
-            board.collect()
-            require(any(m["#name"] == "analog_in_state" for m in board.messages), "No analog reading arrived")
-            return [write for write in board.writes if ADC1 <= write[0] < ADC1 + 0x400]
+            board = self.analog(image, "ADC_TEMPERATURE", lambda channel, conversion: 1746 + 200 * (conversion == 3))
+            board.run(400 * MS)
+            finish(board, image is self.image)
+            return ([m["value"] for m in board.messages if m["#name"] == "analog_in_state"],
+                    [write for write in board.writes if ADC1 <= write[0] < ADC1 + 0x400])
         stock, ours = self.both(used)
-        require(stock == ours, f"QIDI's image wrote {stock} and this one {ours}")
-        return f"both write the same {len(ours)} values to the converter"
+        require(ours[0] == [8 * 1746 + 200, 8 * 1746], f"The readings are {ours[0]}")
+        require(stock == ours, f"QIDI's image gave {stock} and this one {ours}")
+        return f"the same readings, and the same {len(ours[1])} writes to the converter, as QIDI's image"
+
+    def check_5_thermistor(self) -> str:
+        """The Smart 5 reads its hotend thermistor on PA4, where about 0.6% of conversions hit a spike of up to 290
+        counts either way."""
+        spikes = {1: 290, 3: -290, 8: 120, 23: -290, 24: 290, 40: -40}
+
+        def readings(image):
+            board = self.analog(image, "PA4", lambda channel, conversion: 3500 + spikes.get(conversion, 0))
+            board.run(1000 * MS)
+            finish(board, image is self.image)
+            return [m["value"] - 8 * 3500 for m in board.messages if m["#name"] == "analog_in_state"]
+        stock, ours = self.both(readings)
+        require(any(stock), "The spikes didn't reach QIDI's image, so this shows nothing")
+        require(len(ours) == len(stock) and not any(ours), f"Spikes moved the readings by {ours}")
+        return f"{len(ours)} readings with spikes are exact, and QIDI's image is off by up to {max(map(abs, stock))}"
+
+    def check_5_thermistor_fault(self) -> str:
+        """A shorted or open thermistor shuts the board down at the fourth reading, as with QIDI's image."""
+        notes = []
+        for name, level in (("shorted", 0), ("open", 4095)):
+            def stopped(image, level=level):
+                board = self.analog(image, "PA4", lambda channel, conversion: 3500)
+                board.run(100 * MS)
+                fault = board.clock
+                board.voltage = lambda channel, conversion: level
+                while board.shutdown_reason() is None:
+                    require(board.clock - fault < 2000 * MS, f"{name}: the board kept going")
+                    board.run(MS // 20)
+                return (board.clock - fault) / MS
+            stock, ours = self.both(stopped)
+            require(ours - stock < 0.5, f"{name}: {ours:.2f} ms to shut down, and QIDI's image takes {stock:.2f}")
+            notes.append(f"{name} in {ours:.2f} ms (QIDI's {stock:.2f})")
+        return ", ".join(notes)
 
     def check_6_readings(self) -> str:
         def replies(image):
