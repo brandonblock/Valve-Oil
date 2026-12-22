@@ -84,6 +84,10 @@
       "title": "Un moteur a sauté des pas",
       "body": "La tête n’est peut-être plus à sa position. Reprendre refait d’abord l’origine de X et Y."
     },
+    "z_offset": {
+      "title": "L’offset Z n’a pas pu être mesuré",
+      "body": "La console dit pourquoi. Reprendre imprime avec l’offset Z enregistré, vérifiez-le d’abord. Pour mesurer à nouveau, annulez et relancez."
+    },
     "paused_by_print": {
       "title": "L’impression s’est mise en pause",
       "body": "Le fichier d’impression ou une macro l’a mise en pause, comme pour un changement de filament. Reprenez quand vous êtes prêt."

@@ -109,10 +109,16 @@ pub fn measure_z_offset(p: &Printer) -> bool {
     switch(p, MEASURE_Z_OFFSET, false)
 }
 
-/// Valve Oil's Z offset measurement, whose row shows only with it.
+/// Whether print start pauses when it can't measure the Z offset: on unless saved off.
+pub fn measure_z_offset_pause(p: &Printer) -> bool {
+    switch(p, "vo_measure_z_offset_pause", true)
+}
+
+/// Valve Oil's Z offset measurement, whose card shows only with it.
 const MEASURE_Z_OFFSET: &str = "vo_measure_z_offset";
 const MEASURE_Z_OFFSET_TITLE: &str = "Measure Z offset before each print";
 const MEASURE_Z_OFFSET_SUB: &str = "Needs Valve Oil's start G-code in your slicer.";
+const MEASURE_Z_OFFSET_PAUSE_TITLE: &str = "Pause if the Z offset can't be measured";
 
 const FINISH_LIGHT_TITLE: &str = "Breathe the RGB light when a print finishes";
 
@@ -651,7 +657,7 @@ fn card_heights(ui: &Ui<Action>, s: &State, quiet: Option<[u32; 2]>) -> Vec<f32>
         cards.push(mesh_card_height(ui, &grid));
     }
     if s.printer.has(MEASURE_Z_OFFSET) {
-        cards.push(ROW);
+        cards.push(2.0 * ROW);
     }
     if polar_cooler_row(&s.printer) {
         cards.push(ROW);
@@ -715,12 +721,21 @@ fn draw_rows(ui: &mut Ui<Action>, s: &State, top: f32, quiet: Option<[u32; 2]>) 
     }
 
     if s.printer.has(MEASURE_Z_OFFSET) {
-        let card = Rect::new(c.x, y, c.w, ROW);
-        widgets::card(ui, card);
-        let r = row(ui, card, MEASURE_Z_OFFSET_TITLE, Some(ui.tr(MEASURE_Z_OFFSET_SUB)), true);
         let on = measure_z_offset(&s.printer);
+        let card = Rect::new(c.x, y, c.w, 2.0 * ROW);
+        widgets::card(ui, card);
+        let at = Rect::new(c.x, y, c.w, ROW);
+        let r = row(ui, at, MEASURE_Z_OFFSET_TITLE, Some(ui.tr(MEASURE_Z_OFFSET_SUB)), true);
         let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
-        toggle::toggle(ui, tx, ty, on, card, Action::Settings(Act::MeasureZOffset(!on)), ready);
+        toggle::toggle(ui, tx, ty, on, at, Action::Settings(Act::MeasureZOffset(!on)), ready);
+        let at = Rect::new(c.x, y + ROW, c.w, ROW);
+        let r = row(ui, at, MEASURE_Z_OFFSET_PAUSE_TITLE, None, false);
+        let pause = measure_z_offset_pause(&s.printer);
+        let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
+        toggle::toggle(ui, tx, ty, pause, at, Action::Settings(Act::MeasureZOffsetPause(!pause)), ready);
+        if !on {
+            dim_rows(ui, card, at.y);
+        }
         y = card.bottom() + GAP;
     }
 
@@ -1000,6 +1015,7 @@ mod tests {
             }
             expected.push(Action::Settings(Act::MeshReset(Field::Count)));
             expected.push(Action::Settings(Act::MeasureZOffset(true)));
+            expected.push(Action::Settings(Act::MeasureZOffsetPause(false)));
             expected.push(Action::Settings(Act::PolarCoolerAttached(false)));
             expected.extend(RunoutMode::ALL.map(|m| Action::Settings(Act::BoxRunout(m))));
             expected.extend([

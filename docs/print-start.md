@@ -267,16 +267,24 @@ At the end of a print, finished or cancelled, the printer saves your Z offset wi
 
 The printer can measure the Z offset itself at the start of each print. It prints an 80 mm test line in front of the prime line, lets the nozzle cool and wipes it, then measures the line's height with the nozzle's load cell. The print then uses the offset that puts the nozzle at the height your slicer asks for. It's off by default, because each start takes about 3 minutes longer.
 
-1. Set the slicer to the nozzle size that's fitted. The test line is different for 0.2, 0.4, 0.6, and 0.8 mm nozzles, and other sizes use the saved Z offset. Only the 0.4 mm one has been checked on a printer, so with the others watch the first layer and adjust it if you need to.
+1. Set the slicer to the nozzle size that's fitted. The test line is different for 0.2, 0.4, 0.6, and 0.8 mm nozzles, and there is none for other sizes. Only the 0.4 mm one has been checked on a printer, so with the others watch the first layer and adjust it if you need to.
 2. Turn on **Measure Z offset before each print** in Settings → Printer in Valve Oil UI or on the VO screen, or run:
 
 ```gcode
 SAVE_VARIABLE VARIABLE=vo_measure_z_offset VALUE=1
 ```
 
-It works with Valve Oil's [start G-code](install.md#slicer-start-g-code), including in files you've already sliced. Files sliced with QIDI's use the saved Z offset.
+It works with Valve Oil's [start G-code](install.md#slicer-start-g-code), including in files you've already sliced. Files sliced with QIDI's aren't measured and don't pause. They use the saved Z offset.
 
-The console shows the offset the print uses. If the measurement can't be trusted, such as when the line didn't stick, or there's no room for the line on the plate, the print goes on with your saved Z offset and the console says why. The same happens when the result is more than 0.1 mm from your saved Z offset, so set that by eye first.
+The console shows the offset the print uses.
+
+If the measurement fails, the print pauses before the prime line with the nozzle off, and the console says why. The line may not have stuck, there may be no room for it on the plate, or the result may be more than 0.1 mm from your saved Z offset, so set that by eye first. **Resume** prints with your saved Z offset, including any change you make to it during the pause. To measure again, cancel, clear the plate, and start the print again.
+
+To have the print go on with your saved Z offset instead of pausing, turn off **Pause if the Z offset can't be measured** under the setting, or run:
+
+```gcode
+SAVE_VARIABLE VARIABLE=vo_measure_z_offset_pause VALUE=0
+```
 
 If you'd like the first layer closer or higher, adjust the Z offset during a measured print as usual. That adjustment is added to every later measurement. Your saved Z offset doesn't change, and prints use it again when you turn the setting off.
 

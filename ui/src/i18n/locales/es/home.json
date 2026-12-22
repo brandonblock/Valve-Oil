@@ -84,6 +84,10 @@
       "title": "Un motor se saltó pasos",
       "body": "Puede que el cabezal no esté en su posición. Reanudar hace home en X e Y primero."
     },
+    "z_offset": {
+      "title": "No se pudo medir el offset Z",
+      "body": "La consola dice por qué. Reanudar imprime con el offset Z guardado, así que revísalo antes. Para medir de nuevo, cancela y vuelve a empezar."
+    },
     "paused_by_print": {
       "title": "La impresión se pausó sola",
       "body": "El archivo de impresión o una macro la pausó, como para un cambio de filamento. Reanuda cuando estés listo."

@@ -20,7 +20,9 @@ ERROR = .045
 PLATE = .06
 ON = {"vo_measure_z_offset": 1, "z_offset": SAVED}
 MEASURED = re.compile(r"Z offset measured: (-?[\d.]+) mm \(saved: (-?[\d.]+) mm\)")
-REASON = re.compile(r"Z offset not measured: (.*)\. Printing with the saved 0\.025 mm\.")
+REASON = re.compile(r"Z offset not measured: (.*)\. (Printing with the saved 0\.025 mm\.|The print is paused\. Resume to "
+                    r"print with the saved 0\.025 mm, or cancel the print\.)")
+UNMEASURED = "gcode_macro _VO_START_UNMEASURED"
 
 
 def lay_line(printer, thickness=lambda z: z - ERROR):
@@ -69,6 +71,22 @@ class MeasuredPrint(checks.FlowTestCase):
 
     def offset(self, printer):
         return printer.status("gcode_move")["homing_origin"].z
+
+    def assert_paused_unmeasured(self, printer, reason=""):
+        """Print start stopped before the prime line, with the nozzle off and the bed still hot, and says why."""
+        self.assertEqual(printer.status("print_stats")["state"], "paused")
+        self.assertFalse(printer.is_shutdown())
+        self.assertEqual(printer.status(UNMEASURED)["pending"], 1)
+        self.assertEqual(printer.status("extruder")["target"], 0.)
+        self.assertGreater(printer.status("heater_bed")["target"], 0.)
+        self.assertNotIn("_VO_PRIME_RETRACT", [command.name for command in printer.trace])
+        self.assertAlmostEqual(self.offset(printer), SAVED)
+        shown = REASON.search("\n".join(printer.responses.lines))
+        self.assertIsNotNone(shown, printer.responses.lines[-20:])
+        self.assertIn(reason, shown.group(1))
+        self.assertTrue(shown.group(2).startswith("The print is paused"))
+        printer.reactor.advance(printer.reactor.monotonic() + 2.)
+        self.assertEqual(printer.status("vo_load_alert")["pause"]["reason"], "z_offset")
 
 
 class SpotTests(checks.FlowTestCase):
@@ -254,6 +272,9 @@ class StartTests(MeasuredPrint):
                         return surface(x, y)
                     probe.surface = touch
                     printer.print_file(self.job("orca", printer, nozzle=nozzle))
+                    if name == "not measured":
+                        self.assert_paused_unmeasured(printer)
+                        printer.command("RESUME")
                     checks.assert_no_errors(self, printer)
                     stages, current = shown[0]
                     self.assertEqual(current, "prime")
@@ -275,15 +296,28 @@ class StartTests(MeasuredPrint):
 
 
 class UntrustedTests(MeasuredPrint):
-    def assert_prints_with_the_saved_offset(self, printer, reason):
+    def assert_prints_with_the_saved_offset(self, printer, offset=SAVED):
         self.assertEqual(printer.status("print_stats")["state"], "complete")
         self.assertFalse(printer.is_shutdown())
-        self.assertAlmostEqual(self.offset(printer), SAVED)
-        shown = REASON.search("\n".join(printer.responses.lines))
-        self.assertIsNotNone(shown, printer.responses.lines[-20:])
-        self.assertIn(reason, shown.group(1))
+        self.assertEqual(printer.status(UNMEASURED)["pending"], 0)
+        self.assertAlmostEqual(self.offset(printer), offset)
+        # A print over the whole plate has its prime line elsewhere.
+        self.assertLessEqual([command.name for command in printer.trace].count("_VO_PRIME_LINE_START"), 1)
+        self.assertEqual([command.name for command in printer.trace].count("_VO_PRIME_RETRACT"), 1)
         self.assertEqual(printer.status("extruder")["target"], slicer.Filament().temperature)
         checks.assert_rear_moves_around_the_chute(self, printer)
+
+    def assert_pauses_then_prints_with_the_saved_offset(self, printer, reason):
+        self.assert_paused_unmeasured(printer, reason)
+        printer.command("RESUME")
+        self.assert_prints_with_the_saved_offset(printer)
+
+    def unmeasured(self, printer_id, **variables):
+        """A print whose test line never stuck."""
+        printer = self.printer(printer_id, **variables)
+        lay_line(printer, lambda z: 0.)
+        printer.print_file(self.job("orca", printer))
+        return printer
 
     def test_a_line_it_cant_trust_leaves_the_saved_offset(self):
         lines = (("no line", lambda z: 0., "follow the height"),
@@ -296,7 +330,7 @@ class UntrustedTests(MeasuredPrint):
                     lay_line(printer, thickness)
                     printer.print_file(self.job("orca", printer))
                     checks.assert_no_errors(self, printer)
-                    self.assert_prints_with_the_saved_offset(printer, reason)
+                    self.assert_pauses_then_prints_with_the_saved_offset(printer, reason)
 
     def test_a_print_it_cant_measure_leaves_the_saved_offset_without_drawing(self):
         for printer_id in PRINTERS:
@@ -314,7 +348,7 @@ class UntrustedTests(MeasuredPrint):
                     printer.print_file("\n".join(l for l in text.split("\n") if not l.startswith("EXCLUDE_OBJECT")))
                     checks.assert_no_errors(self, printer)
                     self.assertEqual(self.line_moves(printer), [])
-                    self.assert_prints_with_the_saved_offset(printer, reason)
+                    self.assert_pauses_then_prints_with_the_saved_offset(printer, reason)
 
     def test_an_error_partway_leaves_the_saved_offset_and_a_clear_nozzle(self):
         """A failed touch leaves the nozzle at the plate, and a failed wait or wipe behind the bed. The print goes on
@@ -359,10 +393,106 @@ class UntrustedTests(MeasuredPrint):
                             original(gcmd)
                         printer.gcode.register_command(command, failing)
                     printer.print_file(self.job("orca", printer))
-                    self.assert_prints_with_the_saved_offset(printer, "test failure")
+                    self.assert_pauses_then_prints_with_the_saved_offset(printer, "test failure")
                     x, y, z = after[0][:3]
                     self.assertGreaterEqual(z, 10.)
                     self.assertLessEqual(y, printer.lookup_object("gcode_macro _km_globals").variables["print_max"][1])
+
+    def test_with_the_pause_off_the_print_goes_on(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.unmeasured(printer_id, vo_measure_z_offset_pause=0)
+                checks.assert_no_errors(self, printer)
+                self.assertNotIn("PAUSE", [command.name for command in printer.trace])
+                self.assert_prints_with_the_saved_offset(printer)
+                shown = REASON.search("\n".join(printer.responses.lines))
+                self.assertTrue(shown.group(2).startswith("Printing with"))
+
+    def test_an_offset_set_during_the_pause_is_used_and_saved(self):
+        """The operator looks at the test line and sets the offset by eye, which is then the one for unmeasured
+        prints."""
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id)
+                lay_line(printer, lambda z: 0.)
+                printer.print_file(self.job("orca", printer, end=["PRINT_END"]))
+                self.assert_paused_unmeasured(printer)
+                printer.operator("SET_GCODE_OFFSET Z_ADJUST=0.03 MOVE=0")
+                printer.command("RESUME")
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertAlmostEqual(printer.variables()["z_offset"], SAVED + .03)
+                self.assertNotIn("vo_measured_z_offset_adjustment", printer.variables())
+
+    def test_a_cancel_during_the_pause_ends_it(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.unmeasured(printer_id)
+                printer.command("CANCEL_PRINT")
+                self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+                self.assertEqual(printer.status(UNMEASURED)["pending"], 0)
+                self.assertEqual(printer.status("heater_bed")["target"], 0.)
+                self.assertEqual(printer.variables()["z_offset"], SAVED)
+
+    def test_qidis_resume_commands_continue_the_start_too(self):
+        """QIDI's own resume purges at the chute and goes back to where the pause was."""
+        for printer_id in PRINTERS:
+            for command in ("RESUME_PRINT", "TRY_RESUME_PRINT"):
+                with self.subTest(printer=printer_id, command=command):
+                    printer = self.unmeasured(printer_id)
+                    printer.command(command)
+                    self.assert_prints_with_the_saved_offset(printer)
+
+    def test_a_resume_without_filament_waits_for_it(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.unmeasured(printer_id)
+                printer.set_filament_detected(False)
+                printer.command("RESUME")
+                self.assert_paused_unmeasured(printer)
+                printer.set_filament_detected(True)
+                printer.command("RESUME")
+                self.assert_prints_with_the_saved_offset(printer)
+
+    def test_a_nozzle_jogged_to_the_plate_is_lifted_before_it_travels(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.unmeasured(printer_id)
+                printer.command("G90\nG1 Z0.1 F600")
+                before = len(printer.toolhead.moves)
+                printer.command("RESUME")
+                self.assert_prints_with_the_saved_offset(printer)
+                first = next(m for m in printer.toolhead.moves[before:] if m.xy_moved)
+                self.assertGreaterEqual(first.start[2], 9.9)
+
+    def test_every_way_the_filament_gets_ready_pauses(self):
+        one_slot = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
+        kept = {"vo_keep_loaded_between_prints": 1, "retained_tool_ready": 1, "retained_slot": "slot0",
+                "slot_sync": "slot0", "filament_slot0": "QFA94", "retained_filament_id": "QFA94",
+                "vendor_slot0": 1, "retained_vendor_id": 1}
+        for printer_id in PRINTERS:
+            for name, variables in (("Box load", {}), ("kept loaded", kept)):
+                with self.subTest(printer=printer_id, case=name):
+                    printer = self.printer(printer_id, box=one_slot, **variables)
+                    lay_line(printer, lambda z: 0.)
+                    printer.print_file(self.job("orca", printer))
+                    self.assert_pauses_then_prints_with_the_saved_offset(printer, "follow the height")
+
+    def test_a_retried_box_load_pauses_again_for_the_offset(self):
+        """The print is paused already while the retry runs, and the pause's reason changes from the Box's."""
+        box = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot16", current_tool=0,
+                   load_failure="QDE_004_006")
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id, box=box)
+                printer.set_filament_detected(False)
+                lay_line(printer, lambda z: 0.)
+                printer.print_file(self.job("orca", printer))
+                self.assertEqual(printer.status(UNMEASURED)["pending"], 0)
+                printer.reactor.advance(printer.reactor.monotonic() + 2.)
+                self.assertEqual(printer.status("vo_load_alert")["pause"]["reason"], "box_step")
+                printer.vendor.load_failure = None
+                printer.command("RESUME")
+                self.assert_pauses_then_prints_with_the_saved_offset(printer, "follow the height")
 
     def test_a_cancel_stops_before_the_next_touch(self):
         for printer_id in PRINTERS:

@@ -687,6 +687,7 @@
     "vo_bed_mesh_probe_count": "Puntos de la malla de la cama",
     "vo_measure_z_offset": "Medir el offset Z antes de cada impresión",
     "vo_measure_z_offset_sub": "Requiere el G-code de inicio de Valve Oil en tu laminador.",
+    "vo_measure_z_offset_pause": "Pausar si no se puede medir el offset Z",
     "vo_keep_loaded_between_prints": "Dejar cargado el filamento del Box al terminar",
     "vo_motors_off_minutes": "Apagar los motores en reposo",
     "vo_motors_off_minutes_sub": "Salvo con una impresión en curso o en pausa.",

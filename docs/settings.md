@@ -22,6 +22,7 @@ Set with `SAVE_VARIABLE VARIABLE=<name> VALUE=<value>`. They survive restarts an
 | [`vo_bed_mesh_max`](print-start.md#bed-mesh-area-and-probe-points) | Unset | The bed mesh's highest X and Y in mm, as `[290,290]`. Unset, the `mesh_max` in `printer.cfg` is used. Takes effect when Klipper next restarts. |
 | [`vo_bed_mesh_probe_count`](print-start.md#bed-mesh-area-and-probe-points) | Unset | Probe points along X and Y, as `[9,9]`. Unset, the `probe_count` in `printer.cfg` is used. Takes effect when Klipper next restarts. |
 | [`vo_measure_z_offset`](print-start.md#measure-the-z-offset-before-each-print) | `0` | `1` measures the Z offset with a test line before each print. |
+| [`vo_measure_z_offset_pause`](print-start.md#measure-the-z-offset-before-each-print) | `1` | `0` prints with the saved Z offset when it can't be measured, instead of pausing. |
 | [`vo_motors_off_minutes`](print-start.md#motors-off-between-prints) | `5` | Minutes with nothing running, unless a print is running or paused, before the motors turn off: `5`, `10`, `30`, or `60`. `0` leaves them on until QIDI's 12-hour idle timeout, and on the Q2, whose idle timeout leaves the motors on, until a print ends or is cancelled. |
 | [`vo_box_link_monitor`](troubleshooting.md#box-link-monitor) | `0` | `1` records Box disconnect details to `vo_box_link.log`. |
 | [`vo_homing_guard`](fixes.md#xy-homing-grinding-into-the-frame) | `1` | `0` stops the guard that checks each X and Y touch is armed before it moves and ends one grinding into the frame. Max 4 only. |

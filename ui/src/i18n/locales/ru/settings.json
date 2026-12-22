@@ -687,6 +687,7 @@
     "vo_bed_mesh_probe_count": "Точки сетки стола",
     "vo_measure_z_offset": "Измерять смещение Z перед каждой печатью",
     "vo_measure_z_offset_sub": "Нужен стартовый G-code Valve Oil в слайсере.",
+    "vo_measure_z_offset_pause": "Пауза, если смещение Z не удалось измерить",
     "vo_keep_loaded_between_prints": "Оставлять филамент Box заправленным после печати",
     "vo_motors_off_minutes": "Отключать моторы в простое",
     "vo_motors_off_minutes_sub": "Кроме печати, идущей или на паузе.",

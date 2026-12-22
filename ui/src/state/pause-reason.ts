@@ -4,7 +4,7 @@
 import type { Status } from './printer'
 import { record } from '../lib/json'
 
-const CARD_REASONS = ['external_runout', 'reload_failed', 'box_step', 'step_loss', 'paused_by_print'] as const
+const CARD_REASONS = ['external_runout', 'reload_failed', 'box_step', 'step_loss', 'z_offset', 'paused_by_print'] as const
 
 export type PauseReasonCode = (typeof CARD_REASONS)[number]
 

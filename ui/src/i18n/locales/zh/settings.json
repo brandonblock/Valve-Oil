@@ -684,6 +684,7 @@
     "vo_bed_mesh_probe_count": "热床网格探测点数",
     "vo_measure_z_offset": "每次打印前测量 Z 偏移",
     "vo_measure_z_offset_sub": "需要在切片软件中使用 Valve Oil 的起始 G-code。",
+    "vo_measure_z_offset_pause": "无法测量 Z 偏移时暂停",
     "vo_keep_loaded_between_prints": "打印结束后保持 Box 耗材加载",
     "vo_motors_off_minutes": "空闲时关闭电机",
     "vo_motors_off_minutes_sub": "打印任务运行或暂停时除外。",

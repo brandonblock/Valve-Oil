@@ -129,7 +129,7 @@ The nozzle retracts, cools to the temperature print start already probes at, and
 
 ### When a measurement is refused
 
-The print uses the saved offset and the console names the reason when:
+The measurement isn't used and the console names the reason when:
 
 - the bare points beside the line moved by more than their limit.
 - the points spread too far around their median, or the thickness doesn't follow the height asked for. This covers no line, a blob, a line that lifted, and filament too soft to measure.
@@ -140,6 +140,12 @@ The print uses the saved offset and the console names the reason when:
 - a probe, move, or heater wait fails with a command error.
 
 The module catches these errors itself, so none reach the print file. A Klipper shutdown still ends the print, as anywhere else. A cancel ends the measurement between touches. The limits start from the spreads in the printer runs, in one place in the module.
+
+### A refused measurement pauses the start
+
+An operator who has turned the measurement on stops watching first layers, so a print that quietly falls back to a bad saved offset would gouge the plate with nobody there. Print start pauses instead, unless `vo_measure_z_offset_pause` is 0. It pauses for every reason, also one that has nothing to do with the plate, such as a nozzle size without a recipe.
+
+The pause comes at the end of the filament prep, since the print file stops only after the prep's line. Everything but the prime line is done by then, so resuming heats the nozzle and prints. It uses the runtime offset as it is, so an adjustment made during the pause counts and is saved as for any unmeasured print. It doesn't measure again, because the failed line is still on the plate where the next one would go.
 
 ### The operator's adjustment is saved apart from the measurement
 
@@ -159,7 +165,7 @@ The print start command and the console command run the same code. The console c
 - [Soft filament gives way under a 140 °C nozzle at about 190 gf.] → PLA on a 50 °C bed and PETG on a 70 °C bed measured well. TPU and hotter beds haven't been measured, and the spread and slope checks are what refuses them.
 - [The low end could scrape the plate when the saved offset is far too low.] → Heights start from the plate as just probed, not from the mesh or the saved offset, and with a 0.4 mm nozzle the line stops at 0.12 mm, above the largest temperature correction QIDI applies. A 0.2 mm nozzle's scaled line would stop at 0.06 mm, below that correction at 300 °C, so it stops at 0.09 mm instead.
 - [The hotend may still be growing when the line is drawn.] → Prime before drawing. The four lines of each run, drawn one after another, showed no steady rise.
-- [A wrong offset scrapes the plate.] → The refusal rules, the limit from the saved offset, and off by default.
+- [A wrong offset scrapes the plate.] → The refusal rules, the pause when one applies, the limit from the saved offset, and off by default.
 - [Every measured start costs a heat cycle.] → Operators choose it, and logged results show whether measuring less often is enough.
 - [The test line stays on the plate next to the print.] → It is as thin as the prime line and comes off with it.
 - [Automm3AdaptivePA is under PolyForm Strict.] → No code or text comes from it.

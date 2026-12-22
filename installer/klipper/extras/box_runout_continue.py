@@ -144,7 +144,10 @@ TANGLE_PAUSE_WITHIN = 60.
 # The sub status of a plain Box runout, the one an automatic continue follows.
 BOX_RUNOUT = "box_filament_exhausted"
 WATCH_TIME = 1.0
-LOAD_RETRY = "gcode_macro _VO_START_LOAD_RETRY"
+# Print starts that RESUME continues: a failed Box load, and a Z offset that
+# couldn't be measured.
+START_PAUSES = ("gcode_macro _VO_START_LOAD_RETRY",
+                "gcode_macro _VO_START_UNMEASURED")
 # The external spool's load steps that wait for filament.
 WAIT_STEPS = ("EXT_BITE", "EXT_LOAD")
 NYLONS = ("PA", "PA6", "PA11", "PA12", "ULTRAPA", "PAHT")
@@ -963,9 +966,10 @@ class BoxRunoutContinue:
             # Print start stopped at a failed Box load. Carrying on from here
             # would print without its purge, leveling, and mesh, and leave
             # the retry to rerun them over the part at a later pause. RESUME
-            # runs the retry; VO's RESUME never sends RESUME_PRINT then.
+            # runs the retry; VO's RESUME never sends RESUME_PRINT then. The
+            # same goes for a start paused for its Z offset.
             logging.info("vo_box_runout_continue: RESUME_PRINT while print"
-                         " start's load retry is pending; running RESUME")
+                         " start is paused; running RESUME")
             self.gcode.run_script_from_command("RESUME")
             return None
         # TRY_RESUME_PRINT loads first, then calls this macro to return to
@@ -995,11 +999,11 @@ class BoxRunoutContinue:
         return result
 
     def _start_retry_pending(self):
-        retry = self.printer.lookup_object(LOAD_RETRY, None)
         resume = self.printer.lookup_object("gcode_macro RESUME", None)
-        return (self._paused() and retry is not None
-                and _truthy(getattr(retry, "variables", {}).get("pending"))
-                and not getattr(resume, "in_script", False))
+        return (self._paused() and not getattr(resume, "in_script", False)
+                and any(_truthy(getattr(
+                    self.printer.lookup_object(name, None),
+                    "variables", {}).get("pending")) for name in START_PAUSES))
 
     def cmd_VO_BOX_TANGLE_CLEAR(self, gcmd):
         number = gcmd.get_int("SLOT", minval=0, maxval=EXTERNAL_SLOT - 1)

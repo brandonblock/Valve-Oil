@@ -26,20 +26,39 @@ With `vo_measure_z_offset` on, a print with Valve Oil's start G-code SHALL measu
 - **WHEN** the setting is off, or the file was sliced with QIDI's start G-code
 - **THEN** no test line is drawn and the print uses the saved Z offset as before
 
-### Requirement: An untrusted Z offset measurement never stops a print
-A measurement that fails or can't be trusted SHALL leave the print on its saved Z offset and say why in the console. It SHALL NOT pause, cancel, or fail the print.
+### Requirement: An untrusted Z offset measurement is never used
+A measurement that fails or can't be trusted SHALL leave the print on its saved Z offset and say why in the console. It SHALL NOT cancel or fail the print.
 
 #### Scenario: Unreliable test line
 - **WHEN** the line is missing, lifted, uneven, or too soft to measure, the plate reads differently afterwards, or the result is further from the saved offset than the limit
-- **THEN** the print goes on with the saved Z offset
+- **THEN** the measurement isn't used
 
 #### Scenario: Measurement can't run
 - **WHEN** the plate has no free spot for the test line, the file doesn't say which nozzle size it was sliced for or where its first layer is, or a probe or move in the measurement fails with a command error
-- **THEN** the print goes on with the saved Z offset, and the nozzle is clear of the plate before the next move
+- **THEN** the measurement isn't used, and the nozzle is clear of the plate before the next move
 
 #### Scenario: Cancelled while measuring
 - **WHEN** the operator cancels the print during the measurement
 - **THEN** it stops before the next touch, the cancel runs as at any other point of the start, and the saved Z offset is unchanged
+
+### Requirement: Print start pauses when the Z offset can't be measured
+With `vo_measure_z_offset_pause` on, which it SHALL be until the operator turns it off, a print start whose measurement isn't used SHALL pause before the prime line, with the nozzle off and the bed at its temperature. With it off, the print SHALL go on with the saved Z offset.
+
+#### Scenario: Resumed
+- **WHEN** the operator resumes, from any client
+- **THEN** the print goes on to the prime line with the saved Z offset, and any change the operator made to it during the pause
+
+#### Scenario: Cancelled instead
+- **WHEN** the operator cancels during the pause
+- **THEN** the print ends, and a pause in the next print resumes as usual
+
+#### Scenario: No filament
+- **WHEN** the operator resumes with no filament at the toolhead
+- **THEN** the print stays paused and the console says to load filament
+
+#### Scenario: Pause turned off
+- **WHEN** the measurement fails with the pause off
+- **THEN** the print goes on without stopping, and the console says it uses the saved Z offset
 
 ### Requirement: Adjustments to a measured Z offset carry over
 A Z offset adjustment the operator makes during a measured print SHALL be added to every later measured offset, and SHALL NOT change the saved Z offset that prints use without a measurement.
@@ -64,7 +83,7 @@ A Z offset adjustment the operator makes during a measured print SHALL be added 
 - **THEN** the command says so and nothing heats or moves
 
 ### Requirement: Z offset measurement setting in both UIs
-Settings → Printer in Valve Oil UI and on the VO screen SHALL offer **Measure Z offset before each print**, saved with the same command, on printers whose Klipper has the measurement.
+Settings → Printer in Valve Oil UI and on the VO screen SHALL offer **Measure Z offset before each print** and **Pause if the Z offset can't be measured**, saved with the same commands, on printers whose Klipper has the measurement.
 
 #### Scenario: Turned on from either UI
 - **WHEN** an operator turns the setting on in one UI

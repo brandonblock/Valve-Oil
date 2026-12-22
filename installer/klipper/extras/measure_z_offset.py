@@ -25,7 +25,9 @@
 # the height asked for, which a missing line, a blob, or a clogged nozzle
 # doesn't. A measurement that fails or can't be trusted leaves the print on
 # its saved Z offset, and the console says why. Command errors are caught here
-# too, so a failed probe or move doesn't fail the print.
+# too, so a failed probe or move doesn't fail the print. Unless the saved
+# variable vo_measure_z_offset_pause is 0, print start then pauses at the end
+# of its filament prep, so nobody finds out from the first layer.
 #
 # The heights and moves are the toolhead's own, past the bed mesh, the Z
 # offset, and G92, since they're compared with probe touches, which are too.
@@ -48,10 +50,13 @@ import re
 import statistics
 
 SETTING = "vo_measure_z_offset"
+PAUSE_SETTING = "vo_measure_z_offset_pause"
+UNMEASURED_MACRO = "_VO_START_UNMEASURED"
 ADJUSTMENT = "vo_measured_z_offset_adjustment"
 OFFSET_MACRO = "_km_apply_print_offset"
 STATE = "vo_measure_z_offset"
 TRUE_WORDS = ("1", "true", "yes", "on")
+FALSE_WORDS = ("0", "false", "no", "off")
 
 # How each nozzle size draws the line: its width, its first and last height,
 # and the speed, in mm and mm/s. Thickness depends on all of them, so they
@@ -383,6 +388,10 @@ class MeasureZOffset:
         macro = self.printer.lookup_object("gcode_macro " + name, None)
         return getattr(macro, "variables", {}).get(variable, default)
 
+    def _on(self, name, default):
+        value = str(self._variables().get(name)).strip().lower()
+        return value in TRUE_WORDS or (default and value not in FALSE_WORDS)
+
     def _saved(self, name):
         try:
             return float(self._variables().get(name, 0.))
@@ -622,8 +631,7 @@ class MeasureZOffset:
 
     # ------------------------------------------------------------ commands
     def cmd_START(self, gcmd):
-        if str(self._variables().get(SETTING, 0)).strip().lower() \
-                not in TRUE_WORDS:
+        if not self._on(SETTING, False):
             return
         temperature = gcmd.get_float("TEMP", above=0.)
         self.epoch = getattr(self.gcode, "abort_epoch", None)
@@ -645,8 +653,17 @@ class MeasureZOffset:
             logging.info("vo_measure_z_offset: print cancelled")
             return
         except NotMeasured as e:
-            gcmd.respond_info("Z offset not measured: %s. Printing with the "
-                              "saved %.3f mm." % (e, saved))
+            if not self._on(PAUSE_SETTING, True):
+                gcmd.respond_info("Z offset not measured: %s. Printing with "
+                                  "the saved %.3f mm." % (e, saved))
+                return
+            self.gcode.run_script_from_command(
+                "SET_GCODE_VARIABLE MACRO=%s VARIABLE=pending VALUE=1"
+                % UNMEASURED_MACRO)
+            gcmd.respond_info(
+                "Z offset not measured: %s. The print is paused. Resume to "
+                "print with the saved %.3f mm, or cancel the print."
+                % (e, saved))
         else:
             # Before the offset, so the print's end never takes the measured
             # offset for one the operator set.

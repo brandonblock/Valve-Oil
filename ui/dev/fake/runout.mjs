@@ -17,7 +17,7 @@
 // and clears its mark. `VO_BOX_TANGLE_CLEAR SLOT=<n>` clears a slot's mark, and Load of a Tangled slot is refused.
 //
 // `VO_PAUSE_REASON REASON=<reason> [STEP=<QIDI Box step>]` pauses the print as one that paused on its own, with
-// vo_load_alert's reason (external_runout, reload_failed, box_step, step_loss, paused_by_print), for Home's pause
+// vo_load_alert's reason (external_runout, reload_failed, box_step, step_loss, z_offset, paused_by_print), for Home's pause
 // card. Resume and cancel clear it.
 const RUNOUT = { runout: false, source: '', cause: '', tool: -1, runout_slot: -1, family: '', choices: [], suggested: -1, continuing: -1, error: '' }
 const TOOL = 2

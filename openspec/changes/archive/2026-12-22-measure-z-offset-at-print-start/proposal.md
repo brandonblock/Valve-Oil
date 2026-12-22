@@ -12,7 +12,7 @@ The nozzle's load cell can measure this. The probe repeats to a 1.0 µm standard
 - It works with every nozzle size QIDI sells for these printers, each with a test line drawn to suit it.
 - The test line is separate from the prime line, which still primes the nozzle right before the print.
 - A Z adjustment made during a measured print is kept as the operator's own preference and added to every later measurement. The saved Z offset used without the measurement stays as it was, so turning the setting off prints as before.
-- A measurement that can't be trusted never stops the print. The print uses the saved Z offset, and the console says why.
+- A measurement that can't be trusted is never used. Print start pauses before the prime line and says why, and resuming prints with the saved Z offset. A second setting, on by default, turns the pause off, and the print then goes on with the saved offset by itself.
 - A console command runs the same measurement between prints and reports the result without applying it.
 - Valve Oil UI and the VO screen get the setting, and the start's stages show the measurement while it runs.
 - Nothing changes in the slicer. The print start's filament prep, which Valve Oil's start G-code already calls, runs the measurement, and Klipper reads the rest from the print file, so files already sliced are measured too.
@@ -33,7 +33,8 @@ None. The Z offset belongs to existing specs.
 
 ### Modified Capabilities
 
-- `bed-probe-and-diagnostics`: adds measuring the Z offset, when a measurement isn't used, the operator's adjustment to it, the command that reports one, and the setting in both UIs.
+- `bed-probe-and-diagnostics`: adds measuring the Z offset, when a measurement isn't used, the pause when it isn't, the operator's adjustment to it, the command that reports one, and the setting in both UIs.
+- `pause-cancel-and-resume`: a pause for the Z offset has a reason of its own.
 - `print-start`: the start's stages include the measurement.
 - `motion-and-hardware`: the offset saved at a print's end leaves the saved Z offset alone when the print's was measured.
 

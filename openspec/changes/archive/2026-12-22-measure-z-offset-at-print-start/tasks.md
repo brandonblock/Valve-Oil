@@ -14,11 +14,12 @@
 - [x] 2.2 Save the operator's adjustment on its own at the print's end, and leave `z_offset` alone, also after a power-loss resume. Update the print offset contract. Verify with tests for a finished, cancelled, and resumed print, and a print file that adjusts Z.
 - [x] 2.3 Run the measurement at each end of the filament prep, after the saved offset is applied, and read the nozzle size, the compensation, and the first layer's bounds from the print file, with no change to the slicer G-code. Update the start print contracts and generated views. Verify with `scripts/check_gcode_paths.py`, with flow tests for a Box load, kept filament, and an external spool, and with tests of the file reader.
 - [x] 2.4 Report the measurement as a start stage, with its name in both UIs. Verify with the start stage tests for a measured, a skipped, and an unmeasured start.
+- [x] 2.5 Pause at the end of the filament prep when the measurement isn't used, unless `vo_measure_z_offset_pause` is 0, and continue with the saved offset on resume. Verify with flow tests on every printer for each way the filament gets ready, QIDI's resume commands, a cancel, an adjustment during the pause, and a retried Box load.
 
 ## 3. Command and setting
 
 - [x] 3.1 Add `VO_MEASURE_Z_OFFSET`, refuse it in `print_guard.py` during a print, hold the installer lock while it runs, and turn the heaters off after it. Verify with tests for each refusal and for a failed run.
-- [x] 3.2 Add the setting to Settings → Printer in Valve Oil UI and on the VO screen, with translations. Verify with both UIs' settings tests.
+- [x] 3.2 Add the settings to Settings → Printer in Valve Oil UI and on the VO screen, with translations. Verify with both UIs' settings tests.
 
 ## 4. Docs
 

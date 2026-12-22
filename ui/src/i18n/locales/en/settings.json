@@ -684,6 +684,7 @@
     "vo_bed_mesh_probe_count": "Bed mesh probe points",
     "vo_measure_z_offset": "Measure Z offset before each print",
     "vo_measure_z_offset_sub": "Needs Valve Oil's start G-code in your slicer.",
+    "vo_measure_z_offset_pause": "Pause if the Z offset can't be measured",
     "vo_keep_loaded_between_prints": "Keep Box filament loaded after a print",
     "vo_motors_off_minutes": "Motors off when idle",
     "vo_motors_off_minutes_sub": "Unless a print is running or paused.",

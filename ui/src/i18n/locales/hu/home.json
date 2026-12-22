@@ -84,6 +84,10 @@
       "title": "Egy motor lépést vesztett",
       "body": "A fej elmozdulhatott. Folytatáskor először nullázza az X és Y tengelyt."
     },
+    "z_offset": {
+      "title": "Nem sikerült megmérni a Z-eltolást",
+      "body": "A konzol megmondja, miért. A folytatás a mentett Z-eltolással nyomtat, ezért előbb ellenőrizd. Új méréshez szakítsd meg, és indítsd újra."
+    },
     "paused_by_print": {
       "title": "A nyomtatás magától megállt",
       "body": "A fájl vagy egy makró szünetelteti a nyomtatást, például szálcsere miatt. Ha kész vagy, folytasd."

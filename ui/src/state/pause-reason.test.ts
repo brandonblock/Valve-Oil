@@ -9,7 +9,7 @@ const paused = (pause: unknown, runout = false) => ({
 
 describe('pauseReason', () => {
   it('names why the print paused itself', () => {
-    for (const reason of ['external_runout', 'reload_failed', 'step_loss', 'paused_by_print']) {
+    for (const reason of ['external_runout', 'reload_failed', 'step_loss', 'z_offset', 'paused_by_print']) {
       expect(pauseReason(paused({ reason, step: '', since: 1765300000 }))).toEqual({ reason, step: '' })
     }
   })
