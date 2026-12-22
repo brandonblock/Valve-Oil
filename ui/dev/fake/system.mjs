@@ -11,7 +11,7 @@ export function install(fake) {
     crowsnest: { active_state: 'active', sub_state: 'running' },
     'klipper-mcu': { active_state: 'active', sub_state: 'running' },
     klipper: { active_state: 'active', sub_state: 'running' },
-    'qidi-client': { active_state: 'active', sub_state: 'running' },
+    'vo-screen': { active_state: 'active', sub_state: 'running' },
   }
   const systemInfo = () => ({
     python: { version: [3, 9, 2, 'final', 0], version_string: '3.9.2 (default, Feb 28 2021, 17:03:44)  [GCC 10.2.1 20210110]' },

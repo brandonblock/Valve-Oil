@@ -104,7 +104,7 @@
   "services": {
     "title": "Services",
     "none": "Moonraker n’a listé aucun service.",
-    "locked": "Klipper et Moonraker ne peuvent pas être redémarrés pendant que Valve Oil met à jour l’imprimante.",
+    "locked": "Klipper, Moonraker et l’écran tactile ne peuvent pas être redémarrés pendant que Valve Oil met à jour l’imprimante.",
     "unchecked_title": "État de mise à jour de Valve Oil inconnu",
     "unchecked_body": "Le service d’état de Valve Oil n’a pas répondu, donc on ne sait pas si une mise à jour est en cours. Interrompre une mise à jour peut laisser l’imprimante à moitié mise à jour. Continuez seulement si aucune mise à jour n’est en cours.",
     "unchecked_confirm": "Continuer",
@@ -112,7 +112,7 @@
       "klipper": "Pilote l’imprimante",
       "moonraker": "Le serveur d’API de Klipper, avec lequel Fluidd et Valve Oil UI communiquent",
       "klipper_mcu": "Le MCU hôte de Klipper, pour les broches de l’ordinateur de l’imprimante",
-      "qidi_client": "L’appli de l’écran tactile QIDI",
+      "vo_screen": "Le VO screen, l’appli de l’écran tactile",
       "crowsnest": "Diffuse la caméra",
       "remote_screen": "Diffuse l’écran tactile dans la fenêtre Écran de l’imprimante",
       "status": "État des mises à jour de Valve Oil"
@@ -134,8 +134,8 @@
       "klipper_stop": "L’imprimante ne répond plus tant que Klipper n’est pas redémarré.",
       "klipper_restart": "Klipper recharge sa configuration et se reconnecte aux cartes de l’imprimante.",
       "moonraker": "Fluidd et Valve Oil UI perdent l’imprimante quelques secondes, puis se reconnectent.",
-      "qidi_stop": "L’écran tactile reste éteint jusqu’à ce que vous le redémarriez ou que l’imprimante redémarre.",
-      "qidi_restart": "L’écran tactile devient noir quelques secondes pendant le redémarrage de son appli."
+      "screen_stop": "L’écran tactile reste éteint jusqu’à ce que vous le redémarriez ou que l’imprimante redémarre.",
+      "screen_restart": "L’écran tactile devient noir quelques secondes pendant le redémarrage de son appli."
     },
     "klipper": {
       "restart": "Redémarrer Klipper",
@@ -385,7 +385,6 @@
       "restart_klipper": "Redémarrer Klipper.",
       "restart_moonraker": "Redémarrer Moonraker. Fluidd et cette page se reconnectent tout seuls.",
       "restart_nginx": "Redémarrer le serveur web",
-      "restart_qidi_client": "L’appli de l’écran tactile QIDI",
       "restart_vo_status": "Le service d’état de Valve Oil",
       "restart_vo_screen": "Le VO screen, l’appli de l’écran tactile",
       "restart_vo_remote_screen": "La diffusion de l’écran tactile pour la fenêtre Écran de l’imprimante",

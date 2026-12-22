@@ -10,7 +10,7 @@ Valve Oil runs its own app on the printer's touchscreen in place of QIDI's. Thre
 
 ## Which app is on the touchscreen
 
-While Valve Oil is installed, the touchscreen runs the VO screen. QIDI's touchscreen app stays on the printer, and [uninstalling Valve Oil](install.md#uninstall) gives the touchscreen back to it. Starting QIDI's app does nothing while Valve Oil is installed, including **Start** or **Restart** on `qidi-client` in Fluidd's or Valve Oil UI's services list.
+While Valve Oil is installed, the touchscreen runs the VO screen. QIDI's touchscreen app stays on the printer, and [uninstalling Valve Oil](install.md#uninstall) gives the touchscreen back to it. Starting QIDI's app does nothing while Valve Oil is installed. To restart the VO screen, see [Restart the touchscreen app](fluidd.md#restart-the-touchscreen-app).
 
 A printer that kept QIDI's app with an earlier release moves to the VO screen at its next update of any kind, and the update says so.
 

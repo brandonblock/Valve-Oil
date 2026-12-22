@@ -234,21 +234,26 @@ Normal install and update SHALL serve the package's pinned build of the project'
 - **AND** the build is removed only while it carries the package marker and nginx no longer serves it; otherwise it is preserved and reported
 
 ### Requirement: Touchscreen app control in Fluidd
-Normal install and update SHALL let Fluidd's service controls restart, stop, and start QIDI's touchscreen app by allowing it in Moonraker's allowed-services list, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches. While the VO screen is installed, starting or restarting QIDI's app from Fluidd SHALL leave the VO screen, or its fallback screen, on the touchscreen.
+Normal install and update SHALL let the service controls in Fluidd and Valve Oil UI restart, stop, and start the VO screen by allowing it in Moonraker's allowed-services list, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches. The list SHALL NOT carry QIDI's touchscreen app, which doesn't run while Valve Oil is installed.
 
 #### Scenario: The touchscreen app is listed with Fluidd's services
-- **WHEN** install or update finds a recognized allowed-services list without the touchscreen app
-- **THEN** it backs up the list, adds the touchscreen app once, keeps the list's existing entries and line endings, and restarts Moonraker
-- **AND** a list that already allows the touchscreen app is left unchanged
+- **WHEN** install or update finds a recognized allowed-services list without the VO screen
+- **THEN** it backs up the list, adds the VO screen once, keeps the list's existing entries and line endings, and restarts Moonraker
+- **AND** a list that already allows the VO screen, and doesn't list QIDI's app, is left unchanged
 
 #### Scenario: Unrecognized or modified lists are preserved
 - **WHEN** the allowed-services list is missing, is not a plain list of service names, or was modified after installation
 - **THEN** it is left unchanged and recorded without failing other host patches
 - **AND** uninstall restores an unchanged list to its original content and restarts Moonraker
 
-#### Scenario: Fluidd restarts QIDI's app while the VO screen is chosen
-- **WHEN** an operator starts or restarts QIDI's touchscreen app from Fluidd while the VO screen is installed
-- **THEN** QIDI's app does not start and the VO screen keeps running on the touchscreen
+#### Scenario: An earlier release listed QIDI's app
+- **WHEN** install or update finds the list with QIDI's touchscreen app, as releases before 26.12.23.1 left it
+- **THEN** the VO screen takes its place, and uninstall still restores the list as it was before Valve Oil
+
+#### Scenario: The operator restarts the touchscreen
+- **WHEN** an operator restarts the VO screen from Fluidd or Valve Oil UI
+- **THEN** the touchscreen app restarts, and a running print carries on
+- **AND** Valve Oil UI refuses it while Valve Oil updates the printer, and doesn't offer **Start** while the fallback screen is up
 
 ### Requirement: Add-ons in Fluidd
 Normal install and update SHALL provide a package-owned add-ons service and a Fluidd nginx route that Fluidd's **Add-ons** settings use to list add-ons and run one install, update, remove, or relink at a time, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the Printer screen service.

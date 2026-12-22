@@ -104,7 +104,7 @@
   "services": {
     "title": "Services",
     "none": "Moonraker didn’t list any services.",
-    "locked": "Klipper and Moonraker can’t be restarted while Valve Oil updates the printer.",
+    "locked": "Klipper, Moonraker, and the touchscreen can’t be restarted while Valve Oil updates the printer.",
     "unchecked_title": "Valve Oil’s update state is unknown",
     "unchecked_body": "Valve Oil’s status service didn’t answer, so it isn’t known whether an update is running. Interrupting an update can leave the printer half updated. Go ahead only if no update is running.",
     "unchecked_confirm": "Go ahead",
@@ -112,7 +112,7 @@
       "klipper": "Runs the printer",
       "moonraker": "Klipper’s API server, which Fluidd and Valve Oil UI talk to",
       "klipper_mcu": "Klipper’s host MCU, for pins on the printer’s computer",
-      "qidi_client": "QIDI’s touchscreen app",
+      "vo_screen": "The VO screen, the touchscreen app",
       "crowsnest": "Streams the camera",
       "remote_screen": "Streams the touchscreen to the Printer screen window",
       "status": "Valve Oil’s update status"
@@ -134,8 +134,8 @@
       "klipper_stop": "The printer stops responding until Klipper is started again.",
       "klipper_restart": "Klipper reloads its configuration and reconnects to the printer’s boards.",
       "moonraker": "Fluidd and Valve Oil UI lose the printer for a few seconds, then reconnect.",
-      "qidi_stop": "The touchscreen stays off until you start it again or the printer reboots.",
-      "qidi_restart": "The touchscreen goes blank for a few seconds while its app restarts."
+      "screen_stop": "The touchscreen stays off until you start it again or the printer reboots.",
+      "screen_restart": "The touchscreen goes blank for a few seconds while its app restarts."
     },
     "klipper": {
       "restart": "Restart Klipper",
@@ -385,7 +385,6 @@
       "restart_klipper": "Restart Klipper.",
       "restart_moonraker": "Restart Moonraker. Fluidd and this page reconnect on their own.",
       "restart_nginx": "Restart the web server",
-      "restart_qidi_client": "QIDI’s touchscreen app",
       "restart_vo_status": "Valve Oil’s status service",
       "restart_vo_screen": "The VO screen, the touchscreen app",
       "restart_vo_remote_screen": "The touchscreen stream for the Printer screen window",

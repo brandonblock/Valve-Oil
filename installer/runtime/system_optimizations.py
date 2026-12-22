@@ -294,6 +294,7 @@ GUARDED_FILE_PATCHES = {
         restart_service="moonraker.service",
         missing_message=None,
         skip_unrecognized=True,
+        recognizes_releases=True,
     ),
     FLUIDD_BOX_OPERATION: _GuardedFilePatch(
         label="Fluidd box bundle",

@@ -83,7 +83,7 @@ Each step that would end a print asks Klipper again right before it runs. Those 
 | `vo-status` service | Behind the **Valve Oil** section of Fluidd's Settings and Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, **Update now**, **Uninstall**, [Diagnostics](troubleshooting.md#diagnostics), the support bundle, the Wi-Fi scan and switch, and the [password change](install.md#the-qidi-password). It writes `~/printer_data/logs/vo_memory.log` when the [printer runs low on memory](troubleshooting.md#the-printer-running-low-on-memory), at most 512 KB with its rotated copy. |
 | `vo-ssh-console` service and socket | The [SSH console](valve-oil-ui.md#ssh-console)'s shells. The socket listens on the printer itself, and the service starts only when the console opens and stops once no shell is left. |
 | Moonraker's camera entry and `~/printer_data/.vo_camera_entry.json` | Switches QIDI's camera entry from snapshots to the MJPEG stream, so viewers get every frame. Only while it's still QIDI's entry; the record lets uninstall switch it back, unless you've changed it. |
-| `~/printer_data/moonraker.asvc` | Adds `qidi-client` to the services Fluidd lists. Starting it [does nothing](vo-screen.md#which-app-is-on-the-touchscreen) while Valve Oil is installed. |
+| `~/printer_data/moonraker.asvc` | Adds `vo-screen` to the services Fluidd and Valve Oil UI list, so you can [restart the touchscreen app](fluidd.md#restart-the-touchscreen-app) from them. |
 
 The services listen only on the printer itself, and Moonraker checks every request that reaches them through the web server.
 
