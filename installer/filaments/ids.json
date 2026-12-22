@@ -227,6 +227,122 @@
   "vendor": "Generic",
   "type": "TPU"
  },
+ "QFV00": {
+  "vendor": "Snapmaker",
+  "type": "ABS"
+ },
+ "QFV01": {
+  "vendor": "Snapmaker",
+  "type": "ASA"
+ },
+ "QFV02": {
+  "vendor": "Snapmaker",
+  "type": "PLA-S"
+ },
+ "QFV03": {
+  "vendor": "Snapmaker",
+  "type": "PA-CF"
+ },
+ "QFV04": {
+  "vendor": "Snapmaker",
+  "type": "PET"
+ },
+ "QFV05": {
+  "vendor": "Snapmaker",
+  "type": "PETG"
+ },
+ "QFV06": {
+  "vendor": "Snapmaker",
+  "type": "PETG"
+ },
+ "QFV07": {
+  "vendor": "Snapmaker",
+  "type": "PETG"
+ },
+ "QFV08": {
+  "vendor": "Snapmaker",
+  "type": "PETG-CF"
+ },
+ "QFV09": {
+  "vendor": "Snapmaker",
+  "type": "PLA"
+ },
+ "QFV10": {
+  "vendor": "Snapmaker",
+  "type": "PLA"
+ },
+ "QFV11": {
+  "vendor": "Snapmaker",
+  "type": "PLA"
+ },
+ "QFV12": {
+  "vendor": "Snapmaker",
+  "type": "PLA"
+ },
+ "QFV13": {
+  "vendor": "Snapmaker",
+  "type": "PLA"
+ },
+ "QFV14": {
+  "vendor": "Snapmaker",
+  "type": "PLA"
+ },
+ "QFV15": {
+  "vendor": "Snapmaker",
+  "type": "PLA"
+ },
+ "QFV16": {
+  "vendor": "Snapmaker",
+  "type": "PLA"
+ },
+ "QFV17": {
+  "vendor": "Snapmaker",
+  "type": "PLA"
+ },
+ "QFV18": {
+  "vendor": "Snapmaker",
+  "type": "PLA"
+ },
+ "QFV19": {
+  "vendor": "Snapmaker",
+  "type": "PLA"
+ },
+ "QFV20": {
+  "vendor": "Snapmaker",
+  "type": "PLA"
+ },
+ "QFV21": {
+  "vendor": "Snapmaker",
+  "type": "PLA-CF"
+ },
+ "QFV22": {
+  "vendor": "Snapmaker",
+  "type": "PVA"
+ },
+ "QFV23": {
+  "vendor": "Snapmaker",
+  "type": "TPU"
+ },
+ "QFV24": {
+  "vendor": "Snapmaker",
+  "type": "TPU"
+ },
+ "QFV25": {
+  "vendor": "Snapmaker",
+  "type": "TPU"
+ },
+ "QFV26": {
+  "vendor": "Snapmaker",
+  "type": "TPU"
+ },
+ "QFV27": {
+  "vendor": "Snapmaker",
+  "type": "TPU"
+ },
+ "QFV28": {
+  "vendor": "Snapmaker",
+  "type": "TPU"
+ },
  "QFW00": {
   "vendor": "Creality",
   "type": "ABS"
