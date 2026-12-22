@@ -241,6 +241,9 @@ class _GuardedFilePatch:
     # A command, run as root once the file is in place, that fails when the host can't use it: the file goes back as
     # it was and the run goes on without it.
     check: tuple[str, ...] = ()
+    # patch takes only QIDI's file and the exact changes releases made to it, and carries any other edit through. A file
+    # it turns into what it makes of the original is then a release's (_written_by_valve_oil).
+    recognizes_releases: bool = False
 
     def patched(self, text: str | bytes, *, spec: SystemOptimizationsSpec, root: Path) -> str | bytes:
         return self.patched_with(text, **(self.patch_options(spec, root) if self.patch_options is not None else {}))
@@ -293,6 +296,7 @@ GUARDED_FILE_PATCHES = {
         restart_service=moonraker_spoolman.RESTART_SERVICE,
         missing_message=None,
         skip_unrecognized=True,
+        recognizes_releases=True,
     ),
     moonraker_allowed_services.OPERATION: _GuardedFilePatch(
         label="Moonraker allowed services list",
@@ -1985,8 +1989,9 @@ def _written_by_valve_oil(operation_id: str, *, spec: SystemOptimizationsSpec, r
                           kept: _KeptRecords) -> str | None:
     """The SHA-256 of the file of a host change whose record doesn't describe it when the file is, byte for byte, what
     some Valve Oil build wrote there over the original the record's preimage holds, so it is still Valve Oil's. The
-    builds known are this build, in any form its options give the file, the releases and dev builds up to #610 for a
-    file the package creates (host_file_versions), and the build the kept ledger copy records (_KeptRecords). None for
+    builds known are this build, in any form its options give the file, the releases a patch recognizes exactly
+    (recognizes_releases), the releases and dev builds up to #610 for a file the package creates (host_file_versions),
+    and the build the kept ledger copy records (_KeptRecords). None for
     anything else, which stays the operator's. A reviewed binary's ownership is decided by _binary_original instead."""
     guarded = GUARDED_FILE_PATCHES.get(operation_id)
     if guarded is None or guarded.binary is not None or guarded.removes or not isinstance(preimage, dict):
@@ -2013,6 +2018,12 @@ def _written_by_valve_oil(operation_id: str, *, spec: SystemOptimizationsSpec, r
                 continue  # a form this build doesn't make from that original
             if hashlib.sha256(content).hexdigest() == live:
                 return live
+            if guarded.recognizes_releases:
+                with suppress(OSError, InstallerError, UnicodeDecodeError):
+                    there = target.read_bytes()
+                    if (hashlib.sha256(there).hexdigest() == live
+                            and guarded.encoded(guarded.patched_with(guarded.decoded(there), **options)) == content):
+                        return live
     return live if live in kept.hashes(operation_id, preimage) else None
 
 
@@ -2873,6 +2884,10 @@ def apply_system_optimizations(
                                                                 block_qidi_updates=block_qidi_updates)
                 except InstallerError as exc:
                     reporter.line(getattr(exc, "message", str(exc)))
+                    if operation_id in restore_preimages:
+                        # The outcome still describes the file an earlier release wrote. Without it, a release that
+                        # recognizes the file would take it for the operator's.
+                        continue
                     actions.append(
                         _action_record(
                             operation_id=operation_id,

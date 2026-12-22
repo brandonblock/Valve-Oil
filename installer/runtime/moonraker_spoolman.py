@@ -441,9 +441,10 @@ def patch_spoolman(text: str) -> str:
     scans = newline.join(SCAN_PATCHED) + newline
     remote = newline.join(SCAN_REMOTE) + newline
     # The scan generations earlier releases installed. 26.12.19.1 and 26.12.20.1 installed one, 26.12.17.2 and
-    # 26.12.18.1 one without card_uids that still accepts slot 16, and 26.12.14.1 through 26.12.17.1 one that
-    # rejects it. Recognizing all three lets an install written by any of them upgrade instead of being refused.
-    # The fixtures in installer/tests/fixtures pin each one's shipped text.
+    # 26.12.18.1 one without card_uids that still accepts slot 16, 26.12.14.1 through 26.12.17.1 one that rejects it,
+    # and 26.12.06.1 one that doesn't know OpenSpool tags either. Recognizing all of them lets an install written by
+    # any of them upgrade instead of being refused. A change to the scan adds the one it replaces here.
+    # test_moonraker_spoolman pins each one's shipped text.
     scans_19_1_lf = (
         _SCANS_LF.replace(_SCAN_CARD_UIDS, _SCAN_CARD_UIDS_19_1, 1)
         .replace(_EXTRA_LIST, _EXTRA_LIST_19_1, 1)
@@ -463,11 +464,13 @@ def patch_spoolman(text: str) -> str:
             1,
         )
     )
+    scans_06_1_lf = scans_pre_17_2_lf.replace('"opentag3d", "openspool"):', '"opentag3d"):', 1)
     earlier_scans = (
         (scans, remote),
         (scans_19_1_lf[:-1].replace("\n", newline) + newline, remote),
         (scans_17_2_lf[:-1].replace("\n", newline) + newline, remote),
         (scans_pre_17_2_lf[:-1].replace("\n", newline) + newline, remote),
+        (scans_06_1_lf[:-1].replace("\n", newline) + newline, remote),
     )
     for installed_scans, installed_remote in earlier_scans:
         if installed_scans in text and installed_remote in text:
