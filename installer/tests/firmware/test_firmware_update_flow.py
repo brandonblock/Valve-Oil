@@ -339,6 +339,7 @@ class Printer:
         self.services = dict.fromkeys((*firmware_update.QIDI_SERVICES[1:], "qidi-client.service", firmware_update.TIMER_NAME),
                                       "active")
         self.print_state, self.heater, self.free = "standby", 0, 64 * 2 ** 30
+        self.command_state = "Idle"  # Klipper's idle_timeout
         self.reclaimable: dict[str, int] = {}  # what journalctl and apt-get free, by command
         self.dpkg_version = firmware
         self.events: list[tuple] = []
@@ -516,7 +517,7 @@ class Printer:
             return Response(json.dumps({"result": {"state": "ready", "process_id": self.klippy_pid}}).encode())
         names = [urllib.parse.unquote(part.split("=")[0]) for part in urllib.parse.urlsplit(url).query.split("&")]
         status = {"print_stats": {"state": self.print_state}, "webhooks": {"state": "ready"},
-                  "virtual_sdcard": {"is_active": False},
+                  "virtual_sdcard": {"is_active": False}, "idle_timeout": {"state": self.command_state},
                   "heaters": {"available_heaters": ["extruder"]}, "extruder": {"target": self.heater},
                   "closed_loop x": {"stepper_version": "03.01.10.13", "stepper_hd_version": "9.1"},
                   "closed_loop y": {"stepper_version": "03.01.10.13", "stepper_hd_version": "9.1"}}
@@ -1174,6 +1175,22 @@ class FirmwareUpdateTests(unittest.TestCase):
         self.assertEqual({name: not (printer.home / name).exists() for name in files},
                          {name: removed for name, (_, removed) in files.items()})
         self.assertIn(("apt-get",), printer.events)
+
+    def test_klippers_start_up_commands_after_the_board_read_do_not_hold_the_update_back(self):
+        """The install's board read restarts Klipper just before this, and its start-up commands read as a calibration
+        (issue #891)."""
+        printer = Printer()
+        printer.command_state = "Printing"
+        now = [0.0]
+
+        def sleep(seconds):
+            now[0] += seconds
+            if now[0] >= 6:
+                printer.command_state = "Ready"
+
+        with patch.object(firmware_update.safety, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)):
+            self.assertEqual(printer.start().state, firmware_update.SUCCEEDED, printer.output.getvalue())
+        self.assert_updated(printer)
 
     def test_nothing_changes_when_the_update_cannot_start(self):
         cases = {

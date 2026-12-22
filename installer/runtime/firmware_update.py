@@ -63,6 +63,7 @@ from .manifest import load_manifest
 from .naming import ARCHIVE_NAME, BUNDLE_ROOT_NAME, REPOSITORY_URL
 from .host_reboot import schedule_reboot_after_firmware_update
 from .sudo import SudoError, authenticate_sudo, run_installer, run_sudo, second_account
+from .thr_firmware import READY_TIMEOUT_SECONDS
 from .system_optimizations import clear_carried_system_ledger, save_carried_system_ledger
 from .valve_oil_status import Blocker
 
@@ -295,13 +296,14 @@ def _start_units(units, *, paths, run, password, reporter) -> None:
 
 
 def firmware_update_plan(paths, *, manifest=None, admission=None, urlopen=urllib.request.urlopen,
-                         disk_usage=shutil.disk_usage, environ=None) -> FirmwareUpdatePlan:
+                         disk_usage=shutil.disk_usage, environ=None,
+                         command_wait_seconds: float = 0.0) -> FirmwareUpdatePlan:
     """Whether a firmware update is waiting for this printer, what it would do, and what blocks it.
 
     Changes nothing and fetches nothing: it reads the firmware manifest, the boards' last admission, the cache, the
     USB drive environ names (qidi_package.USB_DRIVE_ENV), free space, and Moonraker. A firmware update already
     recorded is returned as `pending` and blocks a new one. Copying from the drive needs the same free space as a
-    download.
+    download. command_wait_seconds is safety.ensure_printer_idle's.
     """
     manifest = manifest or load_manifest(paths.installer_root / "package.yaml")
     pending = load_record(paths)
@@ -335,7 +337,7 @@ def firmware_update_plan(paths, *, manifest=None, admission=None, urlopen=urllib
     except qidi_package.PackageError as exc:
         blockers.append(Blocker.of(exc.code))
     if needed:
-        blockers.extend(printer_blockers(paths, urlopen=urlopen))
+        blockers.extend(printer_blockers(paths, urlopen=urlopen, command_wait_seconds=command_wait_seconds))
     boards = tuple(status.label for status in (admission.boards if admission else ()) if status.state == NEEDS_IMAGE)
     return FirmwareUpdatePlan(
         printer=printer, installed=installed_key, target=target.version, needed=needed, blockers=tuple(blockers),
@@ -345,11 +347,13 @@ def firmware_update_plan(paths, *, manifest=None, admission=None, urlopen=urllib
         free_bytes_needed=needed_bytes, pending=pending)
 
 
-def printer_blockers(paths, *, urlopen, wait_seconds: float = 0.0) -> tuple[Blocker, ...]:
+def printer_blockers(paths, *, urlopen, wait_seconds: float = 0.0,
+                     command_wait_seconds: float = 0.0) -> tuple[Blocker, ...]:
     """What stops an update from starting now: a print, a heater, a running command, or a Klipper that isn't ready. Nothing is installed,
     updated, or rebooted onto a Klipper halted on an error; the operator's ./install.sh is what may repair one."""
     try:
-        safety.ensure_printer_idle(paths.moonraker_url, urlopen=urlopen, wait_seconds=wait_seconds)
+        safety.ensure_printer_idle(paths.moonraker_url, urlopen=urlopen, wait_seconds=wait_seconds,
+                                   command_wait_seconds=command_wait_seconds)
         safety.ensure_klipper_ready(paths.moonraker_url, urlopen=urlopen, wait_seconds=wait_seconds)
     except HeaterOnError:
         return (Blocker.of("heaters_on"),)
@@ -472,8 +476,10 @@ def start_firmware_update(*, paths, reporter, manifest, kind, environ, admission
         if result.state != NOT_NEEDED:
             return result
         # Another release's record, dropped as nothing of it was installed: plan this release's update.
+    # The board read just restarted Klipper, whose start-up commands aren't a reason to leave the update waiting.
+    command_wait_seconds = 0.0 if dry_run else READY_TIMEOUT_SECONDS
     plan = firmware_update_plan(paths, manifest=manifest, admission=admission, urlopen=urlopen, disk_usage=disk_usage,
-                                environ=environ)
+                                environ=environ, command_wait_seconds=command_wait_seconds)
     if not plan.needed:
         return FirmwareUpdateResult(NOT_NEEDED)
     for line in describe_plan(plan):
@@ -515,7 +521,8 @@ def start_firmware_update(*, paths, reporter, manifest, kind, environ, admission
         qidi_package.free_up_space(paths, reporter=reporter, disk_usage=disk_usage,
                                    sudo=lambda command: run_sudo(command, run=run, password=password, timeout=300))
         plan = firmware_update_plan(paths, manifest=manifest, admission=admission, urlopen=urlopen,
-                                    disk_usage=disk_usage, environ=environ)
+                                    disk_usage=disk_usage, environ=environ,
+                                    command_wait_seconds=command_wait_seconds)
         if plan.blockers:
             return _not_started(paths, reporter, plan, plan.blockers)
     printer = plan.printer
