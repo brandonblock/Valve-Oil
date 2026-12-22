@@ -4,7 +4,7 @@ import { Card, Empty, Spinner, confirm, Notice } from '../ui'
 import { attempt, toast } from '../toast'
 import { client, printer, usePrinter } from '../../state/printer'
 import { isActive, useJobActive } from '../../state/job'
-import { readLiveUpdateState, updateRunningNow, useUpdateRunning } from '../../state/valve-oil'
+import { readLiveUpdateState, updateRunningNow, useUpdateRunning, useValveOil } from '../../state/valve-oil'
 import { serviceTone } from './bits'
 import { refreshSystemInfo, useSystemInfo } from './system-info'
 import { t } from '../../i18n'
@@ -14,7 +14,7 @@ const about = (): Record<string, string> => ({
   klipper: t('system.services.about.klipper'),
   moonraker: t('system.services.about.moonraker'),
   'klipper-mcu': t('system.services.about.klipper_mcu'),
-  'qidi-client': t('system.services.about.qidi_client'),
+  'vo-screen': t('system.services.about.vo_screen'),
   crowsnest: t('system.services.about.crowsnest'),
   'vo-remote-screen': t('system.services.about.remote_screen'),
   'vo-status': t('system.services.about.status'),
@@ -33,7 +33,7 @@ type KlipperAction = 'restart' | 'firmware-restart' | 'service-restart'
 type HostPowerAction = 'reboot' | 'shutdown'
 type ActionDispatch = 'dispatched' | 'blocked' | 'failed'
 
-const updateSensitiveService = (name: string) => name === 'klipper' || name === 'moonraker'
+const updateSensitiveService = (name: string) => name === 'klipper' || name === 'moonraker' || name === 'vo-screen'
 const printSensitiveService = (name: string, action: ServiceAction) => name === 'klipper' || (name === 'klipper-mcu' && action !== 'start')
 
 /**
@@ -122,12 +122,14 @@ export function Services() {
   )
 }
 
-const FIRST = ['klipper', 'moonraker', 'qidi-client', 'klipper-mcu', 'crowsnest']
+const FIRST = ['klipper', 'moonraker', 'vo-screen', 'klipper-mcu', 'crowsnest']
 const order = (n: string) => (FIRST.includes(n) ? FIRST.indexOf(n) : FIRST.length)
 
 function ServiceRow({ name, active, sub, printing, locked }: { name: string; active: string; sub: string; printing: boolean; locked: boolean }) {
   const [busy, setBusy] = useState<string | null>(null)
   const stopped = active === 'inactive' || active === 'failed'
+  // After the VO screen kept stopping, only Try again in Settings → Touchscreen starts it before the next boot.
+  const fellBack = useValveOil().status?.screen?.fallback != null && name === 'vo-screen'
   const act = async (action: ServiceAction) => {
     if (!(await ask(name, action, printing))) return
     setBusy(action)
@@ -150,9 +152,11 @@ function ServiceRow({ name, active, sub, printing, locked }: { name: string; act
         {about()[name] && <div className="mt-0.5 text-[12.5px] text-ink-3">{about()[name]}</div>}
       </div>
       <div className="flex min-w-0 max-w-full flex-wrap gap-1.5">
-        <button className="btn btn-sm" disabled={locked || busy != null} onClick={() => act(stopped ? 'start' : 'restart')}>
-          {busy === (stopped ? 'start' : 'restart') ? <Spinner size={13} /> : stopped ? <Play size={14} /> : <RotateCw size={14} />} {stopped ? t('system.services.start') : t('system.services.restart')}
-        </button>
+        {!(stopped && fellBack) && (
+          <button className="btn btn-sm" disabled={locked || busy != null} onClick={() => act(stopped ? 'start' : 'restart')}>
+            {busy === (stopped ? 'start' : 'restart') ? <Spinner size={13} /> : stopped ? <Play size={14} /> : <RotateCw size={14} />} {stopped ? t('system.services.start') : t('system.services.restart')}
+          </button>
+        )}
         {/* Stopping Moonraker would take this page with it, with no way back but SSH, so Fluidd hides it too. */}
         {name !== 'moonraker' && (
           <button className="btn btn-sm btn-danger" disabled={locked || busy != null || stopped} onClick={() => act('stop')}>
@@ -168,7 +172,7 @@ function ask(name: string, action: ServiceAction, printing: boolean): Promise<bo
   const bodies: ReactNode[] = []
   if (name === 'klipper' && action !== 'start') bodies.push(action === 'stop' ? t('system.services.ask.klipper_stop') : t('system.services.ask.klipper_restart'))
   if (name === 'moonraker') bodies.push(t('system.services.ask.moonraker'))
-  if (name === 'qidi-client') bodies.push(action === 'stop' ? t('system.services.ask.qidi_stop') : t('system.services.ask.qidi_restart'))
+  if (name === 'vo-screen') bodies.push(action === 'stop' ? t('system.services.ask.screen_stop') : t('system.services.ask.screen_restart'))
   if (printing && printSensitiveService(name, action)) bodies.push(printStops())
   if (action === 'start' && !printing) return Promise.resolve(true)
   return confirm({

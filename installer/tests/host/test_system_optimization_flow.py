@@ -437,7 +437,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertEqual(state.system_ledger["outcomes"][klipper_tree.DROPIN_OPERATION]["status"], "unsupported")
             self.assertFalse((system_root / klipper_tree.TREE_ROOT.lstrip("/")).exists())
             self.assertFalse((system_root / klipper_tree.DROPIN_FILE.lstrip("/")).exists())
-            self.assertEqual(asvc.read_bytes(), asvc_before + b"\nqidi-client\n")
+            self.assertEqual(asvc.read_bytes(), asvc_before + b"\nvo-screen\n")
             fluidd_current = fluidd.read_bytes()
 
         with self.subTest("updates over earlier package versions"):
@@ -1864,25 +1864,59 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 self.assertFalse(_journal_path(paths).exists())
                 self.assertEqual(app(), {**before, **kept})
 
-    def _spoolman_update(self):
-        """QIDI's spoolman.py on a host, as its bytes, and an update that changes only it: takes a ledger and returns
-        the new one and what it printed."""
+    def _update_of(self, operation_id):
+        """A host's root, and an update that changes only `operation_id`: takes a ledger and returns the new one and
+        what it printed."""
         paths, manifest, env, root = self._host_context()
-        target = root / moonraker_spoolman.FILE.lstrip("/")
-        stock = (FIXTURES_ROOT / "moonraker_spoolman.py").read_text(encoding="utf-8")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(stock.replace("\n", "\r\n").encode())
 
         def update(ledger):
             output = io.StringIO()
-            with mock.patch.object(system_optimizations, "_selected_operation_ids",
-                                   return_value=(moonraker_spoolman.OPERATION,)):
+            with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=(operation_id,)):
                 ledger = apply_system_optimizations(
                     paths=paths, spec=manifest.system_optimizations, ledger=copy.deepcopy(ledger),
                     reporter=PlainReporter(output), input_stream=io.StringIO(), environ=env, source="test",
                     run=fake_host_run(root), urlopen=moonraker_urlopen())
             return ledger, output.getvalue()
 
+        return root, update
+
+    def test_an_update_lists_the_vo_screen_where_an_earlier_release_listed_qidis_app(self):
+        operation_id = moonraker_allowed_services.OPERATION
+        for label, original, separator in (("QIDI's list", b"klipper_mcu\ncrowsnest", b"\n"),
+                                           ("one ending in a newline", b"klipper_mcu\r\ncrowsnest\r\n", b"")):
+            newline = b"\r\n" if b"\r\n" in original else b"\n"
+            released = original + separator + b"qidi-client" + newline
+            current = original + separator + b"vo-screen" + newline
+            root, update = self._update_of(operation_id)
+            target = root / moonraker_allowed_services.FILE.lstrip("/")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(original)
+            first = {"policy": {"system_optimizations": "disabled"}, "restore_preimages": {}, "actions": []}
+            earlier = dataclasses.replace(system_optimizations.GUARDED_FILE_PATCHES[operation_id],
+                                          patch=lambda text: text if "qidi-client" in text else released.decode())
+            with mock.patch.dict(system_optimizations.GUARDED_FILE_PATCHES, {operation_id: earlier}):
+                ledger, _ = update(first)
+            self.assertEqual(target.read_bytes(), released)
+            lost = copy.deepcopy(ledger)
+            lost["outcomes"][operation_id] = {"status": "unsupported", "postflight": {"path": moonraker_allowed_services.FILE}}
+            for record, before in (("its own record", ledger), ("a lost record", lost)):
+                with self.subTest(label, record=record):
+                    target.write_bytes(released)
+                    updated, output = update(before)
+                    self.assertEqual(target.read_bytes(), current)
+                    self.assertNotIn("was preserved", output)
+                    self.assertEqual(updated["restore_preimages"][operation_id]["sha256"],
+                                     hashlib.sha256(original).hexdigest())
+                    update(updated)
+                    self.assertEqual(target.read_bytes(), current)
+
+    def _spoolman_update(self):
+        """QIDI's spoolman.py on a host, as its bytes, and an update that changes only it (_update_of)."""
+        root, update = self._update_of(moonraker_spoolman.OPERATION)
+        target = root / moonraker_spoolman.FILE.lstrip("/")
+        stock = (FIXTURES_ROOT / "moonraker_spoolman.py").read_text(encoding="utf-8")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(stock.replace("\n", "\r\n").encode())
         written = {release: text.replace("\n", "\r\n").encode() for release, text in released_files(stock).items()}
         first = {"policy": {"system_optimizations": "disabled"}, "restore_preimages": {}, "actions": []}
         return target, written, update, first

@@ -103,7 +103,7 @@
   "services": {
     "title": "サービス",
     "none": "Moonraker がサービスの一覧を返しませんでした。",
-    "locked": "Valve Oil がプリンターをアップデートしている間は、Klipper と Moonraker を再起動できません。",
+    "locked": "Valve Oil がプリンターをアップデートしている間は、Klipper、Moonraker、タッチスクリーンを再起動できません。",
     "unchecked_title": "Valve Oil のアップデート状態が不明です",
     "unchecked_body": "Valve Oil のステータスサービスが応答しないため、アップデートが実行中かどうかわかりません。アップデートを中断すると、プリンターが中途半端な状態になることがあります。アップデートが実行中でない場合のみ続行してください。",
     "unchecked_confirm": "続行",
@@ -111,7 +111,7 @@
       "klipper": "プリンターを動作させます",
       "moonraker": "Klipper の API サーバー。Fluidd と Valve Oil UI はこれと通信します",
       "klipper_mcu": "Klipper のホスト MCU。プリンターのコンピューター上のピン用です",
-      "qidi_client": "QIDI のタッチスクリーンアプリ",
+      "vo_screen": "VO screen（タッチスクリーンアプリ）",
       "crowsnest": "カメラを配信します",
       "remote_screen": "タッチスクリーンを「プリンター画面」ウィンドウに配信します",
       "status": "Valve Oil のアップデート状況"
@@ -133,8 +133,8 @@
       "klipper_stop": "Klipper を再び開始するまで、プリンターは応答しなくなります。",
       "klipper_restart": "Klipper が設定を再読み込みし、プリンターのボードに再接続します。",
       "moonraker": "Fluidd と Valve Oil UI は数秒間プリンターとの接続が切れ、その後再接続します。",
-      "qidi_stop": "再び開始するか、プリンターを再起動するまでタッチスクリーンはオフのままです。",
-      "qidi_restart": "アプリが再起動する間、タッチスクリーンが数秒間何も表示しなくなります。"
+      "screen_stop": "再び開始するか、プリンターを再起動するまでタッチスクリーンはオフのままです。",
+      "screen_restart": "アプリが再起動する間、タッチスクリーンが数秒間何も表示しなくなります。"
     },
     "klipper": {
       "restart": "Klipper を再起動",
@@ -380,7 +380,6 @@
       "restart_klipper": "Klipper を再起動します。",
       "restart_moonraker": "Moonraker を再起動します。Fluidd とこのページは自動的に再接続します。",
       "restart_nginx": "Web サーバーを再起動",
-      "restart_qidi_client": "QIDI のタッチスクリーンアプリ",
       "restart_vo_status": "Valve Oil のステータスサービス",
       "restart_vo_screen": "VO screen（タッチスクリーンアプリ）",
       "restart_vo_remote_screen": "「プリンター画面」ウィンドウ用のタッチスクリーン配信",

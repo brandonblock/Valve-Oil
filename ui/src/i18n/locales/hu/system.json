@@ -104,7 +104,7 @@
   "services": {
     "title": "Szolgáltatások",
     "none": "A Moonraker nem sorolt fel szolgáltatásokat.",
-    "locked": "Valve Oil-frissítés közben a Klipper és a Moonraker nem indítható újra.",
+    "locked": "Valve Oil-frissítés közben a Klipper, a Moonraker és az érintőkijelző nem indítható újra.",
     "unchecked_title": "A Valve Oil frissítési állapota ismeretlen",
     "unchecked_body": "Az állapotszolgáltatás nem válaszolt. Egy megszakított frissítés félkész állapotban hagyhatja a gépet. Csak akkor folytasd, ha biztosan nem fut frissítés.",
     "unchecked_confirm": "Folytatás",
@@ -112,7 +112,7 @@
       "klipper": "A nyomtatót vezérli",
       "moonraker": "A Klipper API-kiszolgálója a Fluidd és a Valve Oil felülete számára",
       "klipper_mcu": "Klipper gazdagép-MCU a nyomtató számítógépének kivezetéseihez",
-      "qidi_client": "QIDI érintőkijelzős alkalmazás",
+      "vo_screen": "A VO érintőkijelzős alkalmazása",
       "crowsnest": "Kameraképet közvetít",
       "remote_screen": "Az érintőkijelző képét a Nyomtató kijelzője ablakba közvetíti",
       "status": "Valve Oil frissítési állapota"
@@ -134,8 +134,8 @@
       "klipper_stop": "A Klipper újraindításáig a gép nem válaszol.",
       "klipper_restart": "A Klipper újratölti a beállításait és ismét kapcsolódik a vezérlőlapokhoz.",
       "moonraker": "A Fluidd és a Valve Oil felülete pár másodpercre elveszíti a kapcsolatot, majd újracsatlakozik.",
-      "qidi_stop": "A kijelző kikapcsolva marad, amíg újra el nem indítod, vagy a gép újra nem indul.",
-      "qidi_restart": "Az alkalmazás újraindulásakor a kijelző pár másodpercre elsötétül."
+      "screen_stop": "A kijelző kikapcsolva marad, amíg újra el nem indítod, vagy a gép újra nem indul.",
+      "screen_restart": "Az alkalmazás újraindulásakor a kijelző pár másodpercre elsötétül."
     },
     "klipper": {
       "restart": "Klipper újraindítása",
@@ -385,7 +385,6 @@
       "restart_klipper": "Klipper újraindítása.",
       "restart_moonraker": "Moonraker újraindítása. A Fluidd és ez az oldal magától újracsatlakozik.",
       "restart_nginx": "Webkiszolgáló újraindítása",
-      "restart_qidi_client": "QIDI érintőkijelzős alkalmazás",
       "restart_vo_status": "Valve Oil állapotszolgáltatása",
       "restart_vo_screen": "A VO érintőkijelzős alkalmazása",
       "restart_vo_remote_screen": "A Nyomtató kijelzője ablak érintőképernyős közvetítése",

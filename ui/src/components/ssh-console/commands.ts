@@ -25,7 +25,6 @@ export const COMMANDS: ConsoleCommand[] = [
   { id: 'restart_klipper', command: 'sudo systemctl restart klipper', group: 'services', stopsPrint: true },
   { id: 'restart_moonraker', command: 'sudo systemctl restart moonraker', group: 'services' },
   { id: 'restart_nginx', command: 'sudo systemctl restart nginx', group: 'services' },
-  { id: 'restart_qidi_client', command: 'sudo systemctl restart qidi-client', group: 'services' },
   { id: 'restart_vo_status', command: 'sudo systemctl restart vo-status', group: 'services' },
   { id: 'restart_vo_screen', command: 'sudo systemctl restart vo-screen', group: 'services' },
   { id: 'restart_vo_remote_screen', command: 'sudo systemctl restart vo-remote-screen', group: 'services' },
