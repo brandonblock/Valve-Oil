@@ -235,6 +235,14 @@ The VO screen SHALL run with lower priority than the print-critical services, of
 - **WHEN** a print runs with the VO screen on the touchscreen
 - **THEN** the VO screen's service stays within its CPU limit and off Klipper's CPUs, and uses at most 2% of a core
 
+#### Scenario: Moonraker and the VO screen want the same CPU
+- **WHEN** Moonraker and the VO screen are both busy on one CPU
+- **THEN** Moonraker gets about three times as much of it as the VO screen
+
+#### Scenario: Tap while a timelapse renders
+- **WHEN** an operator taps the VO screen while the ffmpeg Moonraker started keeps both of Moonraker's CPUs busy
+- **THEN** the tap shows about as soon as with equal shares, rather than waiting for the render
+
 #### Scenario: Memory without a unit limit
 - **WHEN** the VO screen runs on a supported printer, whose kernel has no memory cgroup controller to enforce a unit's memory limit
 - **THEN** the VO screen holds itself to 10 MB resident, which measurement checks
@@ -249,6 +257,10 @@ The VO screen SHALL use VO UI's dark theme: its colors, type, spacing, corner ra
 #### Scenario: The same thing in both UIs
 - **WHEN** an operator looks at a Box slot, a heater, or the print card on the VO screen and in VO UI
 - **THEN** both show it with the same colors, type, and layout
+
+#### Scenario: Following a finger
+- **WHEN** an operator drags a list on a panel that tells when it refreshes
+- **THEN** each refresh shows at most one new frame, drawn after the refresh starts, with the list where the finger was last
 
 #### Scenario: Smaller glass
 - **WHEN** the VO screen runs on a Smart 5

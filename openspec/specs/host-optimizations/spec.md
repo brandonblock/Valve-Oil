@@ -95,10 +95,16 @@ Every install and update SHALL apply the host OS optimizations without asking th
 An install, update, or automatic-update check SHALL take a host file whose record holds a different hash back as Valve Oil's only when the file is byte for byte what a Valve Oil build wrote at that path over the original the record keeps, and SHALL otherwise preserve and report it as modified by the operator.
 
 #### Scenario: A record left by a restore is repaired
-- **WHEN** the installed state records an earlier build's hash for a host file Valve Oil changed, and the file is exactly what the installing build, a release or dev build from 26.11.22.3 up to the merge of #610, or the record copy kept in `printer_data` says Valve Oil wrote there over the same original
+- **WHEN** the installed state records an earlier build's hash for a host file Valve Oil changed, and the file is exactly what the installing build, a release or dev build from 26.11.22.3 up to the merge of #610, for Moonraker's `spoolman.py` any release, or the record copy kept in `printer_data` says Valve Oil wrote there over the same original
 - **THEN** the run records the file as Valve Oil's, replaces it with its own build's file as for an unchanged one, and keeps the record of what was there before Valve Oil
 - **AND** it prints one line per repaired file naming it, and a dry run says which records it would repair
 - **AND** the next run finds nothing to repair, and uninstall puts back QIDI's originals and removes Valve Oil's files
+
+#### Scenario: A file a release doesn't recognize keeps its record
+- **WHEN** a run finds a host file an earlier release changed, still as that release left it, and its own change doesn't recognize the file
+- **THEN** it leaves the file and its record as they are, and says so
+- **AND** a later run whose change recognizes the file updates it
+- **AND** where the record was rebuilt from what was there, the file is recorded as unsupported instead, so uninstall leaves it
 
 #### Scenario: A file the operator changed stays theirs
 - **WHEN** such a file matches no Valve Oil build
@@ -271,12 +277,50 @@ Normal install and update SHALL make QIDI's Wi-Fi service (`makerbase-wlan0.serv
 - **THEN** install and update leave it unchanged and report it
 - **AND** uninstall removes only unchanged package files
 
+### Requirement: The Ethernet address is set once at boot
+Normal install and update SHALL have QIDI's Ethernet address setup (`makerbase-mac.service`) give `eth0` its fixed address once, before the network starts, instead of reading it every 2 seconds, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.
+
+#### Scenario: The printer keeps its address
+- **WHEN** the printer starts
+- **THEN** `eth0` has the address QIDI's script gives it before it first asks the router for an IP address
+- **AND** nothing keeps running once the address is set
+
+#### Scenario: Applying the change
+- **WHEN** install or update adds or changes the drop-in
+- **THEN** QIDI's script stops at once, and an `eth0` that already has its address stays connected
+
+#### Scenario: Any version of QIDI's script
+- **WHEN** the printer, of any supported model, has the address the package would set, whatever version of QIDI's script set it
+- **THEN** the drop-in replaces the script
+
+#### Scenario: The address is made another way
+- **WHEN** QIDI's script gave the printer an address other than the one the package would set, or none
+- **THEN** the drop-in is taken back out, the printer's own setup keeps running, and install and update say so
+
+#### Scenario: Operator unit changes are preserved
+- **WHEN** a file already exists at the package's drop-in path without the package marker
+- **THEN** install and update leave it unchanged and report it
+- **AND** uninstall removes only an unchanged package drop-in, and QIDI's script then sets the same address
+
+### Requirement: QIDI's board ID script holds up no boot
+Normal install and update SHALL stop QIDI's board ID script (`makerbase-byid.service`), whose upkeep of `MCU_ID.cfg` the Box monitor does, on every supported printer, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.
+
+#### Scenario: The mainboard is on a serial port
+- **WHEN** the printer has no mainboard on USB, as the Smart 5
+- **THEN** nothing waits for one, and the boot finishes
+
+#### Scenario: Applying the change
+- **WHEN** install or update adds the drop-in while the script is waiting
+- **THEN** the script stops at once
+
 ### Requirement: Print-critical services get the CPU first
 Normal install and update SHALL run Klipper at a higher CPU priority than Moonraker, and Moonraker at a higher CPU priority than QIDI's touchscreen app and the programs Moonraker starts, SHALL keep other services' work and interrupts off Klipper's CPUs, and SHALL replace QIDI's repeating CPU tuning script with settings systemd applies once, independently of optional OS optimization policy, with the same recognition, preservation, and restoration as the other guarded host patches.
 
 #### Scenario: Priorities and CPUs apply when each service starts
 - **WHEN** install or update adds or changes a service's priority drop-in
 - **THEN** systemd runs Klipper at nice -10 on CPUs 1–2, Moonraker at nice -5 on CPUs 0 and 3, the touchscreen app at nice 5, nginx at nice 1 and crowsnest at nice 2 on CPU 0, and `algo_app` at nice 19 on CPU 3, once each service restarts
+- **AND** when services want the same CPU, Klipper gets ten times another service's share of it and Moonraker three times
+- **AND** all that SSH logins run together gets a tenth of the services' share, without a restart
 - **AND** Moonraker runs with the glibc malloc settings Valve Oil's add-ons have, and Klipper with glibc's defaults
 - **AND** the installer restarts each changed service once, after every other host change in the transaction
 - **AND** it never restarts `algo_app` to apply its drop-in, and a crowsnest restart that fails does not fail the transaction

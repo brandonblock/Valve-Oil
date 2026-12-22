@@ -52,6 +52,8 @@ Each step that would end a print asks Klipper again right before it runs. Those 
 | `/etc/systemd/system/{moonraker,klipper}.service.d/vo-restart-on-exit.conf` | Starts Moonraker and Klipper again 10 seconds after they stop on their own. Before, they stayed down until a restart or reboot. | None |
 | `/etc/systemd/system/makerbase-webcam.service.d/vo-wait-for-camera.conf` | Makes QIDI's camera setup at boot wait for the camera, instead of clearing it from `crowsnest.conf`. See [The camera doesn't show in Fluidd](troubleshooting.md#the-camera-doesnt-show-in-fluidd). | None; takes effect at the next boot |
 | `/etc/udev/rules.d/99-valve-oil-wifi-start.rules` and `/etc/systemd/system/makerbase-wlan0.service.d/vo-wait-for-wlan0.conf` | Start QIDI's Wi-Fi service whenever the Wi-Fi interface appears, and keep trying at boot instead of giving up. Without them a slow Wi-Fi driver, as on the Smart 5, could leave the printer off the network. | None; takes effect at the next boot |
+| `/etc/systemd/system/makerbase-mac.service.d/vo-set-once.conf` | Sets the Ethernet port's fixed address once at boot, in place of QIDI's script, which read it every 2 seconds for as long as the printer was on and wrote it to the system log. The address stays the one QIDI's script sets. | QIDI's Ethernet address setup, once |
+| `/etc/systemd/system/makerbase-byid.service.d/vo-retired.conf` | Stops QIDI's board ID script. Valve Oil's Box monitor does its work, and on the Smart 5, whose mainboard isn't on USB, it waited for one without end and kept the printer from finishing its boot. | QIDI's board ID script, once |
 
 ### Valve Oil's Klipper
 

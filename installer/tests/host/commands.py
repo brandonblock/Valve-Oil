@@ -15,7 +15,7 @@ Owners. The test's user can't give a file to root. `chown`, and `install -o/-g`,
 
 What the stand-ins keep besides files, under the fake root: `systemd/<unit>.json` holds a unit's enabled and active
 state, `mounts/root.options` the root file system's mount options, `sshd.reject` what `sshd -t` says when a test
-makes it refuse its config, and `sudo.json` the accounts sudo and su check, when a test gives them (`SudoAccounts`).
+makes it refuse its config, `set_mac.differs` an Ethernet address other than the one the drop-in gives, and `sudo.json` the accounts sudo and su check, when a test gives them (`SudoAccounts`).
 These aren't printer files. Without `sudo.json`, sudo takes any password.
 
 Enabling. `systemctl enable` and `disable` make and remove the unit's links in `/etc/systemd/system/<target>.wants/`,
@@ -1097,6 +1097,16 @@ class HostCommands:
             return CompletedProcess(argv, 255, stdout=reject.read_text(encoding="utf-8"), stderr="")
         return ""
 
+    def _sh(self, argv, *, input=None):
+        from installer.runtime import ethernet_mac
+
+        if argv != list(ethernet_mac.CHECK):
+            raise UnmodelledCommand(f"Unexpected host command: {argv}")
+        # QIDI's script and the drop-in give the same address unless a test makes set_mac.differs.
+        if (self.root / "set_mac.differs").exists():
+            return CompletedProcess(argv, 1, stdout="this printer sets its Ethernet address another way\n", stderr="")
+        return ""
+
     def _resolvconf(self, argv, *, input=None):
         if argv != ["resolvconf", "-u"]:
             raise UnmodelledCommand(f"Unexpected host command: {argv}")
@@ -1126,6 +1136,7 @@ class HostCommands:
         "chmod": _chmod_command, "chown": _chown_command, "sync": _sync, "dd": _dd, "cat": _cat,
         "dpkg": _dpkg, "dpkg-deb": _dpkg_deb, "dpkg-query": _dpkg_query, "systemctl": _systemctl, "systemd-run": _systemd_run,
         "timedatectl": _timedatectl, "mount": _mount, "findmnt": _findmnt, "/usr/sbin/sshd": _sshd,
+        "/bin/sh": _sh,
         "resolvconf": _resolvconf, "rmmod": _rmmod, "udevadm": _udevadm,
     }
 

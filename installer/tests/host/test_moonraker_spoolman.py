@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib.util
 import json
 import sys
@@ -13,6 +14,40 @@ from installer.tests.helpers import FIXTURES_ROOT, temp_path
 STOCK = (FIXTURES_ROOT / "moonraker_spoolman.py").read_text()
 UID, TAG = "60F20C3B", "1a2b3c4d"
 MODULE = "moonraker.components.spoolman"
+# The last release that wrote each version of the file, the fixture its lookup is in, and the SHA-256 of the whole file
+# it wrote over STOCK.
+RELEASED = {
+    "26.12.20.1": ("moonraker_spoolman_26_12_19_1_lookup.py", 
+                   "ab99349afb2a34e2bf4479ff04b9a6061eabe6c3220ee89c42e00e5255ce6fa7"),
+    "26.12.18.1": ("moonraker_spoolman_26_12_17_2_lookup.py", 
+                   "8b41cb2c8e81e66361214cd647874a66942ad4c86d42d4aefedfe9bc35212501"),
+    "26.12.17.1": ("moonraker_spoolman_pre_26_12_17_2_lookup.py", 
+                   "4d7d99740d612897cc7874a5c04a8bd7e80b956eb661fd3e14d17aed5e00aab1"),
+    "26.12.06.1": ("moonraker_spoolman_pre_26_12_17_2_lookup.py", 
+                   "2440212e05e2046d054f3a048ea1b1576b323cc3212706db552229ed0d76f9fa"),
+}
+
+
+def sha256(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def released_files(stock):
+    """The file each release in RELEASED wrote over QIDI's, by release."""
+    find = "\n".join(moonraker_spoolman.FIND_STOCK) + "\n"
+    files = {}
+    for release, (fixture, written) in RELEASED.items():
+        lookup = (FIXTURES_ROOT / fixture).read_text()
+        if release == "26.12.06.1":
+            lookup = lookup.replace(', "openspool"):', "):", 1)
+        text = stock.replace(find, lookup + find, 1)
+        for before, after in moonraker_spoolman.BLOCKS:
+            if before not in (moonraker_spoolman.FIND_STOCK, moonraker_spoolman.REMOTE_STOCK):
+                text = text.replace("\n".join(before) + "\n", "\n".join(after) + "\n", 1)
+        files[release] = text.replace("\n".join(moonraker_spoolman.REMOTE_STOCK) + "\n",
+                                      "\n".join(moonraker_spoolman.SCAN_REMOTE) + "\n", 1)
+        assert sha256(files[release]) == written, f"{release} wrote another file"
+    return files
 
 
 class Response:
@@ -219,24 +254,24 @@ class MoonrakerSpoolmanTests(unittest.TestCase):
 
     def test_an_install_written_by_a_recent_release_upgrades_to_this_generation(self):
         """Releases 26.12.19.1 and 26.12.20.1 wrote a lookup that let a failed spool-list check pass, 26.12.17.2
-        and 26.12.18.1 wrote one without card_uids, and releases back to 26.12.14.1 wrote one that also refused
-        slot 16. The lookup region each installs, carried verbatim from its shipped file over the stock source
-        with the earlier patches applied, is recognized and upgraded, not refused."""
-        installed = STOCK
-        for stock_lines, change in (moonraker_spoolman.EARLIER_BLOCKS
-                                    + ((moonraker_spoolman.REMOTE_STOCK, moonraker_spoolman.SCAN_REMOTE),)):
-            installed = installed.replace("\n".join(stock_lines) + "\n", "\n".join(change) + "\n", 1)
-        for fixture in ("moonraker_spoolman_26_12_19_1_lookup", "moonraker_spoolman_26_12_17_2_lookup",
-                        "moonraker_spoolman_pre_26_12_17_2_lookup"):
-            with self.subTest(fixture=fixture):
-                as_installed = installed.replace(
-                    "\n".join(moonraker_spoolman.FIND_STOCK) + "\n",
-                    (FIXTURES_ROOT / (fixture + ".py")).read_text()
-                    + "\n".join(moonraker_spoolman.FIND_STOCK) + "\n", 1)
-                patched = moonraker_spoolman.patch_spoolman(as_installed)
+        and 26.12.18.1 wrote one without card_uids, releases back to 26.12.14.1 wrote one that also refused slot 16,
+        and 26.12.06.1 wrote that one without OpenSpool tags. The whole file each release wrote is recognized and
+        upgraded, not refused."""
+        for release, written in released_files(STOCK).items():
+            with self.subTest(release=release):
+                patched = moonraker_spoolman.patch_spoolman(written)
+                self.assertEqual(patched, moonraker_spoolman.patch_spoolman(STOCK))
                 self.assertIn("_vo_extra", patched)
                 self.assertIn("0 <= slot <= 16", patched)
                 load(patched)  # the upgraded file compiles and imports
+
+    def test_a_change_to_the_patch_keeps_the_version_it_replaces(self):
+        """An update refuses a file an earlier release wrote once the patch no longer recognizes it."""
+        self.assertEqual(
+            sha256(moonraker_spoolman.patch_spoolman(STOCK)),
+            "f4c6303eb12d945d41504ab86b1abde565427c970f8148d5fc5c72cb978ed659",
+            "The patch writes a different file. If a release wrote the one it replaces, add that one to earlier_scans in "
+            "moonraker_spoolman.py and to RELEASED here, then update this hash.")
 
 
 class RegistrationTests(unittest.IsolatedAsyncioTestCase):
