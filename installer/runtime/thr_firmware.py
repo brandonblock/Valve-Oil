@@ -596,8 +596,9 @@ def finish_pending(*, paths, reporter, environ=None, input_stream=None, run=None
                    sleep=time.sleep, clock=time.monotonic) -> str | None:
     """A THR flash an earlier run left unfinished, finished before this run does anything else, as the boot unit would.
     Returns FLASHED or FELL_BACK, or None when there is nothing to finish here, as after a flash that was stopped
-    before its first erase. A record an early release left after its erase has no rescue in it and stays for ensure_no_pending_firmware to stop at. Raises ThrFirmwareError when the flash
-    can't be finished; the record stays."""
+    before its first erase. A record an early release left after its erase has no rescue in it, and stays for
+    ensure_no_pending_firmware to stop at. Raises ThrFirmwareError when the flash can't be finished; the record
+    stays."""
     from scripts import flash_thr_firmware as protocol
 
     run = subprocess.run if run is None else run
