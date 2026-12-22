@@ -48,7 +48,7 @@ CHELPER_SHA256 = "390baeebd44e7276b62aceeebcbfedf8482c75176a54506fa4aa59fe2e93e2
 CHELPER_SIZE = 432328
 # Valve Oil's Rust library for Klipper, which scripts/build_vo_services.py builds from rust/crates/vo-klippy.
 VO_KLIPPY_PAYLOAD = Path(__file__).resolve().parents[1] / CHELPER_PAYLOAD_SUBDIR / "vo_klippy.so"
-VO_KLIPPY_SHA256 = "19eb6ada8b11a7c3381efc068fbd0da9e6bacaa91a8921da136c8e69f2251e01"
+VO_KLIPPY_SHA256 = "13f84d3fa624e38ff4c1936a7878f51f46a4b062bf05e70c0a5bd8e69c804113"
 # The upstream release the tree is built on (klipper/README.md); klippy/.version adds the package version.
 KLIPPER_VERSION = "v0.14.0"
 

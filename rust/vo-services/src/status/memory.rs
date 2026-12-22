@@ -17,10 +17,11 @@
 
 use std::ffi::{CStr, CString};
 use std::fmt::Write as _;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead as _, Write as _};
+use std::os::fd::FromRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -90,11 +91,25 @@ impl Meminfo {
     }
 }
 
+/// Each line with its end, which libc finds many bytes at a time.
+fn lines(mut text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        let line = text;
+        let length = text.skip_until(b'\n').ok().filter(|length| *length > 0)?;
+        Some(&line[..length])
+    })
+}
+
 /// `/proc/meminfo`'s MemAvailable, MemFree, SwapTotal, SwapFree, and SUnreclaim; None without MemAvailable.
 pub fn parse_meminfo(text: &[u8]) -> Option<Meminfo> {
     let mut info = Meminfo::default();
     let mut available = false;
-    for line in text.split(|byte| *byte == b'\n') {
+    // The kernel lists each once, the last about half way down.
+    let mut left = 5;
+    for line in lines(text) {
+        if !matches!(line[0], b'M' | b'S') {
+            continue;
+        }
         let Some(colon) = line.iter().position(|byte| *byte == b':') else {
             continue;
         };
@@ -111,6 +126,10 @@ pub fn parse_meminfo(text: &[u8]) -> Option<Meminfo> {
         };
         *field = value;
         available |= &line[..colon] == b"MemAvailable";
+        left -= 1;
+        if left == 0 {
+            break;
+        }
     }
     available.then_some(info)
 }
@@ -156,7 +175,7 @@ pub fn parse_status(pid: u32, text: &[u8]) -> Option<Process> {
         swap: 0,
     };
     let mut resident = false;
-    for line in text.split(|byte| *byte == b'\n') {
+    for line in lines(text) {
         if let Some(name) = line.strip_prefix(b"Name:") {
             let name = name.trim_ascii();
             // The kernel keeps 15 bytes; cut at a character's start all the same.
@@ -171,6 +190,10 @@ pub fn parse_status(pid: u32, text: &[u8]) -> Option<Process> {
             resident = true;
         } else if let Some(value) = line.strip_prefix(b"VmSwap:") {
             process.swap = number(value).unwrap_or(0);
+            // The kernel lists it after the other two, half way down.
+            if resident {
+                break;
+            }
         }
     }
     resident.then_some(process)
@@ -348,11 +371,33 @@ impl Detector {
     }
 }
 
+/// Fill the buffer from the file's start, as much as fits. A read that leaves room was the last, as `/proc` gives a file
+/// whole.
+fn fill(file: &File, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        let room = buffer.len() - filled;
+        match file.read_at(&mut buffer[filled..], filled as u64) {
+            Ok(count) => {
+                filled += count;
+                if count < room {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(filled)
+}
+
 /// Reads `/proc` without allocating: a path and a read buffer kept from one read to the next.
 struct ProcFs {
     root: CString,
     path: Vec<u8>,
     buffer: Vec<u8>,
+    /// `/proc/meminfo`, kept open: the kernel writes it anew for each read from its start.
+    meminfo: Option<File>,
     /// The pids without memory of their own, kernel threads and zombies, from the last full walk, by pid.
     kernel: Vec<u32>,
 }
@@ -365,12 +410,12 @@ impl ProcFs {
             root,
             path: Vec::with_capacity(length + 32),
             buffer: vec![0; READ_BYTES],
+            meminfo: None,
             kernel: Vec::with_capacity(MAX_PROCESSES),
         }
     }
 
-    /// `<root>/<pid>/<file>` into the buffer, as much as fits; Err when it can't be read.
-    fn read(&mut self, pid: Option<u32>, file: &str) -> io::Result<&[u8]> {
+    fn open(&mut self, pid: Option<u32>, file: &str) -> io::Result<File> {
         self.path.clear();
         self.path.extend_from_slice(self.root.as_bytes());
         if let Some(pid) = pid {
@@ -379,39 +424,38 @@ impl ProcFs {
         self.path.push(b'/');
         self.path.extend_from_slice(file.as_bytes());
         self.path.push(0);
-        // SAFETY: the path is NUL-terminated above, and read(2) fills at most the buffer's length.
+        // SAFETY: the path is NUL-terminated above, and nothing else has the descriptor open(2) returns.
         unsafe {
             let fd = libc::open(self.path.as_ptr().cast(), libc::O_RDONLY | libc::O_CLOEXEC);
             if fd < 0 {
                 return Err(io::Error::last_os_error());
             }
-            let mut filled = 0;
-            while filled < self.buffer.len() {
-                let count = libc::read(
-                    fd,
-                    self.buffer[filled..].as_mut_ptr().cast(),
-                    self.buffer.len() - filled,
-                );
-                if count < 0 {
-                    let error = io::Error::last_os_error();
-                    if error.kind() == io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    libc::close(fd);
-                    return Err(error);
-                }
-                if count == 0 {
-                    break;
-                }
-                filled += count as usize;
-            }
-            libc::close(fd);
-            Ok(&self.buffer[..filled])
+            Ok(File::from_raw_fd(fd))
         }
     }
 
+    /// `<root>/<pid>/<file>` into the buffer, as much as fits; Err when it can't be read.
+    fn read(&mut self, pid: Option<u32>, file: &str) -> io::Result<&[u8]> {
+        let file = self.open(pid, file)?;
+        let filled = fill(&file, &mut self.buffer)?;
+        Ok(&self.buffer[..filled])
+    }
+
     fn meminfo(&mut self) -> Option<Meminfo> {
-        parse_meminfo(self.read(None, "meminfo").ok()?)
+        let (file, keep) = match self.meminfo.take() {
+            Some(file) => (file, true),
+            None => {
+                let file = self.open(None, "meminfo").ok()?;
+                // The kernel's has no size. A test's has one, and is replaced by another file.
+                let keep = file.metadata().is_ok_and(|info| info.len() == 0);
+                (file, keep)
+            }
+        };
+        let filled = fill(&file, &mut self.buffer).ok()?;
+        if keep {
+            self.meminfo = Some(file);
+        }
+        parse_meminfo(&self.buffer[..filled])
     }
 
     /// Every process with memory of its own, by pid. A full walk reads every pid's `status` and notes those without
@@ -868,7 +912,8 @@ impl Watcher {
                 let _ = writeln!(self.text, "/proc/meminfo couldn't be read.");
             }
         }
-        std::mem::take(&mut self.text)
+        // A copy, so the watcher keeps its buffer.
+        self.text.clone()
     }
 }
 
@@ -1173,6 +1218,28 @@ mod tests {
         assert!(now.contains("   25 (+24)    170.0      0.0    +168.0  sshd"), "{now}");
         fs::remove_dir_all(&dir).unwrap();
         fs::remove_file(&log).unwrap();
+    }
+
+    #[test]
+    fn a_meminfo_without_a_size_stays_open_and_is_read_anew() {
+        let dir = std::env::temp_dir().join(format!("vo-memory-kept-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("meminfo");
+        // Empty when it's opened, as the kernel's file has no size, and written in place after.
+        fs::write(&path, "").unwrap();
+        let mut proc_fs = ProcFs::new(&dir);
+        assert_eq!(proc_fs.meminfo(), None);
+        assert!(proc_fs.meminfo.is_some());
+        for available in [200_000, 40_000] {
+            fs::write(&path, format!("MemFree: 5 kB\nMemAvailable: {available} kB\n")).unwrap();
+            assert_eq!(proc_fs.meminfo().unwrap().available, available);
+        }
+        // One with a size is opened each time, as a test puts another in its place.
+        let mut proc_fs = ProcFs::new(&dir);
+        assert_eq!(proc_fs.meminfo().unwrap().available, 40_000);
+        assert!(proc_fs.meminfo.is_none());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

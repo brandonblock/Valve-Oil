@@ -176,6 +176,8 @@ impl Service {
         if route != ["addons"] {
             return Reply::error(404, "Not found.");
         }
+        // Before the list, which a finished job loads again before it is reported finished.
+        let job = self.jobs.current();
         let (mut entries, error) = self.catalog.entries();
         catalog::service_states(&mut entries);
         for entry in &mut entries {
@@ -188,7 +190,7 @@ impl Service {
             entry.insert("status".into(), status.unwrap_or(Value::Null));
         }
         let mut body = Map::new();
-        body.insert("busy".into(), json!(self.jobs.busy()));
+        body.insert("busy".into(), json!(job.as_ref().is_some_and(jobs::running)));
         body.insert(
             "printer_busy".into(),
             json!(shown_print_state().is_some_and(|status| busy_state(&status))),
@@ -197,7 +199,7 @@ impl Service {
             "addons".into(),
             Value::Array(entries.into_iter().map(Value::Object).collect()),
         );
-        body.insert("job".into(), self.jobs.current().map_or(Value::Null, Value::Object));
+        body.insert("job".into(), job.map_or(Value::Null, Value::Object));
         if let Some(error) = error {
             body.insert("error".into(), json!(error));
         }

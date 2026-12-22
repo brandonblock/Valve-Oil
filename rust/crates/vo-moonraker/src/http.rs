@@ -2,9 +2,14 @@
 //! for a status outside 2xx, a refused connection, or no answer in time.
 
 use std::fmt;
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use serde_json::Value;
+use ureq::config::Config;
+use ureq::http::Uri;
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 /// Why a request has no answer.
 #[derive(Debug)]
@@ -28,6 +33,24 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Takes an address as it is, such as the loopback's, which ureq's own resolver starts a thread for at each request.
+#[derive(Debug)]
+struct Literal(DefaultResolver);
+
+impl Resolver for Literal {
+    fn resolve(&self, uri: &Uri, config: &Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let Some(address) = uri
+            .authority()
+            .and_then(|authority| authority.as_str().parse::<SocketAddr>().ok())
+        else {
+            return self.0.resolve(uri, config, timeout);
+        };
+        let mut addresses = self.empty();
+        addresses.push(address);
+        Ok(addresses)
+    }
+}
+
 /// A client for one server, such as Moonraker at [`crate::URL`].
 #[derive(Clone)]
 pub struct Client {
@@ -37,7 +60,9 @@ pub struct Client {
 
 impl Client {
     pub fn new(base: &str) -> Client {
-        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+        let config = ureq::Agent::config_builder().http_status_as_error(false).build();
+        let resolver = Literal(DefaultResolver::default());
+        let agent = ureq::Agent::with_parts(config, DefaultConnector::new(), resolver);
         Client {
             agent,
             base: base.trim_end_matches('/').to_string(),
@@ -157,6 +182,14 @@ mod tests {
             .join()
             .unwrap()
             .starts_with("GET /printer/objects/query?print_stats=state HTTP/1.1"));
+    }
+
+    #[test]
+    fn a_servers_name_is_looked_up() {
+        let (base, server) = serve_once(200, r#"{"result": 1}"#);
+        let value = Client::new(&base.replace("127.0.0.1", "localhost")).get_json("/", Duration::from_secs(5));
+        assert_eq!(value.unwrap()["result"], 1);
+        server.join().unwrap();
     }
 
     #[test]

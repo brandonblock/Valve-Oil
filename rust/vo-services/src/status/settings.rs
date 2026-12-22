@@ -70,9 +70,21 @@ pub fn set_experimental_updates(enabled: bool) -> io::Result<()> {
     }
 }
 
-/// The installed build, the selected feed's build at the last check, and whether that check read the selected feed.
-pub fn update_builds(version: Option<&str>) -> (Option<String>, Option<String>, Option<bool>) {
-    let Some(Value::Object(data)) = read_json(STATE_FILE, MAX_STATUS_BYTES) else {
+/// The builds the last check recorded.
+pub fn builds() -> Option<Object> {
+    match read_json(STATE_FILE, MAX_STATUS_BYTES) {
+        Some(Value::Object(data)) => Some(data),
+        _ => None,
+    }
+}
+
+/// The installed build, the `selected` feed's build at the last check, and whether that check read the selected feed.
+pub fn update_builds(
+    builds: Option<&Object>,
+    version: Option<&str>,
+    selected: &str,
+) -> (Option<String>, Option<String>, Option<bool>) {
+    let Some(data) = builds else {
         return (None, None, None);
     };
     let installed = match version {
@@ -81,7 +93,6 @@ pub fn update_builds(version: Option<&str>) -> (Option<String>, Option<String>, 
         }
         _ => None,
     };
-    let selected = if experimental_updates() { "dev" } else { "release" };
     let checked = data
         .get("available_channel")
         .and_then(Value::as_str)
