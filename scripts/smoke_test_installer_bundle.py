@@ -159,9 +159,14 @@ def check_bundle(archive_path: Path, workspace: Path) -> None:
     ):
         if expected not in help_output.stdout:
             raise SystemExit(f"install.sh help output is missing {expected}")
-    for relative in ("scripts/flash_thr_firmware.py", "scripts/build_thr_firmware.py", "firmware/max4-thr-valve-oil-v2.json", "firmware/smart5-thr-valve-oil-v2.json", "firmware/FLASHING.md"):
+    for relative in ("scripts/flash_thr_firmware.py", "firmware/thr-open/klipper.patch", "firmware/thr-open/qidi_thr.c", "firmware/thr-open/thr.config", "firmware/thr-02.02.01.08.json", "firmware/thr-02.02.01.09.json", "firmware/FLASHING.md"):
         if not (bundle_root / relative).is_file():
             raise SystemExit("bundle is missing THR firmware support: " + relative)
+    for name in ("thr-02.02.01.08.json", "thr-02.02.01.09.json"):
+        thr = json.loads((bundle_root / "firmware" / name).read_text(encoding="utf-8"))["thr"]
+        image = bundle_root / f"firmware/thr-open/{thr['patched_version']}.bin"
+        if not image.is_file() or hashlib.sha256(image.read_bytes()).hexdigest() != thr["patched_sha256"]:
+            raise SystemExit(f"bundle's THR image is not the one {name} pins")
     tool_help = run_command([sys.executable, str(bundle_root / "scripts/flash_thr_firmware.py"), "--help"], cwd=bundle_root, env=os.environ.copy())
     if tool_help.returncode != 0:
         raise SystemExit(tool_help.stdout + tool_help.stderr)

@@ -512,7 +512,7 @@ A firmware update, an install, and an automatic update SHALL bring the THR on ev
 - **THEN** the run counts it as unread and to be read before anything is done to it, not as on its pinned image
 
 #### Scenario: The THR was flashed
-- **WHEN** a run has flashed the THR
+- **WHEN** a run has moved the THR from QIDI's image to this project's
 - **THEN** the saved input shaper calibration stays in effect and a printer warning says to run input shaper calibration, until the operator has
 
 #### Scenario: USB Boxes during a firmware update
@@ -545,16 +545,16 @@ A firmware update, an install, and an automatic update SHALL bring the THR on ev
 
 #### Scenario: Smart 5 boards
 - **WHEN** an install runs on a Smart 5 on its target firmware
-- **THEN** its THR is read and brought to the build made from QIDI's `02.02.01.09` image, and each USB Box to the same Box build as on the other printers
+- **THEN** its THR is read and brought to the same image as on the other printers, and each USB Box to the same Box build as on the other printers
 - **AND** its i.MX RT mainboard is not read, flashed, or listed among the boards, and the mainboard firmware tool stops on it without touching it
 
 #### Scenario: Q2 boards
 - **WHEN** an install runs on a Q2 on its target firmware
-- **THEN** its THR is read and brought to the build made from QIDI's `02.02.01.08` image, the same build as on the Max 4 and Plus 5, and each USB Box to the same Box build as on the other printers
+- **THEN** its THR is read and brought to the same image as on the other printers, and each USB Box to the same Box build as on the other printers
 - **AND** its mainboard is not read, flashed, or listed among the boards, and keeps QIDI's firmware
 
 ### Requirement: Board images follow the printer's board manifests
-Each board's image SHALL come from the one board manifest that pins it for the printer's target firmware, so a printer whose THR image differs gets the build made from its own image. A board that no manifest pins for the printer's target firmware SHALL NOT be read or flashed.
+Each board's image SHALL come from the one board manifest that pins it for the printer's target firmware, and QIDI's image that a board falls back to or is restored to SHALL be the one the printer's own firmware carries. A board that no manifest pins for the printer's target firmware SHALL NOT be read or flashed.
 
 #### Scenario: A board with no manifest for the printer
 - **WHEN** a run finds a printer whose target firmware has no manifest for one of its boards

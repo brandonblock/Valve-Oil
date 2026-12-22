@@ -149,6 +149,31 @@ def superseded_image(stock, index=0):
     return bytes([0x01 if index == 0 else 0x10 + index]) + stock[1:]
 
 
+def earlier_thr_image(stock, spec, index=0):
+    """An earlier Valve Oil THR image: the manifest's superseded entry `index`. An open image of its own size, or QIDI's
+    with an edit where the manifest keeps QIDI's bytes."""
+    entry = spec["superseded"][index]
+    if "size" in entry:
+        return bytes([0x10 + index]) * entry["size"]
+    offset = int(spec["original_bytes"][index]["offset"], 0)
+    return stock[:offset] + bytes([stock[offset] ^ 0xFF]) + stock[offset + 1:]
+
+
+def synthetic_thr_manifest(name):
+    """synthetic_manifest for a THR, whose pinned image is the one in the repository."""
+    manifest = json.loads((REPO_ROOT / "firmware" / name).read_text())
+    spec = manifest["thr"]
+    stock = bytearray(spec["size"])
+    for entry in spec["original_bytes"]:
+        offset, value = int(entry["offset"], 0), bytes.fromhex(entry["bytes"])
+        stock[offset:offset + len(value)] = value
+    stock = bytes(stock)
+    spec["stock_sha256"] = hashlib.sha256(stock).hexdigest()
+    for index, entry in enumerate(spec["superseded"]):
+        entry["sha256"] = hashlib.sha256(earlier_thr_image(stock, spec, index)).hexdigest()
+    return manifest, stock, bytes(range(256)) * 128
+
+
 def predecessor_image(stock):
     """QIDI's image of an earlier version, shorter than the stock image as the mainboard's 02.01.01.11 is."""
     return b"\x02" + stock[1:-224]

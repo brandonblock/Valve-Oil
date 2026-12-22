@@ -45,7 +45,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import (box_config, config_carry, filament_library, install_screen, messages, qidi_package, safety,
-               saved_calibration, touchscreen, update_screen, valve_oil_status)
+               saved_calibration, thr_firmware, touchscreen, update_screen, valve_oil_status)
 from .auto_update import KIND_ENV, LOCK_HELD_ENV, STATE_POINTER_READER_ENV, SYSTEM_ROOT_ENV, TIMER_NAME
 from .backup import build_install_backup_label, create_config_backup, utc_now
 from .board_firmware import NEEDS_IMAGE, UNREAD, load_board_admission, record_board_admission
@@ -1166,15 +1166,19 @@ def _failure_at(ctx, step: str, message: str) -> _Failed:
 
 def _board_failure(ctx, message: str) -> _Failed:
     root = ctx.paths.printer_data_root
-    rescue = {safety.THR_RECOVERY_MARKER: "recover and verify the THR as its recovery record describes",
-              safety.MAINBOARD_RECOVERY_MARKER: "run ./mainboard-firmware.sh rescue",
+    rescue = {safety.MAINBOARD_RECOVERY_MARKER: "run ./mainboard-firmware.sh rescue",
               safety.BOX_RECOVERY_MARKER: "run ./box-firmware.sh rescue"}
     pending = [text for marker, text in rescue.items() if (root / marker).exists()]
+    thr = thr_firmware.pending_step(ctx.paths)
+    if thr is not None and not pending:
+        return _Failed(f"The THR firmware could not be verified ({message}). {thr} Then run ./install.sh to finish the "
+                       "update.", keep=True, start=("moonraker.service",), screen=True)
     if pending:
         # The board may hold a partial image: the services that use it stay stopped (the board scripts' rule);
         # Moonraker serves Fluidd, which shows this.
         return _Failed(f"A board firmware write could not be verified ({message}). Don't turn the printer off; "
-                       f"{'; '.join(pending)}, then run ./install.sh to finish the update.", keep=True,
+                       f"{'; '.join(pending)}, then run ./install.sh to finish the update."
+                       + ("" if thr is None else f" The THR comes after that. {thr}"), keep=True,
                        start=("moonraker.service",), screen=True)
     stranded = _stranded_mainboard(ctx, message)
     if stranded is not None:

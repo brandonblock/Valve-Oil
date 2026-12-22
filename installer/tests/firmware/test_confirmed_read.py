@@ -103,7 +103,8 @@ def sha256(data):
 
 
 class ThrConfirmedReadTests(unittest.TestCase):
-    MANIFEST = {"thr": {"size": len(APP)}}
+    MANIFEST = {"thr": {"size": len(APP), "stock_sha256": "stock", "stock_version": "1", "patched_sha256": "patched",
+                        "patched_version": "2"}}
 
     def snapshot(self, board):
         def admitted_image(data, manifest):

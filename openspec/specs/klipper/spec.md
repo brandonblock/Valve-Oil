@@ -287,6 +287,10 @@ Valve Oil's configuration SHALL unregister the vendor Box load-cell timers (`_re
 - **AND** `klippy.log` lists each MCU's last status reports with their receive and send spacing, and how often Klipper's threads were preempted and the per-CPU serial and USB interrupt and softirq counts during the sync
 - **AND** the error is otherwise unchanged
 
+#### Scenario: The load cell ends a probe
+- **WHEN** a load-cell probe move fails with `WEIGHT sensor error` because the THR reported that the load cell gave no usable reading
+- **THEN** the console says so, and doesn't call it a failed endstop sync
+
 #### Scenario: Passing endstop syncs
 - **WHEN** homing or probing moves pass their endstop syncs
 - **THEN** once none has run for 3 seconds, `klippy.log` gets one line for them with the sync count and, for each MCU, the least time it had left before its timeout, whose report renewed it, the longest report delay, and any link errors

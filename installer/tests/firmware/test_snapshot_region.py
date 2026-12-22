@@ -57,7 +57,8 @@ class UsbBoardRegionTests(unittest.TestCase):
 
 class ThrRegionTests(unittest.TestCase):
     ADMITTED = b"\x11" * 3000
-    MANIFEST = {"thr": {"size": len(ADMITTED)}}
+    MANIFEST = {"thr": {"size": len(ADMITTED), "stock_sha256": "stock", "stock_version": "1", "patched_sha256": "patched",
+                        "patched_version": "2"}}
 
     def read(self, content: bytes, *, supported=True):
         flash = Flash(content)

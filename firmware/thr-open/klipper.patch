@@ -1,0 +1,177 @@
+diff --git a/scripts/buildcommands.py b/scripts/buildcommands.py
+index b35873840..666481733 100644
+--- a/scripts/buildcommands.py
++++ b/scripts/buildcommands.py
+@@ -479,7 +479,7 @@ def git_version():
+     if not os.path.exists('.git'):
+         logging.debug("No '.git' file/directory found")
+         return ""
+-    ver = check_output("git describe --always --tags --long --dirty").strip()
++    ver = check_output("git describe --always --tags --dirty").strip()
+     logging.debug("Got git version: %s" % (repr(ver),))
+     return ver
+ 
+diff --git a/src/Makefile b/src/Makefile
+index 86c7407e6..d99311d50 100644
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -21,5 +21,6 @@ src-$(CONFIG_WANT_SENSORS) += $(sensors-src-y)
+ src-$(CONFIG_WANT_LIS2DW) += sensor_lis2dw.c
+ src-$(CONFIG_WANT_LDC1612) += sensor_ldc1612.c
+ src-$(CONFIG_WANT_HX71X) += sensor_hx71x.c
++src-$(CONFIG_QIDI_THR) += qidi_thr.c
+ src-$(CONFIG_WANT_ADS1220) += sensor_ads1220.c
+ src-$(CONFIG_NEED_SENSOR_BULK) += sensor_bulk.c
+diff --git a/src/basecmd.c b/src/basecmd.c
+index 6d26884df..b03630da4 100644
+--- a/src/basecmd.c
++++ b/src/basecmd.c
+@@ -5,6 +5,7 @@
+ // This file may be distributed under the terms of the GNU GPLv3 license.
+ 
+ #include <string.h> // memset
++#include "autoconf.h" // CONFIG_QIDI_THR
+ #include "basecmd.h" // oid_lookup
+ #include "board/irq.h" // irq_save
+ #include "board/misc.h" // alloc_maxsize
+@@ -173,7 +174,9 @@ move_finalize(void)
+         shutdown("Already finalized");
+     struct move_queue_head dummy;
+     move_queue_setup(&dummy, sizeof(*move_free_list));
+-    move_list = alloc_chunks(move_item_size, 1024, &move_count);
++    // QIDI's THR firmware gives the move queue all the memory that is left
++    move_list = alloc_chunks(move_item_size, CONFIG_QIDI_THR ? UINT16_MAX : 1024
++                             , &move_count);
+     move_reset();
+ }
+ 
+diff --git a/src/generic/armcm_timer.c b/src/generic/armcm_timer.c
+index ef38680a9..ffaeec7a2 100644
+--- a/src/generic/armcm_timer.c
++++ b/src/generic/armcm_timer.c
+@@ -135,8 +135,12 @@ timer_dispatch_many(void)
+ 
+         if (unlikely(timer_is_before(tru, now))) {
+             // Check if there are too many repeat timers
+-            if (diff < (int32_t)(-timer_from_us(1000)))
+-                try_shutdown("Rescheduled timer in the past");
++            if (diff < (int32_t)(-timer_from_us(1000))) {
++                if (!CONFIG_QIDI_THR)
++                    try_shutdown("Rescheduled timer in the past");
++                // Run late and report it, as QIDI's THR firmware does
++                qidi_thr_late_timer(-diff, 0);
++            }
+             if (sched_tasks_busy()) {
+                 timer_repeat_until = now + TIMER_REPEAT_TICKS;
+                 return TIMER_DEFER_REPEAT_TICKS;
+diff --git a/src/sched.c b/src/sched.c
+index 44cce558e..ebbb47c35 100644
+--- a/src/sched.c
++++ b/src/sched.c
+@@ -90,8 +90,13 @@ sched_add_timer(struct timer *add)
+     struct timer *tl = SchedStatus.timer_list;
+     if (unlikely(timer_is_before(waketime, tl->waketime))) {
+         // This timer is before all other scheduled timers
+-        if (timer_is_before(waketime, timer_read_time()))
+-            try_shutdown("Timer too close");
++        uint32_t now = timer_read_time();
++        if (timer_is_before(waketime, now)) {
++            if (!CONFIG_QIDI_THR)
++                try_shutdown("Timer too close");
++            // Run late and report it
++            qidi_thr_late_timer(now - waketime, 1);
++        }
+         if (tl == &deleted_timer)
+             add->next = deleted_timer.next;
+         else
+diff --git a/src/sched.h b/src/sched.h
+index 0a2bdc4bc..049626857 100644
+--- a/src/sched.h
++++ b/src/sched.h
+@@ -27,6 +27,7 @@ struct task_wake {
+ 
+ // sched.c
+ void sched_add_timer(struct timer*);
++void qidi_thr_late_timer(uint32_t ticks, uint_fast8_t added); // qidi_thr.c
+ void sched_del_timer(struct timer *del);
+ unsigned int sched_timer_dispatch(void);
+ void sched_timer_reset(void);
+diff --git a/src/sensor_lis2dw.c b/src/sensor_lis2dw.c
+index 83922003c..29788e606 100644
+--- a/src/sensor_lis2dw.c
++++ b/src/sensor_lis2dw.c
+@@ -78,7 +78,7 @@ lis2dw_query(struct lis2dw *ax, uint8_t oid)
+     spidev_transfer(ax->spi, 1, sizeof(msg), msg);
+ 
+     spidev_transfer(ax->spi, 1, sizeof(fifo), fifo);
+-    fifo_empty = fifo[1]&0x3F;
++    fifo_empty = !(fifo[1]&0x3F);
+     fifo_ovrn = fifo[1]&0x40;
+ 
+     d[0] = msg[1]; // x low bits
+diff --git a/src/stm32/Kconfig b/src/stm32/Kconfig
+index 037e37bbe..8e5bd16f6 100644
+--- a/src/stm32/Kconfig
++++ b/src/stm32/Kconfig
+@@ -211,6 +211,7 @@ config CLOCK_FREQ
+ 
+ config FLASH_SIZE
+     hex
++    default 0x20000 if QIDI_THR
+     default 0x8000 if MACH_STM32F031 || MACH_STM32F042
+     default 0x20000 if MACH_STM32F070 || MACH_STM32F072
+     default 0x10000 if MACH_STM32F103 || MACH_STM32L412 # Flash size of stm32f103x8 (64KiB)
+@@ -232,6 +233,7 @@ config RAM_START
+ 
+ config RAM_SIZE
+     hex
++    default 0x7900 if QIDI_THR # What QIDI's own THR firmware uses
+     default 0x1000 if MACH_STM32F031
+     default 0x1800 if MACH_STM32F042
+     default 0x4000 if MACH_STM32F070 || MACH_STM32F072
+@@ -253,6 +255,17 @@ config STACK_SIZE
+     int
+     default 512
+ 
++config QIDI_THR
++    bool "QIDI toolhead board (THR)"
++    depends on MACH_STM32F103 && LOW_LEVEL_OPTIONS
++    default n
++    help
++        The toolhead board of the QIDI Max 4, Plus 5, Smart 5, and Q2. Adds
++        QIDI's CS1237 load cell commands and boot reason query, moves spi2's
++        MOSI off the heater pin, uses the board's flash and RAM sizes, gives
++        the move queue all free memory, and reports late timers instead of
++        shutting down.
++
+ config STM32F103GD_DISABLE_SWD
+     bool "Disable SWD at startup (for GigaDevice stm32f103 clones)"
+     depends on MACH_STM32F103 && LOW_LEVEL_OPTIONS
+diff --git a/src/stm32/spi.c b/src/stm32/spi.c
+index 648e9bcd0..685a83c5a 100644
+--- a/src/stm32/spi.c
++++ b/src/stm32/spi.c
+@@ -16,7 +16,14 @@ struct spi_info {
+ };
+ 
+ DECL_ENUMERATION("spi_bus", "spi2", 0);
++#if CONFIG_QIDI_THR
++// The THR's heater is on PB15, and its MAX6675 has no MOSI
++DECL_CONSTANT_STR("BUS_PINS_spi2", "PB14,PC0,PB13");
++#define SPI2_MOSI GPIO('C', 0)
++#else
+ DECL_CONSTANT_STR("BUS_PINS_spi2", "PB14,PB15,PB13");
++#define SPI2_MOSI GPIO('B', 15)
++#endif
+ DECL_ENUMERATION("spi_bus", "spi1", 1);
+ DECL_CONSTANT_STR("BUS_PINS_spi1", "PA6,PA7,PA5");
+ DECL_ENUMERATION("spi_bus", "spi1a", 2);
+@@ -59,7 +66,7 @@ DECL_CONSTANT_STR("BUS_PINS_spi1a", "PB4,PB5,PB3");
+ #endif
+ 
+ static const struct spi_info spi_bus[] = {
+-    { SPI2, GPIO('B', 14), GPIO('B', 15), GPIO('B', 13), SPI_FUNCTION_ALL },
++    { SPI2, GPIO('B', 14), SPI2_MOSI, GPIO('B', 13), SPI_FUNCTION_ALL },
+     { SPI1, GPIO('A', 6), GPIO('A', 7), GPIO('A', 5), SPI_FUNCTION_ALL },
+     { SPI1, GPIO('B', 4), GPIO('B', 5), GPIO('B', 3), SPI_FUNCTION_ALL },
+ #if CONFIG_MACH_STM32G4
