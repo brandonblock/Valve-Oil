@@ -116,16 +116,13 @@ pub fn merged(connection: &Connection) -> Result<Vec<Filament>, Refusal> {
 }
 
 /// The QIDI shape: the merged view as one object of display name to entry, in view order.
-pub fn qidi_shape(filaments: &[Filament]) -> Value {
-    let mut shape = Map::new();
-    for filament in filaments {
-        shape.insert(filament.name.clone(), Value::Object(filament.entry.clone()));
-    }
-    Value::Object(shape)
+pub fn qidi_shape(filaments: Vec<Filament>) -> Value {
+    let named = |filament: Filament| (filament.name, Value::Object(filament.entry));
+    Value::Object(filaments.into_iter().map(named).collect())
 }
 
 /// The QIDI shape's text, indented as QIDI's own `filament-0.4.json` is.
-pub fn qidi_text(filaments: &[Filament]) -> String {
+pub fn qidi_text(filaments: Vec<Filament>) -> String {
     let mut text = vo_common::pyjson::dumps_indented(&qidi_shape(filaments), 4, false);
     text.push('\n');
     text
@@ -149,30 +146,34 @@ pub fn nozzle_max(entry: &Map<String, Value>) -> Option<i64> {
 /// What QIDI's touchscreen app and Fluidd's pickers are offered, in library order: the filaments whose nozzle maximum
 /// the extruder's `max_temp` reaches, and every filament a saved slot holds, so it still resolves. Without `max_temp`,
 /// or for an entry whose maximum doesn't read, the filament is kept.
-pub fn offered(filaments: &[Filament], max_temp: Option<f64>, held: &BTreeSet<String>) -> Vec<Filament> {
+pub fn offered(mut filaments: Vec<Filament>, max_temp: Option<f64>, held: &BTreeSet<String>) -> Vec<Filament> {
+    filaments.retain(|filament| {
+        held.contains(&filament.id)
+            || match (nozzle_max(&filament.entry), max_temp) {
+                (Some(nozzle), Some(max)) => nozzle as f64 <= max,
+                _ => true,
+            }
+    });
     filaments
-        .iter()
-        .filter(|filament| {
-            held.contains(&filament.id)
-                || match (nozzle_max(&filament.entry), max_temp) {
-                    (Some(nozzle), Some(max)) => nozzle as f64 <= max,
-                    _ => true,
-                }
-        })
-        .cloned()
-        .collect()
 }
 
 /// The touchscreen copy's text, which `/api/qidi.json` also serves: [`offered`] in the QIDI shape.
-pub fn copy_text(filaments: &[Filament], max_temp: Option<f64>, held: &BTreeSet<String>) -> String {
-    qidi_text(&offered(filaments, max_temp, held))
+pub fn copy_text(filaments: Vec<Filament>, max_temp: Option<f64>, held: &BTreeSet<String>) -> String {
+    qidi_text(offered(filaments, max_temp, held))
 }
 
 struct Shipped {
     position: i64,
     name: String,
-    entry: Map<String, Value>,
+    /// As stored: only the entries of edited filaments are looked into.
+    entry: String,
     hash: String,
+}
+
+impl Shipped {
+    fn entry(&self) -> Map<String, Value> {
+        serde_json::from_str(&self.entry).unwrap_or_default()
+    }
 }
 
 fn shipped(connection: &Connection) -> Result<HashMap<String, Shipped>, Refusal> {
@@ -189,10 +190,6 @@ fn shipped(connection: &Connection) -> Result<HashMap<String, Shipped>, Refusal>
     let mut out = HashMap::new();
     for row in rows {
         let (id, position, name, entry, hash) = row?;
-        let entry = match serde_json::from_str::<Value>(&entry) {
-            Ok(Value::Object(entry)) => entry,
-            _ => Map::new(),
-        };
         out.insert(
             id,
             Shipped {
@@ -320,19 +317,19 @@ pub fn library(
     let filaments = merged(connection)?;
     let shipped = shipped(connection)?;
     let operator = operator(connection)?;
-    let items: Vec<Value> = filaments
-        .iter()
-        .map(|filament| item(filament, &shipped, &operator, slots))
-        .collect();
     let report = meta(connection, "report")?.and_then(|text| serde_json::from_str::<Value>(&text).ok());
     let dismissed = meta(connection, "report_dismissed")?;
     let report = report.filter(|report| dismissed.as_deref() != Some(report_time(report).as_str()));
     let next_id = allocate(&taken_ids(&filaments, &shipped, &operator, registry));
+    let items: Vec<Value> = filaments
+        .into_iter()
+        .map(|filament| item(filament, &shipped, &operator, slots))
+        .collect();
     Ok(json!({"filaments": items, "report": report, "next_id": next_id}))
 }
 
 fn item(
-    filament: &Filament,
+    filament: Filament,
     shipped: &HashMap<String, Shipped>,
     operator: &HashMap<String, Operator>,
     slots: &[(u32, String)],
@@ -350,26 +347,20 @@ fn item(
         "id": filament.id,
         "name": filament.name,
         "origin": filament.origin,
-        "entry": filament.entry,
-        "shipped": base.map(|base| json!({"name": base.name, "entry": base.entry})),
+        "entry": Value::Object(filament.entry),
+        "shipped": base.map(|base| json!({"name": base.name, "entry": base.entry()})),
         "shipped_changed": changed,
         "in_use": in_use(slots, &filament.id),
     })
 }
 
 /// The library's answer for one filament, as `/api/save` gives it back.
-pub fn filament(
-    connection: &Connection,
-    registry: &BTreeSet<String>,
-    slots: &[(u32, String)],
-    id: &str,
-) -> Result<Value, Refusal> {
-    let library = library(connection, registry, slots)?;
-    library["filaments"]
-        .as_array()
-        .and_then(|items| items.iter().find(|item| item["id"] == id))
-        .cloned()
-        .ok_or_else(|| Refusal::NotFound(format!("{id} isn't in the library")))
+pub fn filament(connection: &Connection, slots: &[(u32, String)], id: &str) -> Result<Value, Refusal> {
+    let filament = merged(connection)?
+        .into_iter()
+        .find(|filament| filament.id == id)
+        .ok_or_else(|| Refusal::NotFound(format!("{id} isn't in the library")))?;
+    Ok(item(filament, &shipped(connection)?, &operator(connection)?, slots))
 }
 
 /// A QIDI filament ID: `QF`, a capital, and two digits, the shape QIDI's `box2base` accepts.
@@ -519,7 +510,7 @@ pub fn save(
             check_entry(&entry)?;
             check_name_free(&filaments, &name, Some(&id))?;
             let base = shipped.get(&id);
-            let same_as_shipped = base.is_some_and(|base| base.name == name && base.entry == entry);
+            let same_as_shipped = base.is_some_and(|base| base.name == name && base.entry() == entry);
             match (operator.get(&id), base) {
                 // An edit put back to Valve Oil's values is Valve Oil's again.
                 (Some(row), Some(_)) if row.origin == "edited" && same_as_shipped => {
@@ -774,13 +765,13 @@ pub(crate) mod tests {
     fn entries_beyond_any_nozzle_stay_in_the_library_and_the_qidi_shape() {
         let connection = setup("nozzle");
         let filaments = merged(&connection).unwrap();
-        let shape = qidi_shape(&filaments);
+        let shape = qidi_shape(filaments.clone());
         assert_eq!(shape["QIDI PPS-CF"]["nozzle_temperature"], json!([300, 350]));
         assert_eq!(
             shape.as_object().unwrap().keys().collect::<Vec<_>>(),
             ["QIDI PLA Basic", "Generic PETG", "QIDI PPS-CF"]
         );
-        let text = qidi_text(&filaments);
+        let text = qidi_text(filaments);
         assert!(text.starts_with("{\n    \"QIDI PLA Basic\": {\n        \"filament_id\": \"QFA00\""));
         assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), shape);
     }
@@ -791,7 +782,7 @@ pub(crate) mod tests {
         let filaments = merged(&connection).unwrap();
         let names = |max: Option<f64>, held: &[&str]| -> Vec<String> {
             let held: BTreeSet<String> = held.iter().map(|id| id.to_string()).collect();
-            let text = copy_text(&filaments, max, &held);
+            let text = copy_text(filaments.clone(), max, &held);
             let shape: Value = serde_json::from_str(&text).unwrap();
             shape.as_object().unwrap().keys().cloned().collect()
         };

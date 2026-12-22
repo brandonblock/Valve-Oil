@@ -17,6 +17,7 @@
 //! The filament list is rebuilt from printer_data/config/officiall_filas_list.cfg with the color and vendor tables the
 //! app carries compiled in, which differ from that file's own [colordict] and [vendor_list].
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -363,20 +364,24 @@ pub(crate) mod zip {
         pub fn open(path: &Path) -> Result<Archive, String> {
             let mut file = File::open(path).map_err(|error| error.to_string())?;
             let length = file.metadata().map_err(|error| error.to_string())?.len();
-            let tail_length = length.min(22 + 65535);
-            let tail = read_at(&mut file, length - tail_length, tail_length as usize)
-                .map_err(|_| bad("File is not a zip file"))?;
             let signature = [0x50, 0x4b, 0x05, 0x06];
-            let found = if tail.len() >= 22 && tail[tail.len() - 22..tail.len() - 18] == signature {
-                Some(tail.len() - 22)
+            let mut end = |tail_length: u64| {
+                read_at(&mut file, length - tail_length, tail_length as usize)
+                    .map_err(|_| bad("File is not a zip file"))
+            };
+            // The end record is the file's last 22 bytes, unless a comment of up to 64 KB follows it.
+            let mut tail = end(length.min(22))?;
+            let found = if tail.len() == 22 && tail.starts_with(&signature) {
+                Some(0)
             } else {
+                tail = end(length.min(22 + 65535))?;
                 tail.windows(4).rposition(|window| window == signature)
             };
             let Some(start) = found.filter(|start| start + 22 <= tail.len()) else {
                 return Err(bad("File is not a zip file"));
             };
             let record = &tail[start..start + 22];
-            let mut location = length - tail_length + start as u64;
+            let mut location = length - tail.len() as u64 + start as u64;
             let mut entries = u64::from(u16_at(record, 10));
             let mut directory_size = u64::from(u32_at(record, 12));
             let mut directory_offset = u64::from(u32_at(record, 16));
@@ -647,76 +652,61 @@ fn read_3mf(
 
 // ---- .gcode -----------------------------------------------------------------------------------------------------------
 
-/// Python's str.splitlines().
-fn split_lines(text: &str) -> impl Iterator<Item = &str> {
-    let mut start = 0;
-    let mut characters = text.char_indices().peekable();
-    std::iter::from_fn(move || {
-        while let Some((at, character)) = characters.next() {
-            let breaks = matches!(
-                character,
-                '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-            );
-            if !breaks {
-                continue;
-            }
-            let line = &text[start..at];
-            start = at + character.len_utf8();
-            if character == '\r' {
-                if let Some((next, '\n')) = characters.peek().copied() {
-                    characters.next();
-                    start = next + 1;
+/// Where Python's str.splitlines() breaks a line.
+fn breaks_line(character: char) -> bool {
+    matches!(
+        character,
+        '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// Add the first of each comment `block` has to those `found` before it. Moves are most of a file, so this goes from
+/// one `;` to the next rather than line by line.
+fn find_comments(block: &[u8], found: &mut HashMap<&'static str, String>) {
+    // from_utf8 passes over ASCII far faster than from_utf8_lossy.
+    let text = std::str::from_utf8(block).map_or_else(|_| String::from_utf8_lossy(block), Cow::Borrowed);
+    let mut at = 0;
+    while let Some(offset) = text[at..].find(';') {
+        let start = at + offset;
+        at = start + 1;
+        if !text[..start].chars().next_back().is_none_or(breaks_line) {
+            continue;
+        }
+        for (key, prefix) in GCODE_COMMENTS {
+            if !found.contains_key(key) && text[start..].starts_with(prefix) {
+                let line = text[start..].split(breaks_line).next().unwrap_or("");
+                // The app keeps the space after "=".
+                found.insert(key, line[prefix.len() - 1..].to_string());
+                // Only the first of each counts, so the rest needn't be read.
+                if found.len() == GCODE_COMMENTS.len() {
+                    return;
                 }
             }
-            return Some(line);
         }
-        if start < text.len() {
-            let line = &text[start..];
-            start = text.len();
-            return Some(line);
-        }
-        None
-    })
+    }
 }
 
 fn gcode_comments(path: &str) -> HashMap<&'static str, String> {
     let mut found = HashMap::new();
-    let blocks = (|| -> std::io::Result<(Vec<u8>, Vec<u8>)> {
+    let read = (|| -> std::io::Result<()> {
         let mut file = File::open(path)?;
         let size = file.metadata()?.len();
-        let mut head = Vec::new();
-        (&mut file).take(GCODE_HEAD_BYTES).read_to_end(&mut head)?;
-        let mut tail = Vec::new();
-        if size > GCODE_HEAD_BYTES {
+        let mut block = Vec::new();
+        (&mut file).take(GCODE_HEAD_BYTES).read_to_end(&mut block)?;
+        find_comments(&block, &mut found);
+        if size > GCODE_HEAD_BYTES && found.len() < GCODE_COMMENTS.len() {
             file.seek(SeekFrom::Start(
                 GCODE_HEAD_BYTES.max(size.saturating_sub(GCODE_TAIL_BYTES)),
             ))?;
-            file.read_to_end(&mut tail)?;
+            block.clear();
+            file.read_to_end(&mut block)?;
+            find_comments(&block, &mut found);
         }
-        Ok((head, tail))
+        Ok(())
     })();
-    let (head, tail) = match blocks {
-        Ok(blocks) => blocks,
-        Err(error) => {
-            log(&format!("could not read {path}: {error}"));
-            return found;
-        }
-    };
-    'blocks: for block in [head, tail] {
-        let text = String::from_utf8_lossy(&block);
-        for line in split_lines(&text) {
-            for (key, prefix) in GCODE_COMMENTS {
-                if !found.contains_key(key) && line.starts_with(prefix) {
-                    // The app keeps the space after "=".
-                    let value = &line[prefix.len() - 1..];
-                    found.insert(key, value.trim_end_matches('\r').to_string());
-                }
-            }
-            // Only the first of each counts, so the rest needn't be read.
-            if found.len() == GCODE_COMMENTS.len() {
-                break 'blocks;
-            }
-        }
+    if let Err(error) = read {
+        log(&format!("could not read {path}: {error}"));
+        found.clear();
     }
     found
 }
@@ -757,7 +747,10 @@ fn extension(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Python's os.walk: folders before what is in them, without following links to folders.
+/// Moonraker's folders of pictures, a folder for each .gcode.3mf file among them, which hold no print files.
+const PICTURES: &str = ".thumbs";
+
+/// Python's os.walk: folders before what is in them, without following links to folders, or going into [`PICTURES`].
 pub(super) fn walk(folder: &Path, found: &mut Vec<(String, &'static str)>) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
@@ -766,12 +759,16 @@ pub(super) fn walk(folder: &Path, found: &mut Vec<(String, &'static str)>) {
     for entry in entries.flatten() {
         let path = entry.path();
         // The entry's own type needs no stat; a link is a folder when what it links to is one.
-        let is_folder = match entry.file_type() {
-            Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+        let kind = entry.file_type();
+        let is_link = kind.as_ref().is_ok_and(|kind| kind.is_symlink());
+        let is_folder = match kind {
+            Ok(kind) if !is_link => kind.is_dir(),
             _ => std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_dir()),
         };
         if is_folder {
-            folders.push(path);
+            if !is_link && entry.file_name() != PICTURES {
+                folders.push(path);
+            }
             continue;
         }
         let Some(name) = entry.file_name().to_str().map(str::to_string) else {
@@ -794,24 +791,22 @@ pub(super) fn walk(folder: &Path, found: &mut Vec<(String, &'static str)>) {
     }
     folders.sort();
     for path in folders {
-        if !path.is_symlink() {
-            walk(&path, found);
-        }
+        walk(&path, found);
     }
 }
 
 #[derive(Default)]
 struct Cache {
-    /// Each file's entry with the modification time and size it was parsed at.
-    files: HashMap<String, ((i64, u64), Value)>,
+    /// Each file's entry with the modification time and size it was parsed at, sorted by path as the list is.
+    files: BTreeMap<String, ((i64, u64), Value)>,
     filaments: Option<(Option<(i64, u64)>, Value)>,
     snapshot: Option<Snapshot>,
 }
 
+/// When [`Cache::files`] was last brought up to date, and its statistics.
 struct Snapshot {
     created: Instant,
     root: PathBuf,
-    files: Vec<Value>,
     stats: Value,
 }
 
@@ -828,42 +823,29 @@ fn stamp(metadata: &std::fs::Metadata) -> (i64, u64) {
 }
 
 impl Files {
-    /// Every listed file's entry, sorted by path.
-    fn scan(&self, cache: &mut Cache, printer_data: &Path) -> Vec<Value> {
+    /// Bring every listed file's entry up to date.
+    fn scan(&self, cache: &mut Cache, printer_data: &Path) {
         let mut paths = Vec::new();
         for root in [".cache", "gcodes"] {
             walk(&printer_data.join(root), &mut paths);
         }
-        let mut entries = Vec::new();
         let mut seen = HashSet::new();
         for (path, extension) in paths {
             let Ok(metadata) = std::fs::metadata(&path) else {
                 continue;
             };
-            seen.insert(path.clone());
             let key = stamp(&metadata);
-            let current = cache
-                .files
-                .get(&path)
-                .filter(|(known, _)| *known == key)
-                .map(|(_, entry)| entry.clone());
-            let value = match current {
-                Some(value) => value,
-                None => {
-                    let value = if extension == ".3mf" {
-                        parse_3mf(&path)
-                    } else {
-                        parse_gcode(&path)
-                    };
-                    cache.files.insert(path.clone(), (key, value.clone()));
-                    value
-                }
-            };
-            entries.push((path, value));
+            if cache.files.get(&path).is_none_or(|(known, _)| *known != key) {
+                let value = if extension == ".3mf" {
+                    parse_3mf(&path)
+                } else {
+                    parse_gcode(&path)
+                };
+                cache.files.insert(path.clone(), (key, value));
+            }
+            seen.insert(path);
         }
         cache.files.retain(|path, _| seen.contains(path));
-        entries.sort_by(|left, right| left.0.cmp(&right.0));
-        entries.into_iter().map(|(_, value)| value).collect()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Cache> {
@@ -876,14 +858,14 @@ impl Files {
             .as_ref()
             .is_some_and(|snapshot| snapshot.root == printer_data && snapshot.created.elapsed() < SNAPSHOT_TTL);
         if !current {
-            let files = self.scan(cache, printer_data);
+            self.scan(cache, printer_data);
             let mut types: Vec<(String, i64)> = Vec::new();
             let (mut weight, mut seconds, mut plates) = (0.0f64, 0.0f64, 0i64);
-            for entry in &files {
-                let kind = entry["extension"].as_str().unwrap_or("").to_string();
-                match types.iter_mut().find(|(known, _)| *known == kind) {
+            for (_, entry) in cache.files.values() {
+                let kind = entry["extension"].as_str().unwrap_or("");
+                match types.iter_mut().find(|(known, _)| known == kind) {
                     Some((_, count)) => *count += 1,
-                    None => types.push((kind, 1)),
+                    None => types.push((kind.to_string(), 1)),
                 }
                 weight += leading_number(entry["show_filament_weight"].as_str().unwrap_or(""));
                 plates += number(entry["plate_count"].as_str(), 0);
@@ -895,14 +877,13 @@ impl Files {
                 "file_types": sorted(types.iter().map(|(kind, count)| (kind.as_str(), json!(count)))),
                 "root_path": printer_data.join("gcodes").to_string_lossy(),
                 "total_filament_weight_grams": weight,
-                "total_files": files.len(),
+                "total_files": cache.files.len(),
                 "total_plates": plates,
                 "total_print_time_seconds": seconds,
             });
             cache.snapshot = Some(Snapshot {
                 created: Instant::now(),
                 root: printer_data.to_path_buf(),
-                files,
                 stats,
             });
         }
@@ -915,7 +896,8 @@ impl Files {
 
     pub fn list(&self, printer_data: &Path) -> Value {
         let mut cache = self.lock();
-        Value::Array(self.snapshot(&mut cache, printer_data).files.clone())
+        self.snapshot(&mut cache, printer_data);
+        Value::Array(cache.files.values().map(|(_, entry)| entry.clone()).collect())
     }
 
     /// The app's statistics over its file list: plate 1's time and weight only, .cache copies included.
@@ -1139,11 +1121,84 @@ mod tests {
     }
 
     #[test]
-    fn lines_split_as_pythons() {
-        let lines = |text| split_lines(text).collect::<Vec<_>>();
-        assert_eq!(lines("a\r\nb\rc\nd\u{b}e"), vec!["a", "b", "c", "d", "e"]);
-        assert_eq!(lines("a\n"), vec!["a"]);
-        assert_eq!(lines("a\n\nb"), vec!["a", "", "b"]);
-        assert_eq!(lines(""), Vec::<&str>::new());
+    fn comments_are_found_at_the_start_of_pythons_lines() {
+        let found = |text: &[u8]| {
+            let mut found = HashMap::new();
+            find_comments(text, &mut found);
+            found.get("filament_type").cloned()
+        };
+        for text in [
+            "; filament_type = PLA\nG28",
+            "G1 X1 ; move\r\n; filament_type = PLA\r\nG28",
+            "G28\r; filament_type = PLA\rG28",
+            "é\u{85}; filament_type = PLA\u{2028}G28",
+            "G28\n\n; filament_type = PLA\n; filament_type = ABS",
+            "G28\u{b}; filament_type = PLA",
+        ] {
+            assert_eq!(found(text.as_bytes()).as_deref(), Some(" PLA"), "{text:?}");
+        }
+        assert_eq!(
+            found(b"\xff\n; filament_type = P\xffA\n").as_deref(),
+            Some(" P\u{fffd}A")
+        );
+        for text in [
+            "G28 ; filament_type = PLA",
+            " ; filament_type = PLA",
+            ";; filament_type = PLA",
+            "; filament_type",
+            "",
+        ] {
+            assert_eq!(found(text.as_bytes()), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_walk_leaves_out_pictures_and_links_to_folders() {
+        let root = test_data();
+        let gcodes = root.join("gcodes");
+        std::fs::create_dir_all(gcodes.join(".thumbs/a.gcode")).unwrap();
+        std::fs::create_dir_all(gcodes.join("b.gcode")).unwrap();
+        std::fs::write(gcodes.join(".thumbs/a.gcode/plate_1.png"), "").unwrap();
+        std::fs::write(gcodes.join("a.gcode.3mf"), "").unwrap();
+        std::fs::write(gcodes.join("b.gcode/c.gcode"), "").unwrap();
+        std::os::unix::fs::symlink(gcodes.join("b.gcode"), gcodes.join("linked")).unwrap();
+        std::os::unix::fs::symlink(gcodes.join("b.gcode/c.gcode"), gcodes.join("d.gcode")).unwrap();
+        let mut found = Vec::new();
+        walk(&gcodes, &mut found);
+        let mut names: Vec<_> = found
+            .iter()
+            .map(|(path, _)| Path::new(path).strip_prefix(&gcodes).unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                Path::new("a.gcode.3mf"),
+                Path::new("b.gcode/c.gcode"),
+                Path::new("d.gcode")
+            ]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_archive_opens_with_and_without_a_comment() {
+        let root = test_data();
+        // An empty archive: only the end record.
+        let mut bytes = b"PK\x05\x06".to_vec();
+        bytes.resize(22, 0);
+        let path = root.join("a.zip");
+        let open = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            zip::Archive::open(&path).map(|archive| archive.members.len())
+        };
+        assert_eq!(open(&bytes), Ok(0));
+        bytes[20] = 5;
+        bytes.extend_from_slice(b"hello");
+        assert_eq!(open(&bytes), Ok(0));
+        for not_one in [&b""[..], b"PK", b"twenty-two bytes, or so", &[b'x'; 70000]] {
+            assert_eq!(open(not_one), Err("File is not a zip file".to_string()));
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

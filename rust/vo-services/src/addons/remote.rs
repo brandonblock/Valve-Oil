@@ -1,7 +1,10 @@
 //! The remote-access add-ons' state for the page, and their own actions: OctoEverywhere through its plugin's local
-//! status and OctoEverywhere's service, Obico from its files ([`super::obico`]), Tailscale through its CLI and
-//! tailscaled's socket, and ZeroTier through zerotier-one's CLI.
+//! status and OctoEverywhere's service, Obico from its files ([`super::obico`]), and Tailscale and ZeroTier through the
+//! local APIs their CLIs use, or through the CLIs, which also make the changes.
 
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -38,9 +41,14 @@ const ZEROTIER_PROGRAM: &str = "/home/qidi/vo-addons/zerotier/app/zerotier-one";
 const ZEROTIER_HOME: &str = "/home/qidi/vo-addons/zerotier-data";
 const ZEROTIER_UNAVAILABLE: &str = "ZeroTier isn't answering yet. It can take a few seconds after starting.";
 
-/// How long Tailscale's and ZeroTier's state, which their CLIs give, is kept for the page, from when the CLIs answered:
-/// longer than its 10 s poll, so each CLI starts at most every other poll, and another viewer or the faster polls
-/// while a change runs don't start them again. Each start of a Go CLI costs the printer a moment of CPU and memory.
+/// How long Tailscale and ZeroTier have to answer on their local APIs before their CLIs are asked.
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(2);
+/// The most of a local API's answer read, as zerotier-one's CLI reads.
+const LOCAL_ANSWER_LIMIT: u64 = 16 * 1024 * 1024;
+
+/// How long Tailscale's and ZeroTier's state is kept for the page, from when they answered: longer than its 10 s poll,
+/// so each is asked at most every other poll, and another viewer or the faster polls while a change runs don't ask them
+/// again. When only its CLI answers, each start of a Go CLI costs the printer a moment of CPU and memory.
 const CLI_STATUS_SECONDS: f64 = 25.0;
 
 static CLI_STATUS: Mutex<Vec<(&'static str, Instant, Value)>> = Mutex::new(Vec::new());
@@ -103,6 +111,20 @@ fn answer_action(addon: &str, action: &str, body: &Map<String, Value>) -> Option
         ("zerotier", "leave") => zerotier_network(body).and_then(|network| zerotier_change("leave", &network)),
         _ => return None,
     })
+}
+
+/// The JSON a 200 answer to `GET path` carries, from the local API on `stream` that an add-on's CLI asks too. It is
+/// asked as HTTP/1.0, so the answer is whole when the connection closes.
+fn local_json(mut stream: impl Read + Write, path: &str, header: &str) -> Option<Value> {
+    let request = format!("GET {path} HTTP/1.0\r\n{header}\r\n\r\n");
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut answer = Vec::new();
+    stream.take(LOCAL_ANSWER_LIMIT).read_to_end(&mut answer).ok()?;
+    let body = answer.windows(4).position(|window| window == b"\r\n\r\n")? + 4;
+    if answer.split(|byte| *byte == b' ').nth(1) != Some(b"200") {
+        return None;
+    }
+    serde_json::from_slice(&answer[body..]).ok()
 }
 
 // ---- Python's view of JSON values -----------------------------------------------------------------------------------
@@ -286,13 +308,27 @@ fn tailscale(args: &[&str], timeout: Duration) -> std::io::Result<command::Outpu
     command::run_merged(&paths::host(TAILSCALE_CLI), &all, timeout)
 }
 
-/// What tailscaled says, when it answers with a backend state.
-fn tailscale_state() -> Option<Map<String, Value>> {
+/// tailscaled's status from its socket, which `tailscale status --json --peers=false` prints as it comes.
+fn tailscale_local() -> Option<Value> {
+    let socket = UnixStream::connect(paths::host(TAILSCALE_SOCKET)).ok()?;
+    socket.set_read_timeout(Some(LOCAL_TIMEOUT)).ok()?;
+    socket.set_write_timeout(Some(LOCAL_TIMEOUT)).ok()?;
+    // tailscaled refuses any other host.
+    local_json(socket, "/localapi/v0/status?peers=false", "Host: local-tailscaled.sock")
+}
+
+/// tailscaled's status from the CLI, for when its socket doesn't answer.
+fn tailscale_cli() -> Option<Value> {
     let output = tailscale(&["status", "--json", "--peers=false"], Duration::from_secs(5)).ok()?;
     if output.timed_out {
         return None;
     }
-    let data: Value = serde_json::from_str(&output.stdout).ok()?;
+    serde_json::from_str(&output.stdout).ok()
+}
+
+/// What tailscaled says, when it answers with a backend state.
+fn tailscale_state() -> Option<Map<String, Value>> {
+    let data = tailscale_local().or_else(tailscale_cli)?;
     data.as_object()
         .filter(|data| data.get("BackendState").is_some_and(Value::is_string))
         .cloned()
@@ -428,10 +464,24 @@ fn zerotier(args: &[&str]) -> std::io::Result<command::Output> {
     command::run_merged(&paths::host(ZEROTIER_PROGRAM), &all, Duration::from_secs(10))
 }
 
-fn zerotier_json(args: &[&str]) -> Option<Value> {
-    let mut all = vec!["-j"];
-    all.extend_from_slice(args);
-    let output = zerotier(&all).ok()?;
+/// zerotier-one's answer for `path` from its local API, on the port and with the token it keeps in its home.
+fn zerotier_local(path: &str) -> Option<Value> {
+    let home = paths::host(ZEROTIER_HOME);
+    let kept = |name: &str| std::fs::read_to_string(home.join(name)).ok();
+    let port: u16 = kept("zerotier-one.port")?.trim().parse().ok()?;
+    let token = kept("authtoken.secret")?;
+    let socket = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), LOCAL_TIMEOUT).ok()?;
+    socket.set_read_timeout(Some(LOCAL_TIMEOUT)).ok()?;
+    socket.set_write_timeout(Some(LOCAL_TIMEOUT)).ok()?;
+    local_json(socket, path, &format!("X-ZT1-Auth: {}", token.trim()))
+}
+
+/// What `zerotier-one -q -j <command>` prints, which is its local API's answer for `path`.
+fn zerotier_json(command: &str, path: &str) -> Option<Value> {
+    if let Some(answer) = zerotier_local(path) {
+        return Some(answer);
+    }
+    let output = zerotier(&["-j", command]).ok()?;
     if !output.success() {
         return None;
     }
@@ -448,9 +498,10 @@ fn network_id(text: &str) -> bool {
 }
 
 fn zerotier_status() -> Value {
-    let (Some(Value::Object(info)), Some(Value::Array(networks))) =
-        (zerotier_json(&["info"]), zerotier_json(&["listnetworks"]))
-    else {
+    let (Some(Value::Object(info)), Some(Value::Array(networks))) = (
+        zerotier_json("info", "/status"),
+        zerotier_json("listnetworks", "/network"),
+    ) else {
         return json!({"unavailable": ZEROTIER_UNAVAILABLE});
     };
     let text = |value: Option<&Value>| {

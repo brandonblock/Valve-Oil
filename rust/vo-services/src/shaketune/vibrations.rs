@@ -23,7 +23,7 @@ use super::capture::{Capture, Samples, Window};
 use super::common::{detect_peaks, resonance_in_range};
 use super::dsp::{
     calc_freq_response, calc_freq_response_stretches, convolve, corrcoef, interp, linspace, max, mean, min, std, trapz,
-    trapz_unit, usual_window, var, CalibrationData, Mode,
+    trapz_unit, usual_window, var, CalibrationData, Mode, Welch,
 };
 use super::{param_f64, Output};
 
@@ -169,10 +169,13 @@ fn points(width: f64, step: f64) -> usize {
 /// (min, max, variance, vibration metric) per speed, each smoothed over about 5 mm/s, padded with its end values.
 fn speed_powers(spectrogram: &[Vec<f64>], step: f64) -> [Vec<f64>; 4] {
     let speeds = spectrogram[0].len();
-    let column = |j: usize| -> Vec<f64> { spectrogram.iter().map(|row| row[j]).collect() };
-    let mins: Vec<f64> = (0..speeds).map(|j| min(&column(j))).collect();
-    let maxs: Vec<f64> = (0..speeds).map(|j| max(&column(j))).collect();
-    let vars: Vec<f64> = (0..speeds).map(|j| var(&column(j))).collect();
+    let (mut mins, mut maxs, mut vars) = (Vec::new(), Vec::new(), Vec::new());
+    for j in 0..speeds {
+        let column: Vec<f64> = spectrogram.iter().map(|row| row[j]).collect();
+        mins.push(min(&column));
+        maxs.push(max(&column));
+        vars.push(var(&column));
+    }
     let (var_max, max_max) = (max(&vars), max(&maxs));
     let vars: Vec<f64> = vars.iter().map(|v| v / var_max * max_max).collect();
     let metric: Vec<f64> = maxs.iter().zip(&vars).map(|(a, b)| a * b).collect();
@@ -416,9 +419,13 @@ enum Cruise {
 }
 
 /// A step's spectrum, from its constant-speed windows when the capture has them.
-fn step_response(samples: &Samples, cruise: &[Window]) -> Result<(Cruise, Option<CalibrationData>), String> {
+fn step_response(
+    welch: &mut Option<Welch>,
+    samples: &Samples,
+    cruise: &[Window],
+) -> Result<(Cruise, Option<CalibrationData>), String> {
     if cruise.is_empty() {
-        return Ok((Cruise::Whole, Some(calc_freq_response(samples)?)));
+        return Ok((Cruise::Whole, Some(calc_freq_response(welch, samples)?)));
     }
     let n = samples.len();
     if n < 2 {
@@ -442,7 +449,10 @@ fn step_response(samples: &Samples, cruise: &[Window]) -> Result<(Cruise, Option
     } else {
         Cruise::Full
     };
-    Ok((kind, Some(calc_freq_response_stretches(samples, &stretches, nfft)?)))
+    Ok((
+        kind,
+        Some(calc_freq_response_stretches(welch, samples, &stretches, nfft)?),
+    ))
 }
 
 /// Python's repr of a JSON value, as upstream prints a motors' difference dict.
@@ -542,11 +552,12 @@ pub fn analyze(capture: &mut Capture) -> Result<Output, String> {
     let mut cruise_windows = false;
     let mut short_speeds: Vec<f64> = Vec::new();
     let mut skipped_speeds: Vec<f64> = Vec::new();
+    let mut welch = None;
     for name in capture.names() {
         let (angle, speed) =
             angle_and_speed(&name).ok_or_else(|| format!("Measurement {name} does not match the expected format."))?;
         let samples = capture.load(&name)?;
-        let (kind, response) = step_response(&samples, &capture.cruise(&name))?;
+        let (kind, response) = step_response(&mut welch, &samples, &capture.cruise(&name))?;
         let listed = |speeds: &mut Vec<f64>| {
             if !speeds.contains(&speed) {
                 speeds.push(speed);

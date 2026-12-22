@@ -180,13 +180,13 @@ fn signature() -> Signature {
             entries
                 .flatten()
                 .map(|entry| entry.path().join(".vo-addon.json"))
-                .filter(|path| path.exists())
+                .filter_map(|path| modified(&path).map(|at| (path, at)))
                 .collect()
         })
         .unwrap_or_default();
     records.sort();
     let mut signature = vec![modified(&paths::host(MANIFEST)), modified(&root)];
-    signature.extend(records.iter().map(|path| modified(path)));
+    signature.extend(records.iter().map(|(_, at)| Some(*at)));
     signature.push(modified(&paths::host(UNIT_DIR)));
     signature.extend(FOREIGN_PATHS.iter().map(|path| modified(&paths::host(path))));
     signature

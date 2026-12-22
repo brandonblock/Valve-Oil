@@ -2,6 +2,7 @@
 //! (`shaper_calibrate.py`: `fit_shaper`, `find_best_shaper`), as Shake&Tune calls them.
 
 use std::f64::consts::PI;
+use std::sync::OnceLock;
 
 use super::dsp::{arange, interp};
 
@@ -148,9 +149,11 @@ fn mzv_coeffs(n: usize, t: f64) -> Option<Shaper> {
 }
 
 fn mzv(freq: f64, damping: f64) -> Option<Shaper> {
+    // The search asks for every frequency, and the coefficients are the same for all of them
+    static COEFFS: OnceLock<Option<Shaper>> = OnceLock::new();
     let n = 3;
     let t = 0.75;
-    let (mut a, mut times) = mzv_coeffs(n, t)?;
+    let (mut a, mut times) = COEFFS.get_or_init(|| mzv_coeffs(n, t)).clone()?;
     let df = (1. - damping * damping).sqrt();
     let k = (-2. * t * damping * PI / ((n as f64 - 1.) * df)).exp();
     let t_d = 1. / (freq * df);
@@ -243,36 +246,67 @@ pub fn init_shaper(name: &str, freq: f64, damping: f64) -> Option<Shaper> {
 }
 
 // ---------------------------------------------------------------------------------------------- shaper_calibrate
-/// `_estimate_shaper`: the shaper's response at each frequency.
-fn estimate_shaper(shaper: &Shaper, damping_ratio: f64, freqs: &[f64]) -> Vec<f64> {
+/// `_estimate_shaper`: the shaper's response at a frequency, as a function of it. Every shaper's first pulse is at 0,
+/// where the sine is 0 and the cosine 1, and its last has nothing left to decay.
+fn estimate_shaper(shaper: &Shaper, damping_ratio: f64) -> impl Fn(f64) -> f64 + '_ {
     let (a, t) = shaper;
     let inv_d = 1. / a.iter().sum::<f64>();
-    let last = t[t.len() - 1];
+    let end = t.len() - 1;
+    let last = t[end];
     let df = (1. - damping_ratio * damping_ratio).sqrt();
-    freqs
-        .iter()
-        .map(|&f| {
-            let omega = 2. * PI * f;
-            let damping = damping_ratio * omega;
-            let omega_d = omega * df;
-            let mut s = 0.;
-            let mut c = 0.;
-            for i in 0..a.len() {
-                let w = a[i] * (-damping * (last - t[i])).exp();
-                s += w * (omega_d * t[i]).sin();
-                c += w * (omega_d * t[i]).cos();
-            }
-            (s * s + c * c).sqrt() * inv_d
-        })
-        .collect()
+    move |f| {
+        let omega = 2. * PI * f;
+        let damping = damping_ratio * omega;
+        let omega_d = omega * df;
+        let mut s = 0.;
+        let mut c = a[0] * (-damping * last).exp();
+        for i in 1..=end {
+            let w = if i == end {
+                a[i]
+            } else {
+                a[i] * (-damping * (last - t[i])).exp()
+            };
+            s += w * (omega_d * t[i]).sin();
+            c += w * (omega_d * t[i]).cos();
+        }
+        (s * s + c * c).sqrt() * inv_d
+    }
 }
 
-fn estimate_remaining_vibrations(shaper: &Shaper, damping_ratio: f64, freqs: &[f64], psd: &[f64]) -> (f64, Vec<f64>) {
-    let vals = estimate_shaper(shaper, damping_ratio, freqs);
-    let threshold = psd.iter().copied().fold(f64::NEG_INFINITY, f64::max) / SHAPER_VIBRATION_REDUCTION;
-    let remaining: f64 = vals.iter().zip(psd).map(|(v, p)| (v * p - threshold).max(0.)).sum();
-    let all: f64 = psd.iter().map(|p| (p - threshold).max(0.)).sum();
-    (remaining / all, vals)
+/// What `estimate_remaining_vibrations` reads of a spectrum, the same for every shaper.
+struct Target {
+    threshold: f64,
+    all: f64,
+    /// (frequency, power) of the bins above the threshold. No shaper raises a bin, so the others never count.
+    bins: Vec<(f64, f64)>,
+}
+
+impl Target {
+    fn new(freqs: &[f64], psd: &[f64]) -> Target {
+        let threshold = psd.iter().copied().fold(f64::NEG_INFINITY, f64::max) / SHAPER_VIBRATION_REDUCTION;
+        // A response can round to a hair over 1, so a bin that close under the threshold is kept
+        let floor = threshold * (1. - 1e-9);
+        Target {
+            threshold,
+            all: psd.iter().map(|p| (p - threshold).max(0.)).sum(),
+            bins: freqs
+                .iter()
+                .copied()
+                .zip(psd.iter().copied())
+                .filter(|b| b.1 > floor)
+                .collect(),
+        }
+    }
+
+    fn remaining_vibrations(&self, shaper: &Shaper, damping_ratio: f64) -> f64 {
+        let response = estimate_shaper(shaper, damping_ratio);
+        let remaining: f64 = self
+            .bins
+            .iter()
+            .map(|&(f, p)| (response(f) * p - self.threshold).max(0.))
+            .sum();
+        remaining / self.all
+    }
 }
 
 pub fn shaper_smoothing(shaper: &Shaper, accel: f64, scv: f64) -> f64 {
@@ -324,36 +358,51 @@ pub fn find_shaper_max_accel(shaper: &Shaper, scv: f64) -> f64 {
     bisect(|accel| shaper_smoothing(shaper, accel, scv) <= 0.12)
 }
 
-/// Klipper's `CalibrationResult`, with the response kept on the spectrum's frequencies until it's needed.
+/// Klipper's `CalibrationResult`, whose `vals` and `max_accel` are worked out when asked for, as the search tries
+/// thousands of shapers and only the best of each type is shown.
 #[derive(Debug, Clone)]
 pub struct Fitted {
-    pub name: String,
+    pub name: &'static str,
     pub freq: f64,
     pub vibrs: f64,
     pub smoothing: f64,
     pub score: f64,
-    pub max_accel: f64,
-    /// (frequencies up to max_freq, the shaper's worst response over the test damping ratios)
-    response: (Vec<f64>, Vec<f64>),
+    shaper: Shaper,
     /// Klipper's shaper_freq_bins: arange(min_freq, max_freq, 0.2)
     grid: (f64, f64),
 }
 
 impl Fitted {
-    /// Klipper's `vals` on its own frequencies, interpolated onto `freqs` as Shake&Tune does.
-    pub fn vals_on(&self, freqs: &[f64]) -> Vec<f64> {
+    pub fn max_accel(&self, scv: f64) -> f64 {
+        find_shaper_max_accel(&self.shaper, scv)
+    }
+
+    /// Klipper's `vals`, the shaper's worst response over the test damping ratios, from the spectrum's `freq_bins` onto
+    /// its own frequencies, interpolated onto `freqs` as Shake&Tune does.
+    pub fn vals_on(&self, freq_bins: &[f64], freqs: &[f64]) -> Vec<f64> {
+        let bins = &freq_bins[..up_to(freq_bins, self.grid.1)];
+        let mut response = vec![0.; bins.len()];
+        for dr in TEST_DAMPING_RATIOS {
+            let estimate = estimate_shaper(&self.shaper, dr);
+            for (r, &f) in response.iter_mut().zip(bins) {
+                *r = f64::max(*r, estimate(f));
+            }
+        }
         let grid = arange(self.grid.0, self.grid.1, 0.2);
-        let vals: Vec<f64> = interp(&grid, &self.response.0, &self.response.1)
-            .into_iter()
-            .map(|v| v.max(0.))
-            .collect();
+        let vals: Vec<f64> = interp(&grid, bins, &response).into_iter().map(|v| v.max(0.)).collect();
         interp(freqs, &grid, &vals)
     }
 }
 
+/// How many of the ascending `freqs` are at most `max_freq`.
+fn up_to(freqs: &[f64], max_freq: f64) -> usize {
+    freqs.iter().take_while(|&&f| f <= max_freq).count()
+}
+
+/// (the selected fit, every fit tried), or None when none could be made.
 #[allow(clippy::too_many_arguments)]
 fn fit_shaper(
-    name: &str,
+    name: &'static str,
     freq_bins: &[f64],
     psd_sum: &[f64],
     damping_ratio: f64,
@@ -361,7 +410,7 @@ fn fit_shaper(
     max_smoothing: Option<f64>,
     max_freq: Option<f64>,
     freq_end: f64,
-) -> Vec<Fitted> {
+) -> Option<(Fitted, Vec<Fitted>)> {
     let damping_ratio = if damping_ratio != 0. {
         damping_ratio
     } else {
@@ -372,10 +421,8 @@ fn fit_shaper(
     let test_max = test_freqs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let max_freq = max_freq.filter(|&f| f != 0.).unwrap_or(MAX_FREQ).max(test_max);
     let min_freq_all = max_freq.min(freq_bins.iter().copied().fold(f64::INFINITY, f64::min));
-    let keep = freq_bins.iter().take_while(|&&f| f <= max_freq).count();
-    // freq_bins is ascending, so <= max_freq is a prefix
-    let fb = &freq_bins[..keep];
-    let psd = &psd_sum[..keep];
+    let keep = up_to(freq_bins, max_freq);
+    let target = Target::new(&freq_bins[..keep], &psd_sum[..keep]);
 
     let mut best: Option<usize> = None;
     let mut results: Vec<Fitted> = Vec::new();
@@ -387,31 +434,23 @@ fn fit_shaper(
         let smoothing = shaper_smoothing(&shaper, 5000., scv);
         if let (Some(max_s), Some(b)) = (max_smoothing.filter(|&m| m != 0.), best) {
             if smoothing > max_s {
-                let mut out = vec![results[b].clone()];
-                out.extend(results);
-                return out;
+                return Some((results[b].clone(), results));
             }
         }
-        let max_accel = find_shaper_max_accel(&shaper, scv);
-        let mut shaper_vals: Vec<f64> = vec![0.; fb.len()];
         for dr in TEST_DAMPING_RATIOS {
-            let (vibrations, vals) = estimate_remaining_vibrations(&shaper, dr, fb, psd);
-            for (s, v) in shaper_vals.iter_mut().zip(&vals) {
-                *s = f64::max(*s, *v);
-            }
+            let vibrations = target.remaining_vibrations(&shaper, dr);
             if vibrations > shaper_vibrations {
                 shaper_vibrations = vibrations;
             }
         }
         let score = smoothing * (shaper_vibrations.powf(1.5) + shaper_vibrations * 0.2 + 0.01);
         results.push(Fitted {
-            name: name.to_string(),
+            name,
             freq: test_freq,
             vibrs: shaper_vibrations,
             smoothing,
             score,
-            max_accel,
-            response: (fb.to_vec(), shaper_vals),
+            shaper,
             grid: (min_freq_all, max_freq),
         });
         let last = results.len() - 1;
@@ -419,7 +458,7 @@ fn fit_shaper(
             best = Some(last);
         }
     }
-    let Some(b) = best else { return Vec::new() };
+    let b = best?;
     let best_res = &results[b];
     let mut selected = b;
     for (i, res) in results.iter().enumerate().rev() {
@@ -427,9 +466,7 @@ fn fit_shaper(
             selected = i;
         }
     }
-    let mut out = vec![results[selected].clone()];
-    out.extend(results);
-    out
+    Some((results[selected].clone(), results))
 }
 
 /// The top of the frequencies a shaper search tries: those below `freq_end` in 0.2 Hz steps from the shaper's lowest.
@@ -442,7 +479,7 @@ pub fn top_test_freq(name: &str, freq_end: f64) -> f64 {
 /// (the recommended shaper, the best fit of each shaper type).
 #[allow(clippy::too_many_arguments)]
 pub fn find_best_shaper(
-    shapers: &[&str],
+    shapers: &[&'static str],
     freq_bins: &[f64],
     psd_sum: &[f64],
     damping_ratio: f64,
@@ -454,7 +491,7 @@ pub fn find_best_shaper(
     let mut best: Option<Fitted> = None;
     let mut all = Vec::new();
     for &name in shapers {
-        let fit = fit_shaper(
+        let Some((mut shaper, results)) = fit_shaper(
             name,
             freq_bins,
             psd_sum,
@@ -463,12 +500,9 @@ pub fn find_best_shaper(
             max_smoothing,
             max_freq,
             freq_end,
-        );
-        if fit.is_empty() {
+        ) else {
             continue;
-        }
-        let mut shaper = fit[0].clone();
-        let results = &fit[1..];
+        };
         let take = match &best {
             None => true,
             Some(b) => {
@@ -509,6 +543,22 @@ mod tests {
         let (a, _) = ei(50., 0.1);
         assert!((a.iter().sum::<f64>() - 1.).abs() < 1e-12);
         assert_eq!(hump3_ei(50., 0.).0.len(), 5);
+    }
+
+    #[test]
+    fn no_shaper_raises_a_frequency() {
+        // The search skips the bins that count only if a shaper amplified them
+        for name in AUTOTUNE_SHAPERS {
+            for damping in (0..40).map(|i| i as f64 * 0.01).filter(|&d| d < max_damping(name)) {
+                let shaper = init_shaper(name, 50., damping).unwrap();
+                assert!(shaper.0.iter().all(|&a| a >= 0.), "{name} at {damping}: {shaper:?}");
+                for dr in TEST_DAMPING_RATIOS {
+                    let response = estimate_shaper(&shaper, dr);
+                    let highest = (0..2000).map(|i| response(i as f64 * 0.2)).fold(0., f64::max);
+                    assert!(highest <= 1. + 1e-12, "{name} at {damping}: {highest}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -285,8 +285,26 @@ impl Space {
         ]
     }
 
+    /// Whether a search of the space tries c on the driver: `outside` and `validate` find nothing.
+    pub fn takes(&self, c: &Chopper, driver: &Driver) -> bool {
+        self.holds(c) && validate(c, Some(driver)).is_none()
+    }
+
+    fn holds(&self, c: &Chopper) -> bool {
+        let within = |span: Range, value: i32| span.lo <= value && value <= span.hi;
+        effective_hysteresis(c) <= self.max_hysteresis
+            && within(self.tbl, c.tbl)
+            && within(self.toff, c.toff)
+            && within(self.hstrt, c.hstrt)
+            && within(self.hend, c.hend)
+            && self.tpfd.zip(c.tpfd).is_none_or(|(span, value)| within(span, value))
+    }
+
     /// `outside`: why c isn't in the space, in the parameters that set it; None when it is.
     pub fn outside(&self, c: &Chopper) -> Option<String> {
+        if self.holds(c) {
+            return None;
+        }
         let mut reasons: Vec<String> = Vec::new();
         for (name, span, value) in self.ranged(c) {
             if let (Some(span), Some(value)) = (span, value) {
@@ -303,7 +321,7 @@ impl Space {
                 self.max_hysteresis
             ));
         }
-        (!reasons.is_empty()).then(|| reasons.join(" and "))
+        Some(reasons.join(" and "))
     }
 
     /// `combos`: the combos of the space the driver takes, tpfd left alone, in product order.
@@ -314,7 +332,7 @@ impl Space {
                 for hstrt in self.hstrt.values() {
                     for hend in self.hend.values() {
                         let c = Chopper::new(tbl, toff, hstrt, hend, None);
-                        if validate(&c, Some(driver)).is_none() && self.outside(&c).is_none() {
+                        if self.takes(&c, driver) {
                             out.push(c);
                         }
                     }
@@ -327,11 +345,16 @@ impl Space {
     /// `nearest`: the combo of the space nearest to c, counting the steps of every register, the first in product
     /// order of those as near; None when the driver takes no combo of the space.
     pub fn nearest(&self, c: &Chopper, driver: &Driver) -> Option<Chopper> {
+        self.nearest_of(&self.combos(driver), c)
+    }
+
+    /// [`Space::nearest`] among the space's `combos`.
+    pub fn nearest_of(&self, combos: &[Chopper], c: &Chopper) -> Option<Chopper> {
         let steps = |k: &Chopper| {
             (k.tbl - c.tbl).abs() + (k.toff - c.toff).abs() + (k.hstrt - c.hstrt).abs() + (k.hend - c.hend).abs()
         };
         let mut best: Option<(i32, Chopper)> = None;
-        for k in self.combos(driver) {
+        for &k in combos {
             let s = steps(&k);
             if best.is_none_or(|(b, _)| s < b) {
                 best = Some((s, k));

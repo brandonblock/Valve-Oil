@@ -9,12 +9,14 @@
 //! last wrote; without one the clock follows and Valve Oil wrote nothing, and it is written only once that changes. installer/runtime/uninstall.py reads it to
 //! take back a value Valve Oil wrote.
 //!
-//! Settling runs when the status is read, with Moonraker's value read at most every [`READ_EVERY_SECONDS`], and on a
-//! thread of its own ([`start`]) so the clock follows the zone with no display open: that thread looks every
-//! [`SETTLE_EVERY_SECONDS`] and settles when the zone's country changed or nothing read the value for
-//! [`IDLE_READ_EVERY_SECONDS`]. Moonraker is asked outside the lock the readers share, so a stalled Moonraker holds up
-//! only the one settling.
+//! Settling runs when the status is read, with Moonraker's value read at most every [`READ_EVERY_SECONDS`] and not while
+//! its database stays as it was at the last settling ([`database`]), and on a thread of its own ([`start`]) so the
+//! clock follows the zone with no display open: that thread looks every [`SETTLE_EVERY_SECONDS`] and settles when the
+//! zone's country changed or nothing read the value for [`IDLE_READ_EVERY_SECONDS`]. Moonraker is asked outside the
+//! lock the readers share, so a stalled Moonraker holds up only the one settling.
 
+use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,7 +24,7 @@ use serde_json::{json, Value};
 use vo_common::{pyjson, tz};
 
 use super::live::{self, quote};
-use super::util::{host, log, read_json, replace_file, Object, MAX_BODY};
+use super::util::{host, log, read_json, replace_file, unix_time, Object, MAX_BODY};
 use super::Refusal;
 
 pub const RECORD_FILE: &str = "/home/qidi/printer_data/.vo_clock.json";
@@ -38,6 +40,13 @@ const READ_EVERY_SECONDS: f64 = 30.0;
 const SETTLE_EVERY_SECONDS: f64 = 60.0;
 /// How often the settling thread reads Fluidd's value while the zone's country stays the same and nothing else reads it.
 const IDLE_READ_EVERY_SECONDS: f64 = 3600.0;
+/// Moonraker's database, and the log SQLite writes changes to first in its WAL mode.
+const DATABASE: [&str; 2] = [
+    "/home/qidi/printer_data/database/moonraker-sql.db",
+    "/home/qidi/printer_data/database/moonraker-sql.db-wal",
+];
+/// A file changed this lately can change again with the same time and size.
+const CHANGING_SECONDS: f64 = 2.0;
 const TIMEOUT: Duration = Duration::from_secs(3);
 const NO_ANSWER: &str = "Moonraker didn't answer, so the clock wasn't changed.";
 
@@ -144,6 +153,8 @@ struct Seen {
     value: Option<Option<String>>,
     /// The zone's country at the last settling.
     country: Option<Option<String>>,
+    /// When a settling last left nothing to change, and Moonraker's database then.
+    settled: Option<(Instant, Stamp)>,
     /// Settlings [`status`] has started and not finished.
     settling: u32,
 }
@@ -152,6 +163,7 @@ static SEEN: Mutex<Seen> = Mutex::new(Seen {
     at: None,
     value: None,
     country: None,
+    settled: None,
     settling: 0,
 });
 /// Told when a settling [`status`] started finishes.
@@ -167,6 +179,21 @@ fn seen() -> std::sync::MutexGuard<'static, Seen> {
 
 fn item_path() -> String {
     format!("/server/database/item?namespace={NAMESPACE}&key={}", quote(KEY))
+}
+
+/// The time, size, and inode of each of [`DATABASE`].
+type Stamp = [Option<(i64, i64, u64, u64)>; 2];
+
+/// What changes with every write to Moonraker's database; None without one, or while a write is so recent that the next
+/// could leave it the same.
+fn database() -> Option<Stamp> {
+    let stamp = DATABASE.map(|path| {
+        fs::metadata(host(path))
+            .ok()
+            .map(|info| (info.mtime(), info.mtime_nsec(), info.size(), info.ino()))
+    });
+    let still = unix_time() - CHANGING_SECONDS;
+    (stamp[0].is_some() && stamp.iter().flatten().all(|(changed, ..)| (*changed as f64) < still)).then_some(stamp)
 }
 
 /// Fluidd's value: Some(None) when it has none, None when Moonraker didn't answer.
@@ -268,11 +295,24 @@ pub fn status() -> Value {
 /// Read Fluidd's value, and change it when the clock follows the zone and the zone gives another.
 fn settle(country: Option<&str>) {
     let _settling = SETTLING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Taken before the value is read, so a write meanwhile shows at the next settling.
+    let database = database();
+    {
+        let seen = seen();
+        if seen.country.as_ref().is_some_and(|seen| seen.as_deref() == country)
+            && seen.settled.is_some_and(|(at, settled)| {
+                database == Some(settled) && at.elapsed() < vo_common::clock::seconds(IDLE_READ_EVERY_SECONDS)
+            })
+        {
+            return;
+        }
+    }
     let Some(value) = read_value() else {
         return;
     };
     let before = Record::read();
     let (record, change) = plan(before.clone(), value.as_deref(), country);
+    let changing = change.is_some();
     let (applied, value) = match change {
         Some(change) if apply(change) => {
             log(&format!(
@@ -291,6 +331,9 @@ fn settle(country: Option<&str>) {
     let mut seen = seen();
     seen.value = Some(value);
     seen.country = Some(country.map(str::to_string));
+    seen.settled = database
+        .filter(|_| !changing)
+        .map(|database| (Instant::now(), database));
 }
 
 /// `POST api/clock {"clock": "zone"|"12"|"24"}`.
@@ -327,6 +370,7 @@ pub fn post(body: &Object) -> Result<Value, Refusal> {
     seen.at = Some(Instant::now());
     seen.value = value;
     seen.country = Some(country);
+    seen.settled = None;
     Ok(json!({ "clock": block }))
 }
 

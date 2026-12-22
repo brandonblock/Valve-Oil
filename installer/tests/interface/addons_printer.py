@@ -7,6 +7,7 @@ import functools
 import json
 import shutil
 import socket
+import socketserver
 import ssl
 import subprocess
 import tempfile
@@ -82,12 +83,19 @@ def tearDownModule() -> None:  # noqa: N802 - unittest's name
         certificates.cache_clear()
 
 
+class UnixHTTPServer(ThreadingHTTPServer):
+    address_family = socket.AF_UNIX
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+
+
 class StandIn:
-    """An HTTP or HTTPS server on an ephemeral port that answers from `routes` ("METHOD /path" to a JSON answer, a
+    """An HTTP or HTTPS server on an ephemeral port, or on a Unix socket at `path`, that answers from `routes` ("METHOD /path" to a JSON answer, a
     (status, JSON) pair, or a function of the body returning one) and records each request as (method, path, headers
     with lower-case names, body)."""
 
-    def __init__(self, routes: dict, *, tls: bool = False, port: int = 0) -> None:
+    def __init__(self, routes: dict, *, tls: bool = False, port: int = 0, path: Path | None = None) -> None:
         self.routes = routes
         self.requests: list[tuple[str, str, dict, bytes]] = []
         self.received = threading.Event()
@@ -114,14 +122,14 @@ class StandIn:
 
             do_GET = do_POST = _answer
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.server = UnixHTTPServer(str(path), Handler) if path else ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.server.daemon_threads = True
         if tls:
             files = certificates()
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(files["cert"], files["key"])
             self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
-        self.port = self.server.server_address[1]
+        self.port = None if path else self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
 
     def close(self) -> None:
