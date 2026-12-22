@@ -2,9 +2,9 @@
 //! did.
 //!
 //! QIDI's extensions component serves /api/qidiclient/files/list, files/stats, and config/offical_filament_list by
-//! asking the extension agent, which was QIDI's touchscreen app until Valve Oil patched that duty out of it. These
-//! answers keep the app's result shapes: the same keys, sorted as the app's JSON library sorts them, the same strings
-//! where the app sent strings, and the same time and weight forms.
+//! asking the extension agent, which is QIDI's touchscreen app where it runs. These answers keep the app's result
+//! shapes: the same keys, sorted as the app's JSON library sorts them, the same strings where the app sent strings, and
+//! the same time and weight forms.
 //!
 //! The file list holds every .gcode and .gcode.3mf file under printer_data/gcodes and printer_data/.cache, sorted by
 //! path, so the copy of the current or last print in .cache is listed beside the original as the app lists it. A

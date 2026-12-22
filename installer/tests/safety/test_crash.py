@@ -387,10 +387,6 @@ class UninstallCounterexampleTests(_UninstallCounterexampleCuts):
         self._cut_before("uninstall-max4-installed", lambda step: step.kind == "remove"
                          and step.paths[0] == "/home/qidi/printer_data/.vo_host_reboot_required")
 
-    def test_qidis_animations_are_on_storage_before_their_record_goes(self):
-        self._cut_before("uninstall-max4-installed", lambda step: step.kind == "remove"
-                         and step.paths[0] == "/home/qidi/printer_data/config/vo_auto_update_state.json")
-
 
 class UninstallCutTests(_UninstallCounterexampleCuts):
     """More cuts in an uninstall, and the runs from other start states."""
@@ -424,6 +420,39 @@ class UninstallCutTests(_UninstallCounterexampleCuts):
     def test_a_restore_of_the_backup_from_before_the_install_leaves_uninstall_able_to_undo_the_host(self):
         # restore.sh put back the config from before the install, and uninstall then found nothing to undo.
         self._holds("restore-max4-installed", Case("uncut", "restore-max4-installed"), ("S1.6",))
+
+
+class TouchscreenAppCutTests(_UninstallCounterexampleCuts):
+    """Cuts and failed commands while QIDI's touchscreen app, as an earlier release left it, goes back as QIDI ships it.
+    The app is QIDI's only way to draw a screen after an uninstall."""
+
+    PROPERTIES = ("S1.1", "S1.3", "S1.6")
+
+    def test_a_cut_anywhere_leaves_a_whole_app_and_the_next_run_finishes(self):
+        client = "/home/qidi/QIDI_Client/"
+        for scenario_id in ("uninstall-smart5-tltg_era", "update_now-smart5-tltg_era"):
+            _, listed = self._context(scenario_id)
+            steps = [step for step in listed.steps if step.paths and step.paths[0].startswith(client)]
+            app = [step for step in steps if step.paths[0].startswith(client + "bin")]
+            # The copy is on storage with its mode and owner before it takes the app's place.
+            self.assertEqual([step.kind for step in app], ["write", "chmod", "chown", "flush", "rename", "flush"])
+            cuts = [step.seq for step in app]
+            removed = [step.seq for step in steps if step.kind == "remove" and "/remove_img_4" in step.paths[0]]
+            image = next(step.seq for step in steps if step.kind == "rename" and "/access/" in step.paths[0])
+            # An image QIDI has, the last one it hasn't, and the folder that held those, then with everything back.
+            cuts += [image, removed[-2], removed[-1], steps[-1].seq + 1]
+            for cut in cuts:
+                with self.subTest(scenario=scenario_id, cut=cut):
+                    self._holds(scenario_id, Case("cut", scenario_id, cut), self.PROPERTIES)
+
+    def test_a_failed_command_leaves_a_whole_app_and_the_next_run_finishes(self):
+        for scenario_id in ("uninstall-smart5-tltg_era", "update_now-smart5-tltg_era"):
+            _, listed = self._context(scenario_id)
+            commands = [step for step in listed.commands if step.paths and "/home/qidi/QIDI_Client/" in step.paths[0]]
+            for command in ("install ", "chown ", "sync ", "mv ", "rmdir "):
+                index = next(step.seq for step in commands if step.paths[0].startswith(command))
+                with self.subTest(scenario=scenario_id, command=command):
+                    self._holds(scenario_id, Case("fail", scenario_id, index), self.PROPERTIES)
 
 
 

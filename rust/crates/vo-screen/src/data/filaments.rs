@@ -1,6 +1,6 @@
 //! Setting what a Box slot holds, as VO UI's filament dialog does (`components/box/FilamentDialog.tsx` and
 //! `FilamentPicker.tsx`): Valve Oil's filament library, read from the copy in QIDI's `filament-0.4.json` format that
-//! `vo-services filaments` keeps for QIDI's touchscreen app, and the `SAVE_VARIABLE` lines Save sends. Every printer's
+//! `vo-services filaments` keeps for it, and the `SAVE_VARIABLE` lines Save sends. Every printer's
 //! target firmware saves QF IDs, so QIDI's numbered list of earlier firmware isn't read. The library is offered as VO
 //! UI offers it, without the filaments whose nozzle maximum is above the extruder's `max_temp`. Materials come as families grouped from each filament's `type` alone
 //! (PLA with PLA-CF, PLA Aero, and its support under it), brands come Generic first and then A to Z, and each

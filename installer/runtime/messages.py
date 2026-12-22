@@ -33,7 +33,7 @@ SYSTEM_OPTIMIZATIONS_FAILED = "System optimizations were not fully applied."
 # An install or update whose system changes failed puts its Klipper files and configuration back with them.
 SYSTEM_CHANGES_FAILED_PUT_BACK = "The system changes failed, so everything this run changed was put back as it was before it."
 SYSTEM_RESTORE_PROMPT = "Would you like to restore system settings changed by Valve Oil?"
-SYSTEM_RESTORE_PROMPT_INSTRUCTION = "Type Y/YES to restore DNS, APT, service, and qidiclient system changes, or N/NO to skip."
+SYSTEM_RESTORE_PROMPT_INSTRUCTION = "Type Y/YES to restore DNS, APT, and service system changes, or N/NO to skip."
 SYSTEM_RESTORE_SKIPPED = "System setting restore skipped."
 SYSTEM_RESTORE_COMPLETE = "System settings restored."
 SYSTEM_RESTORE_FAILED = "Could not restore system settings."

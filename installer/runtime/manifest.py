@@ -43,7 +43,6 @@ from .models import (
     SystemFluiddBundleSpec,
     SystemFluiddFilamentConfigSpec,
     SystemOptimizationsSpec,
-    SystemQidiClientStaticGifsSpec,
     SystemMoonrakerMetadata3mfSpec,
     SystemMoonrakerSpeedupsSpec,
     SystemRockchipRootSyncSpec,
@@ -779,7 +778,6 @@ def _parse_system_optimizations(raw: dict[str, Any]) -> SystemOptimizationsSpec 
     dns_raw = _require_mapping(system_raw, "dns")
     apt_raw = _require_mapping(system_raw, "apt_sources")
     services_raw = _require_mapping(system_raw, "services")
-    gifs_raw = _require_mapping(system_raw, "qidiclient_static_gifs")
     moonraker_metadata_raw = _require_mapping(system_raw, "moonraker_metadata_3mf")
     moonraker_file_manager_raw = _require_mapping(system_raw, "moonraker_file_manager")
     fluidd_box_raw = _require_mapping(system_raw, "fluidd_box_filament_ids")
@@ -812,14 +810,6 @@ def _parse_system_optimizations(raw: dict[str, Any]) -> SystemOptimizationsSpec 
         ),
         services=SystemServicesSpec(
             disable=_require_unique_str_list(services_raw, "disable"),
-        ),
-        qidiclient_static_gifs=SystemQidiClientStaticGifsSpec(
-            archive=_validate_relative_path(
-                _require_str(gifs_raw, "archive"), allowed_roots=("system",)
-            ),
-            sha256=_require_sha256(gifs_raw, "sha256"),
-            destination=_validate_absolute_path(_require_str(gifs_raw, "destination")),
-            restart_service=_require_str(gifs_raw, "restart_service"),
         ),
         moonraker_metadata_3mf=SystemMoonrakerMetadata3mfSpec(
             file=_validate_absolute_path(_require_str(moonraker_metadata_raw, "file")),

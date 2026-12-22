@@ -11,7 +11,6 @@ import random
 import re
 import shutil
 import subprocess
-import tarfile
 import types
 import unittest
 import urllib.error
@@ -22,7 +21,6 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest import mock
 
-from installer.runtime import touchscreen
 from installer.runtime import boot_path, install_flow, messages, system_optimizations
 from installer.runtime import fluidd_box_filaments as fluidd_patch
 from installer.runtime import moonraker_allowed_services, moonraker_spoolman, moonraker_used_extruders
@@ -37,14 +35,13 @@ from installer.runtime import ethernet_mac
 from installer.runtime import mainboard_id
 from installer.runtime import box_config as box_monitor
 from installer.runtime import qidi_agent
-from installer.runtime import klipper_chelper, klipper_tree, qidiclient_firmware_popup
+from installer.runtime import klipper_chelper, klipper_tree, touchscreen_files
 from installer.runtime import klipper_jinja_cache, moonraker_fixes
 from installer.runtime import restart_on_exit
 from installer.runtime import webcam_id
 from installer.runtime import usb_tag_reader_access, wifi_wait
 from installer.runtime import service_priority
 from installer.runtime import zram_swap
-from installer.runtime import update_screen
 from installer.runtime.fluidd_box_filaments import OPERATION as FLUIDD_BOX_OPERATION, PATCH_MARKER
 from installer.runtime.fluidd_filament_config import OPERATION as FILAMENT_CONFIG_OPERATION
 from installer.runtime.klipper_box_config import OPERATION as KLIPPER_BOX_OPERATION
@@ -57,7 +54,7 @@ from installer.runtime.models import InstalledState, ManagedTreeState, SystemOpt
 from installer.runtime.reporter import PlainReporter
 from installer.runtime.runner import run_install
 from installer.runtime.safety import FIRMWARE_UPDATE_RUN_ENV
-from installer.runtime.state_file import StateValidationError, load_installed_state, write_installed_state
+from installer.runtime.state_file import load_installed_state, write_installed_state
 from installer.runtime.system_optimizations import (
     SYSTEM_ROOT_ENV,
     SystemOptimizationApplyError,
@@ -78,16 +75,18 @@ from installer.tests.helpers import (
     without_klipper_tree_refusal,
     EARLIER_AUTO_UPDATE_UNITS,
     FIXTURES_ROOT,
+    PATCHED_QIDI_APP,
+    QIDI_APP,
     REPO_ROOT,
     add_merged_usr,
     build_env,
+    change_touchscreen_app,
     copy_base_runtime,
-    earlier_blocked_qidiclient,
     fake_host_run,
     fake_klipper_tree,
-    fake_qidiclient,
     fake_system_root,
     moonraker_urlopen,
+    recognize_touchscreen_changes,
     snapshot_tree,
     stock_printer_data,
     temp_path,
@@ -134,8 +133,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         chelper = system_root / klipper_chelper.FILE.lstrip("/")
         chelper_before = chelper.read_bytes()
         chelper_source = chelper.parent / "kin_extruder.c"
-        qidiclient = system_root / qidiclient_firmware_popup.FILE.lstrip("/")
-        qidiclient_before, qidiclient_patched, qidiclient_unblocked = fake_qidiclient()
+        qidiclient = system_root / touchscreen_files.APP.lstrip("/")
         moonraker = system_root / "home/qidi/moonraker/moonraker/components/file_manager/file_manager.py"
         moonraker.write_bytes(moonraker.read_bytes().replace(b"\n", b"\r\n"))
         moonraker_before = moonraker.read_bytes()
@@ -382,11 +380,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertIn(klipper_chelper.OPERATION, state.system_ledger["restore_preimages"])
             self.assertEqual(chelper.read_bytes(), (klipper_chelper.PAYLOAD_DIR / "c_helper.so").read_bytes())
             self.assertGreaterEqual(chelper.stat().st_mtime, chelper_source.stat().st_mtime)
-            # The touchscreen app accepts a board version that starts with QIDI's, no longer announces QIDI's online
-            # update or unpacks QIDI packages, and stays executable. Nothing else is installed for the block.
-            self.assertIn(qidiclient_firmware_popup.OPERATION, state.system_ledger["restore_preimages"])
-            self.assertEqual(qidiclient.read_bytes(), qidiclient_patched)
-            self.assertEqual(qidiclient.stat().st_mode & 0o777, 0o755)
+            # QIDI's touchscreen app stays as QIDI ships it.
+            self.assertEqual((qidiclient.read_bytes(), qidiclient.stat().st_mode & 0o777), (QIDI_APP, 0o755))
             # Valve Oil's Box monitor takes box.cfg over from the app.
             self.assertEqual([path.read_text(encoding="utf-8") for path in monitor_files],
                              [box_monitor.MONITOR_PAYLOAD.read_text(encoding="utf-8"), box_monitor.UNIT_CONTENT,
@@ -459,62 +454,13 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             fluidd_preimage = state.system_ledger["restore_preimages"][FLUIDD_BOX_OPERATION]
             cache_policy = copy.deepcopy({**state.system_ledger, "policy": {"system_optimizations": "disabled", "ai_detection": "unset"}})
             cache_policy["outcomes"][FLUIDD_BOX_OPERATION]["postflight"]["sha256"] = __import__("hashlib").sha256(fluidd_previous).hexdigest()
-            # An earlier package version patched only the firmware-version notices; updates finish the patch whatever the
-            # OS optimization answer, and keep QIDI's executable for restoration.
-            qidiclient_preimage = state.system_ledger["restore_preimages"][qidiclient_firmware_popup.OPERATION]
-            qidiclient.write_bytes(qidiclient_unblocked)
-            cache_policy["outcomes"][qidiclient_firmware_popup.OPERATION]["postflight"]["sha256"] = __import__("hashlib").sha256(qidiclient_unblocked).hexdigest()
             reconciled = apply_system_optimizations(
                 paths=paths, spec=manifest.system_optimizations, ledger=cache_policy,
                 reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env,
-                source="auto_update_reconcile", block_qidi_updates=True, run=host_run,
+                source="auto_update_reconcile", run=host_run,
                 urlopen=moonraker_urlopen(),
             )
             self.assertEqual(reconciled["restore_preimages"][cache_id], prior_preimage)
-            self.assertEqual(qidiclient.read_bytes(), qidiclient_patched)
-            self.assertEqual(reconciled["restore_preimages"][qidiclient_firmware_popup.OPERATION], qidiclient_preimage)
-            # A later failure in a run that switches the touchscreen app between its forms rolls it back to the form it
-            # had, and the next run switches it; QIDI's executable stays the one copy kept for uninstall. QIDI's app is
-            # the one on the screen here, as partway through an install before the VO screen is enabled, so the patch
-            # restarts QIDI's app.
-            enabled = system_root / touchscreen.check_program().ENABLED.lstrip("/")
-            enabled_target = os.readlink(enabled)
-            enabled.unlink()
-            host_run(["systemctl", "stop", touchscreen.VO_SCREEN])
-            host_run(["systemctl", "start", touchscreen.QIDI_APP])
-
-            def qidiclient_backups():
-                return sorted((paths.printer_data_root / system_optimizations.SYSTEM_BACKUP_DIR).rglob("qidiclient"))
-
-            def touchscreen_restart_fails(command, **kwargs):
-                if list(command)[-3:] == ["systemctl", "restart", qidiclient_firmware_popup.RESTART_SERVICE] and not restart_failed:
-                    restart_failed.append(True)
-                    return CompletedProcess(command, 1, stdout="", stderr="restart failed")
-                return host_run(command, **kwargs)
-
-            self.assertEqual(qidiclient_backups(), [Path(qidiclient_preimage["backup_path"])])
-            for block, before, after in ((False, qidiclient_patched, qidiclient_unblocked), (True, qidiclient_unblocked, qidiclient_patched)):
-                restart_failed = []
-                with self.assertRaises(SystemOptimizationApplyError) as failed:
-                    apply_system_optimizations(
-                        paths=paths, spec=manifest.system_optimizations, ledger=reconciled,
-                        reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env, source="auto_update_reconcile",
-                        block_qidi_updates=block, run=touchscreen_restart_fails, urlopen=moonraker_urlopen(),
-                    )
-                self.assertEqual(qidiclient.read_bytes(), before)
-                self.assertFalse(_journal_path(paths).exists())
-                self.assertEqual(failed.exception.ledger["restore_preimages"][qidiclient_firmware_popup.OPERATION], qidiclient_preimage)
-                self.assertEqual(qidiclient_backups(), [Path(qidiclient_preimage["backup_path"])])
-                reconciled = apply_system_optimizations(
-                    paths=paths, spec=manifest.system_optimizations, ledger=failed.exception.ledger,
-                    reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env, source="auto_update_reconcile",
-                    block_qidi_updates=block, run=host_run, urlopen=moonraker_urlopen(),
-                )
-                self.assertEqual(qidiclient.read_bytes(), after)
-                self.assertEqual(qidiclient_backups(), [Path(qidiclient_preimage["backup_path"])])
-            enabled.symlink_to(enabled_target)
-            host_run(["systemctl", "stop", touchscreen.QIDI_APP])
-            host_run(["systemctl", "start", touchscreen.VO_SCREEN])
             # Runs that change none of them don't recommend another reboot.
             self.assertFalse(paths.reboot_recommended_path.exists())
             self.assertEqual(fluidd.read_bytes(), fluidd_current)
@@ -541,14 +487,14 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 apply_system_optimizations(
                     paths=paths, spec=manifest.system_optimizations, ledger=reconciled,
                     reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env,
-                    source="auto_update_reconcile", block_qidi_updates=True, run=screen_restart_fails,
+                    source="auto_update_reconcile", run=screen_restart_fails,
                     urlopen=moonraker_urlopen(),
                 )
             self.assertEqual(screen_server.read_bytes(), prior_server)
             reconciled = apply_system_optimizations(
                 paths=paths, spec=manifest.system_optimizations, ledger=failed.exception.ledger,
                 reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env,
-                source="auto_update_reconcile", block_qidi_updates=True, run=host_run,
+                source="auto_update_reconcile", run=host_run,
                 urlopen=moonraker_urlopen(),
             )
             self.assertFalse(screen_server.exists())
@@ -586,7 +532,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 return apply_system_optimizations(
                     paths=paths, spec=manifest.system_optimizations, ledger=ledger,
                     reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env,
-                    source="auto_update_reconcile", block_qidi_updates=True, run=run,
+                    source="auto_update_reconcile", run=run,
                     urlopen=moonraker_urlopen(),
                 )
 
@@ -703,13 +649,6 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                     reconciled["outcomes"][remote_screen.NGINX_OPERATION]["postflight"]["sha256"] = hashlib.sha256(earlier_site).hexdigest()
                     reconciled = reconcile(reconciled)
                     self.assertEqual(nginx_site.read_bytes(), current_site)
-            # A QIDI package that installs another reviewed build of the touchscreen app hands it to the next run, which
-            # patches it and keeps that build's QIDI executable, alone, for uninstall.
-            qidiclient_before, other_blocked, _ = fake_qidiclient(variant=1)
-            qidiclient.write_bytes(qidiclient_before)
-            reconciled = reconcile(reconciled)
-            self.assertEqual(qidiclient.read_bytes(), other_blocked)
-            self.assertEqual([backup.read_bytes() for backup in qidiclient_backups()], [qidiclient_before])
             write_installed_state(printer_root / manifest.state_file, _replace_system_ledger(state, reconciled))
 
         with self.subTest("uninstall"):
@@ -767,8 +706,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             self.assertEqual(stats_manager.read_bytes(), stats_manager_before)
             self.assertEqual(chelper.read_bytes(), chelper_before)
             self.assertGreaterEqual(chelper.stat().st_mtime, chelper_source.stat().st_mtime)
-            self.assertEqual(qidiclient.read_bytes(), qidiclient_before)
-            self.assertEqual(qidiclient.stat().st_mode & 0o777, 0o755)
+            self.assertEqual((qidiclient.read_bytes(), qidiclient.stat().st_mode & 0o777), (QIDI_APP, 0o755))
             self.assertEqual(klippy_apis.read_bytes(), klippy_apis_before)
             self.assertEqual(metadata.read_bytes(), metadata_before)
             self.assertEqual(spoolman.read_bytes(), spoolman_before)
@@ -838,7 +776,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
 
         def reconcile():
             system_optimizations.maybe_reconcile_system_optimizations(
-                paths=paths, manifest=manifest, reporter=PlainReporter(io.StringIO()), environ=env, block_qidi_updates=True,
+                paths=paths, manifest=manifest, reporter=PlainReporter(io.StringIO()), environ=env,
                 run=host_run, urlopen=urlopen,
             )
 
@@ -975,56 +913,10 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         for dropin in cpu_tuning.FILES.values():
             self.assertFalse((root / dropin.lstrip("/")).exists())
 
-    def test_touchscreen_app_keeps_its_form_without_a_decision_and_is_released_when_replaced(self):
-        printer_root = copy_base_runtime(homing_patched=True)
-        root = fake_system_root(include_qidiclient=True)
-        env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
-        env[SYSTEM_ROOT_ENV] = str(root)
-        paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
-        manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
-        qidiclient = root / qidiclient_firmware_popup.FILE.lstrip("/")
-        stock, blocked, unblocked = fake_qidiclient()
-        operation = qidiclient_firmware_popup.OPERATION
-        ledger = {"policy": {"system_optimizations": "disabled", "ai_detection": "unset"}}
-
-        def apply(block):
-            return apply_system_optimizations(
-                paths=paths, spec=manifest.system_optimizations, ledger=ledger, reporter=PlainReporter(io.StringIO()),
-                input_stream=None, environ=env, source="yes_install", block_qidi_updates=block, run=fake_host_run(root),
-                urlopen=moonraker_urlopen(),
-            )
-
-        # Without a decision QIDI's executable still gets the firmware-version notice fix, unblocked, and a patched
-        # app keeps blocking or allowing QIDI's packages as it did.
-        for block, expected in ((None, unblocked), (True, blocked), (None, blocked), (False, unblocked), (None, unblocked)):
-            ledger = apply(block)
-            self.assertEqual(qidiclient.read_bytes(), expected, block)
-        # An app a development build blocked, USB updates included, keeps only the online-update block, so a
-        # QIDI package from a USB drive installs again.
-        for block in (None, True):
-            qidiclient.write_bytes(earlier_blocked_qidiclient(blocked))
-            ledger = apply(block)
-            self.assertEqual(qidiclient.read_bytes(), blocked, block)
-        report = io.StringIO()
-        system_optimizations.maybe_emit_system_dry_run(
-            paths=paths, manifest=manifest, reporter=PlainReporter(report), prior_state=None,
-            cli_options=SystemOptimizationCliOptions(), environ=env, block_qidi_updates=None, run=fake_host_run(root),
-        )
-        self.assertIn(f"{operation}: QIDI's package updates stay blocked or allowed as they are now", report.getvalue())
-        self.assertEqual(Path(ledger["restore_preimages"][operation]["backup_path"]).read_bytes(), stock)
-        # An app that is no longer a reviewed build is left as it is and given up, with its preserved copy.
-        unreviewed = stock[:-1] + b"\x01"
-        qidiclient.write_bytes(unreviewed)
-        ledger = apply(True)
-        self.assertEqual(qidiclient.read_bytes(), unreviewed)
-        self.assertNotIn(operation, ledger["restore_preimages"])
-        self.assertEqual(ledger["outcomes"][operation]["status"], "released")
-        self.assertEqual(list((paths.printer_data_root / system_optimizations.SYSTEM_BACKUP_DIR).rglob("qidiclient")), [])
-
     def test_unreviewed_host_files_are_preserved_without_blocking_other_patches(self):
         printer_root = copy_base_runtime(homing_patched=True)
         root = fake_system_root(
-            include_moonraker_cache=True, include_fluidd_bundle=True, include_moonraker_asvc=True, include_qidiclient=True,
+            include_moonraker_cache=True, include_fluidd_bundle=True, include_moonraker_asvc=True,
             include_klipper_chelper=True,
         )
         env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
@@ -1034,10 +926,6 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         env["VO_BOOT_ID_PATH"] = str(boot_id)
         paths = resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env)
         manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
-        # A touchscreen app build nobody reviewed, the same size as a reviewed one.
-        qidiclient = root / qidiclient_firmware_popup.FILE.lstrip("/")
-        unreviewed = fake_qidiclient()[0][:-1] + b"\x01"
-        qidiclient.write_bytes(unreviewed)
         fluidd = root / manifest.system_optimizations.fluidd_box_filament_ids.file.lstrip("/")
         fluidd.write_text(fluidd.read_text().replace('"officiallFilasList",e)', '"officiallFilasList",e||{})'))
         original = fluidd.read_bytes()
@@ -1055,17 +943,12 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             paths=paths, spec=manifest.system_optimizations,
             ledger={"policy": {"system_optimizations": "disabled", "ai_detection": "unset"}},
             reporter=PlainReporter(io.StringIO()), input_stream=None,
-            environ=env, source="yes_install", block_qidi_updates=True, run=fake_host_run(root),
+            environ=env, source="yes_install", run=fake_host_run(root),
             urlopen=moonraker_urlopen(),
         )
 
         self.assertEqual(fluidd.read_bytes(), original)
         self.assertEqual(ledger["outcomes"][FLUIDD_BOX_OPERATION]["status"], "unsupported")
-        # Asked to block QIDI's updates, an unreviewed touchscreen build is still left as it is, so it installs QIDI's
-        # packages as it did before.
-        self.assertEqual(qidiclient.read_bytes(), unreviewed)
-        self.assertEqual(ledger["outcomes"][qidiclient_firmware_popup.OPERATION]["status"], "unsupported")
-        self.assertNotIn(qidiclient_firmware_popup.OPERATION, ledger["restore_preimages"])
         self.assertNotIn(FLUIDD_BOX_OPERATION, ledger["restore_preimages"])
         self.assertEqual(chelper.read_bytes(), rebuilt)
         self.assertEqual(ledger["outcomes"][klipper_chelper.OPERATION]["status"], "unsupported")
@@ -1091,7 +974,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 paths=paths, spec=manifest.system_optimizations,
                 ledger={**ledger, "policy": {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}},
                 reporter=PlainReporter(io.StringIO()), input_stream=None,
-                environ=env, source="yes_install", block_qidi_updates=True, run=zram_fails,
+                environ=env, source="yes_install", run=zram_fails,
                 urlopen=moonraker_urlopen(),
             )
         self.assertFalse((root / zram_swap.DESTINATION.lstrip("/")).exists())
@@ -1152,7 +1035,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         reconciled = apply_system_optimizations(
             paths=paths, spec=manifest.system_optimizations, ledger=state.system_ledger,
             reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env,
-            source="auto_update_reconcile", block_qidi_updates=True, run=host_run, urlopen=moonraker_urlopen(),
+            source="auto_update_reconcile", run=host_run, urlopen=moonraker_urlopen(),
         )
         self.assertEqual(nginx_site.read_bytes(), served)
         write_installed_state(printer_root / manifest.state_file, _replace_system_ledger(state, reconciled))
@@ -1202,7 +1085,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                         paths=paths, spec=manifest.system_optimizations,
                         ledger={"policy": {"system_optimizations": "disabled", "ai_detection": "unset"}},
                         reporter=PlainReporter(io.StringIO()), input_stream=None,
-                        environ=env, source="yes_install", block_qidi_updates=True, run=run,
+                        environ=env, source="yes_install", run=run,
                         urlopen=moonraker_urlopen(),
                     )
                 if fault == "concurrent":
@@ -1322,7 +1205,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             paths=paths, spec=manifest.system_optimizations,
             ledger={"policy": {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}},
             reporter=PlainReporter(io.StringIO()), input_stream=None,
-            environ=env, source="yes_install", block_qidi_updates=True, run=host_run,
+            environ=env, source="yes_install", run=host_run,
             urlopen=moonraker_urlopen(), commit=lambda ledger: pending.update(journal=_journal_path(paths).read_bytes()),
         )
         _journal_path(paths).write_bytes(pending["journal"])
@@ -1408,7 +1291,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         reconciled = apply_system_optimizations(
             paths=paths, spec=manifest.system_optimizations, ledger=cache_policy,
             reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env,
-            source="auto_update_reconcile", block_qidi_updates=True, run=host_run,
+            source="auto_update_reconcile", run=host_run,
             urlopen=moonraker_urlopen(),
         )
         self.assertEqual(moonraker.read_bytes(), drifted)
@@ -1474,7 +1357,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         system_optimizations.maybe_emit_system_dry_run(
             paths=paths, manifest=manifest, reporter=PlainReporter(dry_run),
             prior_state=load_installed_state(printer_root / manifest.state_file),
-            cli_options=SystemOptimizationCliOptions(), environ=env, block_qidi_updates=None, run=host_run,
+            cli_options=SystemOptimizationCliOptions(), environ=env, run=host_run,
         )
         self.assertIn(f"would remove {config.link}, the link to QIDI's filament files", dry_run.getvalue())
         self.assertIn("would put back config/qidi_filaments, your link to QIDI's filament files", dry_run.getvalue())
@@ -1500,7 +1383,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             paths=paths, spec=manifest.system_optimizations,
             ledger={**state.system_ledger, "policy": {"system_optimizations": "disabled", "ai_detection": "unset"}},
             reporter=PlainReporter(io.StringIO()), input_stream=None, environ=env,
-            source="auto_update_reconcile", block_qidi_updates=True, run=host_run, urlopen=moonraker_urlopen(),
+            source="auto_update_reconcile", run=host_run, urlopen=moonraker_urlopen(),
         )
         self.assertEqual(os.readlink(filament_link), "/home/qidi/operator_filaments")
         self.assertNotIn(FILAMENT_CONFIG_OPERATION, reconciled["restore_preimages"])
@@ -1553,6 +1436,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertEqual(os.readlink(localtime), "/usr/share/zoneinfo/Etc/UTC")
         self.assertFalse(record.exists())
 
+    @recognize_touchscreen_changes()
     def test_legacy_host_preimages_migrate_and_restore(self):
         printer_root = copy_base_runtime(homing_patched=True)
         system_root = fake_system_root()
@@ -1566,6 +1450,9 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
         compatibility = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
         run_install(paths, manifest, PlainReporter(io.StringIO()), input_stream=io.StringIO("yes\nno\nno\n"), urlopen=moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg"), environ=env, run=host_run)
+        image = system_root / "home/qidi/QIDI_Client/access/account/process.gif"
+        change_touchscreen_app(paths, manifest, env)
+        self.assertNotEqual(image.read_bytes(), b"old")
         state_path = printer_root / manifest.state_file
         state = load_installed_state(state_path)
         legacy = copy.deepcopy(state.system_ledger)
@@ -1581,120 +1468,213 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         run_install(paths, manifest, PlainReporter(io.StringIO()), input_stream=io.StringIO("yes\nno\nno\n"), urlopen=moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg"), environ=env, run=host_run)
         migrated = load_installed_state(state_path).system_ledger
         self.assertEqual(migrated["restore_preimages"]["apt_sources"]["file"]["sha256"], __import__("hashlib").sha256(b"old apt\n").hexdigest())
-        migrated_gifs = Path(migrated["restore_preimages"]["qidiclient_static_gifs"]["backup_dir"])
-        self.assertTrue(migrated_gifs.is_relative_to(paths.printer_data_root / system_optimizations.SYSTEM_BACKUP_DIR))
-        # Simulate power loss after atomic state commit but before migration-journal cleanup.
-        migration_target = migrated_gifs.parent
-        migration_id = migration_target.name.removeprefix(system_optimizations.LEGACY_MIGRATION_PREFIX)
-        (migration_target / system_optimizations.LEGACY_MIGRATION_OWNER).write_text(
-            json.dumps({"kind": "legacy-system-ledger-gifs", "migration_id": migration_id}), encoding="utf-8"
-        )
-        (paths.printer_data_root / system_optimizations.LEGACY_MIGRATION_JOURNAL).write_text(
-            json.dumps({"schema_version": 1, "kind": "legacy-system-ledger-gifs", "migration_id": migration_id, "target": str(migration_target)}), encoding="utf-8"
-        )
-        system_optimizations.recover_pending_legacy_system_ledger_migration(paths, state_path)
-        self.assertTrue(migrated_gifs.is_dir())
+        # The first releases kept the still images' backups beside them, under .gif-backup-<time>, without their hashes.
+        self.assertNotIn("qidiclient_static_gifs", migrated["restore_preimages"])
+        self.assertEqual(image.read_bytes(), b"old")
         run_uninstall(paths, manifest, compatibility, PlainReporter(io.StringIO()), input_stream=io.StringIO("yes\nyes\nno\n"), urlopen=moonraker_urlopen(), environ=env, run=host_run)
         self.assertEqual((system_root / "etc/apt/sources.list").read_text(encoding="utf-8"), "old apt\n")
-        self.assertEqual((system_root / "home/qidi/QIDI_Client/access/account/process.gif").read_bytes(), b"old")
         self.assertFalse((system_root / zram_swap.DESTINATION.lstrip("/")).exists())
 
-    def test_uninstall_removes_the_folders_the_still_images_needed(self):
-        # The Smart 5's app has no startup/remove/remove_img_4, which the install made for its still images, and
-        # uninstall removed the images but left the folder.
-        paths, manifest, env, root = self._host_context()
-        access = root / manifest.system_optimizations.qidiclient_static_gifs.destination.lstrip("/")
-        (access / "startup/remove").mkdir(parents=True)
-        (access / "startup/remove/remove.png").write_bytes(b"QIDI's")
-        before = sorted(str(path.relative_to(access)) for path in access.rglob("*"))
-        run_install(paths, manifest, PlainReporter(io.StringIO()), input_stream=io.StringIO("yes\nno\nno\n"),
+    def _qidi_app(self, root):
+        """QIDI's touchscreen app as the Smart 5 has it, with one of its other images in each of its folders and no
+        startup/remove/remove_img_4: its folder, and what that holds."""
+        client = root / "home/qidi/QIDI_Client"
+        for name in ("startup/binding/process.gif", "network/wifi_scan.gif", "startup/remove/remove.png"):
+            (client / "access" / name).parent.mkdir(parents=True, exist_ok=True)
+            (client / "access" / name).write_bytes(f"QIDI's {name}".encode())
+        (client / "bin").mkdir(exist_ok=True)
+        (client / "bin/qidiclient").write_bytes(QIDI_APP)
+        (client / "bin/qidiclient").chmod(0o755)
+        return client, lambda: {str(path.relative_to(client)): (path.read_bytes() if path.is_file() else None,
+                                                                path.stat().st_mode & 0o777)
+                                for path in client.rglob("*")}
+
+    def _install(self, paths, manifest, env, run):
+        output = io.StringIO()
+        run_install(paths, manifest, PlainReporter(output), input_stream=io.StringIO("yes\nno\nno\n"),
                     urlopen=moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg"),
-                    environ=env, run=fake_host_run(root))
-        self.assertTrue((access / "startup/remove/remove_img_4/1.gif").is_file())
+                    environ=env, run=run)
+        return output.getvalue(), load_installed_state(paths.printer_data_root / manifest.state_file).system_ledger
+
+    @recognize_touchscreen_changes()
+    def test_an_update_puts_back_what_an_earlier_release_changed_of_qidis_app(self):
+        # QIDI's touchscreen app runs only before an install and after an uninstall, so it stays as QIDI ships it.
+        for policy in ("enabled", "disabled"):
+            with self.subTest(system_optimizations=policy), mock.patch.object(
+                    system_optimizations, "_policy",
+                    return_value={"system_optimizations": policy, "ai_detection": "disable"}):
+                paths, manifest, env, root = self._host_context()
+                client, app = self._qidi_app(root)
+                before = app()
+                _, ledger = self._install(paths, manifest, env, fake_host_run(root))
+                self.assertEqual(app(), before)
+                for operation in touchscreen_files.OPERATIONS:
+                    self.assertNotIn(operation, {**ledger["restore_preimages"], **ledger["outcomes"]})
+
+                change_touchscreen_app(paths, manifest, env)
+                self.assertTrue((client / "access/startup/remove/remove_img_4/1.gif").is_file())
+                changed, report = app(), io.StringIO()
+                self.assertEqual(changed["bin/qidiclient"], (PATCHED_QIDI_APP, 0o755))
+                run_install(paths, manifest, PlainReporter(report), dry_run=True, urlopen=moonraker_urlopen(),
+                            environ=env, run=fake_host_run(root))
+                self.assertIn("would put QIDI's touchscreen app back as QIDI ships it", report.getvalue())
+                self.assertEqual(app(), changed)
+                _, ledger = self._install(paths, manifest, env, fake_host_run(root))
+                self.assertEqual(app(), before)
+                for operation in touchscreen_files.OPERATIONS:
+                    self.assertNotIn(operation, ledger["restore_preimages"])
+                    self.assertEqual(ledger["outcomes"][operation]["status"], "retired")
+
+                host_run, commands = fake_host_run(root), []
+                output, again = self._install(paths, manifest, env, lambda command, **kwargs: (
+                    commands.append(command), host_run(command, **kwargs))[1])
+                self.assertEqual([command for command in commands if "QIDI_Client" in str(command)], [])
+                self.assertEqual(app(), before)
+                self.assertEqual([again["outcomes"][operation] for operation in touchscreen_files.OPERATIONS],
+                                 [ledger["outcomes"][operation] for operation in touchscreen_files.OPERATIONS])
+                self.assertNotIn("touchscreen app", output)
+
+    @recognize_touchscreen_changes()
+    def test_every_earlier_form_of_qidis_app_goes_back_with_its_mode_and_owner(self):
+        paths, manifest, env, root = self._host_context()
+        client, app = self._qidi_app(root)
+        operation, installed = touchscreen_files.APP_OPERATION, client / "bin/qidiclient"
+        forms = [b"a release's", b"a development build's", b""]  # and one a power cut emptied
+        self._install(paths, manifest, env, fake_host_run(root))
+        preimage = change_touchscreen_app(paths, manifest, env)[operation]
+        preimage.update(uid=1000, gid=1001)
+        before = {**app(), "bin/qidiclient": (QIDI_APP, 0o755)}
+        apps = {preimage["sha256"]: frozenset(hashlib.sha256(form).hexdigest() for form in forms[:2])}
+        with mock.patch.object(touchscreen_files, "PATCHED_APPS", apps):
+            for form in forms:
+                installed.write_bytes(form)
+                installed.chmod(0o600)
+                host_run = fake_host_run(root)
+                system_optimizations._restore_touchscreen_files(
+                    operation, preimage, paths=paths, root=root, sudo_password=None, run=host_run)
+                self.assertEqual(app(), before)
+                # The owner is on the copy that takes the app's place, never set afterwards.
+                (staged, owner), = host_run.recorder.owners.items()
+                self.assertEqual((staged.parent, owner), (installed.parent, ("1000", "1001")))
+                self.assertNotEqual(staged, installed)
+
+    @recognize_touchscreen_changes()
+    def test_an_update_changes_only_what_is_still_valve_oils_of_qidis_app(self):
+        paths, manifest, env, root = self._installed_host_context()
+        client, app = self._qidi_app(root)
+        before = app()
+        access = client / "access"
+        # QIDI's package left Valve Oil's images where its app has none, and the install after it recorded this one as
+        # QIDI's.
+        recorded = "startup/remove/remove_img_4/1.gif"
+        (access / recorded).parent.mkdir(parents=True)
+        (access / recorded).write_bytes(f"Valve Oil's still image {recorded}\n".encode())
+        preimages = change_touchscreen_app(paths, manifest, env)
+        images = preimages[touchscreen_files.IMAGES_OPERATION]
+        self.assertIn(recorded, images["replaced"])
+        newer, linked = "network/wifi_scan.gif", "network/process.gif"
+        (access / newer).write_bytes(b"a newer QIDI firmware's")
+        (client / "bin/qidiclient").write_bytes(b"a newer QIDI firmware's app")
+        elsewhere = root / "home/qidi/operator.gif"
+        shutil.move(str(access / linked), str(elsewhere))
+        (access / linked).symlink_to(elsewhere)
+
+        _, ledger = self._install(paths, manifest, env, fake_host_run(root))
+
+        self.assertFalse(set(touchscreen_files.OPERATIONS) & set(ledger["restore_preimages"]))
+        self.assertTrue((access / linked).is_symlink())
+        self.assertEqual({name: content for name, (content, _) in app().items()},
+                         {**{name: content for name, (content, _) in before.items()},
+                          f"access/{newer}": b"a newer QIDI firmware's",
+                          "bin/qidiclient": b"a newer QIDI firmware's app", f"access/{linked}": elsewhere.read_bytes()})
+
+    @recognize_touchscreen_changes()
+    def test_a_lost_backup_leaves_what_an_earlier_release_wrote_and_stops_nothing(self):
         compatibility = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
-        run_uninstall(paths, manifest, compatibility, PlainReporter(io.StringIO()),
-                      input_stream=io.StringIO("yes\nyes\nno\n"), urlopen=moonraker_urlopen(), environ=env,
-                      run=fake_host_run(root))
-        self.assertEqual(sorted(str(path.relative_to(access)) for path in access.rglob("*")), before)
-        self.assertEqual((access / "account/process.gif").read_bytes(), b"old")
+        for damage in ("emptied", "gone"):
+            for operation in ("update", "uninstall"):
+                with self.subTest(backup=damage, operation=operation):
+                    paths, manifest, env, root = self._installed_host_context()
+                    client, app = self._qidi_app(root)
+                    before, image = app(), "network/wifi_scan.gif"
+                    preimages = change_touchscreen_app(paths, manifest, env)
+                    changed = app()
+                    for backup in (Path(preimages[touchscreen_files.APP_OPERATION]["backup_path"]),
+                                   Path(preimages[touchscreen_files.IMAGES_OPERATION]["backup_dir"]) / image):
+                        if damage == "gone":
+                            backup.unlink()
+                        else:
+                            backup.write_bytes(b"")
+                    if operation == "update":
+                        _, ledger = self._install(paths, manifest, env, fake_host_run(root))
+                        self.assertFalse(set(touchscreen_files.OPERATIONS) & set(ledger["restore_preimages"]))
+                    else:
+                        run_uninstall(paths, manifest, compatibility, PlainReporter(io.StringIO()),
+                                      input_stream=io.StringIO("yes\nyes\nno\n"), urlopen=moonraker_urlopen(),
+                                      environ=env, run=fake_host_run(root))
+                    self.assertEqual(app(), {**before, "bin/qidiclient": changed["bin/qidiclient"],
+                                             f"access/{image}": changed[f"access/{image}"]})
 
-    def test_static_images_are_applied_only_on_a_screen_they_fit(self):
-        manifest = load_manifest(REPO_ROOT / "installer/package.yaml")
+    @recognize_touchscreen_changes()
+    def test_what_a_failed_command_kept_from_going_back_goes_back_at_the_next_update(self):
+        for failing, kept in (("install", touchscreen_files.OPERATIONS), ("chown", touchscreen_files.OPERATIONS),
+                              ("sync", touchscreen_files.OPERATIONS), ("mv", touchscreen_files.OPERATIONS),
+                              ("rm", (touchscreen_files.IMAGES_OPERATION,)),
+                              ("rmdir", (touchscreen_files.IMAGES_OPERATION,))):
+            with self.subTest(command=failing):
+                paths, manifest, env, root = self._installed_host_context()
+                client, app = self._qidi_app(root)
+                before = app()
+                preimages = change_touchscreen_app(paths, manifest, env)
+                host_run = fake_host_run(root)
+
+                def run(command, **kwargs):
+                    actual = command[4:] if command[:4] == ["sudo", "-S", "-p", ""] else command
+                    if (actual[0] == failing and "/home/qidi/QIDI_Client/" in actual[-1]
+                            and not (failing == "rm" and actual[-1].endswith(".tmp"))):
+                        return CompletedProcess(command, 1, stdout="failed")
+                    return host_run(command, **kwargs)
+
+                output, ledger = self._install(paths, manifest, env, run)
+                self.assertEqual(output.count("Could not put QIDI's touchscreen app back as QIDI ships it"), len(kept))
+                for operation in kept:
+                    self.assertEqual(ledger["restore_preimages"][operation], preimages[operation])
+                self.assertEqual([name for name in app() if name.endswith(".tmp")], [])
+                self.assertIn((client / "bin/qidiclient").read_bytes(), (QIDI_APP, PATCHED_QIDI_APP))
+                self.assertEqual((client / "bin/qidiclient").stat().st_mode & 0o777, 0o755)
+                _, ledger = self._install(paths, manifest, env, host_run)
+                self.assertEqual(app(), before)
+                self.assertFalse(set(touchscreen_files.OPERATIONS) & set(ledger["restore_preimages"]))
+
+    @recognize_touchscreen_changes()
+    def test_uninstall_puts_back_what_an_earlier_release_changed_of_qidis_app(self):
+        # Whether or not the operator undoes the OS optimizations.
         compatibility = load_supported_upgrade_sources(REPO_ROOT / "installer/supported_upgrade_sources.yaml")
-        image = "home/qidi/QIDI_Client/access/account/process.gif"
+        for undo in ("yes", "no"):
+            with self.subTest(undo_optimizations=undo):
+                paths, manifest, env, root = self._installed_host_context()
+                _, app = self._qidi_app(root)
+                before = app()
+                change_touchscreen_app(paths, manifest, env)
+                run_uninstall(paths, manifest, compatibility, PlainReporter(io.StringIO()),
+                              input_stream=io.StringIO(f"yes\n{undo}\nno\n"), urlopen=moonraker_urlopen(), environ=env,
+                              run=fake_host_run(root))
+                self.assertEqual(app(), before)
 
-        def context(system_root, printer_root):
-            env = build_env(printer_root, moonraker_url="http://moonraker.invalid")
-            env[SYSTEM_ROOT_ENV] = str(system_root)
-            boot = printer_root / "boot-id"
-            boot.write_text("test-boot\n", encoding="utf-8")
-            env["VO_BOOT_ID_PATH"] = str(boot)
-            return resolve_runtime_paths(bundle_root=REPO_ROOT, environ=env), env, fake_host_run(system_root)
-
-        def screen(system_root, size):
-            """A framebuffer of `size` in the fake root; None leaves the printer without one."""
-            framebuffer = system_root / update_screen.FRAMEBUFFER.lstrip("/")
-            framebuffer.unlink(missing_ok=True)
-            if size is None:
-                return mock.patch.object(update_screen, "geometry", side_effect=AssertionError("no framebuffer"))
-            framebuffer.parent.mkdir(parents=True, exist_ok=True)
-            framebuffer.write_bytes(b"")
-            return mock.patch.object(update_screen, "geometry", return_value=update_screen.Geometry(
-                size[0], size[1], 4, ((16, 8), (8, 8), (0, 8)), size[0] * 4, 0))
-
-        def install(system_root, printer_root, size, *, dry_run=False):
-            paths, env, host_run = context(system_root, printer_root)
-            stream = io.StringIO()
-            with screen(system_root, size):
-                if dry_run:
-                    run_install(paths, manifest, PlainReporter(stream), dry_run=True, urlopen=moonraker_urlopen(),
-                                environ=env, run=host_run)
-                    return stream.getvalue()
-                run_install(paths, manifest, PlainReporter(stream), input_stream=io.StringIO("yes\nno\nno\n"),
-                            urlopen=moonraker_urlopen(saved_variables_path=paths.config_root / "saved_variables.cfg"),
-                            environ=env, run=host_run)
-            return load_installed_state(printer_root / manifest.state_file).system_ledger, stream.getvalue()
-
-        # The images are applied on the panels they are drawn for, and where no framebuffer can be read, as before.
-        for size in ((800, 480), (480, 800), None):
-            with self.subTest(size=size):
-                system_root = fake_system_root()
-                ledger, _ = install(system_root, copy_base_runtime(homing_patched=True), size)
-                self.assertNotEqual((system_root / image).read_bytes(), b"old")
-                self.assertEqual(ledger["outcomes"]["qidiclient_static_gifs"]["status"], "applied")
-                self.assertIn("qidiclient_static_gifs", ledger["restore_preimages"])
-
-        # On a screen of another size QIDI's images stay, the dry run says so, and nothing is owned.
-        system_root = fake_system_root()
-        output = install(system_root, copy_base_runtime(homing_patched=True), (480, 272), dry_run=True)
-        self.assertNotIn("would apply qidiclient_static_gifs", output)
-        self.assertIn("qidiclient_static_gifs: ", output)
-        ledger, output = install(system_root, copy_base_runtime(homing_patched=True), (480, 272))
-        self.assertIn("QIDI's touchscreen images", output)
-        self.assertEqual((system_root / image).read_bytes(), b"old")
-        self.assertEqual(ledger["outcomes"]["qidiclient_static_gifs"]["status"], "unsupported")
-        self.assertNotIn("qidiclient_static_gifs", ledger["restore_preimages"])
-
-        # Images applied earlier stay owned on such a screen, with their outcome and nothing reported as skipped, and
-        # uninstall restores QIDI's.
-        system_root = fake_system_root()
-        printer_root = copy_base_runtime(homing_patched=True)
-        earlier, _ = install(system_root, printer_root, (800, 480))
-        applied = (system_root / image).read_bytes()
-        output = install(system_root, printer_root, (480, 272), dry_run=True)
-        self.assertNotIn("qidiclient_static_gifs", output)
-        ledger, output = install(system_root, printer_root, (480, 272))
-        self.assertNotIn("QIDI's touchscreen images", output)
-        self.assertEqual((system_root / image).read_bytes(), applied)
-        self.assertEqual(ledger["outcomes"]["qidiclient_static_gifs"], earlier["outcomes"]["qidiclient_static_gifs"])
-        self.assertEqual(ledger["restore_preimages"]["qidiclient_static_gifs"],
-                         earlier["restore_preimages"]["qidiclient_static_gifs"])
-        paths, env, host_run = context(system_root, printer_root)
-        with screen(system_root, (480, 272)):
-            run_uninstall(paths, manifest, compatibility, PlainReporter(io.StringIO()),
-                          input_stream=io.StringIO("yes\nyes\nno\n"), urlopen=moonraker_urlopen(), environ=env,
-                          run=host_run)
-        self.assertEqual((system_root / image).read_bytes(), b"old")
+    @recognize_touchscreen_changes()
+    def test_an_install_whose_ledger_lost_the_record_puts_qidis_app_back_from_the_copy_it_kept(self):
+        paths, manifest, env, root = self._installed_host_context()
+        _, app = self._qidi_app(root)
+        before = app()
+        change_touchscreen_app(paths, manifest, env)
+        state_path = paths.printer_data_root / manifest.state_file
+        state = load_installed_state(state_path)
+        for operation in touchscreen_files.OPERATIONS:
+            del state.system_ledger["restore_preimages"][operation], state.system_ledger["outcomes"][operation]
+        write_installed_state(state_path, state)
+        _, ledger = self._install(paths, manifest, env, fake_host_run(root))
+        self.assertEqual(app(), before)
+        self.assertFalse(set(touchscreen_files.OPERATIONS) & set(ledger["restore_preimages"]))
 
     def test_legacy_migration_has_no_writes_before_preflight_dry_run_or_failed_plan(self):
         paths, manifest, env, root = self._legacy_host_context()
@@ -1719,79 +1699,6 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 run_install(paths, manifest, PlainReporter(io.StringIO()), urlopen=moonraker_urlopen(), environ=env, run=fake_host_run(root))
         self.assertEqual(state_path.read_bytes(), before_state)
         self.assertEqual(snapshot_tree(backup_root), before)
-        self._assert_legacy_migration_interruption_recovers_unreferenced_copy(paths, manifest, env, state_path)
-
-    def _assert_legacy_migration_interruption_recovers_unreferenced_copy(self, paths, manifest, env, state_path):
-        before_state = state_path.read_bytes()
-        migrated_paths = []
-        system_optimizations.migrate_legacy_system_ledger(
-            load_installed_state(state_path).system_ledger,
-            manifest=manifest,
-            paths=paths,
-            environ=env,
-            created_paths=migrated_paths,
-        )
-        self.assertEqual(len(migrated_paths), 1)
-        self.assertTrue(migrated_paths[0].exists())
-        self.assertTrue((paths.printer_data_root / system_optimizations.LEGACY_MIGRATION_JOURNAL).exists())
-        system_optimizations.recover_pending_legacy_system_ledger_migration(paths, state_path)
-        self.assertFalse(migrated_paths[0].exists())
-        self.assertFalse((paths.printer_data_root / system_optimizations.LEGACY_MIGRATION_JOURNAL).exists())
-        self.assertEqual(state_path.read_bytes(), before_state)
-
-    def test_legacy_migration_cleanup_requires_owned_dedicated_target(self):
-        invalid_cases = (
-            ("backup-root", lambda backup_root, unrelated: {"schema_version": 1, "kind": "legacy-system-ledger-gifs", "migration_id": "a" * 32, "target": str(backup_root)}),
-            ("unrelated-subtree", lambda backup_root, unrelated: {"schema_version": 1, "kind": "legacy-system-ledger-gifs", "migration_id": "b" * 32, "target": str(unrelated)}),
-            ("malformed-schema", lambda backup_root, unrelated: {"schema_version": 999, "kind": "legacy-system-ledger-gifs", "migration_id": "c" * 32, "target": str(unrelated)}),
-            ("missing-identity", lambda backup_root, unrelated: {"schema_version": 1, "target": str(unrelated)}),
-        )
-        paths, _, _, _ = self._host_context()
-        backup_root = paths.printer_data_root / system_optimizations.SYSTEM_BACKUP_DIR
-        unrelated = backup_root / "retained-preimage"
-        unrelated.mkdir(parents=True)
-        retained = unrelated / "retained.bin"
-        retained.write_bytes(b"retain")
-        journal = paths.printer_data_root / system_optimizations.LEGACY_MIGRATION_JOURNAL
-        for name, payload_for in invalid_cases:
-            with self.subTest(name=name):
-                journal.write_text(json.dumps(payload_for(backup_root, unrelated)), encoding="utf-8")
-                # An invalid journal is dropped so the next run can go on; nothing it names is removed.
-                system_optimizations.recover_pending_legacy_system_ledger_migration(
-                    paths, paths.printer_data_root / "absent-state.yaml"
-                )
-                self.assertFalse(journal.exists())
-                self.assertEqual(retained.read_bytes(), b"retain")
-
-        link = backup_root / ".ledger-migration-link"
-        link.symlink_to(unrelated, target_is_directory=True)
-        journal = paths.printer_data_root / system_optimizations.LEGACY_MIGRATION_JOURNAL
-        journal.write_text(json.dumps({"schema_version": 1, "kind": "legacy-system-ledger-gifs", "migration_id": "a" * 32, "target": str(link)}), encoding="utf-8")
-        system_optimizations.recover_pending_legacy_system_ledger_migration(
-            paths, paths.printer_data_root / "absent-state.yaml"
-        )
-        self.assertFalse(journal.exists())
-        self.assertEqual(retained.read_bytes(), b"retain")
-
-        paths, _, _, _ = self._host_context()
-        backup_root = paths.printer_data_root / system_optimizations.SYSTEM_BACKUP_DIR
-        collision = backup_root / f"{system_optimizations.LEGACY_MIGRATION_PREFIX}{'c' * 32}"
-        collision.mkdir(parents=True)
-        retained = collision / "retained.bin"
-        retained.write_bytes(b"retain")
-        old = paths.printer_data_root / "old-gifs"
-        (old / "account").mkdir(parents=True)
-        (old / "account/process.gif").write_bytes(b"old")
-        preimage = {
-            "backup_dir": str(old),
-            "replaced": ["account/process.gif"],
-            "files": {"account/process.gif": {"sha256": __import__("hashlib").sha256(b"old").hexdigest()}},
-        }
-        migration_id = mock.Mock(hex="c" * 32)
-        with mock.patch.object(system_optimizations.uuid, "uuid4", return_value=migration_id):
-            with self.assertRaises(FileExistsError):
-                system_optimizations._materialize_legacy_gif_preimage(preimage, paths=paths)
-        self.assertEqual(retained.read_bytes(), b"retain")
 
     def test_forged_ledger_uninstall_has_no_backup_or_host_side_effect(self):
         paths, manifest, env, root = self._installed_host_context()
@@ -1881,7 +1788,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         selected = ("service_xl2tpd", "service_bluetooth")
         with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=selected):
             with self.assertRaises(SystemOptimizationRecoveryError) as failed:
-                apply_system_optimizations(paths=paths, spec=manifest.system_optimizations, ledger=ledger, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=env, source="test", block_qidi_updates=True, run=run, urlopen=moonraker_urlopen())
+                apply_system_optimizations(paths=paths, spec=manifest.system_optimizations, ledger=ledger, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=env, source="test", run=run, urlopen=moonraker_urlopen())
         # The failure that started the rollback stays visible beside the rollback's own failure.
         self.assertIn(messages.SYSTEM_OPTIMIZATIONS_FAILED, failed.exception.message)
         self.assertIn(messages.SYSTEM_RESTORE_FAILED, failed.exception.message)
@@ -1894,7 +1801,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertIn(messages.SYSTEM_OPTIMIZATIONS_FAILED, pending.exception.message)
         self.assertTrue(_journal_path(paths).exists())
         with self.assertRaises(SystemOptimizationRecoveryError):
-            apply_system_optimizations(paths=paths, spec=manifest.system_optimizations, ledger=ledger, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=env, source="next-lifecycle", block_qidi_updates=True, run=run, urlopen=moonraker_urlopen())
+            apply_system_optimizations(paths=paths, spec=manifest.system_optimizations, ledger=ledger, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=env, source="next-lifecycle", run=run, urlopen=moonraker_urlopen())
         calls["fail_restore"] = False
         output = io.StringIO()
         self.assertTrue(recover_pending_system_optimization(paths=paths, manifest=manifest, reporter=PlainReporter(output), input_stream=io.StringIO(), environ=env, run=run, urlopen=moonraker_urlopen()))
@@ -1916,7 +1823,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         ledger = {"policy": {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}, "restore_preimages": {}, "actions": []}
         with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=("service_xl2tpd", "service_bluetooth")):
             with self.assertRaises(SystemOptimizationRecoveryError):
-                apply_system_optimizations(paths=paths, spec=manifest.system_optimizations, ledger=ledger, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=env, source="test", block_qidi_updates=True, run=run, urlopen=moonraker_urlopen())
+                apply_system_optimizations(paths=paths, spec=manifest.system_optimizations, ledger=ledger, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=env, source="test", run=run, urlopen=moonraker_urlopen())
         calls["fail_apply"] = False
         recover = lambda output: recover_pending_system_optimization(paths=paths, manifest=manifest, reporter=PlainReporter(output), input_stream=io.StringIO(), environ=env, run=run, urlopen=moonraker_urlopen())
         for _ in range(system_optimizations.JOURNAL_RECOVERY_ATTEMPTS - 1):
@@ -1929,53 +1836,33 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         self.assertIn("could not be rolled back", output.getvalue())
         self.assertEqual(len(list(paths.printer_data_root.glob(f"{_journal_path(paths).name}.set-aside-*"))), 1)
 
-    def test_a_symlinked_static_gif_is_refused_even_when_its_target_matches(self):
-        # A link under QIDI's access folder must never be read or adopted as an installed GIF, even when what it
-        # points at already holds the archive's bytes.
-        paths, manifest, env, root = self._host_context()
-        spec = manifest.system_optimizations
-        access = root / spec.qidiclient_static_gifs.destination.lstrip("/")
-        with tarfile.open(paths.installer_root / spec.qidiclient_static_gifs.archive, "r:gz") as archive:
-            members = [member for member in archive.getmembers() if member.isfile()]
-            archive.extractall(access, members=members)
-        linked = access / members[0].name
-        elsewhere = root / "home/qidi/operator.gif"
-        shutil.move(str(linked), str(elsewhere))
-        linked.symlink_to(elsewhere)
-        ledger = {"policy": {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}, "restore_preimages": {}, "actions": []}
-        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=("qidiclient_static_gifs",)):
-            with self.assertRaises(SystemOptimizationApplyError) as caught:
-                apply_system_optimizations(paths=paths, spec=spec, ledger=ledger, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=env, source="test", block_qidi_updates=True, run=fake_host_run(root), urlopen=moonraker_urlopen())
-        self.assertEqual(str(caught.exception), f"Refusing to write through symlink: {linked}")
-        self.assertTrue(linked.is_symlink())
-        self.assertFalse(_journal_path(paths).exists())
+    @recognize_touchscreen_changes()
+    def test_pending_journal_an_earlier_release_left_puts_qidis_app_back(self):
+        # An earlier release's install, cut while it wrote its still images and patched the app.
+        for damaged_backup in (True, False):
+            with self.subTest(damaged_backup=damaged_backup):
+                paths, manifest, env, root = self._installed_host_context()
+                client, app = self._qidi_app(root)
+                before = app()
+                preimages = change_touchscreen_app(paths, manifest, env)
+                images = preimages[touchscreen_files.IMAGES_OPERATION]
+                damaged, emptied = f"access/{images['replaced'][0]}", f"access/{images['replaced'][-1]}"
+                kept = {}
+                if damaged_backup:
+                    kept = {damaged: app()[damaged]}
+                    (Path(images["backup_dir"]) / images["replaced"][0]).write_bytes(b"")
+                (client / emptied).write_bytes(b"")  # not on storage when the power went
+                staged = client / f"bin/qidiclient.vo-{'0' * 32}.tmp"
+                staged.write_bytes(PATCHED_QIDI_APP)
+                _write_host_journal(paths, operation_id=touchscreen_files.IMAGES_OPERATION, transaction_id="cut",
+                                    phase="apply", preimage=images, preimages=preimages)
 
-    def test_pending_journal_recovers_past_a_gif_backup_a_power_cut_emptied(self):
-        paths, manifest, env, root = self._host_context()
-        calls = {"fail": True}
-        base_run = fake_host_run(root)
-        def run(command, **kwargs):
-            actual = command[4:] if command[:4] == ["sudo", "-S", "-p", ""] else command
-            if calls["fail"] and actual in (["systemctl", "disable", "--now", "bluetooth"], ["systemctl", "enable", "xl2tpd"],
-                                            ["systemctl", "start", "xl2tpd"], ["systemctl", "enable", "--now", "xl2tpd"]):
-                return CompletedProcess(command, 1, stdout="failed")
-            return base_run(command, **kwargs)
-        ledger = {"policy": {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}, "restore_preimages": {}, "actions": []}
-        selected = ("qidiclient_static_gifs", "service_xl2tpd", "service_bluetooth")
-        with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=selected):
-            with self.assertRaises(SystemOptimizationRecoveryError):
-                apply_system_optimizations(paths=paths, spec=manifest.system_optimizations, ledger=ledger, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=env, source="test", block_qidi_updates=True, run=run, urlopen=moonraker_urlopen())
-        gifs = json.loads(_journal_path(paths).read_text(encoding="utf-8"))["preimages"]["qidiclient_static_gifs"]
-        damaged, *intact = gifs["replaced"]
-        (Path(gifs["backup_dir"]) / damaged).write_bytes(b"")
-        access = root / gifs["destination"].lstrip("/")
-        calls["fail"] = False
+                self.assertTrue(recover_pending_system_optimization(
+                    paths=paths, manifest=manifest, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(),
+                    environ=env, run=fake_host_run(root), urlopen=moonraker_urlopen()))
 
-        self.assertTrue(recover_pending_system_optimization(paths=paths, manifest=manifest, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=env, run=run, urlopen=moonraker_urlopen()))
-
-        self.assertFalse(_journal_path(paths).exists())
-        for relative in intact:
-            self.assertEqual((access / relative).read_bytes(), (Path(gifs["backup_dir"]) / relative).read_bytes())
+                self.assertFalse(_journal_path(paths).exists())
+                self.assertEqual(app(), {**before, **kept})
 
     def _spoolman_update(self):
         """QIDI's spoolman.py on a host, as its bytes, and an update that changes only it: takes a ledger and returns
@@ -1993,7 +1880,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 ledger = apply_system_optimizations(
                     paths=paths, spec=manifest.system_optimizations, ledger=copy.deepcopy(ledger),
                     reporter=PlainReporter(output), input_stream=io.StringIO(), environ=env, source="test",
-                    block_qidi_updates=True, run=fake_host_run(root), urlopen=moonraker_urlopen())
+                    run=fake_host_run(root), urlopen=moonraker_urlopen())
             return ledger, output.getvalue()
 
         written = {release: text.replace("\n", "\r\n").encode() for release, text in released_files(stock).items()}
@@ -2078,7 +1965,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             ledger = {"policy": {"system_optimizations": "enabled", "ai_detection": "keep_enabled"}, "restore_preimages": {}, "actions": []}
             selected = ("service_xl2tpd", *files, "service_bluetooth")
             with mock.patch.object(system_optimizations, "_selected_operation_ids", return_value=selected):
-                apply_system_optimizations(paths=paths, spec=manifest.system_optimizations, ledger=ledger, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=env, source="test", block_qidi_updates=True, run=run, urlopen=moonraker_urlopen())
+                apply_system_optimizations(paths=paths, spec=manifest.system_optimizations, ledger=ledger, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=env, source="test", run=run, urlopen=moonraker_urlopen())
         recover = lambda: recover_pending_system_optimization(paths=paths, manifest=manifest, reporter=PlainReporter(io.StringIO()), input_stream=io.StringIO(), environ=env, run=run, urlopen=moonraker_urlopen())
 
         # A rollback that only a service stops leaves the journal, and the next run replays it past both files.
@@ -2467,7 +2354,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         def apply(ledger, output):
             return apply_system_optimizations(
                 paths=paths, spec=manifest.system_optimizations, ledger=ledger, reporter=PlainReporter(output),
-                input_stream=None, environ=env, source=source, block_qidi_updates=True, manifest=manifest,
+                input_stream=None, environ=env, source=source, manifest=manifest,
                 run=host_run, urlopen=moonraker_urlopen(),
             )
 
@@ -2509,7 +2396,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             return apply_system_optimizations(
                 paths=paths, spec=manifest.system_optimizations, ledger=ledger,
                 reporter=PlainReporter(output if output is not None else io.StringIO()),
-                input_stream=None, environ=env, source=source, block_qidi_updates=True, manifest=manifest, run=run,
+                input_stream=None, environ=env, source=source, manifest=manifest, run=run,
                 urlopen=moonraker_urlopen(),
             )
 
@@ -2531,7 +2418,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 report = io.StringIO()
                 system_optimizations.maybe_emit_system_dry_run(
                     paths=paths, manifest=manifest, reporter=PlainReporter(report), prior_state=None,
-                    cli_options=SystemOptimizationCliOptions(), environ=env, block_qidi_updates=None, run=host_run,
+                    cli_options=SystemOptimizationCliOptions(), environ=env, run=host_run,
                 )
                 self.assertIn(f"would install Valve Oil's Klipper v0.14.0-valve-oil-{manifest.package.version} at "
                               f"{klipper_tree.TREE_ROOT}", report.getvalue())

@@ -19,13 +19,12 @@ Steps, each safe to repeat; a resumed run starts at the first one the record doe
   update_folder  make the staged package QIDI's update folder
   boards         flash the boards that need it, with the services still stopped
   install        start Klipper and Moonraker and run this release's installer, the touchscreen still stopped until
-                 the installer has patched QIDI's new touchscreen app and starts it again. Klipper starts as Valve Oil's
+                 the installer starts the VO screen. Klipper starts as Valve Oil's
                  Klipper for the earlier firmware, which the install replaces with the new firmware's, repairing it
                  first when it doesn't become ready (runner._restart_halted_klipper)
   finish         start everything, clear the record, drop the cached package
 Before stop_services nothing has changed, and any failure ends the run with the record removed. From there, the
-touchscreen stays stopped until the installer has patched QIDI's new touchscreen app, except where a failure needs it to
-recover. A failure is recorded (state "failed") and continued only by ./install.sh or Update now: the unit started at
+touchscreen stays stopped until the installer starts the VO screen, except where a failure needs it to recover. A failure is recorded (state "failed") and continued only by ./install.sh or Update now: the unit started at
 boot leaves it, and the update check starts no firmware update while a record exists. A resume that one of those asks
 for first checks that nothing prints. Every exit of the unit writes a result.
 """

@@ -86,18 +86,15 @@ from . import earlier_names
 from .system_optimizations import (
     KEPT_LEDGER_FILE,
     ROCKCHIP_ROOT_SYNC_OPERATION,
-    finalize_legacy_system_ledger_migration,
     host_leftovers_present,
     maybe_prompt_restore_system_optimizations,
     migrate_legacy_system_ledger,
-    recover_pending_legacy_system_ledger_migration,
     restore_system_optimizations,
     recovered_system_ledger,
     remove_system_ledger_copy,
     retire_earlier_host_names,
     system_ledger_needs_migration,
     system_root_allowed,
-    validate_legacy_system_ledger,
     validate_system_ledger,
 )
 
@@ -137,7 +134,6 @@ def run_uninstall(
     ensure_uninstall_paths_safe(paths=paths, manifest=manifest)
     state_path = paths.printer_data_root / manifest.state_file
     if not dry_run:
-        recover_pending_legacy_system_ledger_migration(paths, state_path)
         # Uninstall keeps the operator's saved variables, including what a power cut took during an earlier run's
         # SAVE_VARIABLE.
         recover_saved_variables(paths, reporter=reporter, urlopen=urlopen)
@@ -231,7 +227,7 @@ def run_uninstall(
     assert state is not None
     try:
         if system_ledger_needs_migration(state.system_ledger):
-            validate_legacy_system_ledger(state.system_ledger, manifest=manifest, paths=paths, environ=env)
+            migrate_legacy_system_ledger(state.system_ledger, manifest=manifest, paths=paths)
         else:
             validate_system_ledger(state.system_ledger, manifest=manifest, paths=paths)
     except StateValidationError as exc:
@@ -321,12 +317,7 @@ def run_uninstall(
         from dataclasses import replace
         state = replace(
             state,
-            system_ledger=migrate_legacy_system_ledger(
-                state.system_ledger,
-                manifest=manifest,
-                paths=paths,
-                environ=env,
-            ),
+            system_ledger=migrate_legacy_system_ledger(state.system_ledger, manifest=manifest, paths=paths),
         )
 
     backup_zip_path = None
@@ -405,7 +396,6 @@ def run_uninstall(
         environ=env,
         run=run,
     )
-    finalize_legacy_system_ledger_migration(paths)
     return dataclasses.replace(result, reboot_authorized=reboot_authorized)
 
 

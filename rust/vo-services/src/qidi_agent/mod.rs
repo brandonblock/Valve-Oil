@@ -1,6 +1,5 @@
 //! `vo-services qidi-agent`: Valve Oil's stand-in for what QIDI's touchscreen app does besides drawing the screen. Run
-//! as qidi by vo-qidi-agent.service. Valve Oil patches those duties out of the reviewed app builds
-//! (installer/runtime/qidiclient_firmware_popup.py), so they are done here whichever touchscreen app runs, or none:
+//! as qidi by vo-qidi-agent.service. QIDI's app doesn't run while Valve Oil is installed, so its duties are done here:
 //!
 //! - the Moonraker extension agent QIDI's components call, under the app's own name and QIDI's firmware version,
 //!   answering the app's methods in its result shapes;
@@ -14,7 +13,7 @@
 //! - and, not one of the app's duties, keeping the camera capturing every frame for a timelapse ([`camera_keeper`]).
 //!
 //! The app's QIDI cloud work, its P2P remote access, and its decryption of the cloud account for QIDI's MQTT component
-//! are patched out of the app and done by nothing, since Valve Oil keeps the printer off QIDI's servers. So is the
+//! are done by nothing, since Valve Oil keeps the printer off QIDI's servers. So is the
 //! app's pause for a spaghetti report from QIDI's AI service, since Valve Oil keeps that service stopped.
 //!
 //! It connects under the app's agent name, which QIDI's firmware manifest gives as its SOC file's name up to "_SOC_"
@@ -344,7 +343,7 @@ impl Agent {
         camera_keeper::refresh(self);
     }
 
-    /// Save box_count from the USB Boxes connected, as QIDI's patched app did: after connecting to Moonraker and each
+    /// Save box_count from the USB Boxes connected, as QIDI's app did: after connecting to Moonraker and each
     /// time Klipper becomes ready. Valve Oil's Box monitor writes box.cfg for a Box change and restarts Klipper when
     /// the printer is idle, so the count is saved with the box.cfg Klipper runs with.
     fn save_box_count(&self) {

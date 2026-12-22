@@ -55,7 +55,7 @@ from .reporter import create_reporter
 from .run_log import LoggingReporter, open_run_log
 from .restore_helper import RestoreHelperError, run_restore_helper
 from .rollback import clear_recovery_sentinel
-from .runner import block_qidi_package_updates, ensure_klipper_ready_for_new_install, run_install
+from .runner import ensure_klipper_ready_for_new_install, run_install
 from .safety import ensure_no_recovery_sentinel
 from .state_file import StateValidationError
 from .system_optimizations import (
@@ -66,7 +66,7 @@ from .system_optimizations import (
     verify_rockchip_postflight,
 )
 from .uninstall import run_uninstall
-from .board_firmware import board_preflight, deliver_board_firmware, existing_installation, load_board_admission
+from .board_firmware import board_preflight, deliver_board_firmware, existing_installation
 from .box_firmware import run_box_firmware
 from .mainboard_firmware import run_mainboard_firmware
 
@@ -463,7 +463,6 @@ def _dispatch(args, *, env, bundle_root, reporter, paths, input_stream, front_en
                             manifest=current_manifest,
                             reporter=reporter,
                             environ=env,
-                            block_qidi_updates=block_qidi_package_updates(load_board_admission(paths)),
                         )
                 current_manifest = load_manifest(paths.installer_root / "package.yaml")
                 _verify_completed_host_reboot(
@@ -837,7 +836,6 @@ def _install_held(args, hold, *, paths, manifest, reporter, env, input_stream, i
             input_stream=None,
             environ=env,
             system_options=options,
-            block_qidi_updates=block_qidi_package_updates(admission),
             auto_updates=answers.auto_updates,
         )
         deliver_board_firmware(
@@ -1032,7 +1030,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--keep-stock-screen", action="store_true", help=argparse.SUPPRESS)
     # screen: try the VO screen again after it fell back, as the status service runs it for VO UI (screen_switch.py).
     parser.add_argument("--source", choices=list(touchscreen.SOURCES), default="console", help=argparse.SUPPRESS)
-    parser.add_argument("--keep-system-optimizations", action="store_true", help="During uninstall, keep the DNS, APT, qidiclient GIF, Rockchip root-mount, VPN, Bluetooth, and AI service changes.")
+    parser.add_argument("--keep-system-optimizations", action="store_true", help="During uninstall, keep the DNS, APT, Rockchip root-mount, VPN, Bluetooth, and AI service changes.")
     parser.add_argument("--reboot-host", action="store_true", help="Authorize a pending managed host OS reboot after successful uninstall; install reboots without it.")
     parser.add_argument("--require-klipper-idle", action="store_true", help=argparse.SUPPRESS)
     # complete-host-reboot: the operator approved this reboot (uninstall), so it doesn't wait for a ready Klipper.

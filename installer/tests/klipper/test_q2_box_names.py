@@ -43,25 +43,6 @@ LINK_STATS = tuple("mcu mcu_box1.last_stats." + field for field in (
     "bytes_retransmit", "bytes_invalid", "send_seq", "receive_seq", "retransmit_seq", "ready_bytes",
     "upcoming_bytes", "rto", "srtt", "rttvar", "mcu_awake", "freq", "adj"))
 
-# The Q2's and the Q2C's touchscreen app builds: QIDI's SHA-256, size, site count, the agent and box_count sites, the Box detector and
-# MCU_ID.cfg sites, and the patched and blocked forms, then the earlier ones: those that left the .3mf thumbnails to the
-# app, and those that also left it the Box detector and MCU_ID.cfg.
-Q2_APPS = (
-    ("17f28862359a06855fee1f3e542b335663e162d799153f9086f4c1cc366582d0", 91630936, 48, 0x5563048, 0x25FE90,
-     (0x267310, 0x2604B0), ("32834f8cfec5f671307a825ce499512a270074c17e82e1b9c80b904663c76d2a",
-                            "cb5137ae60b8a48a4394932ad1d8387e66bbf5eb3a2cc9c49d60568bee5c76b9",
-                            "b9222c3500f7f38bedc9411164389ff4e8c664c34c955b5610562d61e375ca68",
-                            "dc787fa9790b87f188b4b8b099f63cb4c1767e2e52ac41e81f00557333585f10",
-                            "26158702b9d0f597bafa5b420f644ff4452841a7283c9205e6878556afe81696",
-                            "254972175dde3fe31d9fb0d27808f72f5f540f293d8c1bb329deb20cf016c37b",
-                            "fad4eebaba89592547018a1a72fa922d5cfbd02ad410a43bed8cf315f9696c6e",
-                            "188bd9aebb92c67968feac5c9fb7c0e90406f932aa7c8d3c35a78cc61c57b912")),
-    # The Q2C's build, first reviewed in its current form.
-    ("3e7a8df8ffff6508b9d4900f1497c7a7c6ffecf4ea5a6a51b784f94209364a3a", 91618616, 48, 0x5560C18, 0x25BCA0,
-     (0x263120, 0x25C2C0), ("99d1ac6a2ea99fa89fe84737de1545f9d37b6b8f33799ea21ceaa5ea1e766779",
-                            "836951fb6641ec2049dae5fb46bc19c3e9d948f2d39d6d457f6a3568c67874bb")),
-)
-
 TASK = ("multi_color_controller.task.is_paused", "multi_color_controller.task.current_step",
         "multi_color_controller.task.flow_id", "multi_color_controller.task.current_queue")
 
@@ -357,24 +338,6 @@ class Q2BoxNamesTest(unittest.TestCase):
         (stock,) = klipper_chelper.BUILDS
         self.assertEqual(klipper_chelper.stock_sha256(Q2_SHA256["c_helper.so"]), stock)
 
-    def test_touchscreen_app_patch_has_the_q2_builds(self) -> None:
-        from installer.runtime import qidiclient_firmware_popup as popup
-        self.assertEqual(Q2_APPS[0][0], Q2_SHA256["qidiclient"])
-        for stock, size, count, agent, box_count, (detector, mcu_id), forms in Q2_APPS:
-            with self.subTest(stock=stock):
-                build = popup.BUILDS[stock]
-                self.assertEqual(build.size, size)
-                self.assertIn(size, popup.reviewed_sizes())
-                self.assertEqual(len(build.sites), count)
-                self.assertEqual([(site.offset, site.duty) for site in build.sites if site.duty in ("agent", "box_count")],
-                                 [(box_count, "box_count"), (agent, "agent")])
-                self.assertEqual((build.detector.offset, build.detector.patched), (detector, popup.DETECTOR_UNCHANGED))
-                self.assertEqual([(site.offset, site.original, site.patched) for site in build.sites
-                                  if site.duty == "mcu_id_cfg"],
-                                 [(mcu_id, bytes.fromhex("ff030dd1"), bytes.fromhex("c0035fd6"))])
-                self.assertEqual(build.forms(), forms)
-                for form in build.forms():
-                    self.assertEqual(popup.stock_sha256(form), stock)
 
 if __name__ == "__main__":
     unittest.main()

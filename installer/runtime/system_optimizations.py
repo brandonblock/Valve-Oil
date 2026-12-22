@@ -6,7 +6,6 @@ import os
 import re
 import shutil
 import subprocess
-import tarfile
 import tempfile
 import time
 import urllib.request
@@ -44,7 +43,6 @@ from . import moonraker_spoolman
 from . import moonraker_used_extruders
 from . import earlier_names
 from . import thr_firmware
-from . import qidiclient_firmware_popup
 from . import addons_service
 from . import filaments_service
 from . import ssh_console
@@ -66,6 +64,7 @@ from . import boot_screen
 from . import update_screen
 from . import login_banner
 from . import touchscreen
+from . import touchscreen_files
 from . import vo_screen_service
 from . import box_config
 from . import qidi_agent
@@ -96,20 +95,6 @@ SYSTEM_ROOT_ENV = "VO_SYSTEM_ROOT"
 DEFAULT_PRINTER_DATA_ROOT = Path("/home/qidi/printer_data")
 SYSTEM_BACKUP_DIR = "vo_system_backups"
 SYSTEM_JOURNAL = ".vo_system_journal.json"
-LEGACY_MIGRATION_JOURNAL = ".vo_system_ledger_migration.json"
-LEGACY_MIGRATION_PREFIX = ".ledger-migration-"
-LEGACY_MIGRATION_OWNER = ".migration-owner.json"
-QIDICLIENT_ARCHIVE_ROOTS = frozenset(
-    {
-        "account",
-        "block_popup",
-        "filament",
-        "network",
-        "offline_update",
-        "set_filament",
-        "startup",
-    }
-)
 SYSTEMD_ENABLED_STATES = frozenset({"enabled", "enabled-runtime", "linked", "linked-runtime", "alias", "masked", "masked-runtime", "static", "indirect", "disabled", "generated", "transient", "bad"})
 SYSTEMD_ACTIVE_STATES = frozenset({"active", "reloading", "inactive", "failed", "activating", "deactivating", "maintenance", "unknown"})
 SERVICE_DISABLED_ENABLED_STATES = frozenset({"disabled", "masked", "masked-runtime"})
@@ -140,7 +125,7 @@ ZRAM_SWAP_UPDATE_PREIMAGE = {"path": zram_swap.DESTINATION, "exists": True, "pre
 # Policy and the uninstall prompt cover only these and the service operations; uninstall always undoes every other
 # host change, because install makes them regardless of policy.
 OPTIONAL_OPERATIONS = frozenset({
-    "dns", "apt_sources", "qidiclient_static_gifs", ROCKCHIP_ROOT_SYNC_OPERATION, ZRAM_SWAP_OPERATION, zram_swap.UNIT_OPERATION,
+    "dns", "apt_sources", ROCKCHIP_ROOT_SYNC_OPERATION, ZRAM_SWAP_OPERATION, zram_swap.UNIT_OPERATION,
     cpu_governor.OPERATION, adb_usb_only.OPERATION, sshd_limits.OPERATION,
 })
 # QIDI's bundle is patched only while nginx serves it; serving the package build retires these patches.
@@ -187,7 +172,6 @@ STEP_LABELS = {
     ROCKCHIP_ROOT_SYNC_OPERATION: "Speeding up file writes on the printer's storage",
     "dns": "Updating DNS settings",
     "apt_sources": "Updating APT sources",
-    "qidiclient_static_gifs": "Replacing touchscreen animations with still images",
     MOONRAKER_METADATA_OPERATION: "Updating Moonraker metadata.py",
     FLUIDD_BUILD_OPERATION: "Installing Fluidd",
     VALVE_OIL_UI_OPERATION: "Installing Valve Oil UI",
@@ -199,9 +183,8 @@ AI_DETECTION_SERVICE = "algo_app.service"
 SERVICE_STEP_NAMES = {AI_DETECTION_SERVICE: "QIDI AI detection"}
 # Swap comes up before the services that use memory. nginx goes next so it never serves a removed Fluidd build while
 # Moonraker comes back. The touchscreen app goes last so it reconnects to the restarted Moonraker; the Box monitor starts
-# after it is patched, and waits for the install to end anyway. Valve Oil's agent follows the patched app, which no
-# longer connects as the agent it replaces. The LAN-only blocks come first, before anything that could reach QIDI. Both
-# touchscreen apps restart through touchscreen.restart, which acts on the one the operator chose.
+# after it, and waits for the install to end anyway. The LAN-only blocks come first, before anything that could reach
+# QIDI. Both touchscreen apps restart through touchscreen.restart, which acts on the one that should run.
 RESTART_ORDER = (zram_swap.UNIT, qidi_agent.BLOCK_UNIT, "nginx.service", MOONRAKER_SERVICE, KLIPPER_SERVICE, remote_screen.UNIT, addons_service.UNIT, status_service.UNIT, filaments_service.UNIT, ssh_console.SOCKET, auto_update.TIMER_NAME, *touchscreen.UNITS, box_config.UNIT, qidi_agent.UNIT)
 MOONRAKER_READY_TIMEOUT_SECONDS = 120
 
@@ -341,15 +324,6 @@ GUARDED_FILE_PATCHES = {
         restart_service="klipper.service",
         missing_message=None,
         skip_unrecognized=True,
-    ),
-    qidiclient_firmware_popup.OPERATION: _GuardedFilePatch(
-        label="touchscreen app firmware notice",
-        file=lambda spec: qidiclient_firmware_popup.FILE,
-        patch=None,
-        restart_service=qidiclient_firmware_popup.RESTART_SERVICE,
-        missing_message=None,
-        skip_unrecognized=True,
-        binary=qidiclient_firmware_popup,
     ),
     klipper_chelper.OPERATION: _GuardedFilePatch(
         label="Klipper C helper library",
@@ -778,8 +752,7 @@ GUARDED_FILE_PATCHES = {
         skip_unrecognized=True,
         create_if_missing=True,
     ),
-    # The monitor does nothing unless the touchscreen app has Valve Oil's Box detector patch. Started at install, it
-    # waits for the install to end, then records the Boxes' numbers from box.cfg.
+    # Started at install, the monitor waits for the install to end, then records the Boxes' numbers from box.cfg.
     box_config.MONITOR_OPERATION: _GuardedFilePatch(
         label="Valve Oil Box monitor",
         file=lambda spec: box_config.MONITOR_FILE,
@@ -823,9 +796,9 @@ GUARDED_FILE_PATCHES = {
         restarts_units=vo_services.UNITS,
         directory=vo_services.DIRECTORY,
     ),
-    # Valve Oil's stand-in for the touchscreen app's other duties, and the LAN-only mode blocks. Each agent file acts
-    # only for the patched app; each unit restarts for its own files, and udev reads the rules by itself. Valve Oil's
-    # USB rule goes in before the file that switches QIDI's makerbase-automount rule off (qidi_agent.OPERATIONS).
+    # Valve Oil's stand-in for the touchscreen app's other duties, and the LAN-only mode blocks. Each unit
+    # restarts for its own files, and udev reads the rules by itself. Valve Oil's USB rule goes in before the file that
+    # switches QIDI's makerbase-automount rule off (qidi_agent.OPERATIONS).
     **{operation: _GuardedFilePatch(
         label=qidi_agent.LABELS[operation],
         file=lambda spec, operation=operation: qidi_agent.file_for(operation),
@@ -934,7 +907,6 @@ def maybe_apply_system_optimizations(
     cli_options: SystemOptimizationCliOptions,
     environ: dict[str, str],
     auto_update_child: bool,
-    block_qidi_updates: bool | None,
     run=subprocess.run,
     urlopen=urllib.request.urlopen,
     applied: Callable[[], None] = lambda: None,
@@ -976,7 +948,6 @@ def maybe_apply_system_optimizations(
         source="auto_update_child" if auto_update_child else "yes_install" if input_stream is None else "interactive_install",
         package_version=manifest.package.version,
         manifest=manifest,
-        block_qidi_updates=block_qidi_updates,
         run=run,
         urlopen=urlopen,
         restart_units=restart_units,
@@ -1063,7 +1034,6 @@ def maybe_reconcile_system_optimizations(
     manifest: Manifest,
     reporter,
     environ: dict[str, str],
-    block_qidi_updates: bool | None,
     run=subprocess.run,
     urlopen=urllib.request.urlopen,
 ) -> None:
@@ -1097,7 +1067,6 @@ def maybe_reconcile_system_optimizations(
             source="auto_update_reconcile",
             package_version=manifest.package.version,
             manifest=manifest,
-            block_qidi_updates=block_qidi_updates,
             run=run,
             urlopen=urlopen,
             commit=commit,
@@ -1125,7 +1094,6 @@ def maybe_emit_system_dry_run(
     prior_state: InstalledState | None,
     cli_options: SystemOptimizationCliOptions,
     environ: dict[str, str],
-    block_qidi_updates: bool | None,
     run=subprocess.run,
 ) -> None:
     if manifest.system_optimizations is None:
@@ -1212,20 +1180,12 @@ def maybe_emit_system_dry_run(
                 zram_swap.FOREIGN: f"  - would preserve existing {zram_swap.DESTINATION}",
             }[state])
             continue
-        if operation_id == "qidiclient_static_gifs" and _system_root_allowed(paths=paths, environ=environ) and (
-                unsupported := _unsupported_screen(_system_root(environ))):
-            # Images an earlier install applied stay as they are, with their restoration.
-            if operation_id not in ((prior_ledger or {}).get("restore_preimages") or {}):
-                reporter.line(f"  - {operation_id}: QIDI's images would stay, since {unsupported}")
-            continue
         if operation_id in GUARDED_FILE_PATCHES and _system_root_allowed(paths=paths, environ=environ):
             guarded = GUARDED_FILE_PATCHES[operation_id]
             root = _system_root(environ)
             spec = manifest.system_optimizations
             prior = prior_ledger or {}
             try:
-                if operation_id == qidiclient_firmware_popup.OPERATION and block_qidi_updates is None:
-                    reporter.line(f"  - {operation_id}: QIDI's package updates stay blocked or allowed as they are now")
                 drift = _guarded_file_has_drift(operation_id, spec, root, prior.get("restore_preimages", {}),
                                                 prior.get("outcomes", {}))
                 if drift and _written_by_valve_oil(operation_id, spec=spec, root=root,
@@ -1234,7 +1194,7 @@ def maybe_emit_system_dry_run(
                     continue
                 if drift:
                     reporter.line(f"  - would repair Valve Oil's record of {guarded.file(spec)}")
-                if _dry_run_needs_apply(operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates):
+                if _dry_run_needs_apply(operation_id, spec=spec, root=root, run=run):
                     restart = {
                         "moonraker.service": " and restart Moonraker",
                         "klipper.service": " and restart Klipper",
@@ -1313,6 +1273,8 @@ def maybe_emit_system_dry_run(
         reporter.line(f"  - would apply {operation_id}")
     if not _system_root_allowed(paths=paths, environ=environ):
         reporter.line("  - real system writes skipped outside the printer runtime root")
+    elif set(touchscreen_files.OPERATIONS) & set((prior_ledger or {}).get("restore_preimages") or ()):
+        reporter.line("  - would put QIDI's touchscreen app back as QIDI ships it")
 
 
 def maybe_prompt_restore_system_optimizations(
@@ -1917,6 +1879,38 @@ def _retire_services(restore_preimages: dict[str, Any], actions: list[dict[str, 
     return retired
 
 
+def _retire_touchscreen_files(restore_preimages: dict[str, Any], actions: list[dict[str, Any]], *, paths: RuntimePaths,
+                              root: Path, sudo_password: str | None, run, reporter, source: str) -> bool:
+    """Put back what an earlier release changed of QIDI's touchscreen app (_restore_touchscreen_files). A command that
+    fails never fails the install: the record stays, and the next run tries again."""
+    retired = False
+    for operation_id in touchscreen_files.OPERATIONS:
+        if operation_id not in restore_preimages:
+            continue
+        started_at = _now()
+        try:
+            _restore_touchscreen_files(operation_id, restore_preimages[operation_id], paths=paths, root=root,
+                                       sudo_password=sudo_password, run=run)
+        except (InstallerError, OSError) as exc:
+            reporter.line(f"  Could not put QIDI's touchscreen app back as QIDI ships it: {exc}")
+            continue
+        del restore_preimages[operation_id]
+        actions.append(
+            _action_record(
+                operation_id=operation_id,
+                status="retired",
+                started_at=started_at,
+                preimage=None,
+                desired={},
+                postflight={},
+                source=source,
+                reconciled=source in {"auto_update_child", "auto_update_reconcile"},
+            )
+        )
+        retired = True
+    return retired
+
+
 def retire_earlier_host_names(*, paths: RuntimePaths, reporter, input_stream, environ: dict[str, str], run=subprocess.run) -> None:
     """Uninstall: remove what releases before 26.11.22.3 installed on the host under tltg names, ledger or not."""
     if not _system_root_allowed(paths=paths, environ=environ):
@@ -2087,6 +2081,8 @@ def _restore_decision(operation_id: str, *, preimage: dict[str, Any], outcome: d
         return _PRESERVE, f"{guarded.label} was modified after install and was preserved."
     if _operation_matches_preimage(operation_id, preimage=preimage, spec=spec, paths=paths, root=root, run=run):
         return _UNCHANGED, ""
+    if operation_id in touchscreen_files.OPERATIONS:
+        return _RESTORE, ""  # which changes only what is still Valve Oil's
     if guarded is not None:
         target = _map_path(root, guarded.file(spec))
         expected = _outcome_file_sha256(outcome)
@@ -2609,8 +2605,8 @@ def restore_system_optimizations(
                 _restore_file_preimage(preimage["file"], paths=paths, root=root, sudo_password=sudo_password, run=run)
             elif operation_id.startswith("service_"):
                 _restore_service(preimage, root=root, sudo_password=sudo_password, run=run)
-            elif operation_id == "qidiclient_static_gifs":
-                _restore_gifs(preimage, root=root, sudo_password=sudo_password, run=run, restarts=restarts)
+            elif operation_id in touchscreen_files.OPERATIONS:
+                _restore_touchscreen_files(operation_id, preimage, paths=paths, root=root, sudo_password=sudo_password, run=run)
             elif operation_id == MOONRAKER_METADATA_OPERATION:
                 _restore_file_preimage(preimage, paths=paths, root=root, sudo_password=sudo_password, run=run)
                 restarts.request(MOONRAKER_SERVICE)
@@ -2677,7 +2673,6 @@ def apply_system_optimizations(
     input_stream,
     environ: dict[str, str],
     source: str,
-    block_qidi_updates: bool | None,
     package_version: str = "unknown",
     manifest: Manifest | None = None,
     run=subprocess.run,
@@ -2686,9 +2681,8 @@ def apply_system_optimizations(
     commit: Callable[[dict[str, Any]], None] = lambda ledger: None,
     before_commit: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """Apply the package's host changes. block_qidi_updates decides whether a reviewed touchscreen app is patched to
-    refuse QIDI firmware packages and hide QIDI's online update, or keeps only the firmware-version notice fix. Valve
-    Oil's Klipper needs the manifest's printers and Klipper modules; without it the tree is left as it is.
+    """Apply the package's host changes. Valve Oil's Klipper needs the manifest's printers and Klipper modules; without
+    it the tree is left as it is.
 
     The host journal names every change this transaction made until `commit` has saved the ledger returned, so a power
     cut before then rolls the whole transaction back at the next run (_recover_pending_host_journal), and one after it
@@ -2729,8 +2723,6 @@ def apply_system_optimizations(
     selected_ids = _selected_operation_ids(spec, policy)
     # What an earlier run's failed `rm -f` left, and below what this one's left.
     _remove_staged_leftovers(selected_ids, spec=spec, root=root, sudo_password=sudo_password, run=run)
-    if "qidiclient_static_gifs" in selected_ids:
-        _validate_qidiclient_archive(paths.installer_root / spec.qidiclient_static_gifs.archive, spec.qidiclient_static_gifs.sha256)
     applied_any = False
     current_preimages: dict[str, Any] = {}
     # Backups of reviewed binaries made in this transaction, and preserved originals it stops owning; each is
@@ -2891,29 +2883,11 @@ def apply_system_optimizations(
                     )
                 )
                 continue
-            if operation_id == "qidiclient_static_gifs" and (unsupported := _unsupported_screen(root)):
-                if operation_id in restore_preimages:
-                    continue  # images an earlier install applied stay as they are, with their restoration
-                reporter.line(f"QIDI's touchscreen images were left as they are: {unsupported}.")
-                actions.append(
-                    _action_record(
-                        operation_id=operation_id,
-                        status="unsupported",
-                        started_at=started_at,
-                        preimage=None,
-                        desired=_desired(operation_id, spec),
-                        postflight={"path": spec.qidiclient_static_gifs.destination},
-                        source=source,
-                        reconciled=False,
-                    )
-                )
-                continue
             # The probe's answer is the decision's below; nothing is written between them.
             probed_needs_apply: bool | None = None
             if guarded is not None and guarded.skip_unrecognized:
                 try:
-                    probed_needs_apply = _operation_needs_apply(operation_id, spec=spec, root=root, run=run,
-                                                                block_qidi_updates=block_qidi_updates)
+                    probed_needs_apply = _operation_needs_apply(operation_id, spec=spec, root=root, run=run)
                 except InstallerError as exc:
                     reporter.line(getattr(exc, "message", str(exc)))
                     if (operation_id in restore_preimages
@@ -3398,7 +3372,7 @@ def apply_system_optimizations(
                     )
                     continue
             elif not (probed_needs_apply if probed_needs_apply is not None else _operation_needs_apply(
-                    operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates)):
+                    operation_id, spec=spec, root=root, run=run)):
                 if guarded is not None and operation_id in restore_preimages and not binary_adopted and not repairing:
                     # A no-op must not adopt concurrent edits as a new owned file hash.
                     continue
@@ -3407,8 +3381,7 @@ def apply_system_optimizations(
                     status = "missing"
                     if guarded.missing_message:
                         reporter.line(guarded.missing_message)
-                postflight = (_postflight_operation(operation_id, paths=paths, spec=spec, root=root, run=run,
-                                                    block_qidi_updates=block_qidi_updates)
+                postflight = (_postflight_operation(operation_id, paths=paths, spec=spec, root=root, run=run)
                               if guarded is not None else "ok")
                 if repairing:
                     if postflight.get("sha256") != repairing:
@@ -3468,7 +3441,6 @@ def apply_system_optimizations(
                     run=run,
                     preimage=preimage,
                     restarts=restarts,
-                    block_qidi_updates=block_qidi_updates,
                 )
             except _FileRejected as exc:
                 # The host can't use the file, so it goes back as it was and the rest of the run goes ahead. No service
@@ -3503,11 +3475,10 @@ def apply_system_optimizations(
                 spec=spec,
                 root=root,
                 run=run,
-                block_qidi_updates=block_qidi_updates,
             )
             if guarded is not None:
                 if guarded.binary is not None:
-                    expected = guarded.binary.patched_sha256(preimage["sha256"], block=block_qidi_updates)
+                    expected = guarded.binary.patched_sha256(preimage["sha256"])
                 elif guarded.removes:
                     expected = None
                 else:
@@ -3535,6 +3506,10 @@ def apply_system_optimizations(
         restarts.flush()
         applied_any = _retire_services(
             restore_preimages, actions, spec=spec, root=root, sudo_password=sudo_password, run=run, reporter=reporter,
+            source=source,
+        ) or applied_any
+        applied_any = _retire_touchscreen_files(
+            restore_preimages, actions, paths=paths, root=root, sudo_password=sudo_password, run=run, reporter=reporter,
             source=source,
         ) or applied_any
         with suppress(InstallerError, OSError):
@@ -3697,7 +3672,6 @@ def _postflight_operation(
     spec: SystemOptimizationsSpec,
     root: Path,
     run,
-    block_qidi_updates: bool | None = None,
 ) -> Any:
     if operation_id.startswith("service_"):
         service = _service_for_operation(operation_id, spec)
@@ -3705,15 +3679,13 @@ def _postflight_operation(
         if state.get("exists", True) and not _service_state_is_disabled(state):
             raise SystemOptimizationError(f"Service did not reach disabled inactive state: {service}")
         return state
-    if operation_id == "qidiclient_static_gifs":
-        return _postflight_gifs(paths=paths, spec=spec, root=root)
     if operation_id in GUARDED_FILE_PATCHES:
         guarded = GUARDED_FILE_PATCHES[operation_id]
         path = guarded.file(spec)
         target = _map_path(root, path)
         if not target.exists():
             return {"path": path, "exists": False}
-        if _guarded_file_needs_patch(guarded, target, spec=spec, root=root, block_qidi_updates=block_qidi_updates):
+        if _guarded_file_needs_patch(guarded, target, spec=spec, root=root):
             raise SystemOptimizationError(f"{guarded.label} patch failed postflight.")
         return {"path": path, "sha256": _sha256_file(target)}
     if operation_id == MOONRAKER_METADATA_OPERATION:
@@ -3735,8 +3707,6 @@ def _capture_operation_preimage(operation_id: str, *, paths: RuntimePaths, spec:
         }
     if operation_id == "apt_sources":
         return {"file": _capture_file(spec.apt_sources.file, paths=paths, root=root)}
-    if operation_id == "qidiclient_static_gifs":
-        return _capture_gifs_preimage(paths=paths, spec=spec, root=root)
     if operation_id in GUARDED_FILE_PATCHES:
         return _capture_file(GUARDED_FILE_PATCHES[operation_id].file(spec), paths=paths, root=root)
     if operation_id == MOONRAKER_METADATA_OPERATION:
@@ -3756,18 +3726,15 @@ def _capture_operation_preimage(operation_id: str, *, paths: RuntimePaths, spec:
 
 
 
-def _apply_operation(operation_id: str, *, paths: RuntimePaths, spec: SystemOptimizationsSpec, root: Path, sudo_password: str | None, run, preimage: dict[str, Any], restarts: _ServiceRestarts, block_qidi_updates: bool | None = None) -> None:
+def _apply_operation(operation_id: str, *, paths: RuntimePaths, spec: SystemOptimizationsSpec, root: Path, sudo_password: str | None, run, preimage: dict[str, Any], restarts: _ServiceRestarts) -> None:
     if operation_id == "dns":
         _apply_dns(paths=paths, spec=spec, root=root, sudo_password=sudo_password, run=run)
         return
     if operation_id == "apt_sources":
         _apply_apt(spec=spec, root=root, sudo_password=sudo_password, run=run)
         return
-    if operation_id == "qidiclient_static_gifs":
-        _apply_gifs(paths=paths, spec=spec, root=root, sudo_password=sudo_password, run=run, preimage=preimage, restarts=restarts)
-        return
     if operation_id in GUARDED_FILE_PATCHES:
-        _apply_guarded_file_patch(operation_id, spec=spec, root=root, sudo_password=sudo_password, run=run, preimage=preimage, restarts=restarts, block_qidi_updates=block_qidi_updates)
+        _apply_guarded_file_patch(operation_id, spec=spec, root=root, sudo_password=sudo_password, run=run, preimage=preimage, restarts=restarts)
         return
     if operation_id == MOONRAKER_METADATA_OPERATION:
         _apply_moonraker_metadata_patch(spec=spec, root=root, sudo_password=sudo_password, run=run, preimage=preimage, restarts=restarts)
@@ -3815,7 +3782,7 @@ def _apply_service(service: str, *, root: Path, sudo_password: str | None, run, 
 
 
 
-def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpec, root: Path, sudo_password: str | None, run, preimage: dict[str, Any], restarts: _ServiceRestarts, block_qidi_updates: bool | None = None) -> None:
+def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpec, root: Path, sudo_password: str | None, run, preimage: dict[str, Any], restarts: _ServiceRestarts) -> None:
     guarded = GUARDED_FILE_PATCHES[operation_id]
     path = guarded.file(spec)
     target = _map_path(root, path)
@@ -3849,7 +3816,7 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
             # The backup just taken is the reviewed original; its directory is on the printer's storage.
             backup = Path(preimage["backup_path"])
             with tempfile.TemporaryDirectory(dir=backup.parent) as work:
-                guarded.binary.write_patched(backup, Path(work) / "patched", block=block_qidi_updates)
+                guarded.binary.write_patched(backup, Path(work) / "patched")
                 _install_file_preserving_preimage(staged_path, Path(work) / "patched", preimage=preimage, root=root, sudo_password=sudo_password, run=run)
         else:
             patched = guarded.patched(guarded.decoded(original or b""), spec=spec, root=root)
@@ -3945,10 +3912,6 @@ def _patched_moonraker_metadata_text(text: str) -> str:
 
 
 
-def _unsupported_screen(root: Path) -> str | None:
-    return update_screen.unsupported_reason(str(_map_path(root, update_screen.FRAMEBUFFER)))
-
-
 def _left_to_qidi(operation_id: str, root: Path) -> str | None:
     """Why this printer keeps QIDI's way for the operation, or None to apply it: the VO screen can't draw on its
     touchscreen."""
@@ -3957,54 +3920,6 @@ def _left_to_qidi(operation_id: str, root: Path) -> str | None:
                         vo_screen_service.BACKLIGHT_RULE_OPERATION):
         return vo_screen_service.unsupported_reason(str(_map_path(root, update_screen.FRAMEBUFFER)))
     return None
-
-
-def _capture_gifs_preimage(*, paths: RuntimePaths, spec: SystemOptimizationsSpec, root: Path) -> dict[str, Any]:
-    archive_path = paths.installer_root / spec.qidiclient_static_gifs.archive
-    destination = _map_path(root, spec.qidiclient_static_gifs.destination)
-    _reject_symlink_path(destination, root=root)
-    if not destination.exists() or not destination.is_dir():
-        raise SystemOptimizationError(f"qidiclient access directory is missing: {spec.qidiclient_static_gifs.destination}")
-    backup_root = paths.printer_data_root / SYSTEM_BACKUP_DIR / _now_for_path() / "gifs"
-    backup_root.mkdir(parents=True, exist_ok=False)
-    replaced: list[str] = []
-    created: list[str] = []
-    files: dict[str, dict[str, Any]] = {}
-    with tarfile.open(archive_path, "r:gz") as archive:
-        members = archive.getmembers()
-        _validate_archive_members(members)
-        for member in members:
-            if not member.isfile():
-                continue
-            relative = PurePosixPath(member.name).as_posix()
-            source_existing = destination / relative
-            _reject_symlink_path(source_existing, root=root)
-            if source_existing.exists() and not source_existing.is_file():
-                raise SystemOptimizationError(f"qidiclient static GIF target is not a file: {relative}")
-            if source_existing.exists():
-                stat = source_existing.stat()
-                files[relative] = {
-                    "mode": f"{stat.st_mode & 0o777:04o}",
-                    "uid": stat.st_uid,
-                    "gid": stat.st_gid,
-                    "sha256": hashlib.sha256(source_existing.read_bytes()).hexdigest(),
-                }
-                backup = backup_root / relative
-                backup.parent.mkdir(parents=True, exist_ok=True)
-                _copy_backup(source_existing, backup)
-                replaced.append(relative)
-            else:
-                created.append(relative)
-    _sync_backup_dirs(backup_root, paths)
-    return {
-        "backup_dir": str(backup_root),
-        "destination": spec.qidiclient_static_gifs.destination,
-        "replaced": replaced,
-        "created": created,
-        "files": files,
-        "restart_service": spec.qidiclient_static_gifs.restart_service,
-    }
-
 
 
 def _copy_backup(source: Path, backup: Path) -> None:
@@ -4024,35 +3939,6 @@ def _sync_backup_dirs(directory: Path, paths: RuntimePaths) -> None:
             break
 
 
-def _apply_gifs(*, paths: RuntimePaths, spec: SystemOptimizationsSpec, root: Path, sudo_password: str | None, run, preimage: dict[str, Any], restarts: _ServiceRestarts) -> None:
-    archive_path = paths.installer_root / spec.qidiclient_static_gifs.archive
-    destination = _map_path(root, spec.qidiclient_static_gifs.destination)
-    replaced = list(preimage.get("replaced", []))
-    created = list(preimage.get("created", []))
-    metadata = preimage.get("files", {}) if isinstance(preimage.get("files"), dict) else {}
-    _reject_symlink_path(destination, root=root)
-    if not destination.exists() or not destination.is_dir():
-        raise SystemOptimizationError(f"qidiclient access directory is missing: {spec.qidiclient_static_gifs.destination}")
-    with tarfile.open(archive_path, "r:gz") as archive:
-        members = archive.getmembers()
-        _validate_archive_members(members)
-        tmp = Path(tempfile.mkdtemp(prefix="vo-static-gifs-"))
-        try:
-            archive.extractall(tmp, members=members)
-            for relative in [*replaced, *created]:
-                source = tmp / relative
-                target = f"{spec.qidiclient_static_gifs.destination.rstrip('/')}/{relative}"
-                _reject_symlink_path(_map_path(root, target), root=root)
-                file_metadata = metadata.get(relative, {}) if isinstance(metadata.get(relative), dict) else {}
-                mode = str(file_metadata.get("mode", "0644"))
-                run_sudo_or_raise(["install", "-D", "-m", mode, str(source), target], messages.SYSTEM_OPTIMIZATIONS_FAILED, run=run, password=sudo_password or "")
-                if "uid" in file_metadata and "gid" in file_metadata:
-                    run_sudo_or_raise(["chown", f"{file_metadata['uid']}:{file_metadata['gid']}", target], messages.SYSTEM_OPTIMIZATIONS_FAILED, run=run, password=sudo_password or "")
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-    restarts.request(spec.qidiclient_static_gifs.restart_service)
-
-
 def _restore_preimage_map(preimages: dict[str, Any], *, paths: RuntimePaths, spec: SystemOptimizationsSpec, root: Path, sudo_password: str | None, run, restarts: _ServiceRestarts) -> None:
     for operation_id in reversed(list(preimages.keys())):
         preimage = preimages[operation_id]
@@ -4063,8 +3949,6 @@ def _restore_preimage_map(preimages: dict[str, Any], *, paths: RuntimePaths, spe
             _restore_file_preimage(preimage["file"], paths=paths, root=root, sudo_password=sudo_password, run=run)
         elif operation_id.startswith("service_"):
             _restore_service(preimage, root=root, sudo_password=sudo_password, run=run)
-        elif operation_id == "qidiclient_static_gifs":
-            _restore_gifs(preimage, root=root, sudo_password=sudo_password, run=run, restarts=restarts)
         elif operation_id in GUARDED_FILE_PATCHES:
             _restore_guarded_file_preimage(operation_id, preimage, paths=paths, root=root, sudo_password=sudo_password, run=run, restarts=restarts)
         elif operation_id == FILAMENT_CONFIG_OPERATION:
@@ -4194,16 +4078,17 @@ STAGED_SUFFIX = re.compile(r"\.vo-(?:[0-9a-f]{32}|restore-\d{8}-\d{6}-\d{6})\.tm
 def _remove_staged_leftovers(operation_ids, *, spec: SystemOptimizationsSpec, root: Path, sudo_password: str | None,
                              run) -> None:
     """Remove the staged copies of these operations' guarded files that a failed `rm -f` left beside them."""
-    names: dict[str, set[str]] = {}
+    files = []
     for operation_id in operation_ids:
-        guarded = GUARDED_FILE_PATCHES.get(operation_id)
-        if guarded is None:
-            continue
-        try:
-            path = PurePosixPath(guarded.file(spec))
-        except (AttributeError, KeyError, TypeError, InstallerError):
-            continue
-        names.setdefault(str(path.parent), set()).add(path.name)
+        with suppress(AttributeError, KeyError, TypeError, InstallerError):
+            files.append(GUARDED_FILE_PATCHES[operation_id].file(spec))
+    _remove_staged_copies(files, root=root, sudo_password=sudo_password, run=run)
+
+
+def _remove_staged_copies(files: list[str], *, root: Path, sudo_password: str | None, run) -> None:
+    names: dict[str, set[str]] = {}
+    for file in files:
+        names.setdefault(str(PurePosixPath(file).parent), set()).add(PurePosixPath(file).name)
     for folder, files in sorted(names.items()):
         mapped = _map_path(root, folder)
         if _path_has_symlink_component(mapped, root=root) or not mapped.is_dir():
@@ -4341,21 +4226,9 @@ def _operation_matches_preimage(
     if operation_id.startswith("service_"):
         current = _service_state(str(preimage.get("service", "")), root=root, run=run)
         return all(current.get(key) == preimage.get(key) for key in ("exists", "enabled", "active"))
-    if operation_id == "qidiclient_static_gifs":
-        destination = _map_path(root, str(preimage.get("destination", "")))
-        files = preimage.get("files") if isinstance(preimage.get("files"), dict) else {}
-        lost = set(_lost_gif_backups(preimage))
-        try:
-            return all(
-                relative in lost
-                or (
-                    (destination / relative).is_file()
-                    and _sha256_file(destination / relative) == str(files.get(relative, {}).get("sha256"))
-                )
-                for relative in preimage.get("replaced", [])
-            ) and all(not (destination / relative).exists() for relative in preimage.get("created", []))
-        except (OSError, AttributeError):
-            return False
+    if operation_id in touchscreen_files.OPERATIONS:
+        files, folders = _touchscreen_files_left(operation_id, preimage, root=root)
+        return not files and not any(_empty_directory(_map_path(root, folder)) for folder in folders)
     if operation_id == ROCKCHIP_ROOT_SYNC_OPERATION:
         dropin = preimage.get("dropin")
         return isinstance(dropin, dict) and _file_matches_preimage(dropin, root=root) and tuple(
@@ -4392,12 +4265,12 @@ def _restore_file_preimage(preimage: dict[str, Any], *, paths: RuntimePaths, roo
     tmp_path = f"{path}.vo-restore-{_now_for_path()}.tmp"
     try:
         run_sudo_or_raise(["install", "-D", "-m", preimage.get("mode", "0644"), str(backup_path), tmp_path], messages.SYSTEM_RESTORE_FAILED, run=run, password=sudo_password or "")
+        if "uid" in preimage and "gid" in preimage:
+            run_sudo_or_raise(["chown", f"{preimage['uid']}:{preimage['gid']}", tmp_path], messages.SYSTEM_RESTORE_FAILED, run=run, password=sudo_password or "")
         # Flushed as the patch was, so a later flush of the folder can't keep the restored name with its data lost.
         _sync_host_path(tmp_path, root=root, sudo_password=sudo_password, run=run)
         run_sudo_or_raise(["mv", "-f", tmp_path, path], messages.SYSTEM_RESTORE_FAILED, run=run, password=sudo_password or "")
         _sync_host_path(str(PurePosixPath(path).parent), root=root, sudo_password=sudo_password, run=run)
-        if "uid" in preimage and "gid" in preimage:
-            run_sudo_or_raise(["chown", f"{preimage['uid']}:{preimage['gid']}", path], messages.SYSTEM_RESTORE_FAILED, run=run, password=sudo_password or "")
     finally:
         run_sudo_ignore_failure(["rm", "-f", tmp_path], run=run, password=sudo_password or "")
 
@@ -4425,78 +4298,53 @@ def _restore_service(preimage: dict[str, Any], *, root: Path, sudo_password: str
                           password=sudo_password or "")
 
 
-def _restore_gifs(preimage: dict[str, Any], *, root: Path, sudo_password: str | None, run, restarts: _ServiceRestarts) -> None:
-    backup_dir = Path(preimage["backup_dir"])
-    destination = _map_path(root, preimage["destination"])
-    metadata = preimage.get("files", {}) if isinstance(preimage.get("files"), dict) else {}
-    lost = set(_lost_gif_backups(preimage))
-    written: list[str] = []
-    for relative in preimage.get("replaced", []):
-        backup = backup_dir / relative
-        target = destination / relative
-        if relative in lost:
-            continue
-        file_metadata = metadata.get(relative, {}) if isinstance(metadata.get(relative), dict) else {}
-        mode = str(file_metadata.get("mode", "0644"))
-        _reject_symlink_path(target, root=root)
-        restore_target = f"{preimage['destination'].rstrip('/')}/{relative}"
-        run_sudo_or_raise(["install", "-D", "-m", mode, str(backup), restore_target], messages.SYSTEM_RESTORE_FAILED, run=run, password=sudo_password or "")
-        if "uid" in file_metadata and "gid" in file_metadata:
-            run_sudo_or_raise(["chown", f"{file_metadata['uid']}:{file_metadata['gid']}", restore_target], messages.SYSTEM_RESTORE_FAILED, run=run, password=sudo_password or "")
-        written.append(restore_target)
-    for relative in preimage.get("created", []):
-        target = destination / relative
-        _reject_parent_symlink_path(target, root=root)
-        removed = f"{preimage['destination'].rstrip('/')}/{relative}"
-        run_sudo_or_raise(["rm", "-f", removed], messages.SYSTEM_RESTORE_FAILED, run=run, password=sudo_password or "")
-        folder = str(PurePosixPath(removed).parent)
-        if folder not in written and _map_path(root, folder).is_dir():
-            written.append(folder)
-    if written:
-        # `install` puts each of QIDI's animations in place of the still image as a new file. The files and their
-        # folders reach storage before the record of the change goes, or a power cut brings the still images back
-        # with nothing left that knows them.
-        folders = [folder for folder in dict.fromkeys(str(PurePosixPath(path).parent) for path in written)
-                   if folder not in written and _map_path(root, folder).is_dir()]
-        run_sudo_or_raise(["sync", *written, *folders], messages.SYSTEM_RESTORE_FAILED, run=run,
-                          password=sudo_password or "")
-    # A folder the install made for its still images, where QIDI's app has none (the Smart 5's
-    # startup/remove/remove_img_4), goes once they are gone. QIDI's own folders keep its other images and folders.
-    top = PurePosixPath(preimage["destination"].rstrip("/"))
-    made: dict[str, None] = {}
-    for relative in preimage.get("created", []):
-        folder = (top / relative).parent
-        while folder != top and top in folder.parents:
-            made[str(folder)] = None
-            folder = folder.parent
-    for folder in sorted(made, key=lambda item: len(PurePosixPath(item).parts), reverse=True):
+def _touchscreen_files_left(operation_id: str, preimage: dict[str, Any], *,
+                            root: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    """What is left to do for QIDI's touchscreen app to be as QIDI ships it: the files to restore, as file preimages,
+    and the folders that held the images a release added, deepest first, to remove where empty. A file that isn't byte
+    for byte an earlier release's stays, and so does one whose backup is missing or damaged, since the patched app and
+    the still images work."""
+    if operation_id == touchscreen_files.APP_OPERATION:
+        files, forms = [preimage], touchscreen_files.PATCHED_APPS.get(preimage.get("sha256"), frozenset())
+    else:
+        files, forms = [], touchscreen_files.IMAGES_SHA256
+        for image in [*preimage["created"], *preimage["replaced"]]:
+            path, original = f"{touchscreen_files.IMAGES}/{image}", preimage["files"].get(image)
+            if original is None or (original["sha256"] in forms
+                                    and image.startswith(f"{touchscreen_files.IMAGES_RECORDED_AS_QIDIS}/")):
+                files.append({"path": path, "exists": False})
+            else:
+                files.append({"path": path, "exists": True, "type": "file",
+                              "backup_path": str(Path(preimage["backup_dir"], image)), **original})
+    left = []
+    for file in files:
+        target = _map_path(root, file["path"])
+        with suppress(OSError):
+            if _path_has_symlink_component(target, root=root) or not target.is_file():
+                continue
+            live = _sha256_file(target)
+            if (live in {*forms, touchscreen_files.EMPTY_SHA256} and live != file.get("sha256")
+                    and not _file_backup_lost(file)):
+                left.append(file)
+    folders = {str(folder) for file in files if not file.get("exists") for folder in PurePosixPath(file["path"]).parents
+               if PurePosixPath(touchscreen_files.IMAGES) in folder.parents}
+    return left, sorted(folders, key=len, reverse=True)
+
+
+def _restore_touchscreen_files(operation_id: str, preimage: dict[str, Any], *, paths: RuntimePaths, root: Path,
+                               sudo_password: str | None, run) -> None:
+    """Put back what an earlier release changed of QIDI's touchscreen app. Each file goes back whole, with its mode and
+    owner, or stays as it is, and is on storage before the record of it goes, so the next run finishes one stopped
+    anywhere. Nothing restarts: the app doesn't run while Valve Oil is installed, and uninstall starts it last."""
+    files, folders = _touchscreen_files_left(operation_id, preimage, root=root)
+    _remove_staged_copies([touchscreen_files.APP, *(file["path"] for file in files)], root=root,
+                          sudo_password=sudo_password, run=run)
+    for file in files:
+        _restore_file_preimage(file, paths=paths, root=root, sudo_password=sudo_password, run=run)
+    for folder in folders:
         if _empty_directory(_map_path(root, folder)):
-            _remove_empty_directory(folder, root=root, sudo_password=sudo_password, run=run)
-    if preimage.get("restart_service"):
-        restarts.request(str(preimage["restart_service"]))
-
-
-def _lost_gif_backups(preimage: dict[str, Any]) -> list[str]:
-    """Replaced GIFs whose backup is missing or no longer holds QIDI's file, such as after a power cut emptied it.
-    They are left as they are; the install writes its still images over them."""
-    backup_dir = Path(str(preimage.get("backup_dir", "")))
-    files = preimage.get("files") if isinstance(preimage.get("files"), dict) else {}
-    lost = []
-    for relative in preimage.get("replaced", []):
-        backup = backup_dir / relative
-        metadata = files.get(relative)
-        try:
-            intact = (
-                isinstance(metadata, dict)
-                and not backup.is_symlink()
-                and backup.is_file()
-                and _sha256_file(backup) == metadata.get("sha256")
-            )
-        except OSError:
-            intact = False
-        if not intact:
-            lost.append(relative)
-    return lost
+            run_sudo_or_raise(["rmdir", folder], messages.SYSTEM_RESTORE_FAILED, run=run, password=sudo_password or "")
+            _sync_host_path(str(PurePosixPath(folder).parent), root=root, sudo_password=sudo_password, run=run)
 
 
 def _capture_file(path: str, *, paths: RuntimePaths, root: Path) -> dict[str, Any]:
@@ -4563,8 +4411,8 @@ def _install_file_preserving_preimage(
 
 
 def _sha256_file(path: Path) -> str:
-    # Hashed in pieces: the touchscreen app is about a fifth of the printer's memory.
-    return qidiclient_firmware_popup.sha256_file(path)
+    # In pieces, and once while a run checks a file several times before changing anything (file_digest.py).
+    return file_digest.sha256_file(path)
 
 
 def _binary_original(
@@ -4662,10 +4510,10 @@ def _flush_unit_links(folders: list[str], *, root: Path, sudo_password: str | No
 
 
 def _guarded_file_needs_patch(
-    guarded: _GuardedFilePatch, path: Path, *, spec: SystemOptimizationsSpec, root: Path, block_qidi_updates: bool | None = None,
+    guarded: _GuardedFilePatch, path: Path, *, spec: SystemOptimizationsSpec, root: Path,
 ) -> bool:
     if guarded.binary is not None:
-        return guarded.binary.needs_patch(path, block=block_qidi_updates)
+        return guarded.binary.needs_patch(path)
     text = guarded.decoded(path.read_bytes())
     patched = guarded.patched(text, spec=spec, root=root)
     # A file the package removes needs it while it is there; patch has refused one that isn't the package's.
@@ -4865,9 +4713,6 @@ def _reject_operation_unsafe_for_compare(operation_id: str, *, spec: SystemOptim
     if operation_id == "apt_sources":
         _reject_symlink_path(_map_path(root, spec.apt_sources.file), root=root)
         return
-    if operation_id == "qidiclient_static_gifs":
-        _gif_archive_hashes_safe_to_compare(spec=spec, root=root)
-        return
     if operation_id in GUARDED_FILE_PATCHES:
         _reject_symlink_path(_map_path(root, GUARDED_FILE_PATCHES[operation_id].file(spec)), root=root)
         return
@@ -4876,7 +4721,7 @@ def _reject_operation_unsafe_for_compare(operation_id: str, *, spec: SystemOptim
         return
 
 
-def _dry_run_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, root: Path, run, block_qidi_updates: bool | None) -> bool:
+def _dry_run_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, root: Path, run) -> bool:
     """Whether a run would apply the operation, judged on the file as the operations before it in the run leave it."""
     if operation_id == moonraker_used_extruders.OPERATION:
         _reject_operation_unsafe_for_compare(operation_id, spec=spec, root=root)
@@ -4886,16 +4731,10 @@ def _dry_run_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, ro
             # A run applies the plate-selection patch first, and this patch expects the 3MF code as that one leaves it.
             text = _patched_moonraker_metadata_text(path.read_bytes().decode("utf-8"))
             return guarded.patched(text, spec=spec, root=root) != text
-    return _operation_needs_apply(operation_id, spec=spec, root=root, run=run, block_qidi_updates=block_qidi_updates)
+    return _operation_needs_apply(operation_id, spec=spec, root=root, run=run)
 
 
-def _operation_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, root: Path, run, block_qidi_updates: bool | None = None) -> bool:
-    if operation_id == "qidiclient_static_gifs":
-        # One read of the archive serves both the symlink refusal and the compare.
-        archive_hashes = _gif_archive_hashes_safe_to_compare(spec=spec, root=root)
-        return archive_hashes is None or not _gifs_match_archive(
-            _map_path(root, spec.qidiclient_static_gifs.destination), archive_hashes
-        )
+def _operation_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, root: Path, run) -> bool:
     _reject_operation_unsafe_for_compare(operation_id, spec=spec, root=root)
     if operation_id == "dns":
         resolv = _map_path(root, spec.dns.resolv_conf)
@@ -4922,7 +4761,7 @@ def _operation_needs_apply(operation_id: str, *, spec: SystemOptimizationsSpec, 
                 # Raises for a file the package doesn't create on this host.
                 guarded.patched(guarded.decoded(b""), spec=spec, root=root)
             return guarded.create_if_missing
-        return _guarded_file_needs_patch(guarded, path, spec=spec, root=root, block_qidi_updates=block_qidi_updates)
+        return _guarded_file_needs_patch(guarded, path, spec=spec, root=root)
     if operation_id == MOONRAKER_METADATA_OPERATION:
         path = _map_path(root, spec.moonraker_metadata_3mf.file)
         return path.exists() and MOONRAKER_METADATA_PATCH_MARKER not in path.read_text(encoding="utf-8")
@@ -5303,7 +5142,6 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         KLIPPER_BOX_OPERATION,
         KLIPPER_PRINT_STATS_OPERATION,
         klipper_chelper.OPERATION,
-        qidiclient_firmware_popup.OPERATION,
         restart_on_exit.MOONRAKER_OPERATION,
         restart_on_exit.KLIPPER_OPERATION,
         webcam_id.OPERATION,
@@ -5362,7 +5200,7 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         remote_screen.NGINX_OPERATION,
     ]
     if enabled:
-        ids.extend(["dns", "apt_sources", "qidiclient_static_gifs", adb_usb_only.OPERATION, sshd_limits.OPERATION])
+        ids.extend(["dns", "apt_sources", adb_usb_only.OPERATION, sshd_limits.OPERATION])
         ids.extend(f"service_{service}" for service in spec.services.disable)
         # The unit goes after the modules it loads, so restoration stops it first.
         ids.extend([ZRAM_SWAP_OPERATION, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION])
@@ -5386,8 +5224,6 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         return {"resolv_conf": spec.dns.target_symlink, "fallback_nameservers": list(spec.dns.fallback_nameservers)}
     if operation_id == "apt_sources":
         return {"sha256": hashlib.sha256(spec.apt_sources.content.encode("utf-8")).hexdigest()}
-    if operation_id == "qidiclient_static_gifs":
-        return {"archive_sha256": spec.qidiclient_static_gifs.sha256}
     if operation_id == MOONRAKER_CACHE_OPERATION:
         return {"path": spec.moonraker_file_manager.file, "restart_service": spec.moonraker_file_manager.restart_service}
     if operation_id == FLUIDD_BOX_OPERATION:
@@ -5415,7 +5251,7 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         return {"path": klipper_tree.TREE_ROOT}
     if operation_id in (
         moonraker_klippy_apis.OPERATION, moonraker_spoolman.OPERATION, moonraker_allowed_services.OPERATION,
-        moonraker_used_extruders.OPERATION, qidiclient_firmware_popup.OPERATION, klipper_chelper.OPERATION,
+        moonraker_used_extruders.OPERATION, klipper_chelper.OPERATION,
         moonraker_speedups.PATH_OPERATION,
         moonraker_speedups.KLIPPER_PATH_OPERATION, moonraker_fixes.MQTT_OPERATION, moonraker_fixes.MODULE_OPERATION,
         moonraker_fixes.PATH_OPERATION, klipper_jinja_cache.MODULE_OPERATION, klipper_jinja_cache.PATH_OPERATION,
@@ -5453,98 +5289,6 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
     return {}
 
 
-def _gif_archive_path(spec: SystemOptimizationsSpec) -> Path:
-    """The bundle's GIF archive. The manifest names it relative to installer/, as the apply reads it."""
-    archive = Path(spec.qidiclient_static_gifs.archive)
-    return archive if archive.is_absolute() else Path(__file__).resolve().parents[1] / archive
-
-
-def _gif_archive_hashes_safe_to_compare(*, spec: SystemOptimizationsSpec, root: Path) -> dict[str, str] | None:
-    """The archive's member hashes, after refusing a symlink at the destination or at any member under it.
-
-    None when the bundle has no archive, which leaves the operation to the apply's own checks.
-    """
-    destination = _map_path(root, spec.qidiclient_static_gifs.destination)
-    _reject_symlink_path(destination, root=root)
-    archive_path = _gif_archive_path(spec)
-    if not archive_path.exists():
-        return None
-    try:
-        hashes = _archive_file_hashes(archive_path)
-    except (OSError, tarfile.TarError) as exc:
-        raise SystemOptimizationError("qidiclient static GIF archive could not be read.") from exc
-    for relative in hashes:
-        _reject_symlink_path(destination / relative, root=root)
-    return hashes
-
-
-def _gifs_match_archive(destination: Path, archive_hashes: dict[str, str]) -> bool:
-    try:
-        for relative, expected in archive_hashes.items():
-            target = destination / relative
-            if not target.exists() or not target.is_file():
-                return False
-            if hashlib.sha256(target.read_bytes()).hexdigest() != expected:
-                return False
-    except OSError:
-        return False
-    return True
-
-
-def _postflight_gifs(*, paths: RuntimePaths, spec: SystemOptimizationsSpec, root: Path) -> dict[str, Any]:
-    archive_hashes = _archive_file_hashes(paths.installer_root / spec.qidiclient_static_gifs.archive)
-    destination = _map_path(root, spec.qidiclient_static_gifs.destination)
-    for relative, expected in archive_hashes.items():
-        target = destination / relative
-        if not target.exists() or not target.is_file():
-            raise SystemOptimizationError(f"qidiclient static GIF was not installed: {relative}")
-        actual = hashlib.sha256(target.read_bytes()).hexdigest()
-        if actual != expected:
-            raise SystemOptimizationError(f"qidiclient static GIF hash mismatch: {relative}")
-    return {"installed_sha256": archive_hashes}
-
-
-def _archive_file_hashes(archive_path: Path) -> dict[str, str]:
-    hashes: dict[str, str] = {}
-    with tarfile.open(archive_path, "r:gz") as archive:
-        members = archive.getmembers()
-        _validate_archive_members(members)
-        for member in members:
-            if not member.isfile():
-                continue
-            extracted = archive.extractfile(member)
-            if extracted is None:
-                raise SystemOptimizationError("qidiclient static GIF archive member could not be read.")
-            hashes[PurePosixPath(member.name).as_posix()] = hashlib.sha256(extracted.read()).hexdigest()
-    return hashes
-
-
-
-def _validate_qidiclient_archive(path: Path, sha256: str) -> None:
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
-        raise SystemOptimizationError("qidiclient static GIF archive is missing.") from exc
-    if hashlib.sha256(data).hexdigest() != sha256:
-        raise SystemOptimizationError("qidiclient static GIF archive checksum mismatch.")
-    try:
-        with tarfile.open(path, "r:gz") as archive:
-            _validate_archive_members(archive.getmembers())
-    except tarfile.TarError as exc:
-        raise SystemOptimizationError("qidiclient static GIF archive could not be read.") from exc
-
-
-def _validate_archive_members(members: list[tarfile.TarInfo]) -> None:
-    for member in members:
-        path = PurePosixPath(member.name)
-        if path.is_absolute() or ".." in path.parts or not path.parts:
-            raise SystemOptimizationError("qidiclient static GIF archive contains an unsafe path.")
-        if path.parts[0] not in QIDICLIENT_ARCHIVE_ROOTS:
-            raise SystemOptimizationError("qidiclient static GIF archive contains an unexpected root.")
-        if not (member.isfile() or member.isdir()):
-            raise SystemOptimizationError("qidiclient static GIF archive contains an unsafe entry type.")
-
-
 def _policy() -> dict[str, str]:
     """Every install and update applies the OS optimizations, turning QIDI's AI detection off among them. The ledger
     keeps the policy's ai_detection field, always "disable" now, for the earlier package versions that read it."""
@@ -5559,154 +5303,21 @@ def system_ledger_needs_migration(ledger: dict[str, Any] | None) -> bool:
     )
 
 
-def validate_legacy_system_ledger(
-    ledger: dict[str, Any] | None,
-    *,
-    manifest: Manifest,
-    paths: RuntimePaths,
-    environ: dict[str, str],
-) -> None:
-    """Authenticate legacy recovery evidence without copying or rewriting it."""
-    compacted = _prepare_legacy_system_ledger(
-        ledger, manifest=manifest, paths=paths, environ=environ
-    )
-    legacy_gif = compacted.get("restore_preimages", {}).get("qidiclient_static_gifs")
-    candidate = json.loads(json.dumps(compacted))
-    candidate.get("restore_preimages", {}).pop("qidiclient_static_gifs", None)
-    validate_system_ledger(candidate, manifest=manifest, paths=paths)
-    if legacy_gif is not None:
-        _validate_legacy_gif_preimage(
-            legacy_gif,
-            spec=manifest.system_optimizations,
-            paths=paths,
-            root=_system_root(environ),
-        )
-
-
-def migrate_legacy_system_ledger(
-    ledger: dict[str, Any] | None,
-    *,
-    manifest: Manifest,
-    paths: RuntimePaths,
-    environ: dict[str, str],
-    created_paths: list[Path] | None = None,
-) -> dict[str, Any] | None:
-    """Copy authenticated legacy evidence into managed storage after preflight."""
-    if not system_ledger_needs_migration(ledger):
-        return ledger
-    compacted = _prepare_legacy_system_ledger(
-        ledger, manifest=manifest, paths=paths, environ=environ
-    )
-    gif_preimage = compacted.get("restore_preimages", {}).get("qidiclient_static_gifs")
-    if gif_preimage is not None:
-        created = _materialize_legacy_gif_preimage(gif_preimage, paths=paths)
-        if created_paths is not None:
-            created_paths.append(created)
+def migrate_legacy_system_ledger(ledger: dict[str, Any] | None, *, manifest: Manifest, paths: RuntimePaths) -> dict[str, Any]:
+    """A ledger from before schema version 2 in the current form, authenticated, with the hashes of its backups added.
+    Nothing is written."""
+    if not system_ledger_needs_migration(ledger) or manifest.system_optimizations is None:
+        raise StateValidationError("Legacy system ledger cannot be migrated.")
+    migrated = json.loads(json.dumps(ledger))
+    for operation_id, preimage in migrated["restore_preimages"].items():
+        _prepare_legacy_preimage(operation_id, preimage, spec=manifest.system_optimizations, paths=paths)
+    compacted = _compact_host_ledger(migrated)
+    compacted["committed_transactions"] = {}
     validate_system_ledger(compacted, manifest=manifest, paths=paths)
     return compacted
 
 
-def finalize_legacy_system_ledger_migration(paths: RuntimePaths) -> None:
-    journal = paths.printer_data_root / LEGACY_MIGRATION_JOURNAL
-    if not journal.exists():
-        return
-    try:
-        target, _ = _load_legacy_migration_journal(paths, journal)
-    except StateValidationError:
-        atomic_delete(journal)
-        return
-    # The journal goes first: a power cut between the two leaves only a marker nothing reads.
-    atomic_delete(journal)
-    atomic_delete(target / LEGACY_MIGRATION_OWNER)
-
-
-def recover_pending_legacy_system_ledger_migration(paths: RuntimePaths, state_path: Path) -> None:
-    journal = paths.printer_data_root / LEGACY_MIGRATION_JOURNAL
-    if not journal.exists():
-        return
-    try:
-        target, _ = _load_legacy_migration_journal(paths, journal)
-    except StateValidationError:
-        # A cleanup a power cut stopped leaves a journal without its folder or marker. The journal only lets a run
-        # remove a folder the migration made; without it nothing is removed, so dropping it never loses anything.
-        atomic_delete(journal)
-        return
-    referenced = False
-    if state_present(state_path):
-        state = load_installed_state(state_path)
-        preimages = state.system_ledger.get("restore_preimages", {}) if isinstance(state.system_ledger, dict) else {}
-        gif_preimage = preimages.get("qidiclient_static_gifs", {}) if isinstance(preimages, dict) else {}
-        referenced = gif_preimage.get("backup_dir") == str(target / "gifs")
-    atomic_delete(journal)
-    if referenced:
-        atomic_delete(target / LEGACY_MIGRATION_OWNER)
-    else:
-        shutil.rmtree(target, ignore_errors=True)
-
-
-def _load_legacy_migration_journal(paths: RuntimePaths, journal: Path) -> tuple[Path, str]:
-    try:
-        payload = json.loads(journal.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict) or set(payload) != {"schema_version", "kind", "migration_id", "target"}:
-            raise ValueError("invalid migration journal fields")
-        migration_id = payload["migration_id"]
-        if payload["schema_version"] != 1 or payload["kind"] != "legacy-system-ledger-gifs" or not isinstance(migration_id, str) or re.fullmatch(r"[0-9a-f]{32}", migration_id) is None:
-            raise ValueError("invalid migration journal identity")
-        managed_root = paths.printer_data_root / SYSTEM_BACKUP_DIR
-        target = Path(payload["target"])
-        expected = managed_root / f"{LEGACY_MIGRATION_PREFIX}{migration_id}"
-        if target != expected or target.parent != managed_root or target.is_symlink() or not target.is_dir():
-            raise ValueError("invalid migration target")
-        if managed_root.is_symlink() or target.resolve().parent != managed_root.resolve():
-            raise ValueError("unsafe migration target")
-        marker = target / LEGACY_MIGRATION_OWNER
-        owner = json.loads(marker.read_text(encoding="utf-8"))
-        if not isinstance(owner, dict) or owner != {"kind": "legacy-system-ledger-gifs", "migration_id": migration_id} or marker.is_symlink():
-            raise ValueError("invalid migration ownership marker")
-        return target, migration_id
-    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
-        raise StateValidationError("Legacy system-ledger migration journal is invalid.") from exc
-
-
-def discard_legacy_system_ledger_migration(paths: RuntimePaths, created_paths: list[Path]) -> None:
-    journal = paths.printer_data_root / LEGACY_MIGRATION_JOURNAL
-    for created in reversed(created_paths):
-        if not journal.exists():
-            break
-        try:
-            target, _ = _load_legacy_migration_journal(paths, journal)
-        except StateValidationError:
-            break
-        if target == created:
-            shutil.rmtree(target)
-            atomic_delete(journal)
-
-
-def _prepare_legacy_system_ledger(
-    ledger: dict[str, Any] | None,
-    *,
-    manifest: Manifest,
-    paths: RuntimePaths,
-    environ: dict[str, str],
-) -> dict[str, Any]:
-    if not system_ledger_needs_migration(ledger) or manifest.system_optimizations is None:
-        raise StateValidationError("Legacy system ledger cannot be migrated.")
-    migrated = json.loads(json.dumps(ledger))
-    root = _system_root(environ)
-    for operation_id, preimage in migrated["restore_preimages"].items():
-        _prepare_legacy_preimage(
-            operation_id,
-            preimage,
-            spec=manifest.system_optimizations,
-            paths=paths,
-            root=root,
-        )
-    compacted = _compact_host_ledger(migrated)
-    compacted["committed_transactions"] = {}
-    return compacted
-
-
-def _prepare_legacy_preimage(operation_id: str, preimage: Any, *, spec: SystemOptimizationsSpec, paths: RuntimePaths, root: Path) -> None:
+def _prepare_legacy_preimage(operation_id: str, preimage: Any, *, spec: SystemOptimizationsSpec, paths: RuntimePaths) -> None:
     if operation_id == "dns" and isinstance(preimage, dict):
         for item, expected in zip(preimage.get("files", []), (spec.dns.resolv_conf, spec.dns.resolvconf_head, spec.dns.resolvconf_tail)):
             _prepare_legacy_file_preimage(item, expected_path=expected, paths=paths)
@@ -5720,11 +5331,12 @@ def _prepare_legacy_preimage(operation_id: str, preimage: Any, *, spec: SystemOp
     if operation_id == ROCKCHIP_ROOT_SYNC_OPERATION and isinstance(preimage, dict):
         _prepare_legacy_file_preimage(preimage.get("dropin"), expected_path=spec.rockchip_root_sync.dropin, paths=paths)
         return
-    if operation_id == "qidiclient_static_gifs" and isinstance(preimage, dict):
-        _validate_legacy_gif_preimage(preimage, spec=spec, paths=paths, root=root)
-        old = Path(preimage["backup_dir"])
-        for relative in preimage["replaced"]:
-            preimage["files"][relative]["sha256"] = hashlib.sha256((old / relative).read_bytes()).hexdigest()
+    if operation_id == touchscreen_files.IMAGES_OPERATION and isinstance(preimage, dict) and isinstance(preimage.get("files"), dict):
+        for relative, metadata in preimage["files"].items():
+            if isinstance(metadata, dict) and "sha256" not in metadata:
+                backup = Path(str(preimage.get("backup_dir")), relative)
+                # No file has the hash of a backup that is gone, so its image stays as it is.
+                metadata["sha256"] = _sha256_file(backup) if backup.is_file() else "0" * 64
 
 
 def _prepare_legacy_file_preimage(preimage: Any, *, expected_path: str, paths: RuntimePaths) -> None:
@@ -5739,88 +5351,6 @@ def _prepare_legacy_file_preimage(preimage: Any, *, expected_path: str, paths: R
     if backup.is_symlink() or not backup.is_file():
         raise StateValidationError("Legacy host file backup is not a regular file.")
     preimage["sha256"] = hashlib.sha256(backup.read_bytes()).hexdigest()
-
-
-def _validate_legacy_gif_preimage(preimage: dict[str, Any], *, spec: SystemOptimizationsSpec | None, paths: RuntimePaths, root: Path) -> None:
-    if spec is None:
-        raise StateValidationError("Legacy GIF restoration preimage has no manifest specification.")
-    required = {"backup_dir", "destination", "replaced", "created", "files", "restart_service"}
-    if set(preimage) != required or preimage.get("destination") != spec.qidiclient_static_gifs.destination or preimage.get("restart_service") != spec.qidiclient_static_gifs.restart_service:
-        raise StateValidationError("Legacy GIF restoration preimage is invalid.")
-    replaced, created, files = preimage["replaced"], preimage["created"], preimage["files"]
-    if not isinstance(replaced, list) or not isinstance(created, list) or not isinstance(files, dict) or len(set(replaced)) != len(replaced) or len(set(created)) != len(created) or set(replaced) & set(created) or set(files) != set(replaced):
-        raise StateValidationError("Legacy GIF restoration preimage is invalid.")
-    old = Path(preimage["backup_dir"])
-    destination = _map_path(root, spec.qidiclient_static_gifs.destination)
-    try:
-        old.resolve().relative_to(destination.resolve())
-    except (OSError, ValueError) as exc:
-        raise StateValidationError("Legacy GIF backup is outside the historical destination.") from exc
-    if old.parent != destination or not old.name.startswith(".gif-backup-") or old.is_symlink() or not old.is_dir():
-        raise StateValidationError("Legacy GIF backup location is invalid.")
-    for relative in [*replaced, *created]:
-        pure = PurePosixPath(relative)
-        if not isinstance(relative, str) or pure.is_absolute() or ".." in pure.parts or not pure.parts:
-            raise StateValidationError("Legacy GIF restoration entry is invalid.")
-    for relative in replaced:
-        metadata = files[relative]
-        if not isinstance(metadata, dict) or set(metadata) not in ({"mode", "uid", "gid"}, {"mode", "uid", "gid", "sha256"}):
-            raise StateValidationError("Legacy GIF metadata is invalid.")
-        _validate_file_metadata(metadata)
-        source = old / relative
-        if source.is_symlink() or not source.is_file():
-            raise StateValidationError("Legacy GIF backup is invalid.")
-        if "sha256" in metadata and hashlib.sha256(source.read_bytes()).hexdigest() != metadata["sha256"]:
-            raise StateValidationError("Legacy GIF backup hash does not match.")
-
-
-def _materialize_legacy_gif_preimage(preimage: dict[str, Any], *, paths: RuntimePaths) -> Path:
-    old = Path(preimage["backup_dir"])
-    migration_id = uuid.uuid4().hex
-    managed_root = paths.printer_data_root / SYSTEM_BACKUP_DIR
-    created_root = managed_root / f"{LEGACY_MIGRATION_PREFIX}{migration_id}"
-    new = created_root / "gifs"
-    owned = False
-    journal = paths.printer_data_root / LEGACY_MIGRATION_JOURNAL
-    try:
-        managed_root.mkdir(parents=True, exist_ok=True)
-        created_root.mkdir(exist_ok=False)
-        owned = True
-        atomic_write_text(
-            created_root / LEGACY_MIGRATION_OWNER,
-            json.dumps({"kind": "legacy-system-ledger-gifs", "migration_id": migration_id}, sort_keys=True) + "\n",
-            mode=0o600,
-            force_mode=True,
-        )
-        atomic_write_text(
-            journal,
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "kind": "legacy-system-ledger-gifs",
-                    "migration_id": migration_id,
-                    "target": str(created_root),
-                },
-                sort_keys=True,
-            ) + "\n",
-            mode=0o600,
-            force_mode=True,
-        )
-        new.mkdir()
-        for relative in preimage["replaced"]:
-            target = new / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            _copy_backup(old / relative, target)
-            if hashlib.sha256(target.read_bytes()).hexdigest() != preimage["files"][relative]["sha256"]:
-                raise StateValidationError("Migrated GIF backup hash does not match.")
-        _sync_backup_dirs(new, paths)
-        preimage["backup_dir"] = str(new)
-        return created_root
-    except BaseException:
-        if owned and created_root.exists() and not created_root.is_symlink():
-            shutil.rmtree(created_root)
-        atomic_delete(journal)
-        raise
 
 
 def validate_system_ledger(
@@ -5893,7 +5423,7 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
         {
             "dns",
             "apt_sources",
-            "qidiclient_static_gifs",
+            *touchscreen_files.OPERATIONS,
             MOONRAKER_METADATA_OPERATION,
             moonraker_used_extruders.OPERATION,
             MOONRAKER_CACHE_OPERATION,
@@ -5905,7 +5435,6 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             KLIPPER_BOX_OPERATION,
             KLIPPER_PRINT_STATS_OPERATION,
             klipper_chelper.OPERATION,
-            qidiclient_firmware_popup.OPERATION,
             restart_on_exit.MOONRAKER_OPERATION,
             restart_on_exit.KLIPPER_OPERATION,
             webcam_id.OPERATION,
@@ -6036,8 +5565,11 @@ def _validate_host_preimage(
         if not isinstance(preimage["exists"], bool) or not all(isinstance(preimage[key], str) for key in ("enabled", "active")):
             raise StateValidationError("Service restoration preimage is invalid.")
         return
-    if operation_id == "qidiclient_static_gifs":
-        _validate_gif_preimage(preimage, spec=spec, paths=paths)
+    if operation_id == touchscreen_files.APP_OPERATION:
+        _validate_host_file_preimage(preimage, expected_path=touchscreen_files.APP, paths=paths)
+        return
+    if operation_id == touchscreen_files.IMAGES_OPERATION:
+        _validate_still_images_preimage(preimage, paths=paths)
         return
     if operation_id == ROCKCHIP_ROOT_SYNC_OPERATION:
         try:
@@ -6106,37 +5638,35 @@ def _is_sha256(value: str) -> bool:
     return len(value) == 64 and all(char in "0123456789abcdef" for char in value)
 
 
-def _validate_gif_preimage(preimage: dict[str, Any], *, spec: SystemOptimizationsSpec, paths: RuntimePaths) -> None:
-    required = {"backup_dir", "destination", "replaced", "created", "files", "restart_service"}
-    if set(preimage) != required or preimage.get("destination") != spec.qidiclient_static_gifs.destination or preimage.get("restart_service") != spec.qidiclient_static_gifs.restart_service:
-        raise StateValidationError("GIF restoration preimage is invalid.")
+def _validate_still_images_preimage(preimage: dict[str, Any], *, paths: RuntimePaths) -> None:
+    if (set(preimage) != {"backup_dir", "destination", "replaced", "created", "files", "restart_service"}
+            or preimage["destination"] != touchscreen_files.IMAGES or preimage["restart_service"] != QIDICLIENT_SERVICE):
+        raise StateValidationError("Still image restoration preimage is invalid.")
     replaced, created, files = preimage["replaced"], preimage["created"], preimage["files"]
     if not isinstance(replaced, list) or not isinstance(created, list) or not isinstance(files, dict):
-        raise StateValidationError("GIF restoration preimage is invalid.")
-    if len(set(replaced)) != len(replaced) or len(set(created)) != len(created) or set(replaced) & set(created) or set(files) != set(replaced):
-        raise StateValidationError("GIF restoration preimage is invalid.")
+        raise StateValidationError("Still image restoration preimage is invalid.")
+    images = [*replaced, *created]
+    if (any(not isinstance(image, str) or not PurePosixPath(image).parts or PurePosixPath(image).is_absolute()
+            or ".." in PurePosixPath(image).parts for image in images)
+            or len(set(images)) != len(images) or set(files) != set(replaced)):
+        raise StateValidationError("Still image restoration entry is invalid.")
+    # The first releases kept the backups beside the images.
     backup_dir = Path(str(preimage["backup_dir"]))
     root = (paths.printer_data_root / SYSTEM_BACKUP_DIR).resolve()
-    try:
-        backup_dir.resolve().relative_to(root)
-    except (OSError, ValueError) as exc:
-        raise StateValidationError("GIF backup escapes the managed backup root.") from exc
-    for relative in [*replaced, *created]:
-        pure = PurePosixPath(relative)
-        if not isinstance(relative, str) or pure.is_absolute() or ".." in pure.parts or not pure.parts:
-            raise StateValidationError("GIF restoration entry is invalid.")
-    for relative in replaced:
-        metadata = files[relative]
-        if not isinstance(metadata, dict) or set(metadata) != {"mode", "uid", "gid", "sha256"}:
-            raise StateValidationError("GIF restoration metadata is invalid.")
-        _validate_file_metadata({"mode": metadata["mode"], "uid": metadata["uid"], "gid": metadata["gid"]})
-        if not _is_sha256(str(metadata["sha256"])):
-            raise StateValidationError("GIF restoration metadata is invalid.")
+    if backup_dir.match(f"{touchscreen_files.IMAGES.lstrip('/')}/.gif-backup-*"):
+        root = backup_dir.parent.resolve()
+    for relative in ("", *replaced):
         try:
             (backup_dir / relative).resolve().relative_to(root)
         except (OSError, ValueError) as exc:
-            raise StateValidationError("GIF backup escapes the managed backup root.") from exc
-        # A backup a power cut damaged isn't an error here: it is never restored (_lost_gif_backups).
+            raise StateValidationError("Still image backup escapes the managed backup root.") from exc
+    # A backup a power cut damaged isn't an error here: it is never restored (_touchscreen_files_left).
+    for metadata in files.values():
+        if not isinstance(metadata, dict) or set(metadata) != {"mode", "uid", "gid", "sha256"}:
+            raise StateValidationError("Still image restoration metadata is invalid.")
+        _validate_file_metadata(metadata)
+        if not _is_sha256(str(metadata["sha256"])):
+            raise StateValidationError("Still image restoration metadata is invalid.")
 
 
 def _ledger_with_policy(ledger: dict[str, Any] | None, policy: dict[str, str]) -> dict[str, Any]:
@@ -6486,8 +6016,8 @@ def _restore_preimage_for_operation(
     if operation_id.startswith("service_"):
         _restore_service(preimage, root=root, sudo_password=sudo_password, run=run)
         return
-    if operation_id == "qidiclient_static_gifs":
-        _restore_gifs(preimage, root=root, sudo_password=sudo_password, run=run, restarts=restarts)
+    if operation_id in touchscreen_files.OPERATIONS:
+        _restore_touchscreen_files(operation_id, preimage, paths=paths, root=root, sudo_password=sudo_password, run=run)
         return
     if operation_id in GUARDED_FILE_PATCHES:
         _restore_guarded_file_preimage(operation_id, preimage, paths=paths, root=root, sudo_password=sudo_password, run=run, restarts=restarts)

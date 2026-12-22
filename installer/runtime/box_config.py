@@ -1,7 +1,7 @@
 """Valve Oil owns box.cfg for USB QIDI Boxes: the Box monitor, its udev rule and unit, and the firmware update's write.
 
-Valve Oil's patch of the reviewed touchscreen app builds (qidiclient_firmware_popup.py) stops the app from writing
-box.cfg and restarting Klipper whenever the Boxes it finds change. installer/system/vo_box_monitor.py takes that over:
+QIDI's touchscreen app, which doesn't run while Valve Oil is installed, writes box.cfg and restarts Klipper whenever the
+Boxes it finds change. installer/system/vo_box_monitor.py takes that over:
 a udev rule starts vo-box-monitor.service when a USB Box connects or disconnects, and the monitor writes box.cfg in
 the layout the printer's own app writes, the Q2's or the other printers', numbering each Box from a record so it keeps
 its slots on another port, and restarts Klipper only while the printer is idle. A QIDI firmware update resets

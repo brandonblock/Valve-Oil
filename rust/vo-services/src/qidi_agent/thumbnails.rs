@@ -1,5 +1,4 @@
-//! The plate thumbnails of .gcode.3mf print files, which QIDI's touchscreen app wrote until Valve Oil patched that duty
-//! out of it.
+//! The plate thumbnails of .gcode.3mf print files, which QIDI's touchscreen app writes where it runs.
 //!
 //! QIDI's Moonraker only names a .gcode.3mf file's thumbnail: `.thumbs/<folder>/<name>.gcode/plate_<N>.png`, from
 //! printer_data/gcodes, for `<folder>/<name>.gcode.3mf` and its plate N. The app wrote the picture there, copying

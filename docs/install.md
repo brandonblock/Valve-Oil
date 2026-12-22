@@ -109,7 +109,6 @@ Every install and update applies these. Each release is tested with them on. Uni
 - A fix for a broken QIDI boot service that left the printer's storage in slow synchronous mode.
 - Compressed swap in memory ([zram](#zram-swap)), so the printer doesn't run out of memory.
 - The CPU at full speed, so Klipper's short bursts of work don't start slowed down.
-- Still images instead of animations on the touchscreen.
 
 When an install turns on zram, the CPU setting, the service priorities, or the storage fix, the printer reboots by itself a few seconds after the install finishes, to confirm they start at boot. It never reboots while a print is running or paused or a heater is on. If the install left Klipper not ready, it says `The printer was not restarted:` and why, and the reboot waits for the next install. An automatic update reboots only once the printer has been idle for 10 minutes.
 
@@ -176,7 +175,7 @@ Valve Oil:
 
 Nothing pauses a print for QIDI's AI detection, since Valve Oil [keeps it off](settings.md#qidis-ai-detection).
 
-Uninstall puts QIDI's app back, which takes all of it back. Valve Oil's side logs to `journalctl -u vo-qidi-agent`.
+Uninstall gives the touchscreen back to QIDI's app, which does all of it again. Valve Oil's side logs to `journalctl -u vo-qidi-agent`.
 
 ## Slicer start G-code
 

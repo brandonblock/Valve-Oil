@@ -282,15 +282,14 @@ def geometry(fd: int) -> Geometry:
     return Geometry(width, height, pixel_bytes, channels, stride, yoffset * stride + xoffset * pixel_bytes)
 
 
-def unsupported_reason(device: str = FRAMEBUFFER, *, scaled: bool = False) -> str | None:
-    """Why images made for 800x480 upright or turned, such as QIDI's app stills, don't fit the framebuffer at
-    `device`, a 480x272 one included unless `scaled`, for images shrunk to it, such as the boot logo; None when they
-    do, or when the framebuffer can't be read."""
+def unsupported_reason(device: str = FRAMEBUFFER) -> str | None:
+    """Why the boot logo, made for 800x480 upright or turned and shrunk to 480x272, doesn't fit the framebuffer at
+    `device`; None when it does, or when the framebuffer can't be read."""
     try:
         screen = read_geometry(device)
     except (OSError, ValueError):
         return None
-    return None if native(screen) or scaled and screen.scaled else f"the touchscreen is {screen.width}x{screen.height}"
+    return None if native(screen) or screen.scaled else f"the touchscreen is {screen.width}x{screen.height}"
 
 
 def read_geometry(device: str = FRAMEBUFFER) -> Geometry:

@@ -7,54 +7,6 @@ is on the screen and stays off QIDI's servers.
 
 ## Requirements
 
-### Requirement: Touchscreen P2P remote access stays out of Peergine's relay mesh
-The reviewed patched builds of QIDI's touchscreen executable SHALL keep its P2P remote access (Peergine's pgLibConnect) from forwarding other peers' sessions, routing its own through other peers, and answering NAT test requests, and SHALL ignore pushed options except the server list, while QIDI's phone app still reaches the camera and files directly and through QIDI's relay server. The patch travels with the firmware notice patch.
-
-#### Scenario: The printer is offered as a relay
-- **WHEN** QIDI's P2P server or another peer asks the printer to forward a session, or QIDI's init string or a pushed option sets a forwarding rate, use of forwarders, or session limit
-- **THEN** the printer's forwarding rate, use of forwarders, and session limit stay zero, it reports no forwarding capacity, and every incoming forwarding message is dropped
-
-#### Scenario: The phone can't reach the printer directly
-- **WHEN** QIDI's phone app opens the camera or files without a direct path to the printer
-- **THEN** the printer neither creates a forwarding key nor sends one to QIDI's server, and the session uses QIDI's relay server instead of another peer
-
-#### Scenario: A NAT test request arrives
-- **WHEN** the printer's P2P port receives a NAT test request (`0x8b`) naming any address, from QIDI's server or anyone else
-- **THEN** the printer sends nothing in reply and never names its public address to the address in the request
-
-#### Scenario: The server pushes options
-- **WHEN** QIDI's P2P server pushes forwarding or remote log pull options
-- **THEN** they are ignored, and a pushed server list is still applied
-
-### Requirement: Touchscreen filament match compares filament types
-The reviewed patched builds of QIDI's touchscreen executable SHALL label each Box slot and the external spool with the `filament_type` Klipper publishes for it, so a print's filament match offers every loaded slot whose type is the file's filament type, while the slot's filament name stays as QIDI reads it. The patch travels with the firmware notice patch.
-
-#### Scenario: A slot's filament name doesn't start with its type
-- **WHEN** a loaded Box slot or the external spool holds a filament of the file's type whose name doesn't start with that type as a separate word, such as Generic PLA+, Polymaker PLA-HT, or Elegoo Rapid PLA+ for a PLA file
-- **THEN** the filament match offers the slot and labels it with the type
-
-#### Scenario: A slot of another type
-- **WHEN** a loaded slot's filament type differs from the file's, such as PLA-CF or ABS for a PLA file
-- **THEN** the filament match greys the slot out, as QIDI's app does
-
-#### Scenario: The slot's filament changes
-- **WHEN** a slot's filament changes while the touchscreen app runs, from the touchscreen, Fluidd, a spool tag, or `SAVE_VARIABLE`
-- **THEN** the slot's label follows the new filament's type, and the slot's edit screen preselects the slot's filament by vendor and full name
-
-### Requirement: Touchscreen never raises its MQTT connection error
-The reviewed patched builds of QIDI's touchscreen executable SHALL never raise the MQTT connection error `QDC_400_004_010_001`, while the app's other errors, its MQTT handling, and LAN only mode stay as QIDI wrote them. The patch travels with the firmware notice patch, with and without QIDI's package updates blocked.
-
-#### Scenario: Moonraker reports MQTT not connected
-- **WHEN** the touchscreen app starts, or Moonraker's MQTT status, the app's QIDI account, or LAN only mode changes, and QIDI's condition for the error holds
-- **THEN** the error is not raised, and the app's later check to clear it finds nothing to clear
-
-### Requirement: Touchscreen never raises the closed-loop version error
-The reviewed patched builds of QIDI's Max 4 touchscreen executable that raise the closed-loop motor firmware version error `QDC_100_005_005_005` SHALL never raise it, while the closed-loop board's firmware notice still compares the drivers' versions with QIDI's manifest. The patch travels with the firmware notice patch, with and without QIDI's package updates blocked.
-
-#### Scenario: Klipper starts before the closed-loop drivers report their versions
-- **WHEN** Klipper is ready and either closed-loop driver has not yet reported its firmware version
-- **THEN** the touchscreen shows no closed-loop version error
-
 ### Requirement: Moonraker keeps running while its cloud MQTT connection is made
 The package's Moonraker fixes module SHALL run the TLS handshake of the vendor Moonraker's MQTT connection off Moonraker's event loop, bounded to 10 seconds, and hand the vendor reconnect code the socket after its handshake. The vendor's credentials, broker choice, retry loop, and error handling SHALL stay unchanged, and plain MQTT connections and vendor code the module does not recognize SHALL be left as they are.
 
@@ -105,20 +57,28 @@ When a vendor config update turns LAN-only mode on (`general.lan_mode` `"1"`) wh
 - **WHEN** the vendor database component has no config update handler the module was written for
 - **THEN** the module leaves it unpatched and Moonraker's log says the fix was not applied
 
-### Requirement: QIDI's app only draws and answers its operator
-Valve Oil SHALL patch the touchscreen app so that, besides drawing the screen and acting on what an operator does on it, it does none of the duties this capability gives Valve Oil, none of its QIDI cloud work, and does not register as a Moonraker extension agent. The app's power-loss resume prompt SHALL keep working. While Valve Oil is installed, its services SHALL do these duties without checking which app build is on disk.
+### Requirement: QIDI's touchscreen app is left as QIDI ships it
+Valve Oil SHALL leave QIDI's touchscreen app and its images as QIDI ships them, and SHALL keep the app from running while Valve Oil is installed, so it does none of its duties, contacts no QIDI cloud, and offers no QIDI update. Valve Oil's services SHALL do the duties this capability gives Valve Oil without checking which app is on disk.
 
-#### Scenario: Patched app running
-- **WHEN** the patched app runs, a print runs, a Box or USB drive is connected, a `.gcode.3mf` file is added or deleted, and the network comes up
-- **THEN** the app writes no `print_state`, `MCU_ID.cfg`, or `box_count`, deletes no `printer-*.cfg`, mounts nothing, writes or removes no print file thumbnails, pauses no print for QIDI's AI service, sends QIDI's cloud nothing an operator didn't start, announces nothing on the LAN, starts no FRP or P2P, and is not among Moonraker's agents
+#### Scenario: New install
+- **WHEN** Valve Oil is installed on a printer without it
+- **THEN** QIDI's touchscreen app and its images are byte for byte what they were
 
-#### Scenario: Account screen of QIDI's app
-- **WHEN** an operator opens the patched app's account screen
-- **THEN** it shows LAN Only Mode instead of a cloud login QR code
+### Requirement: What an earlier release changed of QIDI's app goes back
+The next install, update, or uninstall SHALL put back what an earlier release changed of QIDI's touchscreen app and its images, whatever the operator chose about the OS optimizations. It SHALL never fail because of it, and SHALL never leave the app missing, partly written, or not executable.
 
-#### Scenario: Unreviewed app
-- **WHEN** Valve Oil is installed and the touchscreen app on disk isn't a reviewed build, or isn't running, as with the VO screen on the touchscreen
-- **THEN** Valve Oil's services still do the duties this capability gives Valve Oil, and the printer is kept off QIDI's servers
+#### Scenario: An earlier release changed the app
+- **WHEN** an install, update, or uninstall runs on a printer whose touchscreen app an earlier release patched, or whose app images it replaced with still images
+- **THEN** QIDI's originals are put back with their mode and owner, and nothing is recorded to restore them later
+- **AND** a file that is neither QIDI's nor an earlier release's is left as it is
+
+#### Scenario: The restore is cut short
+- **WHEN** the printer loses power or a command fails while they are put back
+- **THEN** each file is wholly QIDI's or wholly the earlier release's, the run goes on where it can, and the next run finishes the rest
+
+#### Scenario: The kept original is lost
+- **WHEN** QIDI's original of a changed file is missing or damaged
+- **THEN** the file is left as the earlier release wrote it, the run goes on, and later runs don't try again
 
 ### Requirement: Power-loss resume works whichever app is on the screen
 While a print runs, Valve Oil SHALL record the print state QIDI's Moonraker resumes from, in the keys and form QIDI's app writes, whether or not any touchscreen app runs, and SHALL record with it where the toolhead is, while printing and whenever it moves during a pause. Whichever app is on the touchscreen SHALL offer to resume a print whose newest job was interrupted past its first layer. Valve Oil SHALL resume a print without an operator only when it was printing.
@@ -145,7 +105,7 @@ While a print runs, Valve Oil SHALL record the print state QIDI's Moonraker resu
 - **AND** Klipper stopped by any other error after the restart is left stopped, without the print resumed
 
 ### Requirement: The printer stays off QIDI's servers
-On every install, whichever touchscreen app is installed, Valve Oil SHALL keep every program on the printer from reaching QIDI's servers and the third-party services QIDI's software uses, from before QIDI's app and Moonraker start, and SHALL NOT block the printer's network, other internet hosts, or the services of add-ons the operator installs. Valve Oil SHALL keep QIDI's LAN-only mode on.
+On every install, Valve Oil SHALL keep every program on the printer from reaching QIDI's servers and the third-party services QIDI's software uses, from before QIDI's app and Moonraker start, and SHALL NOT block the printer's network, other internet hosts, or the services of add-ons the operator installs. Valve Oil SHALL keep QIDI's LAN-only mode on.
 
 #### Scenario: A program connects to QIDI
 - **WHEN** a program on the printer connects to QIDI's cloud, QIDI's MQTT broker or P2P server, Peergine, an address lookup service, or the time server QIDI's app names
@@ -182,7 +142,7 @@ Valve Oil SHALL send the SSDP announcements and answer the `mkswifi` discovery r
 - **THEN** it finds the printer by name as with the stock app
 
 ### Requirement: USB drives are mounted for every app
-With QIDI's app's mounter patched out, a USB drive's partition SHALL be mounted at `printer_data/gcodes/USB` when it is connected or present at boot, with the options QIDI's app uses, and unmounted when it is removed, whichever app is on the screen.
+A USB drive's partition SHALL be mounted at `printer_data/gcodes/USB` when it is connected or present at boot, with the options QIDI's app uses, and unmounted when it is removed, whichever app is on the screen.
 
 #### Scenario: Drive connected
 - **WHEN** an operator connects a USB drive
@@ -200,7 +160,7 @@ Valve Oil SHALL save `box_count` when Klipper's Box count differs from the saved
 - **THEN** `box_count` is saved with the new number
 
 ### Requirement: QIDI's AI detection stays off
-On every install, whichever touchscreen app is installed, Valve Oil SHALL keep QIDI's AI detection service stopped and disabled without asking the operator, and SHALL keep the AI detection settings in QIDI's config table (`ai.*`) that the touchscreen app turns on and off at their off value.
+On every install, Valve Oil SHALL keep QIDI's AI detection service stopped and disabled without asking the operator, and SHALL keep the AI detection settings in QIDI's config table (`ai.*`) that the touchscreen app turns on and off at their off value.
 
 #### Scenario: Install or update
 - **WHEN** an install, `--yes` install, automatic update, or already-current automatic-update check runs on a printer whose AI detection service is enabled or running, also where an earlier install recorded keeping it on
@@ -222,7 +182,7 @@ On every install, whichever touchscreen app is installed, Valve Oil SHALL keep Q
 - **AND** the AI detection settings stay off until the operator turns them on
 
 ### Requirement: Uninstall gives the duties back to QIDI's app
-Uninstall SHALL restore QIDI's app bytes and remove Valve Oil's services, rules, the block of QIDI's servers, and the Moonraker changes, so QIDI's MQTT component loads again.
+Uninstall SHALL let QIDI's app run again and remove Valve Oil's services, rules, the block of QIDI's servers, and the Moonraker changes, so QIDI's MQTT component loads again.
 
 #### Scenario: Uninstalled
 - **WHEN** Valve Oil is uninstalled and the printer restarts
@@ -259,20 +219,5 @@ Valve Oil SHALL write each `.gcode.3mf` print file's plate pictures where QIDI's
 - **THEN** a renamed or moved file shows its thumbnail under its new name, and no picture is left under the old one
 
 #### Scenario: Thumbnail folder made by QIDI's app
-- **WHEN** QIDI's app, running unpatched, left the G-code thumbnail folder owned by root
+- **WHEN** QIDI's app left the G-code thumbnail folder owned by root
 - **THEN** the next start of Valve Oil's agent writes thumbnails there again
-
-### Requirement: QIDI's touchscreen app offers the filament library
-The reviewed patched builds of QIDI's touchscreen executable SHALL read their filament list from Valve Oil's copy of the filament library, kept in QIDI's filament list format at a Valve Oil path and rewritten whenever the library changes, and never from QIDI's own filament files. After a library change, Valve Oil SHALL restart the app between prints when it is the app on the screen, so it offers the change.
-
-#### Scenario: An operator filament on QIDI's touchscreen
-- **WHEN** an operator adds a filament in Valve Oil UI and QIDI's app is on the screen between prints
-- **THEN** QIDI's app restarts, its Vendor and Filament pickers offer the new filament, and picking it saves the library's ID to the slot
-
-#### Scenario: A change during a print
-- **WHEN** the library changes while a print is printing or paused
-- **THEN** QIDI's app keeps running, and offers the change once it next starts or the print has ended
-
-#### Scenario: Unpatched build
-- **WHEN** the touchscreen executable isn't a reviewed build
-- **THEN** it keeps reading QIDI's own filament file, and Valve Oil leaves it and that file unchanged

@@ -855,10 +855,6 @@ unreached:
     function: _remove_root_file
     call: "path.unlink(...)"
     reason: "puts QIDI's system package file back from QIDI's package on a USB drive, in the USB installer's touchscreen front end; the usb_install scenario runs its install without the front end"
-  - file: installer/runtime/qidiclient_firmware_popup.py
-    function: _write_form
-    call: "destination.unlink(...)"
-    reason: "removes a patched touchscreen app that doesn't match, which a fake printer's app never is"
   - file: installer/runtime/rollback.py
     function: _restore_tree
     call: "path.rmdir(...)"
@@ -1024,14 +1020,6 @@ unreached:
     call: "run_sudo_or_raise(...)"
     reason: "a guarded patch that removes its file, which none of these printers' manifests has"
   - file: installer/runtime/system_optimizations.py
-    function: _apply_gifs
-    call: "tempfile.mkdtemp(...)"
-    reason: "works in a temporary folder under /tmp, outside the printer folders the recorder watches"
-  - file: installer/runtime/system_optimizations.py
-    function: _apply_gifs
-    call: "shutil.rmtree(...)"
-    reason: "cleanup after an error; the crash runs fail host commands, and Python's own file calls don't fail in the fake root"
-  - file: installer/runtime/system_optimizations.py
     function: _restore_guarded_file
     call: "(paths.printer_data_root / klipper_jinja_cache.CACHE_NAME).unlink(...)"
     reason: "puts back an earlier release's unit or the Jinja cache module, which no start state has"
@@ -1068,61 +1056,13 @@ unreached:
     call: "atomic_write_text(...)"
     reason: "puts back a reboot marker the Rockchip change recorded, which no start state has"
   - file: installer/runtime/system_optimizations.py
-    function: finalize_legacy_system_ledger_migration
-    call: "atomic_delete(...)"
-    reason: "cleanup after an error; the crash runs fail host commands, and Python's own file calls don't fail in the fake root"
-  - file: installer/runtime/system_optimizations.py
-    function: recover_pending_legacy_system_ledger_migration
-    call: "atomic_delete(...)"
-    reason: "cleanup after an error; the crash runs fail host commands, and Python's own file calls don't fail in the fake root"
-  - file: installer/runtime/system_optimizations.py
-    function: recover_pending_legacy_system_ledger_migration
-    call: "shutil.rmtree(...)"
-    reason: "the migration of a ledger from releases before the system ledger, which no start state has"
-  - file: installer/runtime/system_optimizations.py
-    function: discard_legacy_system_ledger_migration
-    call: "shutil.rmtree(...)"
-    reason: "the migration of a ledger from releases before the system ledger, which no start state has"
-  - file: installer/runtime/system_optimizations.py
-    function: discard_legacy_system_ledger_migration
-    call: "atomic_delete(...)"
-    reason: "the migration of a ledger from releases before the system ledger, which no start state has"
-  - file: installer/runtime/system_optimizations.py
-    function: _materialize_legacy_gif_preimage
-    call: "managed_root.mkdir(...)"
-    reason: "makes a folder that every start state already has, so it records no change"
-  - file: installer/runtime/system_optimizations.py
-    function: _materialize_legacy_gif_preimage
-    call: "created_root.mkdir(...)"
-    reason: "the migration of a ledger from releases before the system ledger, which no start state has"
-  - file: installer/runtime/system_optimizations.py
-    function: _materialize_legacy_gif_preimage
-    call: "atomic_write_text(...)"
-    reason: "the migration of a ledger from releases before the system ledger, which no start state has"
-  - file: installer/runtime/system_optimizations.py
-    function: _materialize_legacy_gif_preimage
-    call: "new.mkdir(...)"
-    reason: "the migration of a ledger from releases before the system ledger, which no start state has"
-  - file: installer/runtime/system_optimizations.py
-    function: _materialize_legacy_gif_preimage
-    call: "target.parent.mkdir(...)"
-    reason: "makes a folder that every start state already has, so it records no change"
-  - file: installer/runtime/system_optimizations.py
-    function: _materialize_legacy_gif_preimage
-    call: "shutil.rmtree(...)"
-    reason: "cleanup after an error; the crash runs fail host commands, and Python's own file calls don't fail in the fake root"
-  - file: installer/runtime/system_optimizations.py
-    function: _materialize_legacy_gif_preimage
-    call: "atomic_delete(...)"
-    reason: "cleanup after an error; the crash runs fail host commands, and Python's own file calls don't fail in the fake root"
-  - file: installer/runtime/system_optimizations.py
     function: _restore_file_preimage
     call: "run_sudo_or_raise(...)"
     reason: "puts back a host file that was a link when a run recorded it, as /etc/resolv.conf is on the Max 4 before QIDI's package from 01.01.06.04 makes it a file; every printer in the check starts with a file there, and the journal keeps each change until the state is saved, so no cut leaves Valve Oil's own link unrecorded for a later run to record"
   - file: installer/runtime/system_optimizations.py
     function: _capture_binary_original
     call: "backup_path.parent.mkdir(...)"
-    reason: "keeps QIDI's executable from a patched touchscreen app or Klipper helper that no record owns, as an earlier release left after a power cut before its state was saved; the journal now keeps each change until then, and no start state has an earlier release's host changes"
+    reason: "keeps QIDI's library from a patched Klipper helper that no record owns, as an earlier release left after a power cut before its state was saved; the journal now keeps each change until then, and no start state has an earlier release's host changes"
   - file: installer/runtime/system_optimizations.py
     function: _settle_host_journal
     call: "atomic_delete(...)"

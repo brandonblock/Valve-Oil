@@ -132,12 +132,10 @@ From a non-dry-run install or update's first board read until it ends, the insta
 #### Scenario: The Q2's smaller touchscreen
 - **WHEN** an install or update holds the touchscreen of a Q2, whose framebuffer is 480x272
 - **THEN** the install screen is drawn shrunk to fit it, as the USB installer's screens are
-- **AND** QIDI's touchscreen images are not replaced with the still images
 
 #### Scenario: A touchscreen the screens aren't drawn for
 - **WHEN** an install or update runs on a printer whose framebuffer is of a size or pixel format the screens aren't drawn for
 - **THEN** no install screen is drawn on it, and the install goes on
-- **AND** QIDI's touchscreen images are not replaced with the still images, and images an earlier install replaced stay as they are with their restoration
 
 ### Requirement: Valve Oil's boot screen
 An install SHALL replace QIDI's boot logo with Valve Oil's in a boot partition of the reviewed layout, and SHALL play Valve Oil's boot animation from early in the boot until QIDI's touchscreen app runs. Uninstall SHALL put QIDI's boot logo back.
@@ -406,25 +404,6 @@ An install SHALL keep a copy of QIDI's firmware manifest and board images for th
 - **WHEN** an install finds update-folder files that don't match any restore set for the firmware
 - **THEN** the earlier copy is kept as it was if it is for the installed firmware, and removed otherwise
 
-### Requirement: QIDI's online updates are blocked while Valve Oil is installed
-On a printer whose THR and mainboard are admitted, a normal install or update SHALL patch a reviewed touchscreen executable so that the app does not announce or start QIDI's online update regardless of OS optimization policy. It SHALL NOT stop a USB or mandatory-file update, the way back onto a printer off the network. The patch SHALL change only a recognized reviewed build or this package's patch of it and SHALL keep QIDI's original; an unadmitted USB Box SHALL NOT stop it.
-
-#### Scenario: A package update is started from a USB drive
-- **WHEN** a blocked touchscreen app starts an update from a USB drive or a mandatory-update file
-- **THEN** the app unpacks and installs QIDI's package as it does without Valve Oil
-
-#### Scenario: The online-update notice is hidden
-- **WHEN** install or update blocks a reviewed touchscreen build
-- **THEN** that build no longer announces QIDI's online update, and its per-board firmware notices and per-board update still work
-
-#### Scenario: The touchscreen executable is not a reviewed build
-- **WHEN** install or update finds a touchscreen executable that is not a reviewed QIDI build
-- **THEN** the executable is left unchanged, and the app offers and installs QIDI packages as it does without Valve Oil
-
-#### Scenario: The block is removed
-- **WHEN** Valve Oil is uninstalled
-- **THEN** QIDI's original touchscreen executable is restored, and the app offers QIDI's online updates as it did before the install
-
 ### Requirement: Each release delivers one target QIDI firmware per printer
 `installer/package.yaml` SHALL name, for each printer, one target firmware, its package's identity on this project's mirror, and the firmware versions it can be updated from. An install or update on one of those versions SHALL bring the printer to the target firmware and install Valve Oil for it in the same run. Packages MUST come only from this project's mirror and MUST match the pinned SHA-256 before anything on the printer changes.
 
@@ -604,7 +583,7 @@ A new installation SHALL read the THR, the mainboard where the release manages i
 #### Scenario: A board is not admitted on an existing install
 - **WHEN** an update runs on an existing installation with a THR or mainboard the release does not admit
 - **THEN** the installation is updated without firmware delivery and without a QIDI firmware update, and a printer warning names the board and the issue link
-- **AND** QIDI's package updates are blocked on the touchscreen, as on a printer whose boards are admitted, so a QIDI update can't take the printer to firmware no release supports
+- **AND** QIDI's touchscreen app, which offers QIDI's package updates, doesn't run, as on a printer whose boards are admitted, so a QIDI update can't take the printer to firmware no release supports
 - **AND** once a release admits the board, the next install or automatic update delivers firmware
 
 ### Requirement: USB Boxes connected after install are brought up to date

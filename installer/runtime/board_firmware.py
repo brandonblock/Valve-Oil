@@ -4,8 +4,8 @@ Admission reads each board through its transfer tool's read-only snapshot (Klipp
 timer stop for the reads; nothing is reset or programmed) and compares the bootloader and application with what this
 release admits. A new installation reads every board and is refused before any change when one is not admitted. An
 existing installation reads only boards that are not already on their pinned image, and one with a THR or mainboard
-this release doesn't admit is updated in today's mode: no block on QIDI's package updates and no THR or mainboard
-firmware. A USB Box this release doesn't admit is left alone and does not stop firmware for the rest of the printer.
+this release doesn't admit is updated without THR or mainboard firmware. A USB Box this release doesn't admit is left
+alone and does not stop firmware for the rest of the printer.
 Each board this release doesn't admit gets a printer warning with a prefilled printer-support issue link.
 
 The result is kept in printer_data (outside the config folder QIDI's packages clean) so the update check and the
@@ -161,7 +161,7 @@ class BoardAdmission:
 
     @property
     def delivery_admitted(self) -> bool:
-        """The THR and the mainboard are admitted: QIDI's package updates are blocked and firmware is delivered.
+        """The THR and the mainboard are admitted, so their firmware is delivered.
 
         A USB Box this release doesn't admit is left alone and does not stop firmware for the rest of the printer.
         """

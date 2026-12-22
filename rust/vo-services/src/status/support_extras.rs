@@ -18,7 +18,7 @@ use crate::qidi_agent::files::zip::Archive;
 
 const PRINTER_DATA: &str = "/home/qidi/printer_data";
 
-/// Valve Oil's filament library, and the copy of it in QIDI's format that QIDI's touchscreen app reads.
+/// Valve Oil's filament library, and the copy of it in QIDI's format that the VO screen reads.
 const FILAMENT_LIBRARY: &str = "/home/qidi/printer_data/valve_oil/filaments.db";
 const FILAMENT_COPY: &str = "/home/qidi/printer_data/valve_oil/qidi-filaments.json";
 /// A library is a few hundred kilobytes; one far past that is left out rather than held in memory.
@@ -175,7 +175,7 @@ fn config(archive: &mut ZipWriter) {
 }
 
 /// Valve Oil's filament library as `valve-oil/filaments.db`, a copy SQLite makes with what its write-ahead log holds,
-/// and the touchscreen copy's size and modified time as `valve-oil/filament-copy.txt`. Without a library, as before an
+/// and the VO screen's copy's size and modified time as `valve-oil/filament-copy.txt`. Without a library, as before an
 /// install that brings it, both are left out, as missing files are.
 fn filament_library(archive: &mut ZipWriter, database: &Path, copy: &Path) -> io::Result<()> {
     if !plain_file(database) {
@@ -217,7 +217,7 @@ fn library_snapshot(database: &Path, dir: &Path) -> Result<Vec<u8>, String> {
     bytes
 }
 
-/// The touchscreen copy's path, size, and modified time, or why they can't be read.
+/// The VO screen's copy's path, size, and modified time, or why they can't be read.
 fn copy_details(copy: &Path) -> String {
     match copy.metadata() {
         Ok(info) => format!(

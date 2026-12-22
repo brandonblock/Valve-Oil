@@ -190,7 +190,7 @@ class MovedServiceTests:
             self.ledger = apply_system_optimizations(
                 paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
                 reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
-                block_qidi_updates=True, run=self.run_host, urlopen=moonraker_urlopen())
+                run=self.run_host, urlopen=moonraker_urlopen())
         return output.getvalue()
 
     def install_earlier_release(self) -> None:
@@ -252,7 +252,7 @@ class MovedServiceTests:
                 paths=self.paths, manifest=self.manifest, reporter=PlainReporter(output),
                 prior_state=types.SimpleNamespace(system_ledger=self.ledger),
                 cli_options=system_optimizations.SystemOptimizationCliOptions(), environ=self.env,
-                block_qidi_updates=True, run=self.run_host)
+                run=self.run_host)
         return output.getvalue()
 
     def test_a_dry_run_names_the_python_files_only_while_they_are_there(self) -> None:
@@ -423,7 +423,7 @@ class VoScreenProgramTests(unittest.TestCase):
             self.ledger = apply_system_optimizations(
                 paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
                 reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
-                block_qidi_updates=True, run=self.run_host, urlopen=moonraker_urlopen())
+                run=self.run_host, urlopen=moonraker_urlopen())
         return output.getvalue()
 
     def uninstall(self) -> None:
@@ -521,7 +521,7 @@ class AppDutyTests(unittest.TestCase):
             self.ledger = apply_system_optimizations(
                 paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
                 reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
-                block_qidi_updates=True, run=self.run_host, urlopen=moonraker_urlopen())
+                run=self.run_host, urlopen=moonraker_urlopen())
         return output.getvalue()
 
     def uninstall(self) -> None:
@@ -611,7 +611,7 @@ class SshConsoleTests(unittest.TestCase):
             self.ledger = apply_system_optimizations(
                 paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
                 reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
-                block_qidi_updates=True, run=self.run_host, urlopen=moonraker_urlopen())
+                run=self.run_host, urlopen=moonraker_urlopen())
         return output.getvalue()
 
     def uninstall(self) -> None:
@@ -720,7 +720,7 @@ class FilamentsServiceTests(unittest.TestCase):
             self.ledger = apply_system_optimizations(
                 paths=self.paths, spec=self.manifest.system_optimizations, ledger=self.ledger,
                 reporter=PlainReporter(output), input_stream=io.StringIO(), environ=self.env, source="test",
-                block_qidi_updates=True, run=self.run_host, urlopen=moonraker_urlopen(), restart_units=restart_units)
+                run=self.run_host, urlopen=moonraker_urlopen(), restart_units=restart_units)
         return output.getvalue()
 
     def uninstall(self) -> None:

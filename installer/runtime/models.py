@@ -362,14 +362,6 @@ class SystemServicesSpec:
 
 
 @dataclass(frozen=True)
-class SystemQidiClientStaticGifsSpec:
-    archive: str
-    sha256: str
-    destination: str
-    restart_service: str
-
-
-@dataclass(frozen=True)
 class SystemMoonrakerMetadata3mfSpec:
     file: str
     restart_service: str
@@ -471,7 +463,6 @@ class SystemOptimizationsSpec:
     dns: SystemDnsSpec
     apt_sources: SystemAptSourcesSpec
     services: SystemServicesSpec
-    qidiclient_static_gifs: SystemQidiClientStaticGifsSpec
     moonraker_metadata_3mf: SystemMoonrakerMetadata3mfSpec
     moonraker_file_manager: SystemMoonrakerMetadata3mfSpec
     fluidd_box_filament_ids: SystemFluiddBundleSpec

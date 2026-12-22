@@ -2,8 +2,6 @@
 
 Except for the third-party material identified below, repository-authored content is licensed under the GNU General Public License version 3 only (`GPL-3.0-only`) in [`LICENSE`](LICENSE).
 
-`installer/system/qidiclient-static-gifs.tar.gz` was authored by the project maintainer and is covered by the repository license.
-
 ## GPL-3.0-only components
 
 The full GPLv3 text is available in [`LICENSE`](LICENSE) and [`LICENSES/GPL-3.0-only.txt`](LICENSES/GPL-3.0-only.txt).

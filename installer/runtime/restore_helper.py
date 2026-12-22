@@ -256,8 +256,7 @@ def _install_over_restored(*, paths, manifest, restored: InstalledState, reporte
     in the restored configuration stay, as an update keeps them. The Klipper restart the restore left pending is the
     install's."""
     from . import startup_rfid_skip
-    from .board_firmware import load_board_admission
-    from .runner import block_qidi_package_updates, run_install
+    from .runner import run_install
 
     if restored.package_version == manifest.package.version:
         reporter.line(messages.RESTORE_INSTALLING_SAME_VERSION.format(version=manifest.package.version))
@@ -276,7 +275,6 @@ def _install_over_restored(*, paths, manifest, restored: InstalledState, reporte
                 reporter,
                 input_stream=input_stream,
                 environ=dict(environ),
-                block_qidi_updates=block_qidi_package_updates(load_board_admission(paths)),
                 run=run,
                 **({"urlopen": urlopen} if urlopen is not None else {}),
             )

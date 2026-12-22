@@ -2,11 +2,9 @@
 """Valve Oil's USB drive mounter, in place of QIDI's touchscreen app's and QIDI's makerbase-automount.
 
 Installed by Valve Oil as /usr/local/lib/vo_usb_mount.py and run as root by vo-usb-mount@<action>-<device>.service,
-which Valve Oil's udev rule starts when a partition on a USB disk is added or a USB partition or disk is removed. Valve
-Oil's patch of the reviewed touchscreen app builds (installer/runtime/qidiclient_firmware_popup.py) stops the app from
-mounting: it takes a drive already mounted at gcodes/USB as ready when udev reports the partition added, rescans it,
-and looks for its offline update there. QIDI's makerbase-automount, which mounted on every add even over a mount that
-was already there, is switched off by Valve Oil's rule of the same name.
+which Valve Oil's udev rule starts when a partition on a USB disk is added or a USB partition or disk is removed. QIDI's
+app doesn't run while Valve Oil is installed. QIDI's makerbase-automount, which mounted on every add even over a mount
+that was already there, is switched off by Valve Oil's rule of the same name.
 
 On an add, unless something is already mounted at gcodes/USB or the device is listed in /etc/fstab, this mounts the
 partition there as the app did: vfat with the app's options, NTFS through ntfs-3g with none (the app's lookup found no
