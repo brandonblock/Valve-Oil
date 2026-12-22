@@ -12,8 +12,8 @@ from pathlib import Path
 from installer.tests.klipper import test_box_rfid as box_tests
 from installer.tests.klipper.test_box_rfid import (ANYCUBIC, BAMBU_BLOCKS, BLANK_NTAG, CREALITY_BLOCKS,
                                                    CREALITY_KEY, ELEGOO, OPENSPOOL_BASIC, QIDI_BLOCK, QIDI_SPOOL,
-                                                   QIDI_SPOOL_FF, TIGERTAG, Library, Query, Tag, entry, ntag215,
-                                                   opentag3d)
+                                                   QIDI_SPOOL_FF, SNAPMAKER_BLOCKS, TIGERTAG, Library, Query, Tag,
+                                                   entry, ntag215, opentag3d)
 from installer.tests.klipper.test_usb_ccid import FakeCcid, add_device, usb_ccid
 from installer.tests.klipper_fakes import load_extra
 
@@ -43,6 +43,7 @@ TAGS = {
     "bambu": lambda: Tag("classic", blocks=BAMBU_BLOCKS, bambu=True),
     "bambu_copy": lambda: Tag("classic", blocks=BAMBU_BLOCKS, block4=BAMBU_BLOCKS[4]),
     "creality": creality,
+    "snapmaker": lambda: Tag("classic", blocks=SNAPMAKER_BLOCKS, snapmaker=True),
     "locked": lambda: Tag("classic", key=b"\x12" * 6),
     "blank": lambda: Tag("ntag", BLANK_NTAG),
 }
@@ -132,7 +133,8 @@ class Printer:
                                 "QIDI PLA Matte": entry("QFA01"), "Elegoo PLA": entry("QFA94", "Elegoo"),
                                 "Anycubic PLA High Speed": entry("QFX16", "Anycubic"),
                                 "Bambu PLA Silk": entry("QFZ27", "Bambu"),
-                                "Creality Hyper PLA": entry("QFW27", "Creality")})
+                                "Creality Hyper PLA": entry("QFW27", "Creality"),
+                                "Snapmaker PLA SnapSpeed": entry("QFV00", "Snapmaker")})
         self.box = Box(self)
         self.stats = types.SimpleNamespace(get_status=lambda eventtime: {"state": self.state})
 
@@ -228,6 +230,14 @@ class ModuleTest(unittest.TestCase):
         self.tap(Tag("classic", **QIDI_SPOOL))  # material 11, color 1
         self.assertEqual(self.variables(), {"filament_slot16": "QFB54", "color_slot16": ["FAFAFA"]})
         self.assertIsNone(self.printer.events[-1][4])  # no profile, as from a Box slot
+
+    def test_a_snapmaker_spool_sets_the_external_spool(self):
+        self.open()
+        self.tap(Tag("classic", blocks=SNAPMAKER_BLOCKS, snapmaker=True))
+        self.assertEqual(self.variables(), {"filament_slot16": "QFV00", "color_slot16": ["1A2B3C"]})
+        self.assertEqual(self.status()["last"], {"result": "applied", "filament": "Snapmaker PLA SnapSpeed",
+                                                 "colors": ["1A2B3C"]})
+        self.assertEqual(self.printer.events[-1][4]["format"], "snapmaker")  # Spoolman's tag scan names the format
 
     def test_a_tag_that_cant_be_used_changes_nothing_and_saves_a_report(self):
         self.open()

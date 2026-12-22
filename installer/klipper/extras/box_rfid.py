@@ -1,5 +1,5 @@
 # QIDI Box RFID tags for Valve Oil: Anycubic, Elegoo, Bambu Lab, Creality,
-# TigerTag, OpenTag3D, and OpenSpool spools.
+# TigerTag, OpenTag3D, OpenSpool, and Snapmaker spools.
 #
 # Tags are decoded against Valve Oil's filament library (vo_filament_library),
 # or QIDI's filament-0.4.json while the library can't be read. Nothing here
@@ -20,6 +20,8 @@
 #   neither returns empty data, never the reader's previous buffer.
 #   Creality tags open with a key AES-encrypted from the UID and hold an
 #   AES-encrypted ASCII record in blocks 4-6 (CREALITY_KEYGEN, CREALITY_DATA_KEY).
+#   Snapmaker U1 tags open with keys HKDF-SHA256 derives from the UID
+#   (SNAPMAKER_SALT) and name their filament in blocks 1, 4, and 5.
 # - NFC Type 2 tags: pages 4-35 are read, and on to the end of the NDEF
 #   message when its first record is JSON, as OpenSpool's is, and runs past
 #   them. Anycubic, Elegoo, TigerTag, OpenTag3D, OpenSpool, or QIDI-layout
@@ -189,6 +191,16 @@ BAMBU_PRIVATE_BLOCKS = (9,)  # the spool's serial number, left out of reports
 # (18-23), length, serial. Layout from Bambu-Research-Group/RFID-Tag-Guide.
 CREALITY_KEYGEN = b"q3bu^t1nqfZ(pf$1"
 CREALITY_DATA_KEY = b"H@CFkRnz@KAtBJp2"
+# Snapmaker U1 tags: MIFARE Classic 1K whose sectors open with a key HKDF-SHA256
+# (RFC 5869) derives from the UID, with the salt below and the info
+# "key_a_<sector>". Block 1 names the vendor, block 4 holds the protocol version,
+# the filament's type and subtype, and its color count, and block 5 its colors,
+# three bytes each. The printer checks an RSA signature over sectors 0-9, which
+# isn't checked here. Layout from DnG-Crafts/U1-RFID, "U1 Tag Protocol".
+SNAPMAKER_SALT = b"Snapmaker_qwertyuiop[,.;]"
+SNAPMAKER_BLOCKS = (1, 4, 5)  # vendor, type and subtype, colors
+SNAPMAKER_TYPES = {1: "PLA", 2: "PETG", 3: "ABS", 4: "TPU", 5: "PVA"}
+SNAPMAKER_SUBTYPES = {1: "Basic", 2: "Matte", 3: "SnapSpeed", 4: "Silk", 5: "Support", 6: "HF", 7: "95A", 8: "95A HF"}
 # TigerTag (tigertag-project.github.io/TigerTag-RFID-Guide): NTAG pages 4-23,
 # big-endian. Format IDs for TigerTag and TigerTag+; type 0x8E is filament.
 TIGERTAG_IDS = (0x5BF59264, 0xBC0FCB97)
@@ -699,6 +711,26 @@ def decode_bambu(blocks, catalog):
     return Decoded("Bambu", material, colors, filament_type, "bambu")
 
 
+def snapmaker_keys(uid):
+    """Snapmaker U1's key A for each of the 16 sectors: HKDF-SHA256 (RFC 5869) of the tag's UID with Snapmaker's
+    salt, expanded under "key_a_<sector>"."""
+    prk = hmac.new(SNAPMAKER_SALT, uid, hashlib.sha256).digest()
+    return [hmac.new(prk, b"key_a_%d\x01" % sector, hashlib.sha256).digest()[:6] for sector in range(16)]
+
+
+def decode_snapmaker(blocks):
+    """blocks: {block: 16 bytes} for SNAPMAKER_BLOCKS. Returns Decoded or None, with the filament's type as its kind.
+    The material is the type and its subtype, such as "PLA SnapSpeed", and the brand the tag's vendor."""
+    block = blocks[4]
+    kind = SNAPMAKER_TYPES.get(int.from_bytes(block[2:4], "little"))
+    if kind is None:
+        return None  # every Snapmaker tag names its filament type here
+    subtype = SNAPMAKER_SUBTYPES.get(int.from_bytes(block[4:6], "little"))
+    colors = ["%02X%02X%02X" % tuple(blocks[5][3 * i:3 + 3 * i]) for i in range(min(block[8], 5) or 1)]
+    return Decoded(ascii_field(blocks[1]) or "Snapmaker", "%s %s" % (kind, subtype) if subtype else kind, colors,
+                   kind, "snapmaker")
+
+
 def nozzle_max(entry):
     """The nozzle maximum QIDI's flows heat to, int(nozzle_temperature[1]), or
     None when int() can't read it."""
@@ -853,19 +885,17 @@ class TagCard:
                 return ident
         return None
 
-    def _bambu_blocks(self, ident):
-        """Bambu blocks from the selected tag. Each sector opens with its key
-        derived from the UID, tried again from a fresh select in case the
-        reader can't switch sectors with Crypto1 on, or with the default key,
-        which copies on blank tags may keep. Returns (blocks, None),
-        (None, "locked") when no key opens sector 0, or (None, "lost") when
-        the tag left the field mid-read."""
-        keys = bambu_keys(uid_tail(ident))
+    def _keyed_blocks(self, ident, keys, wanted, spare=()):
+        """Blocks WANTED from the selected tag, a Bambu Lab or a Snapmaker one, whose sectors open with KEYS derived
+        from its UID. Each sector opens with its key, tried again from a fresh select in case the reader can't switch
+        sectors with Crypto1 on, and then with a key of SPARE, as the default key of copies on blank tags. Returns
+        (blocks, None), (None, "locked") when no key opens the first sector, or (None, "lost") when the tag left the
+        field mid-read."""
         blocks, sector = {}, None
-        for block in BAMBU_BLOCKS:
+        for block in wanted:
             if block // 4 != sector:
                 sector = block // 4
-                ident = self._sector_login(ident, block, (keys[sector], keys[sector], DEFAULT_KEY))
+                ident = self._sector_login(ident, block, (keys[sector], keys[sector]) + tuple(spare))
                 if ident is None:
                     return None, "lost" if blocks else "locked"
             data = self._read16(block)
@@ -933,7 +963,7 @@ class TagCard:
                 status, ident = self._reselect()
                 if status != 1:
                     return TagRead(1, ident, "mifare_classic", "read_failed")
-            blocks, failure = self._bambu_blocks(ident)
+            blocks, failure = self._keyed_blocks(ident, bambu_keys(uid_tail(ident)), BAMBU_BLOCKS, (DEFAULT_KEY,))
             if failure == "lost":
                 return TagRead(1, ident, "mifare_classic", "read_failed")
             decoded = blocks and decode_bambu(blocks, catalog)
@@ -941,7 +971,19 @@ class TagCard:
                 return TagRead(1, ident, "mifare_classic", decoded.layout, decoded,
                                data={"blocks": {str(b): blocks[b].hex() for b in BAMBU_BLOCKS}})
             if block is None and blocks is None:
-                return TagRead(1, ident, "mifare_classic", "locked", data={})
+                # No key of QIDI's, Creality's, or Bambu Lab's opens it. Snapmaker U1 tags open with keys of their own.
+                status, ident = self._reselect()
+                if status != 1:
+                    return TagRead(1, ident, "mifare_classic", "read_failed")
+                blocks, failure = self._keyed_blocks(ident, snapmaker_keys(uid_tail(ident)), SNAPMAKER_BLOCKS)
+                if failure == "lost":
+                    return TagRead(1, ident, "mifare_classic", "read_failed")
+                decoded = blocks and decode_snapmaker(blocks)
+                if decoded:
+                    return TagRead(1, ident, "mifare_classic", decoded.layout, decoded,
+                                   data={"blocks": {str(b): blocks[b].hex() for b in SNAPMAKER_BLOCKS}})
+                if blocks is None:
+                    return TagRead(1, ident, "mifare_classic", "locked", data={})
             return TagRead(1, ident, "mifare_classic", "unknown", data={"block_4": (block or blocks[4]).hex()},
                            blank=bool(blank))
         if sak & 0x7F:
@@ -1136,11 +1178,12 @@ class TagReader(TagCard):
                 decoded = area is not None and decode_creality(area, self.owner.catalog)
                 if decoded:
                     return self._vendor(info, decoded)
-                status, ident = self._reselect()
-                bambu = status == 1 and self._login(ident, 4, bambu_keys(uid_tail(ident))[1])
-                info.update(layout="bambu" if bambu else "locked", writable=False,
-                            reason="a Bambu Lab tag" if bambu else "locked: the default key doesn't open it")
-                return info
+                for layout, keys, reason in (("bambu", bambu_keys, "a Bambu Lab tag"),
+                                             ("snapmaker", snapmaker_keys, "a Snapmaker tag")):
+                    status, ident = self._reselect()
+                    if status == 1 and self._login(ident, 4, keys(uid_tail(ident))[1]):
+                        return dict(info, layout=layout, writable=False, reason=reason)
+                return dict(info, layout="locked", writable=False, reason="locked: the default key doesn't open it")
             area = self._classic_blocks((4, 5, 6))
             if area is None:
                 return dict(info, layout="read_failed", writable=False, reason="the tag left the field")
@@ -1198,7 +1241,8 @@ class TagReader(TagCard):
         if decoded.layout == "openspool":
             return dict(info, layout="openspool", writable=True, brand=decoded.brand, material=decoded.material,
                         colors=decoded.colors, sets_id=filament_id, sets_name=name)
-        brand = {"opentag3d": "OpenTag3D", "tigertag": "TigerTag"}.get(decoded.layout, decoded.brand)
+        brand = {"opentag3d": "OpenTag3D", "tigertag": "TigerTag", "snapmaker": "Snapmaker"}.get(
+            decoded.layout, decoded.brand)
         return dict(info, layout=decoded.layout, writable=False, colors=decoded.colors,
                     reason="holds %s data" % (brand,), sets_id=filament_id, sets_name=name)
 
@@ -1283,9 +1327,11 @@ class TagReader(TagCard):
         if sak & 0x08:
             sectors = {}
             keys = bambu_keys(uid_tail(ident))
+            snapmaker = snapmaker_keys(uid_tail(ident))
             creality = creality_key(uid_bytes(ident))
             for sector in range(16):
-                candidates = [(name, key, 0x60) for name, key in PUBLIC_KEYS + (("bambu", keys[sector]),)]
+                candidates = [(name, key, 0x60) for name, key in
+                              PUBLIC_KEYS + (("bambu", keys[sector]), ("snapmaker", snapmaker[sector]))]
                 candidates += [("creality", creality, 0x60), ("creality_b", creality, 0x61)]
                 for name, key, key_type in candidates:
                     status, ident = self._reselect()  # the last sector's read left the tag logged in
@@ -1300,10 +1346,18 @@ class TagReader(TagCard):
                     sectors[sector] = {"key_a": name, "blocks": blocks}
                     break
             report = {"tag": "mifare_classic", "readable_sectors": sectors}
-            found = {block: bytes.fromhex(sectors[block // 4]["blocks"][block % 4] or "")
-                     for block in BAMBU_BLOCKS if block // 4 in sectors}
-            decoded = (len(found) == len(BAMBU_BLOCKS) and all(len(b) == 16 for b in found.values())
-                       and decode_bambu(found, self.owner.catalog))
+
+            def blocks_of(wanted):
+                """WANTED blocks, each read whole, or None when one is missing."""
+                found = {block: bytes.fromhex(sectors[block // 4]["blocks"][block % 4] or "")
+                         for block in wanted if block // 4 in sectors}
+                return found if len(found) == len(wanted) and all(len(b) == 16 for b in found.values()) else None
+
+            found = blocks_of(BAMBU_BLOCKS)
+            decoded = found and decode_bambu(found, self.owner.catalog)
+            if not decoded:
+                found = blocks_of(SNAPMAKER_BLOCKS)
+                decoded = found and decode_snapmaker(found)
             sector_1 = sectors.get(1, {}).get("blocks", [None] * 4)[:3]
             if not decoded and all(sector_1):
                 decoded = decode_creality(bytes.fromhex("".join(sector_1)), self.owner.catalog)
