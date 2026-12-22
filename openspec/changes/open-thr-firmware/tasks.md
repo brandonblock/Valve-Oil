@@ -46,8 +46,11 @@ Bootloader `46358f30…`, December 2026. The boxes below are ticked once the Sma
 - 200 load cell readings on `open-valve-oil.1` had a median of −1226037 counts and the same noise of about 100 counts, but four outliers, `0xed7fff` twice, `0xfffed4`, and `0xffffb5`. `open-valve-oil.2` fixes the cause.
 - 4.1 passed with `open-valve-oil.2` (`f0680f70…`). It was written, read back, and verified, and Klipper was ready with no `CS1237 timeout`, so clock 27 leaves DOUT high on the real chip.
 - 4.2 passed with `open-valve-oil.1`. Three FIRMWARE_RESTART and three RESTART all connected, and Klipper then stayed ready for 30 minutes with no invalid bytes and no resends after connecting. `bytes_retransmit` was 9 from connecting on some starts and 0 on others.
-- 4.3 is half done, with `open-valve-oil.1`. Turning the printer off and on while armed put QIDI's image back, verified by readback with the bootloader unchanged.
-- 4.6 is partly done, cold and at rest. Of 3,000 load cell readings on each image, 74 were spoiled on QIDI's `02.02.01.08` and none on `open-valve-oil.2`. The good readings had a standard deviation of 127 counts on QIDI's image and 114 on `open-valve-oil.2`, where the largest was 421 counts from the median. The 3,000 took 74 s on QIDI's image and 85 s on `open-valve-oil.2`. The push by hand is open.
+- 4.3 passed. With `open-valve-oil.1`, turning the printer off and on while armed put QIDI's image back. With `open-valve-oil.2` running, the transfer tool wrote QIDI's image, then the open image again. Every write was verified by readback with the bootloader unchanged.
+- 4.4 passed with `open-valve-oil.2`. Disarmed and turned off and on, Klipper was ready about 34 s after the kernel started, with no catch. Recovery was armed again afterwards.
+- 4.5 passed with `open-valve-oil.2`. The part fan ran at 3,073, 5,263, and 7,658 rpm at 30, 60, and 100%, and at 0 when off, and the hotend fan at about 14,700 rpm. The hotend reached 60 °C in 5 s, peaked at 64.9 °C, and stayed between 60.8 and 64.1 °C over the last 40 s of a 60 s hold. It reached 250 °C in 43 s, peaked at 251.3 °C, and held between 249.3 and 250.8 °C. The filament switch followed filament in and out. There were no invalid bytes, and no resends after connecting.
+- 4.6 passed with `open-valve-oil.2`. Of 3,000 load cell readings on each image, 74 were spoiled on QIDI's `02.02.01.08` and none on `open-valve-oil.2`. The good readings had a standard deviation of 127 counts on QIDI's image and 114 on `open-valve-oil.2`, where the largest was 421 counts from the median. The 3,000 took 74 s on QIDI's image and 85 s on `open-valve-oil.2`. Another 13,496 readings at rest over six minutes had none spoiled, and drifted from −2.834 to −2.847 mV as the nozzle cooled. Three pushes up read +0.49, +0.67, and +0.76 mV and three pulls down −1.49, −1.78, and −1.94 mV, and the reading returned to rest each time.
+- 4.7 is not done. It needs the toolhead cover off.
 - Accelerometer noise was 1.18, 1.24, and 1.64 on `open-valve-oil.2`, 1.19 to 1.27, 1.25 to 1.28, and 1.64 to 1.72 on the patched image, and 4.76, 5.61, and 7.11 on QIDI's. `mcu_awake` during it was 1.06 on `open-valve-oil.2`.
 
 ## 3. Hardware rehearsal, before the open image is ever written
@@ -76,13 +79,50 @@ Nothing in this group starts before 3.3 to 3.5 have passed on the same printer. 
 Every step here needs the maintainer's OK to move, and to heat where it prints or extrudes.
 
 - [ ] 5.1 Home X and Y, then extrude 100 mm at temperature and compare the length with the baseline. Needs from the maintainer: filament loaded.
-- [ ] 5.2 Arm Z homing with the bed lowered and clear, push the nozzle up by hand, and verify that the move stops at once. Repeat ten times. Needs from the maintainer: someone at the printer with a hand on the power switch.
-- [ ] 5.3 Arm Z homing with the bed lowered and clear, disconnect the load cell's SCLK or DOUT during the move, and verify that the move stops and Klipper reports `WEIGHT sensor error`. Needs from the maintainer: a switch wired into that line, since pulling the connector live could damage the board.
-- [ ] 5.4 Home Z over a soft pad on the plate, then on the plate, and run `PROBE_ACCURACY` with 20 samples. The range is no worse than the baseline, and the Z position is within 0.01 mm of it. Needs from the maintainer: a foam pad.
+- [ ] 5.2 Lower the bed clear of the nozzle, arm one bounded probing move, push the nozzle up by hand, and verify that the move stops at once. Repeat ten times. Not with `G28 Z`, which nothing bounds short of the nozzle. Needs from the maintainer: someone at the printer with a hand on the power switch.
+- [ ] 5.3 Arm the same bounded probing move as in 5.2, disconnect the load cell's SCLK or DOUT during the move, and verify that the move stops and Klipper reports `WEIGHT sensor error`. Needs from the maintainer: a switch wired into that line, since pulling the connector live could damage the board.
+- [ ] 5.4 Probe a soft pad with a bounded move, home Z over it, then home Z on the plate and run `PROBE_ACCURACY` with 20 samples. The range is no worse than the baseline from 3.2. A change in the Z position doesn't show in it, since the same probe sets the zero, so compare the gap at Z 0.2 with a feeler gauge on both images. Needs from the maintainer: a foam pad and a feeler gauge.
 - [ ] 5.5 Run a bed mesh, the resonance calibration, and QIDI's Z offset calibration, and verify each against the baseline. Watch the THR's `mcu_awake` during each.
 - [ ] 5.6 Print a small object, then one print of at least eight hours, and verify the first layer and that the log holds no THR error, retransmit burst, `Timer too close`, or `Rescheduled timer in the past`. Disarm first, so that a power loss can't change the firmware between a print and the next one. Needs from the maintainer: the prints, started while someone is home.
 - [ ] 5.7 Arm, cut the printer's power once during a transfer of the open image, and verify that the next power-on ends in QIDI's image. Only on a printer that passed 3.5. Needs from the maintainer: OK for this step on its own.
 - [ ] 5.8 Put QIDI's image back, then Valve Oil's patched image with `./thr-firmware.sh install`, and start the update timer again. Needs from the maintainer: OK for two flashes.
+
+### Commands for 5.1, 5.2, and 5.4 on a Plus 5
+
+Send one command at a time and wait for each to finish. The nozzle is clean and below 40 °C with every heater off, nothing is on the bed, and nobody uses the screen or the web UI meanwhile. Someone at the printer keeps a hand on the power switch. The printer has to be running Valve Oil's Klipper, since QIDI's doesn't know `SET_HOMED` and `CLEAR_HOMED`. "Gap" is the measured distance from the nozzle to what is under it. A larger Z lowers the bed.
+
+5.1, X and Y only:
+
+1. Check that the gap is at least 20 mm and the toolhead's way is clear.
+2. `G28 X Y` touches Y, X, Y, and X, and backs off 10 mm after each. The bed doesn't move. Klipper then has X at about 315, Y at about 7, and only X and Y homed.
+
+5.2, straight after 5.1:
+
+1. `G90`, `G1 X160 Y60 F6000`, and `M400` bring the nozzle to the front, within reach.
+2. Measure the gap. If it is below 150 mm, send `SET_KINEMATIC_POSITION Z=<gap> SET_HOMED=Z`, `G1 Z150 F600`, and `M400`, which lower the bed to about 150 mm.
+3. Measure again. Go on only with at least 120 mm.
+4. `SET_KINEMATIC_POSITION Z=30 SET_HOMED=Z` tells Klipper the bed is 30 mm away. Probing ends at Z −5, `position_min`, and Klipper refuses any move below it, so from here the bed can rise 35 mm in all, however often it is probed. From 120 mm, 85 mm stay open. The bound holds until Z is homed or set again, so send neither.
+5. `PROBE SAMPLES=1` with nobody touching the nozzle. The bed rises 35 mm in 7 s and stops with `No trigger on probe after full movement`. That error is the pass, and shows the bound. Any earlier stop is a false trigger. Measure that the bed rose 35 mm.
+6. `G1 Z30 F600` and `M400` lower the bed again.
+7. `PROBE SAMPLES=1`, and push the nozzle up once the bed moves, not before, since the zero is taken first. The bed stops and stays there. The console gives the Z it triggered at, and `GET_POSITION` the Z it stopped at. At 5 mm/s they are at most about 0.25 mm apart. Then `G1 Z30 F600` and `M400`.
+8. Repeat step 7 until ten have passed, the last three with `PROBE SAMPLES=1 PROBE_SPEED=8`, the speed of the first homing touch, which allows 0.4 mm. If a push doesn't stop the bed, let go. The move ends by itself with 85 mm open. The test has then failed, and Z isn't homed.
+9. `SET_KINEMATIC_POSITION SET_HOMED=Z CLEAR_HOMED=Z` makes Klipper forget the made-up Z and leaves X and Y as they are. Without `SET_HOMED=Z` it would count X and Y as homed even when they aren't. Check that `toolhead.homed_axes` reads `xy`.
+
+Always give `SAMPLES=1`. The printer's default is two samples, so a plain `PROBE` lowers the bed 3 mm after the first push and rises again by itself, up to ten tries more when the two disagree.
+
+`G28 Z` is not used here. Its first touch may travel 465 mm, and after `No trigger` it tries five more times. One push during it doesn't end it either. The bed drops 5 mm and rises up to 10 mm for a checking touch, and when nothing triggers there, homing starts over and the bed rises to the nozzle. Only pushes on all four touches, with the two checking ones within 0.03 mm, give a false zero in mid-air. The macro then lowers the bed 20 mm, and Klipper has X, Y, and Z homed and Z near 20 with the bed far lower.
+
+After step 4, or a false zero, Klipper takes the bed to be higher than it is. Moves up stop far short of the nozzle, but a move toward Z 310 would drive the bed into its lower end, and a lazy home such as `G28 O` skips Z. So send no park, pause, unload, or print macro until Z is cleared as in step 9. Clearing moves nothing, and `G28 Z` from there is a normal home. `M84` and FIRMWARE_RESTART also clear Z, but turn the Z motors off or lose X and Y.
+
+5.4, once 5.2 has passed:
+
+1. Put a soft pad of at least 60 × 60 mm and 20 mm thick at the middle of the plate, with the gap still about 150 mm. `G90`, `G1 X160 Y160 F6000`, and `M400`.
+2. Measure the gap to the pad. `SET_KINEMATIC_POSITION Z=<gap> SET_HOMED=Z`, `G1 Z60 F600`, and `M400`. Measure and set it again, then `G1 Z30 F600` and `M400`. Measure and set it a last time.
+3. `PROBE SAMPLES=1`, then `G1 Z30 F600` and `M400`, three times. The nozzle stops at the pad, near Z 0. If nothing triggers, it ends 5 mm into the pad.
+4. `SET_KINEMATIC_POSITION SET_HOMED=Z CLEAR_HOMED=Z`, then `G28 Z`. It homes within 10 mm of X 160 Y 160, on the pad, and lowers the bed 20 mm. A soft pad can make the checking touches disagree, which stops homing with a message and turns the motors off. That isn't a failure of the board.
+5. After a completed home, `G1 Z100 F600` and `M400`. Take the pad off. Klipper's zero is now the pad's top, so clear Z again as in step 4, or go straight on when the motors are off.
+6. `G28` lowers the bed 5 mm, homes X and Y, homes Z on the plate, and lowers the bed 20 mm.
+7. `G1 X160 Y160 F6000`, `G1 Z10 F600`, and `PROBE_ACCURACY SAMPLES=20`. Each touch ends at Z −5 at the latest.
 
 ## 6. After the tests
 
