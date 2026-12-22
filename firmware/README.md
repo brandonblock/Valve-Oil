@@ -1,6 +1,6 @@
 # THR firmware
 
-Valve Oil's toolhead board (THR) firmware is `open-valve-oil.2`, built from Klipper's source in [`thr-open/`](thr-open/README.md). Every supported printer gets the same image, on every admitted bootloader. Its SHA-256 is `f0680f70e6788a147383b4ef6c5e16064361d6db4fe003a1603e6f64c6764a29`. What it does differently from QIDI's is in [Toolhead board firmware](../docs/firmware.md#toolhead-board-firmware), and why it is built this way is in its [design](../openspec/changes/open-thr-firmware/design.md).
+Valve Oil's toolhead board (THR) firmware is `open-valve-oil.2`, built from Klipper's source in [`thr-open/`](thr-open/README.md). Every supported printer gets the same image, on every admitted bootloader. Its SHA-256 is `f0680f70e6788a147383b4ef6c5e16064361d6db4fe003a1603e6f64c6764a29`. What it does differently from QIDI's is in [Toolhead board firmware](../docs/firmware.md#toolhead-board-firmware), and why it is built this way is in its [design](../openspec/changes/archive/2026-12-22-open-thr-firmware/design.md).
 
 ## The manifests
 

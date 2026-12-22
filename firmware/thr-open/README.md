@@ -1,6 +1,6 @@
 # Open THR firmware
 
-This builds the toolhead board (THR) firmware from Klipper's source. One image serves every supported printer, with either Valve Oil's Klipper or QIDI's. The design and what is proved are in [`openspec/changes/open-thr-firmware/`](../../openspec/changes/open-thr-firmware/design.md).
+This builds the toolhead board (THR) firmware from Klipper's source. One image serves every supported printer, with either Valve Oil's Klipper or QIDI's. The design and what is proved are in [`openspec/changes/archive/2026-12-22-open-thr-firmware/`](../../openspec/changes/archive/2026-12-22-open-thr-firmware/design.md).
 
 - `klipper.patch` changes Klipper for this board. The base is the commit QIDI's own Klipper is built on.
 - `qidi_thr.c` answers the load cell commands QIDI's Klipper modules send. It is written from the protocol, not from QIDI's code.

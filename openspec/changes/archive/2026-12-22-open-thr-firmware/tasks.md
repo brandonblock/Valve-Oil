@@ -109,7 +109,7 @@ Bootloader `a21a3019…`, QIDI's image `4bcc5dea…` (`02.02.01.09`), `open-valv
 - [x] 3.3 Rehearse the stock round trip with `./thr-firmware.sh restore`, `install`, and `restore` again. Each ends in a verified readback and a ready Klipper. This also puts the boot rescue in place. Take a snapshot while the THR holds QIDI's image, copy it off the printer, and record the bootloader build. That snapshot is the backup for every later step. Needs from the maintainer: OK for three flashes.
 - [x] 3.4 Rehearse armed recovery. Put the patched image back with `./thr-firmware.sh install`, arm with the backup, and turn the printer off and on. Verify that the THR holds QIDI's image by readback, that the events in the recovery directory show the bootloader was held before start, and that the record is gone. Do it three times. Needs from the maintainer: OK for six flashes, and someone at the power switch.
 - [x] 3.5 Rehearse a power cut during the recovery. Repeat 3.4 once and cut power about two seconds after the write starts, then turn the printer on again and verify the same result. Needs from the maintainer: OK for this step on its own, since a board that isn't caught afterwards stays without an application until a later power-on catches it.
-- [ ] 3.6 Optional, when the toolhead cover is off for another reason: read the marking on the THR's microcontroller and photograph the board. Nothing waits for it.
+- 3.6 Not done, and nothing waits for it. When the toolhead cover is off for another reason: read the marking on the THR's microcontroller and photograph the board. Nothing waits for it.
 - 3.7 Dropped by the maintainer's decision, not run. Record the idle temperatures for ten minutes on Valve Oil's patched image.
 
 ## 4. Hardware tests with the open image and no motion
@@ -135,9 +135,9 @@ Every step here needs the maintainer's OK to move, and to heat where it prints o
 - [x] 5.5 Run a bed mesh and the resonance test, and verify each against the patched image.
 - [x] 5.6 Print normally with recovery disarmed, and verify that the log holds no THR error, retransmit burst, or late timer report. One print each on the Plus 5 and the Smart 5, the longest 54.5 min.
 - 5.7 Dropped by the maintainer's decision, not run. Cut the printer's power during a transfer of the open image.
-- [ ] 5.8 Put QIDI's image back, then Valve Oil's patched image with `./thr-firmware.sh install`, and start the update timer again. Needs from the maintainer: OK for two flashes.
+- 5.8 Dropped, since the patched image isn't installed anymore.
 - 5.9 Dropped by the maintainer's decision, not run. Compare the gap at Z 0.2 with a feeler gauge on both images.
-- [ ] 5.10 Run QIDI's Z offset calibration and verify it against the patched image. Not run.
+- 5.10 Dropped. QIDI's Z offset calibration wasn't run on the open image.
 
 ### Commands for 5.1, 5.2, and 5.4 on a Plus 5
 
