@@ -286,7 +286,7 @@ class InstallerCompatibilityTests(unittest.TestCase):
                           if printer.target_firmware.board_version("box") not in built_from}, {"q2", "q2c"})
         q2 = next(printer for printer in self.manifest.printers if printer.id == "q2")
         self.assertEqual([board_manifest_path(REPO_ROOT, q2, board) for board in ("thr", "mcu", "box")],
-                         ["firmware/max4-thr-valve-oil-v2.json", None, "firmware/max4-box-valve-oil-v5.json"])
+                         ["firmware/thr-02.02.01.08.json", None, "firmware/max4-box-valve-oil-v5.json"])
         q2_firmware = q2.target_firmware.version
         plus5 = next(printer for printer in self.manifest.printers if printer.target_firmware.board_version("closed_loop") is None)
         changes = {

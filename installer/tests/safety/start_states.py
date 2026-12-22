@@ -303,7 +303,7 @@ def _add(tar, name: str, data: bytes, *, mode: int = 0o644) -> None:
 RELEASE_FILES = ("installer/package.yaml", "installer/supported_upgrade_sources.yaml",
                  "installer/runtime/bundle_swap.py", "installer/runtime/bootstrap.py", "installer/stock",
                  "installer/klipper/macros", "installer/klipper/printers",
-                 "firmware/max4-thr-valve-oil-v2.json", "firmware/smart5-thr-valve-oil-v2.json",
+                 "firmware/thr-02.02.01.08.json", "firmware/thr-02.02.01.09.json",
                  "firmware/max4-box-valve-oil-v5.json", "firmware/max4-mcu-valve-oil-v1.json")
 RELEASE_SCRIPTS = {"install.sh": "installer/release/install.sh", "auto-update.sh": "installer/release/auto-update.sh",
                    "restore.sh": "installer/release/restore.sh"}

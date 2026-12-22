@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Build Valve Oil's board firmware from QIDI's pinned Max 4 release and check it, without a printer.
+"""Check Valve Oil's board firmware against QIDI's pinned Max 4 release, without a printer.
 
-Downloads the release the THR manifest pins, kept between runs in the cache scripts/vo_cache.py names, builds the
-THR package, checks it and its transfer safety, checks the Box and mainboard patches against the stock images the
-release holds, checks each Box image a printer's package carries in place of the stock image (read from that package's
-restore set), and builds the THR package again to check the build is reproducible. Needs firmware/check-
-requirements.txt.
+Downloads the release the THR manifest pins, kept between runs in the cache scripts/vo_cache.py names, checks the THR
+image the bundle carries and its transfer safety, checks the Box and mainboard patches against the stock images the
+release holds, and checks each Box image a printer's package carries in place of the stock image (read from that
+package's restore set). scripts/build_open_thr_firmware.py builds the THR image from source, which needs Docker. Needs
+firmware/check-requirements.txt.
 """
 from __future__ import annotations
 
-import filecmp
 import hashlib
 import json
 import shutil
@@ -25,10 +24,8 @@ sys.path.insert(0, str(REPO_ROOT))
 from scripts.vo_cache import cache_dir  # noqa: E402
 
 BUILD = REPO_ROOT / "build"
-THR_MANIFEST = REPO_ROOT / "firmware/max4-thr-valve-oil-v2.json"
+THR_MANIFEST = REPO_ROOT / "firmware/thr-02.02.01.08.json"
 CACHE = cache_dir("qidi")
-PATCHED = REPO_ROOT / "dist/max4-thr-valve-oil-v2"
-REPEAT = BUILD / "thr-repeat"
 
 
 def run(*args: str | Path) -> None:
@@ -62,12 +59,16 @@ def carried_image(sha256: str) -> bytes:
     return fetch_restore_image(load_manifest(REPO_ROOT / "installer/package.yaml"), sha256, CACHE)
 
 
-def same_tree(left: Path, right: Path) -> bool:
-    compare = filecmp.dircmp(left, right)
-    if compare.left_only or compare.right_only or compare.funny_files:
-        return False
-    _, mismatch, errors = filecmp.cmpfiles(left, right, compare.common_files, shallow=False)
-    return not mismatch and not errors and all(same_tree(left / d, right / d) for d in compare.common_dirs)
+def thr_image() -> Path:
+    """The THR image the bundle carries, once it is the one every THR manifest pins."""
+    from scripts.build_open_thr_firmware import pinned_image
+
+    pinned = pinned_image()
+    path = REPO_ROOT / "firmware/thr-open" / f"{pinned['version']}.bin"
+    data = path.read_bytes()
+    if (hashlib.sha256(data).hexdigest(), len(data)) != (pinned["sha256"], pinned["size"]):
+        raise SystemExit(f"{path} isn't the image the THR manifests pin")
+    return path
 
 
 def main() -> int:
@@ -81,22 +82,20 @@ def main() -> int:
     manifest = json.loads(THR_MANIFEST.read_text())
     archive = stock_archive(manifest)
     BUILD.mkdir(exist_ok=True)
-    for folder in (PATCHED, REPEAT):
-        shutil.rmtree(folder, ignore_errors=True)
-
-    run("scripts/build_thr_firmware.py", "--stock-archive", archive, "--output-dir", PATCHED)
-    run("scripts/check_thr_firmware.py", "--stock-archive", archive, "--patched-dir", PATCHED)
 
     with zipfile.ZipFile(archive) as release:
         stock_thr = BUILD / "stock-thr.bin"
         stock_thr.write_bytes(release.read(manifest["thr"]["member"]))
+        for kept in manifest["thr"]["original_bytes"]:
+            original = bytes.fromhex(kept["bytes"])
+            if stock_thr.read_bytes()[kept["offset"]:][:len(original)] != original:
+                raise SystemExit(f"{THR_MANIFEST.name} keeps bytes at {kept['offset']:#x} that QIDI's image doesn't have")
         # QIDI's Max 4 release holds the Box and mainboard images too; each manifest names its own by hash.
         images = {hashlib.sha256(release.read(name)).hexdigest(): release.read(name)
                   for name in release.namelist() if name.endswith(".bin")}
-    patched_thr = sorted(PATCHED.glob("*.bin"))
-    if len(patched_thr) != 1:
-        raise SystemExit(f"Expected one THR image in {PATCHED}, found {len(patched_thr)}")
-    run("scripts/check_thr_flashing.py", "--stock-image", stock_thr, "--patched-image", patched_thr[0])
+    open_thr = thr_image()
+    run("scripts/check_open_thr_firmware.py", "--image", open_thr, "--stock-archive", archive)
+    run("scripts/check_thr_flashing.py", "--stock-image", stock_thr, "--patched-image", open_thr)
 
     for board, path in (("box", "firmware/max4-box-valve-oil-v5.json"), ("mcu", "firmware/max4-mcu-valve-oil-v1.json")):
         board_manifest = json.loads((REPO_ROOT / path).read_text())
@@ -108,9 +107,6 @@ def main() -> int:
             carried[-1].write_bytes(carried_image(entry["sha256"]))
         run(f"scripts/check_{board}_firmware.py", "--stock-image", image, *carried)
 
-    run("scripts/build_thr_firmware.py", "--stock-archive", archive, "--output-dir", REPEAT)
-    if not same_tree(PATCHED, REPEAT):
-        raise SystemExit(f"Building the THR package twice gave different files ({PATCHED} and {REPEAT})")
     print("Firmware checks passed.")
     return 0
 

@@ -93,7 +93,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/valve-oil/qidi
-          key: stock-max4-${{ hashFiles('firmware/max4-thr-valve-oil-v2.json') }}
+          key: stock-max4-${{ hashFiles('firmware/thr-02.02.01.08.json') }}
       # The printers' Python 3.9 compiles the bundle's runtime (scripts/build_installer_bundle.py, VO_PYC_PYTHON).
       # setup-python has no 3.9 for the runner image, so uv installs a standalone build of it.
       - if: steps.plan.outputs.bundle == 'true'

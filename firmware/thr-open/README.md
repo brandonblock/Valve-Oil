@@ -1,13 +1,11 @@
-# Open THR firmware prototype
+# Open THR firmware
 
-**Don't flash this. It has only run on one Plus 5 and one Smart 5, and Valve Oil's installer doesn't bundle, offer, or accept it.** The THR firmware Valve Oil installs is QIDI's image with the fixes in [`firmware/README.md`](../README.md).
-
-This builds a toolhead board (THR) firmware from Klipper's source instead of patching QIDI's image. One image is meant for every supported printer, with either Valve Oil's Klipper or QIDI's. The design, what is proved, and the hardware test plan are in [`openspec/changes/open-thr-firmware/`](../../openspec/changes/open-thr-firmware/design.md).
+This builds the toolhead board (THR) firmware from Klipper's source. One image serves every supported printer, with either Valve Oil's Klipper or QIDI's. The design and what is proved are in [`openspec/changes/open-thr-firmware/`](../../openspec/changes/open-thr-firmware/design.md).
 
 - `klipper.patch` changes Klipper for this board. The base is the commit QIDI's own Klipper is built on.
 - `qidi_thr.c` answers the load cell commands QIDI's Klipper modules send. It is written from the protocol, not from QIDI's code.
 - `thr.config` is Klipper's build configuration.
-- `stock-02.02.01.08.json` and `stock-02.02.01.09.json` are the transfer tool's manifests for the image, one for each QIDI image a printer goes back to. The second is the Smart 5's.
+- `open-valve-oil.2.bin` is the image. The release bundle carries it with the sources above, and the [THR manifests](../README.md#the-manifests) pin it.
 
 ## Build and check
 
@@ -17,9 +15,9 @@ The build needs Docker. The output directory must not exist.
 python3 scripts/build_open_thr_firmware.py --output-dir dist/thr-open
 ```
 
-It fails when the image isn't the one whose checksum it records. After changing a source here, update the image's size and checksum in both manifests, and its version when a printer has run the old one.
+It fails when the image isn't the one whose checksum it records. After changing a source here, give the image the next version in both manifests with its size and checksum, list the old one as `superseded`, and commit the new image in place of the old one.
 
-The check needs the virtual environment and QIDI's Max 4 release from [`firmware/README.md`](../README.md#verify-the-package).
+The check needs the virtual environment from [`firmware/README.md`](../README.md#check-it) and [QIDI's Max 4 release](https://github.com/thelegendtubaguy/Qidi-Max4-Defaults/releases/tag/qidi-max4-firmware-01.01.07.01-0cc97445e77295116adaa665ff463e77608d4929520bd7cd46e732fbb0a6ecf2).
 
 ```bash
 .venv-thr/bin/python scripts/check_open_thr_firmware.py \
@@ -27,10 +25,8 @@ The check needs the virtual environment and QIDI's Max 4 release from [`firmware
   --stock-archive QD_MAX4_01.01.07.01_20261016_Release.zip
 ```
 
-It runs this image and QIDI's in emulation and compares them. CI doesn't build or check the prototype.
+It runs this image and QIDI's in emulation and compares them. CI runs it on the committed image and doesn't build one.
 
-## The way back
+## Transfers and recovery
 
-The transfer tool writes this image only while recovery is armed, which makes the next power-on put QIDI's image back whatever the THR holds. [Armed recovery](../FLASHING.md#armed-recovery) says how that works and what it can't do. Test only in the order of the [hardware test plan](../../openspec/changes/open-thr-firmware/tasks.md).
-
-`scripts/check_thr_flashing.py` and `scripts/check_thr_recovery.py` check transfers and recovery with this image. Give them the manifest above that matches the stock image, `--stock-image`, `--patched-image dist/thr-open/klipper.bin`, and a captured `--bootloader-backup`.
+`scripts/check_thr_flashing.py` and `scripts/check_thr_recovery.py` check transfers and recovery with this image. Give them the manifest for the stock image, `--stock-image`, `--patched-image firmware/thr-open/open-valve-oil.2.bin`, and a captured `--bootloader-backup`. CI has no captured bootloaders, so run both here after a change to the transfer tool.

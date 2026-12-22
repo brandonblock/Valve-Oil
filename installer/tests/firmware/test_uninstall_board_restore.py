@@ -25,7 +25,7 @@ def manifest(name):
     return json.loads((REPO_ROOT / "firmware" / name).read_text())
 
 
-THR = manifest("max4-thr-valve-oil-v2.json")["thr"]
+THR = manifest("thr-02.02.01.08.json")["thr"]
 MCU = manifest("max4-mcu-valve-oil-v1.json")["mcu"]
 BOX = manifest("max4-box-valve-oil-v5.json")["box"]
 
@@ -89,7 +89,7 @@ class UninstallBoardRestoreTests(unittest.TestCase):
         for firmware, expected in ((MAX4, [("thr", "restore", True)]), (SMART5, [])):
             with self.subTest(firmware=firmware):
                 self.calls.clear()
-                stock = manifest("smart5-thr-valve-oil-v2.json")["thr"]["stock_version"] if firmware == SMART5 \
+                stock = manifest("thr-02.02.01.09.json")["thr"]["stock_version"] if firmware == SMART5 \
                     else THR["stock_version"]
                 paths, reporter, urlopen = self.printer(firmware, versions={
                     "mcu THR": stock, "mcu": MCU["stock_version"], "mcu mcu_box1": BOX["stock_version"],

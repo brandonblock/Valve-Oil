@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Check the open toolhead board (THR) firmware prototype against QIDI's THR image, without a board.
+"""Check the open toolhead board (THR) firmware against QIDI's THR image, without a board.
 
 Compares the two data dictionaries, then runs both images from their reset vectors on an emulated STM32F103 and talks
 to them over the emulated serial port as Klipper does. A modelled CS1237 is wired to the load cell pins, and can answer
-late, answer nonsense, stop answering, or never answer. Give it the images scripts/build_open_thr_firmware.py and
-scripts/build_thr_firmware.py's stock archive hold. Needs firmware/check-requirements.txt.
+late, answer nonsense, stop answering, or never answer. Give it the open image and the QIDI release the THR manifest
+pins. Needs firmware/check-requirements.txt.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "klipper/klippy"))
 
 import msgproto  # noqa: E402  (Klipper's own message protocol)
 
-STOCK_MANIFEST = ROOT / "firmware/max4-thr-valve-oil-v2.json"
+STOCK_MANIFEST = ROOT / "firmware/thr-02.02.01.08.json"
 APP_BASE, FLASH_END, RAM_BASE = 0x08008000, 0x08020000, 0x20000000
 CLOCK = 72_000_000
 MS = CLOCK // 1000
@@ -36,7 +36,7 @@ RETURN = 0x0801FFF0
 REASON_HIT, REASON_ERROR, REASON_TIMEOUT = 1, 5, 4  # What QIDI's host module sends
 ZERO_COUNTS, HIT_COUNTS = -939_000, -939_000 + 40_000  # 80 microvolts is 34,360 counts
 QIDI_CONFIG = 0x3C  # 1280 readings a second, gain 128, channel A
-# Stock commands the prototype doesn't have, with why no printer needs them (design.md of the change has the full list).
+# Stock commands the open image doesn't have, with why no printer needs them (design.md of the change has the full list).
 LEFT_OUT = {
     "config_hx711", "query_hx711", "query_hx711_read", "query_hx711_zero", "query_hx711_home_state", "hx711_setup_home",
     "config_static_out", "queue_static_out",
@@ -926,7 +926,8 @@ class Checks:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", required=True, type=Path, help="klipper.bin from scripts/build_open_thr_firmware.py")
+    parser.add_argument("--image", required=True, type=Path,
+                        help="firmware/thr-open/<version>.bin, or klipper.bin from scripts/build_open_thr_firmware.py")
     parser.add_argument("--stock-archive", required=True, type=Path, help="QIDI's Max 4 release that the THR manifest pins")
     parser.add_argument("--bootloader-backup", action="append", default=[], type=Path,
                         help="a THR's captured 32 KiB bootloader.bin, to start both images with (repeatable)")
