@@ -142,15 +142,15 @@ impl Session {
 
     /// The kept output to replay to a page, from the first full line when the start was dropped.
     pub fn replay(inner: &Inner) -> Vec<u8> {
-        let skip = if inner.truncated {
-            match inner.output.iter().position(|&byte| byte == b'\n') {
-                Some(newline) => newline + 1,
+        let (front, back) = inner.output.as_slices();
+        let mut replay = [front, back].concat();
+        if inner.truncated {
+            match replay.iter().position(|&byte| byte == b'\n') {
+                Some(newline) => replay.drain(..=newline),
                 None => return Vec::new(),
-            }
-        } else {
-            0
-        };
-        inner.output.range(skip..).copied().collect()
+            };
+        }
+        replay
     }
 
     /// Type into the shell.
@@ -181,12 +181,24 @@ impl Session {
 impl Inner {
     /// Add output to what is kept, dropping as much from the front as goes past [`KEPT_OUTPUT`].
     fn keep(&mut self, data: &[u8]) {
-        self.output.extend(data);
-        if self.output.len() > KEPT_OUTPUT {
-            let extra = self.output.len() - KEPT_OUTPUT;
+        let data = if data.len() > KEPT_OUTPUT {
+            self.truncated = true;
+            &data[data.len() - KEPT_OUTPUT..]
+        } else {
+            data
+        };
+        let extra = (self.output.len() + data.len()).saturating_sub(KEPT_OUTPUT);
+        if extra > 0 {
             self.output.drain(..extra);
             self.truncated = true;
         }
+        // Room grows by doubling, as it would by itself, but never past what is kept: the bytes go round all of it.
+        let length = self.output.len() + data.len();
+        if length > self.output.capacity() {
+            let room = (2 * self.output.capacity()).clamp(length, KEPT_OUTPUT);
+            self.output.reserve_exact(room - self.output.len());
+        }
+        self.output.extend(data);
     }
 }
 
@@ -278,6 +290,7 @@ mod tests {
         all.extend_from_slice(b"x\nlast");
         assert!(kept.truncated);
         assert_eq!(kept.output.len(), KEPT_OUTPUT);
+        assert_eq!(kept.output.capacity(), KEPT_OUTPUT);
         assert!(kept.output.iter().eq(all[all.len() - KEPT_OUTPUT..].iter()));
         let replay = Session::replay(&kept);
         let newline = all[all.len() - KEPT_OUTPUT..]

@@ -129,7 +129,7 @@ def classify_install_section_delete(
         current_value = SECTION_DELETED
     else:
         current_hash = klipper_cfg.normalized_section_sha256(current)
-        if current_hash == variant.expected_normalized_sha256:
+        if current_hash == variant.expected_normalized_sha256 or patch.even_if_edited:
             classification = INSTALL_APPLIED
         else:
             classification = USER_MODIFIED

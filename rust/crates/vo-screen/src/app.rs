@@ -60,7 +60,8 @@ const NARROW_AFTER: Duration = Duration::from_secs(1);
 /// Frame step for the RGB effect previews while Control → Lights is open between prints.
 const LIGHT_PREVIEW_STEP: Duration = Duration::from_millis(75);
 /// The least time between frames a finger's drag draws: the panel shows at most 60 frames a second, and the
-/// touchscreen reports a moving finger more often than that.
+/// touchscreen reports a moving finger more often than that. A panel that tells when it refreshes sets the time itself
+/// ([`App::wait_drag`]).
 const DRAG_EVERY: Duration = Duration::from_millis(16);
 /// How long a file whose metadata Moonraker refused waits before it's asked for again, unless Moonraker says the file
 /// changed first.
@@ -390,6 +391,7 @@ impl App {
         loop {
             self.draw_if_due(Instant::now());
             self.touched = false;
+            self.wait_drag();
             let wake = self.wake_at();
             match rx.recv_timeout(wake.saturating_duration_since(Instant::now())) {
                 Ok(event) => {
@@ -763,6 +765,16 @@ impl App {
         self.gestured(g);
     }
 
+    /// With a drag waiting for its frame, waits for the panel's refresh and makes the drag due then, so each refresh
+    /// shows one frame, drawn from its start, with the finger where it was last. A frame that took longer than
+    /// DRAG_EVERY is followed at once by the next.
+    fn wait_drag(&mut self) {
+        let waiting = self.drag.is_some() && self.drag_at.is_some_and(|at| Instant::now() < at);
+        if waiting && self.panel.wait_refresh() {
+            self.drag_at = Some(Instant::now());
+        }
+    }
+
     /// Shows the drag waiting, if any, unless one was shown less than DRAG_EVERY before `now`.
     fn drag_now(&mut self, now: Instant) {
         if self.drag_at.is_some_and(|at| now < at) {
@@ -984,6 +996,14 @@ impl App {
             Action::ProbeNotice(a) => self.probe_notice_act(a),
             Action::BlankTag(a) => self.blank_tag_act(a),
             Action::PowerLoss(a) => self.power_loss_act(a),
+            // As VO UI's `attempt`: a refusal shows as a toast.
+            Action::Schedule(a) => self.send(Call::gcode(
+                match a {
+                    crate::screens::home::ScheduleAct::Cancel => commands::PRINT_SCHEDULE_CANCEL,
+                    crate::screens::home::ScheduleAct::Dismiss => commands::PRINT_SCHEDULE_DISMISS,
+                }
+                .into(),
+            )),
         }
         self.spool_page_left();
     }
@@ -2258,6 +2278,52 @@ mod tests {
         app.gesture(Gesture::Drag { from, to: (400.0, 260.0) });
         app.gesture(Gesture::Release);
         assert_eq!(app.view.files.scroll, 40.0);
+    }
+
+    /// A panel that tells when it refreshes, and how often it was asked.
+    struct Refreshing(std::rc::Rc<std::cell::Cell<u32>>);
+
+    impl Panel for Refreshing {
+        fn write(&mut self, _region: crate::gfx::geom::IRect, _bgra: &[u8]) {}
+
+        fn wait_refresh(&mut self) -> bool {
+            self.0.set(self.0.get() + 1);
+            true
+        }
+    }
+
+    #[test]
+    fn a_drag_waiting_shows_at_the_panels_next_refresh() {
+        let mut app = app();
+        (app.state, app.view) = crate::fixture::load(Path::new("tests/fixtures/files-grid.json")).unwrap();
+        let waits = std::rc::Rc::new(std::cell::Cell::new(0));
+        app.panel = Box::new(Refreshing(waits.clone()));
+        let from = (400.0, 300.0);
+        app.gesture(Gesture::Press(from.0, from.1));
+        app.wait_drag();
+        app.gesture(Gesture::Drag { from, to: (400.0, 290.0) });
+        app.wait_drag();
+        assert_eq!(waits.get(), 0, "a drag's first frame doesn't wait");
+        // The time of the last frame is far enough ahead that only the refresh can make the next one due.
+        app.timers(Instant::now() + Duration::from_secs(60));
+        assert_eq!(app.view.files.scroll, 10.0);
+        app.wait_drag();
+        assert_eq!(waits.get(), 0, "nothing waits to be shown");
+        app.gesture(Gesture::Drag { from, to: (400.0, 280.0) });
+        app.wait_drag();
+        assert_eq!(waits.get(), 1);
+        // What the finger did during the wait counts.
+        app.gesture(Gesture::Drag { from, to: (400.0, 270.0) });
+        app.timers(Instant::now());
+        assert_eq!(app.view.files.scroll, 30.0);
+        // A panel that can't tell leaves the drag to its time.
+        app.panel = Box::new(MemoryPanel::new(800, 480));
+        app.timers(Instant::now() + Duration::from_secs(60));
+        app.gesture(Gesture::Drag { from, to: (400.0, 260.0) });
+        app.drag_at = Some(Instant::now() + Duration::from_secs(60));
+        app.wait_drag();
+        app.timers(Instant::now());
+        assert_eq!(app.view.files.scroll, 30.0);
     }
 
     fn offered(app: &App, action: BoxAction) -> Option<Rect> {

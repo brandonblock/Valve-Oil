@@ -373,6 +373,9 @@ def _patch_target_issues(
             continue
         seen.add(target)
         path = paths.printer_data_root / entry.file
+        # A section deleted whatever it holds may be missing, edited, or there twice, and its file may be gone.
+        if getattr(entry, "even_if_edited", False):
+            continue
         if not path.exists():
             issues.append(
                 PatchTargetIssue(

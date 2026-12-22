@@ -282,6 +282,7 @@ fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
             format!("Nyomtatva {}", format::ago(item.end_time, s.now, s.language()))
         }
         crate::data::i18n::Language::English => format!("Printed {}", format::ago(item.end_time, s.now, s.language())),
+        crate::data::i18n::Language::French => format!("Imprimé {}", format::ago(item.end_time, s.now, s.language())),
         crate::data::i18n::Language::Russian => {
             format!("Напечатано {}", format::ago(item.end_time, s.now, s.language()))
         }
@@ -324,6 +325,7 @@ fn gallery<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
     let count = match s.language() {
         crate::data::i18n::Language::Hungarian => format!("{} / {}", (slide % items.len() as u64) + 1, items.len()),
         crate::data::i18n::Language::English => format!("{} of {}", (slide % items.len() as u64) + 1, items.len()),
+        crate::data::i18n::Language::French => format!("{} sur {}", (slide % items.len() as u64) + 1, items.len()),
         crate::data::i18n::Language::Russian => format!("{} из {}", (slide % items.len() as u64) + 1, items.len()),
         crate::data::i18n::Language::Chinese => format!("{} / {}", (slide % items.len() as u64) + 1, items.len()),
         crate::data::i18n::Language::Japanese => format!("{} / {}", (slide % items.len() as u64) + 1, items.len()),
@@ -527,6 +529,7 @@ fn stats<A: Clone + PartialEq>(ui: &mut Ui<A>, s: &State) {
         head = match language {
             crate::data::i18n::Language::Hungarian => format!("{head} · {} óta", saver::month_year(since, language)),
             crate::data::i18n::Language::English => format!("{head} · since {}", saver::month_year(since, language)),
+            crate::data::i18n::Language::French => format!("{head} · depuis {}", saver::month_year(since, language)),
             crate::data::i18n::Language::Russian => format!("{head} · с {}", saver::month_year(since, language)),
             crate::data::i18n::Language::Chinese => format!("{head} · 自 {}", saver::month_year(since, language)),
             crate::data::i18n::Language::Japanese => format!("{head} · {} から", saver::month_year(since, language)),

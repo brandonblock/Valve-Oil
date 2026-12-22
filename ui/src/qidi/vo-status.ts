@@ -67,6 +67,12 @@ export interface VoStatusBlocker {
   message: string;
 }
 
+/** A release's What's Changed lines from its GitHub release, as the update check read them. */
+export interface VoReleaseNotes {
+  version: string;
+  changes: { title: string; url: string | null }[];
+}
+
 export interface VoStatusPending {
   kind: VoPendingKind;
   /** The release, the QIDI firmware, or the board image it would install. */
@@ -79,6 +85,10 @@ export interface VoStatusPending {
   reinstall: boolean;
   /** A release from the other update feed than the installed build's, as after experimental updates were turned on or off; version can be the installed release's. */
   source_change: boolean;
+  /** For a newer release: each release after the installed one up to it, newest first; empty when not known. */
+  notes: VoReleaseNotes[];
+  /** GitHub's page of every change, when the notes stop short of the installed release. */
+  notes_url: string | null;
   /** Empty when automatic updates are off, or when it can run at the next check. */
   blocked_by: VoStatusBlocker[];
 }
@@ -232,6 +242,8 @@ export interface VoStatus {
     scheduled: boolean | null;
     /** null from a service without update windows. */
     window: VoStatusUpdateWindow | null;
+    /** How often, in hours, the update check asks GitHub for a new release (VO_CHECK_HOURS); null from a service without the choice. */
+    check_hours: VoCheckHours | null;
   };
   check: {
     at: string | null;
@@ -486,6 +498,28 @@ export const VO_SCREEN_RETRY_BLOCKERS: readonly string[] = [
   'installer_missing'
 ]
 
+/** How often the update check may ask GitHub for a new release, in hours: every hour, 6 hours, 12 hours, a day, a week, or 30 days. */
+export const VO_CHECK_HOURS = [1, 6, 12, 24, 168, 720] as const
+export type VoCheckHours = (typeof VO_CHECK_HOURS)[number]
+
+const checkHours = (value: unknown): VoCheckHours | null =>
+  VO_CHECK_HOURS.find(hours => hours === value) ?? null
+
+/** A page on GitHub, the only links the notes carry. */
+const githubPage = (value: unknown): string | null => {
+  const url = optionalText(value)
+  return url?.startsWith('https://github.com/') ? url : null
+}
+
+const parseNotes = (value: unknown): VoReleaseNotes[] => records(value).flatMap(note => {
+  const version = optionalText(note.version)
+  const changes = records(note.changes).flatMap(change => {
+    const title = optionalText(change.title)
+    return title == null ? [] : [{ title, url: githubPage(change.url) }]
+  })
+  return version == null || changes.length === 0 ? [] : [{ version, changes }]
+})
+
 /** The blocker a waiting item carries while automatic updates wait for the update window. */
 export const VO_OUTSIDE_WINDOW = 'outside_window'
 
@@ -644,6 +678,8 @@ const parsePending = (value: Record<string, unknown>): VoStatusPending | null =>
     board: optionalText(value.board),
     reinstall: value.kind === 'release' && value.reinstall === true,
     source_change: value.kind === 'release' && value.source_change === true,
+    notes: value.kind === 'release' ? parseNotes(value.notes) : [],
+    notes_url: value.kind === 'release' ? githubPage(value.notes_url) : null,
     blocked_by: parseBlockers(value.blocked_by)
   }
 }
@@ -820,7 +856,8 @@ export const parseVoStatus = (value: unknown): VoStatus | null => {
       available_build: optionalText(autoUpdate.available_build),
       source_checked: optionalBoolean(autoUpdate.source_checked),
       scheduled: optionalBoolean(autoUpdate.scheduled),
-      window: parseUpdateWindow(autoUpdate)
+      window: parseUpdateWindow(autoUpdate),
+      check_hours: checkHours(autoUpdate.check_hours)
     },
     check: {
       at: optionalText(check.at),

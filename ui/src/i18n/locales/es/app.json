@@ -159,7 +159,15 @@
     "mesh_load": "Cargar {{name}}",
     "mesh_missing": "Cargar {{name}} (no guardada)",
     "polar_cooler": "Enfriador polar",
-    "drying": "El filamento se está secando en la cama. Detén el secado para imprimir."
+    "drying": "El filamento se está secando en la cama. Detén el secado para imprimir.",
+    "start_when": "Inicio",
+    "now": "Ahora",
+    "later": "Más tarde",
+    "date": "Fecha",
+    "time": "Hora",
+    "schedule": "Programar",
+    "replaces": "Reemplaza {{file}}, programado para el {{time}}.",
+    "scheduled": "{{file}} empezará el {{time}}."
   },
   "upload": {
     "progress": "Subiendo {{pct}}%",

@@ -8,6 +8,7 @@ pub enum Language {
     Hungarian,
     Chinese,
     Japanese,
+    French,
 }
 
 impl Language {
@@ -17,6 +18,7 @@ impl Language {
             Language::Hungarian => hungarian(english),
             Language::Chinese => super::i18n_zh::chinese(english),
             Language::Japanese => super::i18n_ja::japanese(english),
+            Language::French => super::i18n_fr::french(english),
             Language::Russian => russian,
         }
     }
@@ -27,6 +29,7 @@ impl Language {
             Language::Hungarian => "hu",
             Language::Chinese => "zh",
             Language::Japanese => "ja",
+            Language::French => "fr",
             Language::Russian => "ru",
         }
     }
@@ -38,6 +41,7 @@ impl Language {
             Language::Hungarian => "Magyar",
             Language::Chinese => "简体中文",
             Language::Japanese => "日本語",
+            Language::French => "Français",
             Language::Russian => "Русский",
         }
     }
@@ -47,6 +51,7 @@ impl Language {
             Some("hu") => Language::Hungarian,
             Some("zh") => Language::Chinese,
             Some("ja") => Language::Japanese,
+            Some("fr") => Language::French,
             Some("ru") => Language::Russian,
             _ => Language::English,
         }
@@ -58,6 +63,7 @@ impl Language {
 pub fn estop(language: Language) -> &'static str {
     match language {
         Language::Hungarian => "Vészstop",
+        Language::French => "Arrêt",
         _ => text(language, "Stop"),
     }
 }
@@ -82,6 +88,9 @@ pub fn text(language: Language, source: &str) -> &str {
     }
     if language == Language::Japanese {
         return super::i18n_ja::japanese(source);
+    }
+    if language == Language::French {
+        return super::i18n_fr::french(source);
     }
     if language != Language::Russian {
         return source;
@@ -219,6 +228,8 @@ pub fn text(language: Language, source: &str) -> &str {
         "Runs Z tilt adjust, then probes beside each screw and shows how far to turn it." => "Выравнивает наклон Z, затем измеряет у каждого винта и показывает, насколько его повернуть.",
         "Checking bed screws…" => "Проверка винтов стола…",
         "Z tilt adjust" => "Выравнивание наклона Z",
+        "Z tilt deviation" => "Отклонение наклона Z",
+        "Tolerance" => "Допуск",
         "Probing screws" => "Измерение винтов",
         "The connection was lost before the check finished." => "Связь прервалась до окончания проверки.",
         "Check stopped" => "Проверка остановлена",
@@ -294,6 +305,8 @@ pub fn text(language: Language, source: &str) -> &str {
         "Automatic updates" => "Автообновления",
         "Experimental updates" => "Экспериментальные обновления",
         "Check now" => "Проверить сейчас",
+        "What's changed" => "Что изменилось",
+        "More changes are on GitHub." => "Остальные изменения — на GitHub.",
         "Uninstall Valve Oil" => "Удалить Valve Oil",
         "Time zone" => "Часовой пояс",
         "From time zone" => "По часовому поясу",
@@ -442,7 +455,7 @@ pub fn text(language: Language, source: &str) -> &str {
         "Case light" => "Подсветка камеры",
         "Turn off when screen sleeps" => "Выключать при засыпании экрана",
         "Turn off case light on sleep" => "Выключать подсветку во сне",
-        "Check for updates" => "Проверить обновления",
+        "Check for updates" => "Проверять обновления",
         "Update now" => "Обновить сейчас",
         "Installing" => "Установка",
         "Uninstall" => "Удалить",
@@ -857,6 +870,13 @@ pub fn text(language: Language, source: &str) -> &str {
         "123" => "123",
         "−" => "−",
         "+" => "+",
+        "Now" => "Сейчас",
+        "Later" => "Позже",
+        "Date" => "Дата",
+        "Schedule" => "Запланировать",
+        "Scheduled print" => "Запланированная печать",
+        "Cancel schedule" => "Отменить запуск",
+        "OK" => "OK",
         _ => source,
     }
 }
@@ -1027,6 +1047,14 @@ fn hungarian(source: &str) -> &str {
         "Automatic updates" => "Automatikus frissítések",
         "Experimental updates" => "Kísérleti frissítések",
         "Check now" => "Ellenőrzés",
+        "Every hour" => "Óránként",
+        "Every 6 hours" => "6 óránként",
+        "Every 12 hours" => "12 óránként",
+        "Once a day" => "Naponta",
+        "Once a week" => "Hetente",
+        "Once a month" => "Havonta",
+        "What's changed" => "Változások",
+        "More changes are on GitHub." => "További változások a GitHubon.",
         "Uninstall Valve Oil" => "Valve Oil eltávolítása",
         "Time zone" => "Időzóna",
         "From time zone" => "Időzóna szerint",
@@ -1177,7 +1205,7 @@ fn hungarian(source: &str) -> &str {
         "Case light" => "Kamrafény",
         "Turn off when screen sleeps" => "Kijelzővel együtt kikapcsol",
         "Turn off case light on sleep" => "Alváskor kamrafény ki",
-        "Check for updates" => "Frissítés keresése",
+        "Check for updates" => "Frissítések keresése",
         "Update now" => "Frissítés most",
         "Installing" => "Telepítés",
         "Uninstall" => "Eltávolítás",
@@ -1607,6 +1635,8 @@ fn hungarian(source: &str) -> &str {
         "Runs Z tilt adjust, then probes beside each screw and shows how far to turn it." => "Beállítja a Z-dőlést, majd minden csavar mellett mér, és megmutatja, mennyit kell rajta fordítani.",
         "Checking bed screws…" => "Asztalcsavarok ellenőrzése…",
         "Z tilt adjust" => "Z-dőlés beállítása",
+        "Z tilt deviation" => "Z-dőlés eltérése",
+        "Tolerance" => "Tűrés",
         "Probing screws" => "Csavarok mérése",
         "The connection was lost before the check finished." => "A kapcsolat megszakadt, mielőtt az ellenőrzés véget ért.",
         "Check stopped" => "Az ellenőrzés leállt",
@@ -1619,6 +1649,15 @@ fn hungarian(source: &str) -> &str {
         "Max deviation" => "Max. eltérés",
         "fine adjustment" => "finomállítás",
         "of" => "/",
+        "Now" => "Most",
+        "Later" => "Később",
+        "Date" => "Dátum",
+        "Schedule" => "Ütemezés",
+        "Scheduled print" => "Ütemezett nyomtatás",
+        "Cancel schedule" => "Ütemezés törlése",
+        "Another print started first." => "Előbb egy másik nyomtatás indult el.",
+        "The printer was off or Klipper was stopped at that time." => "A gép ki volt kapcsolva, vagy a Klipper le volt állítva ekkor.",
+        "OK" => "OK",
         _ => source,
     }
 }

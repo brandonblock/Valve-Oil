@@ -27,7 +27,7 @@ static NEXT_CHECK: Mutex<Cached<Option<String>>> = Mutex::new(Cached {
 });
 /// Whether the timer's update check runs now: its oneshot service is "activating" while it runs.
 pub fn check_running() -> bool {
-    is_file(TIMER) && units::active_state(units::CHECK_SERVICE).as_deref() == Some("activating")
+    units::any_state([units::CHECK_SERVICE], &["activating"]) == [true]
 }
 
 /// When the update check's timer next runs it (ISO 8601 UTC), or None when it isn't scheduled or can't be read.

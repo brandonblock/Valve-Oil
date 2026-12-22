@@ -150,6 +150,8 @@ pub enum Action {
     BlankTag(blank_tag::Act),
     /// Home's resume of an interrupted print.
     PowerLoss(home::PowerLossAct),
+    /// Home's scheduled print and the notice of one that didn't start.
+    Schedule(home::ScheduleAct),
 }
 
 /// The theme and the rail's logo for the printer's identity. Rebuilt when the identity changes.
@@ -231,6 +233,9 @@ pub fn status_line(s: &State) -> String {
                     crate::data::i18n::Language::English => {
                         format!("Starting · {}", now.label(s.language()).to_lowercase())
                     }
+                    crate::data::i18n::Language::French => {
+                        format!("Démarrage · {}", now.label(s.language()).to_lowercase())
+                    }
                     crate::data::i18n::Language::Russian => {
                         format!("Запуск · {}", now.label(s.language()).to_lowercase())
                     }
@@ -257,8 +262,10 @@ pub fn status_line(s: &State) -> String {
                 (crate::data::i18n::Language::English, true) => {
                     format!("Resuming · heating the nozzle to {target:.0}°")
                 }
+                (crate::data::i18n::Language::French, true) => format!("Reprise · chauffe de la buse à {target:.0}°"),
                 (crate::data::i18n::Language::Hungarian, false) => "Folytatás · fúvóka öblítése és törlése".into(),
                 (crate::data::i18n::Language::English, false) => "Resuming · purging and wiping the nozzle".into(),
+                (crate::data::i18n::Language::French, false) => "Reprise · purge et essuyage de la buse".into(),
                 (crate::data::i18n::Language::Russian, true) => {
                     format!("Продолжение · нагрев сопла до {target:.0}°")
                 }
@@ -276,6 +283,7 @@ pub fn status_line(s: &State) -> String {
         JobState::Paused => match s.language() {
             crate::data::i18n::Language::Hungarian => format!("Szünet · {pct}%"),
             crate::data::i18n::Language::English => format!("Paused · {pct}%"),
+            crate::data::i18n::Language::French => format!("Pause · {pct} %"),
             crate::data::i18n::Language::Russian => format!("Пауза · {pct}%"),
             crate::data::i18n::Language::Chinese => format!("已暂停 · {pct}%"),
             crate::data::i18n::Language::Japanese => format!("一時停止中 · {pct}%"),
@@ -301,6 +309,9 @@ fn printing_line(s: &State, job: &Job, pct: f64) -> String {
                 crate::data::i18n::Language::English => {
                     format!("Printing · {pct}% · done at {}", format::clock(s.now + left, s.twelve_hour, s.language()))
                 }
+                crate::data::i18n::Language::French => {
+                    format!("Impression · {pct} % · fin à {}", format::clock(s.now + left, s.twelve_hour, s.language()))
+                }
                 crate::data::i18n::Language::Russian => {
                     format!("Печать · {pct}% · до {}", format::clock(s.now + left, s.twelve_hour, s.language()))
                 }
@@ -314,6 +325,7 @@ fn printing_line(s: &State, job: &Job, pct: f64) -> String {
             None => match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("Nyomtatás · {pct}%"),
                 crate::data::i18n::Language::English => format!("Printing · {pct}%"),
+                crate::data::i18n::Language::French => format!("Impression · {pct} %"),
                 crate::data::i18n::Language::Russian => format!("Печать · {pct}%"),
                 crate::data::i18n::Language::Chinese => format!("打印中 · {pct}%"),
                 crate::data::i18n::Language::Japanese => format!("印刷中 · {pct}%"),
@@ -322,6 +334,7 @@ fn printing_line(s: &State, job: &Job, pct: f64) -> String {
         _ => match s.language() {
             crate::data::i18n::Language::Hungarian => format!("Nyomtatás · {pct}%"),
             crate::data::i18n::Language::English => format!("Printing · {pct}%"),
+            crate::data::i18n::Language::French => format!("Impression · {pct} %"),
             crate::data::i18n::Language::Russian => format!("Печать · {pct}%"),
             crate::data::i18n::Language::Chinese => format!("打印中 · {pct}%"),
             crate::data::i18n::Language::Japanese => format!("印刷中 · {pct}%"),
@@ -387,6 +400,7 @@ pub fn build_in(mut ui: Ui<Action>, s: &State, look: &Look, view: &View) -> Fram
             settings::Pane::Printer => {
                 settings::printer::draw(&mut ui, s, view.settings.pane_scroll, view.settings.quiet_hours)
             }
+            settings::Pane::Updates => settings::updates::draw(&mut ui, s, view.settings.pane_scroll),
             _ => settings::screen::draw(&mut ui, s, look, &view.settings),
         }
     }

@@ -1,6 +1,7 @@
 //! Home between prints (mockup `home`): the heaters with what each is doing and their last ten minutes, and Preheat
 //! beside them (Cool down while any heater has a target) with Dry under it where the printer dries on the bed; the
-//! last print with the slicer's picture and how it ended, or the bed's dry while one runs; the loaded filament with
+//! last print with the slicer's picture and how it ended, or the bed's dry while one runs, or a print scheduled to
+//! start later, or the notice of one that didn't start; the loaded filament with
 //! what's left on the spool when Spoolman is on, and Unload and Eject; and the fans, with a Box's heat at the end
 //! while one heats. The Box's slots are on the Box tab, not here, so any number of Boxes fits.
 
@@ -16,6 +17,7 @@ use crate::data::format;
 use crate::data::power_loss;
 use crate::data::printer::{rate_text, trend, Heater, Klippy, Trend};
 use crate::data::qbox::{BoxState, EXTERNAL_SLOT};
+use crate::data::schedule;
 use crate::data::state::State;
 use crate::gfx::geom::Rect;
 use crate::gfx::icons::Icon;
@@ -157,6 +159,7 @@ fn idle_tile(ui: &mut Ui<Action>, r: Rect, s: &State, h: &Heater) {
         Some(Trend::Eta(secs)) => match s.language() {
             crate::data::i18n::Language::Hungarian => format!("Fűtés · {}", format::duration(secs, s.language())),
             crate::data::i18n::Language::English => format!("Heating · {}", format::duration(secs, s.language())),
+            crate::data::i18n::Language::French => format!("Chauffe · {}", format::duration(secs, s.language())),
             crate::data::i18n::Language::Russian => format!("Нагрев · {}", format::duration(secs, s.language())),
             crate::data::i18n::Language::Chinese => format!("加热中 · {}", format::duration(secs, s.language())),
             crate::data::i18n::Language::Japanese => format!("加熱中 · {}", format::duration(secs, s.language())),
@@ -193,6 +196,12 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
     }
     if let Some(offer) = power_loss::shown(s) {
         return power_loss_card(ui, r, s, &offer);
+    }
+    if let Some(notice) = schedule::notice(&s.printer) {
+        return schedule_notice_card(ui, r, s, &notice);
+    }
+    if let Some(scheduled) = schedule::scheduled(&s.printer) {
+        return scheduled_card(ui, r, s, &scheduled);
     }
     let t = ui.theme;
     let (ink, ink_2, ink_3, inset) = (t.ink, t.ink_2, t.ink_3, t.inset);
@@ -259,6 +268,7 @@ fn last_print(ui: &mut Ui<Action>, r: Rect, s: &State) {
         facts.push(match s.language() {
             crate::data::i18n::Language::Hungarian => format!("{lh:.2} mm"),
             crate::data::i18n::Language::English => format!("{lh:.2} mm"),
+            crate::data::i18n::Language::French => format!("{lh:.2} mm"),
             crate::data::i18n::Language::Russian => format!("{lh:.2} мм"),
             crate::data::i18n::Language::Chinese => format!("{lh:.2} mm"),
             crate::data::i18n::Language::Japanese => format!("{lh:.2} mm"),
@@ -335,6 +345,7 @@ fn power_loss_card(ui: &mut Ui<Action>, r: Rect, s: &State, offer: &power_loss::
     let stopped = match s.language() {
         crate::data::i18n::Language::Hungarian => format!("Leállt a(z) {}. rétegnél", offer.layer),
         crate::data::i18n::Language::English => format!("Stopped at layer {}", offer.layer),
+        crate::data::i18n::Language::French => format!("Arrêtée à la couche {}", offer.layer),
         crate::data::i18n::Language::Russian => format!("Остановлена на слое {}", offer.layer),
         crate::data::i18n::Language::Chinese => format!("停在第 {} 层", offer.layer),
         crate::data::i18n::Language::Japanese => format!("レイヤー {} で停止", offer.layer),
@@ -361,6 +372,63 @@ fn power_loss_card(ui: &mut Ui<Action>, r: Rect, s: &State, offer: &power_loss::
     let ask = Action::PowerLoss(PowerLossAct::AskResume);
     widgets::button(ui, left, ButtonKind::Primary, resume, ask, on && !missing);
     widgets::button(ui, right, ButtonKind::Plain, discard, Action::PowerLoss(PowerLossAct::AskDiscard), on);
+}
+
+/// The print scheduled to start later, in the last print's place: the file, when it starts, and Cancel schedule,
+/// which asks nothing.
+fn scheduled_card(ui: &mut Ui<Action>, r: Rect, s: &State, scheduled: &schedule::Scheduled) {
+    let t = ui.theme;
+    let (ink, ink_2, accent_ink) = (t.ink, t.ink_2, t.accent_ink);
+    widgets::card(ui, r);
+    let inner = r.inset(16.0);
+    let label = ui.tr("Scheduled print").to_uppercase();
+    widgets::text(ui, inner.x, inner.y, lh(11.0), &label, widgets::SECTION_LABEL, accent_ink);
+    let mut y = inner.y + lh(11.0) + 6.0;
+    let title_h = lh(20.0);
+    let name = format::display_name(&scheduled.file);
+    widgets::text_fit(ui, inner.x, y, title_h, &name, TextStyle::new(20.0, BOLD), ink, inner.w);
+    y += title_h;
+    let starts = schedule::starts_text(scheduled.at, s.twelve_hour, s.language());
+    widgets::text_fit(ui, inner.x, y, lh(14.0), &starts, TextStyle::new(14.0, 400), ink_2, inner.w);
+    let button = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
+    let label = Label::new(ui.tr("Cancel schedule"), 16.0).icon(Icon::X, 18.0);
+    widgets::button(ui, button, ButtonKind::Plain, label, Action::Schedule(ScheduleAct::Cancel), s.printer.ready());
+}
+
+/// A scheduled print that didn't start, in the last print's place until OK: the file and its time, and why.
+fn schedule_notice_card(ui: &mut Ui<Action>, r: Rect, s: &State, notice: &schedule::Notice) {
+    let t = ui.theme;
+    let (ink, ink_2, warn) = (t.ink, t.ink_2, t.warn);
+    widgets::card(ui, r);
+    let inner = r.inset(16.0);
+    let label = ui.tr("Scheduled print").to_uppercase();
+    widgets::text(ui, inner.x, inner.y, lh(11.0), &label, widgets::SECTION_LABEL, warn);
+    let mut y = inner.y + lh(11.0) + 6.0;
+    let button = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
+    let title = TextStyle::new(16.0, BOLD);
+    let text = schedule::didnt_start_text(notice, s.twelve_hour, s.language());
+    for line in widgets::wrap(ui, &text, &title, inner.w, 2) {
+        widgets::text(ui, inner.x, y, lh(16.0), &line, title, ink);
+        y += lh(16.0);
+    }
+    let reason = notice.reason_text(s.language());
+    let style = TextStyle::new(14.0, 400);
+    let room = ((button.y - 4.0 - y) / lh(14.0)).floor().max(1.0) as usize;
+    for line in widgets::wrap(ui, &reason, &style, inner.w, room) {
+        widgets::text(ui, inner.x, y, lh(14.0), &line, style, ink_2);
+        y += lh(14.0);
+    }
+    let label = Label::new(ui.tr("OK"), 16.0);
+    widgets::button(ui, button, ButtonKind::Plain, label, Action::Schedule(ScheduleAct::Dismiss), s.printer.ready());
+}
+
+/// Home's scheduled print and its notice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduleAct {
+    /// Cancel schedule.
+    Cancel,
+    /// OK on the notice of a scheduled print that didn't start.
+    Dismiss,
 }
 
 /// The power-loss resume's controls on Home and its two questions.
@@ -468,6 +536,7 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
                 &match s.language() {
                     crate::data::i18n::Language::Hungarian => format!("Még {}", format::weight(left, s.language())),
                     crate::data::i18n::Language::English => format!("{} left", format::weight(left, s.language())),
+                    crate::data::i18n::Language::French => format!("{} restants", format::weight(left, s.language())),
                     crate::data::i18n::Language::Russian => format!("Осталось {}", format::weight(left, s.language())),
                     crate::data::i18n::Language::Chinese => format!("剩余 {}", format::weight(left, s.language())),
                     crate::data::i18n::Language::Japanese => format!("残り {}", format::weight(left, s.language())),
@@ -484,6 +553,7 @@ fn loaded_card(ui: &mut Ui<Action>, r: Rect, s: &State, model: &crate::data::box
                     &match s.language() {
                         crate::data::i18n::Language::Hungarian => format!("/ {}", format::weight(total, s.language())),
                         crate::data::i18n::Language::English => format!("of {}", format::weight(total, s.language())),
+                        crate::data::i18n::Language::French => format!("sur {}", format::weight(total, s.language())),
                         crate::data::i18n::Language::Russian => format!("из {}", format::weight(total, s.language())),
                         crate::data::i18n::Language::Chinese => format!("共 {}", format::weight(total, s.language())),
                         crate::data::i18n::Language::Japanese => format!("/ {}", format::weight(total, s.language())),
@@ -573,6 +643,7 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
             let what = match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("Fűtés {target:.0}°-ra"),
                 crate::data::i18n::Language::English => format!("Heating {target:.0}°"),
+                crate::data::i18n::Language::French => format!("Chauffe {target:.0}°"),
                 crate::data::i18n::Language::Russian => format!("Нагрев до {target:.0}°"),
                 crate::data::i18n::Language::Chinese => format!("加热至 {target:.0}°"),
                 crate::data::i18n::Language::Japanese => format!("{target:.0}° に加熱中"),
@@ -592,6 +663,7 @@ fn fans_strip(ui: &mut Ui<Action>, r: Rect, s: &State, b: &BoxState, fans: &[cra
             let what = match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("{} Box fűt", heating.len()),
                 crate::data::i18n::Language::English => format!("{} Boxes heating", heating.len()),
+                crate::data::i18n::Language::French => format!("{} Box en chauffe", heating.len()),
                 crate::data::i18n::Language::Russian => format!("Box с нагревом: {}", heating.len()),
                 crate::data::i18n::Language::Chinese => format!("{} 个 Box 加热中", heating.len()),
                 crate::data::i18n::Language::Japanese => format!("{} 台の Box を加熱中", heating.len()),
@@ -711,6 +783,49 @@ mod tests {
             }
         });
         assert!(!again(&gone), "the file printed is deleted or replaced");
+    }
+
+    #[test]
+    fn a_scheduled_print_or_its_notice_takes_the_last_prints_place() {
+        let cancel = Action::Schedule(ScheduleAct::Cancel);
+        let dismiss = Action::Schedule(ScheduleAct::Dismiss);
+        let hits = offered("home-scheduled.json", |_| {});
+        assert!(hits.contains(&cancel) && !hits.contains(&dismiss));
+        assert!(!hits.iter().any(|a| matches!(a, Action::PrintAgain(_))));
+        let hits = offered("home-schedule-failed.json", |_| {});
+        assert!(hits.contains(&dismiss) && !hits.contains(&cancel));
+        let shutdown = offered("home-scheduled.json", |s| s.printer.klippy = Klippy::Shutdown);
+        assert!(!shutdown.contains(&cancel), "Klipper can't take it");
+        let gone = offered("home-scheduled.json", |s| {
+            s.printer.merge(&serde_json::json!({"vo_print_schedule": {"file": "", "at": null}}))
+        });
+        assert!(!gone.contains(&cancel) && gone.contains(&Action::PrintAgain("planter_ribbed.gcode".into())));
+        let printing = offered("home-scheduled.json", |s| {
+            s.printer.merge(&serde_json::json!({"print_stats": {"state": "printing", "filename": "a.gcode"}}))
+        });
+        assert!(!printing.contains(&cancel), "the print's page shows while a print runs");
+    }
+
+    #[test]
+    fn a_scheduled_print_reads_its_file_and_time() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/home-scheduled.json");
+        let (s, v) = crate::fixture::load(&path).unwrap();
+        let fonts = Fonts::new();
+        let look = Look { theme: Theme::dark(None), logo: None, mark: None, big_mark: None };
+        let texts: Vec<String> = build(&s, &look, &v, &fonts, None)
+            .items
+            .into_iter()
+            .filter_map(|i| match i.step {
+                Step::Text { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        let at = s.printer.num(schedule::OBJECT, "at").unwrap();
+        for want in ["SCHEDULED PRINT", "headphone_stand", "Cancel schedule"] {
+            assert!(texts.iter().any(|t| t == want), "{want} in {texts:?}");
+        }
+        let starts = schedule::starts_text(at, true, crate::data::i18n::Language::English);
+        assert!(texts.contains(&starts), "{starts} in {texts:?}");
     }
 
     #[test]

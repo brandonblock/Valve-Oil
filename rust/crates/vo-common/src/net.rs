@@ -98,19 +98,28 @@ pub fn resolve(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
 
 #[cfg(target_os = "linux")]
 fn query(ifreq: &mut [u8; IFREQ]) -> io::Result<()> {
-    // SAFETY: a plain datagram socket, closed below.
-    let socket = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) };
-    if socket < 0 {
-        return Err(io::Error::last_os_error());
-    }
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::sync::OnceLock;
+
+    // Kept open for the process: the QIDI agent asks every few seconds, and opening and closing a socket costs several
+    // times the question.
+    static SOCKET: OnceLock<OwnedFd> = OnceLock::new();
+    let socket = match SOCKET.get() {
+        Some(socket) => socket,
+        None => {
+            // SAFETY: a plain datagram socket, owned by nothing else.
+            let socket = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) };
+            if socket < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: the descriptor opened above.
+            SOCKET.get_or_init(|| unsafe { OwnedFd::from_raw_fd(socket) })
+        }
+    };
     // The request's type differs between C libraries (int on musl, unsigned long on glibc).
     // SAFETY: ifreq is as large as struct ifreq, which SIOCGIFADDR fills.
-    let result = unsafe { libc::ioctl(socket, SIOCGIFADDR as _, ifreq.as_mut_ptr()) };
-    let error = io::Error::last_os_error();
-    // SAFETY: socket is the descriptor opened above.
-    unsafe { libc::close(socket) };
-    if result < 0 {
-        return Err(error);
+    if unsafe { libc::ioctl(socket.as_raw_fd(), SIOCGIFADDR as _, ifreq.as_mut_ptr()) } < 0 {
+        return Err(io::Error::last_os_error());
     }
     Ok(())
 }

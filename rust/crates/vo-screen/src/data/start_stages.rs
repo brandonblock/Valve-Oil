@@ -46,6 +46,7 @@ impl Stage {
                 crate::data::i18n::Language::Chinese => format!("至 {t}°"),
                 crate::data::i18n::Language::Japanese => format!("{t}° へ"),
                 crate::data::i18n::Language::English => format!("To {t}°"),
+                crate::data::i18n::Language::French => format!("Vers {t}°"),
                 crate::data::i18n::Language::Russian => format!("До {t}°"),
             }),
             Detail::Slot(slot) => Some(qbox::slot_label(*slot)),

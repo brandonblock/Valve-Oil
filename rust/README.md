@@ -60,9 +60,47 @@ The spectrum's levels go out from 0 to 200 Hz, the range Motion draws, while the
 
 The hello says `"rects": true`, and a page that answers `{"type": "hello", "rects": true}` gets the changed parts of the screen instead of the whole screen: a binary message of byte 1, the number of parts (at most 4), and for each its x and y (u16, big-endian), the JPEG's length (u32, big-endian) and the JPEG, placed on the upright image. Parts are whole 16-pixel blocks, so they decode as the whole screen's JPEG does but for a seam of about 2 pixels at their edges. A whole screen is a bare JPEG, as before, and goes to every page at its start, after it falls behind, and when the changed parts cover more than half the screen. Pages that don't answer, such as the Fluidd fork's card, get the whole screen every time. `src/remote_screen/testdata/rects-frame.json` is a parts frame the UI's tests read (`VO_WRITE_RECTS_FIXTURE=1 cargo test -p vo-services rects_fixture` writes it again). The screen is looked at 10 times a second for 2 s after a change or a touch, then about 3 times a second.
 
+Reading the framebuffer is most of what a viewer costs, as the CPU doesn't cache that memory. A look reads every 8th row, one further down each time, and a row that changed leads to the rows around it, so a change at least 8 rows tall is found whole and a thinner one apart from any other within 8 looks. Rows are read in pairs of 16-byte registers (`framebuffer.rs` `read_screen`), 12 ms for a whole screen on the Max 4 against 25 ms with musl's `memcpy`. On the Max 4 (2026-12-21, 1104 MHz, `performance` governor) one viewer of the VO screen's drifting clock, which changes 4 times a second, took 72 ms of CPU a second and 1.6 MB of memory of its own, against 167 ms and 3.1 MB when each change was read, copied and compared as a whole screen. The Smart 5, whose screen is mounted on its side, measured 89 ms and 3.0 MB against 175 ms and 4.5 MB.
+
+### vo-qidi-agent's print state
+
+A print saves a record for the power-loss resume about once a second, usually three or four rows. They go to Moonraker in one `server.database.config.update_batch`, which it saves in one transaction. On the Max 4 (2026-12-21) a record took Moonraker 9 ms of CPU and was saved in 14 ms, against 41 ms and 55 ms with a `server.database.config.update` for each row, each its own transaction, flush to the eMMC, and line in `moonraker.log`. A Moonraker without the batch call gets the rows one at a time.
+
 ### vo-status's memory watcher
 
-`vo-services/src/status/memory.rs` reads `/proc/meminfo` once a second and walks `/proc` for a baseline of each process's memory at most every 10 s while available memory moves by 8 MB or more, and once a minute while it holds steady. On the Plus 5 (2026-12-09, 1104 MHz, `performance` governor, 120 pids of which 49 have memory of their own) a read of `/proc/meminfo` cost 83 µs and of a process's `status` 101 µs, so a walk of every pid takes about 12 ms. Five baselines in six skip the pids the last full walk found without memory. Measured over 600 s idle, vo-status used 0.34 s of CPU (0.057% of one core) and 3.2 MB resident, 124 KB of it anonymous, against 0.00 s and 1.9 MB before the watcher. A snapshot of 49 processes took 17 to 27 ms with available memory under 120 MB.
+`vo-services/src/status/memory.rs` reads `/proc/meminfo` once a second and walks `/proc` for a baseline of each process's memory at most every 10 s while available memory moves by 8 MB or more, and once a minute while it holds steady. On the Plus 5 (2026-12-09, 1104 MHz, `performance` governor, 120 pids of which 49 have memory of their own) a read of `/proc/meminfo` cost 83 µs and of a process's `status` 101 µs, so a walk of every pid takes about 12 ms. Five baselines in six skip the pids the last full walk found without memory. Measured over 600 s idle, vo-status used 0.34 s of CPU (0.057% of one core) and 3.2 MB resident, 124 KB of it anonymous, against 0.00 s and 1.9 MB before the watcher. A snapshot of 49 processes took 17 to 27 ms with available memory under 120 MB. Since 2026-12-21 the watcher keeps `/proc/meminfo` open and stops reading either file at the last value it needs. On the Smart 5 that brought an idle vo-status from 0.37 ms of CPU a second to 0.19 ms.
+
+### vo-qidi-block's checks
+
+A print changes Moonraker's database about once a second, so each of the service's 5 s checks reads it again. It does so over one connection it keeps open, which holds no lock between reads and is opened again when another file takes the database's place and at each 5-minute refresh. On the Smart 5 (2026-12-21) with one write a second the service took 0.28 ms of CPU a second, against 1.0 ms when each check opened the database. A refresh reads the kernel's routes from `/proc/net/route` and starts `ip` only when one is missing or IPv6.
+
+### The motion analyses
+
+`vo-services shaketune analyze` ran on the Smart 5 (2026-12-21, one core at 1104 MHz, `nice` 10) over synthetic recordings of a sweep from 5 to 133 Hz, a 30 s static test, 200 vibration measurements, and an axes map. Before is the program without the half-length FFT, rustfft's `neon` feature, and a shaper search that reads only the bins above its threshold, and its results are the same bytes.
+
+| Analysis | Before | CPU | Peak memory |
+|---|---|---|---|
+| Input shaper | 2.28 s | 0.85 s | 10 MB |
+| Belts | 0.61 s | 0.39 s | 10 MB |
+| Static frequency | 0.19 s | 0.10 s | 6 MB |
+| Vibrations | 4.05 s | 1.50 s | 40 MB |
+| Axes map | 0.36 s | 0.27 s | 14 MB |
+
+### What an answer costs
+
+One request a second to each service on the Smart 5 (2026-12-21, 1104 MHz, `performance` governor), in the service alone. Moonraker spends about 5 ms on each request it is asked in turn.
+
+| Answer | CPU |
+|---|---|
+| `/api/status` | 9.3 ms |
+| `/api/wifi` | 5.7 ms |
+| `/api/clock` | 2.5 ms |
+| `/api/diagnostics` | 2.3 ms |
+| `/api/addons` without an add-on | 3.1 ms |
+| `/api/library`, 160 kB | 112 ms |
+| `/api/qidi.json`, 213 kB | 57 ms |
+
+A thread costs about 0.35 ms to start and end there, so `vo_http` keeps one waiting, `command::run` starts none, and `vo_moonraker` takes the loopback's address without ureq's lookup thread.
 
 ## Shared APIs
 
@@ -86,7 +124,7 @@ The hello says `"rects": true`, and a page that answers `{"type": "hello", "rect
 
 ### `vo_http`
 
-- `Server::bind("127.0.0.1:7133")`, then `serve_replies(|request| -> Reply)` or `serve(|request| ...)` to answer or `request.upgrade(...)` yourself. Each request runs on its own thread.
+- `Server::bind("127.0.0.1:7133")`, then `serve_replies(|request| -> Reply)` or `serve(|request| ...)` to answer or `request.upgrade(...)` yourself. Each request has a thread to itself while it lasts, and one idle thread is kept for the next.
 - `Request`: `method()`, `path()`, `query()`, `header(name)`, `body(limit)`.
 - `Reply::json(status, &value)` (with `Cache-Control: no-store`; every reply of known length sends `Content-Length`, never chunked), `Reply::error(status, message)` for `{"error": message}`, `Reply::bytes`, `Reply::stream`, `Reply::empty`, `.header(name, value)`.
 - `ActionCheck { service: "status", max_body, refuse_transfer_encoding, bad_length_status }.check(&mut request)`: the POST check the Python services made, in their order, returning the JSON object or an `HttpError { status, message }`.

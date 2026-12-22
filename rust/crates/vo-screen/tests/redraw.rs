@@ -149,6 +149,8 @@ fn scrolling_screen_settings_keeps_navigation_unchanged() {
         "settings-printer-ru",
         "settings-screen-hu",
         "settings-printer-hu",
+        "settings-updates-notes",
+        "settings-updates-notes-ja",
     ] {
         let (state, mut view) = fixture::load(&fixture_path(name)).expect("fixture");
         let look = Look::new(&state.identity);
@@ -343,7 +345,14 @@ fn saver_frames(name: &str, every: f64, frames: usize, scale: Scale) -> (i64, f6
 #[test]
 fn clock_bounces_inside_the_panel_and_localizes_its_preview() {
     use vo_screen::data::{i18n::Language, system::Saver};
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         for twelve_hour in [false, true] {
             let (mut state, view) = fixture::load(&fixture_path("standby")).expect("fixture");
             state.system.prefs.language = language;
@@ -428,8 +437,15 @@ fn screensavers_move_exactly_and_redraw_little() {
 #[test]
 fn scrolling_redraws_exactly() {
     use vo_screen::screens::qbox::Page;
-    let names =
-        ["print-setup", "print-setup-external", "files-grid", "files-list", "spoolman-pick", "settings-printer"];
+    let names = [
+        "print-setup",
+        "print-setup-external",
+        "files-grid",
+        "files-list",
+        "spoolman-pick",
+        "settings-printer",
+        "settings-updates-notes",
+    ];
     for scale in PANELS {
         for name in names {
             let (state, mut view) = fixture::load(&fixture_path(name)).expect("fixture");
@@ -441,7 +457,7 @@ fn scrolling_redraws_exactly() {
                 match (view.setup.as_mut(), &mut view.qbox.page) {
                     (Some(setup), _) => setup.scroll = scroll,
                     (None, Page::Spool(p)) => p.list_y = scroll,
-                    _ if name == "settings-printer" => view.settings.pane_scroll = scroll,
+                    _ if name.starts_with("settings-") => view.settings.pane_scroll = scroll,
                     _ => view.files.scroll = scroll,
                 }
                 let frame = screens::build(&state, &look, &view, &partial.fonts, None);

@@ -80,13 +80,16 @@ class SavedValueTests(unittest.TestCase):
                 self.assertEqual(options, QIDI)
                 self.assertEqual(grid.get_status(), {"mesh_min": [15., 15.], "mesh_max": [305., 305.],
                                                      "probe_count": [7, 7], "probe_count_limits": [4, 11],
-                                                     "min_span": 20.})
+                                                     "min_span": 20., "mesh": {"mesh_min": [15., 15.],
+                                                     "mesh_max": [305., 305.], "probe_count": [7, 7]}})
 
     def test_saved_values_set_the_mesh(self):
         options, grid = start({"vo_bed_mesh_min": [30, 20.5], "vo_bed_mesh_max": [290, 305],
                                "vo_bed_mesh_probe_count": [11, 9]})
         self.assertEqual(options, {"mesh_min": "30,20.5", "mesh_max": "290,305", "probe_count": "11,9"})
         self.assertEqual(grid.get_status()["probe_count"], [7, 7], "the status is the config's own")
+        self.assertEqual(grid.get_status()["mesh"], {"mesh_min": [30., 20.5], "mesh_max": [290., 305.],
+                                                     "probe_count": [11, 9]}, "the adaptive mesh adapts these")
 
     def test_counts_klipper_or_the_plate_cant_take_keep_the_config(self):
         for count in ([3, 3], [12, 12], [9.5, 9], "lots", [9], [True, 9], [9, 9, 9]):

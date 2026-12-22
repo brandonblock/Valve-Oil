@@ -37,7 +37,7 @@ It also stands in for Valve Oil's status service at `/vo-status/api`, which feed
 | Updates scenario | State |
 |---|---|
 | `none` | Nothing waiting, automatic updates on, every board up to date |
-| `release-off` | A Valve Oil release waiting, automatic updates off |
+| `release-off` | A Valve Oil release waiting with what changed in it, automatic updates off |
 | `firmware-printing` | QIDI firmware, THR firmware, and a release waiting, held back by a print (switches the printer to `printing`) |
 | `boards` | A Box with a bootloader Valve Oil doesn't support (with **Report this board**), a Box kept on QIDI's firmware, and a mainboard not read |
 | `running` | Update now installing QIDI firmware, the THR, and a release; Moonraker and the status service go away for 15 seconds, then Klipper restarts |
@@ -55,7 +55,7 @@ It also stands in for Valve Oil's status service at `/vo-status/api`, which feed
 | `check-fails` | The next **Check now** ends after 4 seconds without checking, as when another installer run holds the lock |
 | `uninstall-fails` | The next **Uninstall** stops partway with its output. Any other scenario's uninstall runs for about 15 seconds, with the service gone for 6 of them, then answers the status service and `version.json` with Fluidd's page, as nginx does once Valve Oil UI is removed |
 
-Every scenario sends `update_now`, `check.next_at`, `check.running` and `check_now` (**Check now** runs for 4 seconds and publishes a check), `job.run_id`, `run.firmware_update` and `run.can_continue`, `pending[].reinstall`, and `boards[].waiting_for_firmware_update`, `release.channel` and `release.commit`, and `support.issue_url` as the service does, answers `GET /vo-status/api/support-bundle` with an empty zip, and the printer warnings Klipper would report for it (with **Details** and **Open a support issue** links).
+Every scenario sends `update_now`, `auto_update.check_hours`, `check.next_at`, `check.running` and `check_now` (**Check now** runs for 4 seconds and publishes a check), `job.run_id`, `run.firmware_update` and `run.can_continue`, `pending[].reinstall`, `pending[].notes` and `notes_url`, and `boards[].waiting_for_firmware_update`, `release.channel` and `release.commit`, and `support.issue_url` as the service does, answers `GET /vo-status/api/support-bundle` with an empty zip, and the printer warnings Klipper would report for it (with **Details** and **Open a support issue** links).
 
 Switch at runtime from the console with `VO_UPDATES NAME=<scenario>`. **Update now** runs the same simulated update from any of them. `npm run dev` proxies `/vo-status`, `/vo-addons`, `/vo-filaments`, `/vo-remote-screen`, and `/vo-ssh-console` to `VO_PRINTER` (default `http://localhost:7125`), so point both at the same place, for example `VO_PRINTER=http://192.168.1.166 npm run dev` with `?moonraker=192.168.1.166`.
 
@@ -65,6 +65,7 @@ The fake is split by feature: `dev/fake-moonraker.mjs` is the core (printer stat
 |---|---|
 | `--scenario bed-soak` | Starts with a bed soak test running, 20 times faster than on a printer |
 | `--scenario bed-dry`, `VO_BED_DRY TEMP=<40-100> HOURS=<1-24>`, `VO_BED_DRY_STOP` | Home's Dry (`vo_bed_dry`). The scenario starts with filament drying at 70 °C and 5 h 40 min left. `VO_BED_DRY` homes and moves for about 4 seconds, then heats the bed and the chamber, held to 65 °C. Stop, the time running out, the bed turned off, or a Klipper restart ends it, and print starts and `G28` are refused while it runs |
+| `VO_PRINT_SCHEDULE`, `VO_PRINT_SCHEDULE_DROP REASON=<reason>` | The print dialog's Later and Home's scheduled print (`vo_print_schedule`). A schedule starts its print at its time, saving its slots and sending its choices first, and tries again every 30 seconds while the start is refused, until 10 minutes after the time. Any other print start drops it. `VO_PRINT_SCHEDULE_DROP` drops the schedule, or a made-up one from an hour ago, with the notice Home shows: `print_started`, `missed`, or `failed` |
 | `--gcode-kbps <n>` | Slows G-code downloads so the preview's progress shows |
 | `--resumed` | Runs the `printing` scenario as QIDI's power-loss resume leaves it, printing QIDI's copy of the file in `~/printer_data/.cache/`, which Moonraker has no metadata for and won't serve, after the interrupted job of the original |
 | `--filaments <state>`, `VO_FILAMENTS NAME=<state>` | Valve Oil's filament library service (`/vo-filaments/api`) for the Filaments page and the Box pickers, with QIDI PEEK-CF beyond the Max 4's nozzle: `migrated` (the default: QIDI PLA Matte edited, Bambu ABS edited before Valve Oil's values changed, the operator's Fennec PETG Pro saved on 1D, a retired filament, and the migration report not yet dismissed), `fresh` (Valve Oil's filaments only), `nothing` (a report that found nothing to import), `absent` (404, as without the service) |
@@ -114,7 +115,7 @@ These hold for Valve Oil UI and the VO screen alike.
 
 ## Translations
 
-Valve Oil UI is in English, Spanish, Hungarian, Japanese, Russian, and Simplified Chinese. The browser chooses: the language picked in **Settings → General**, kept in this browser as `vo-language`, or else the first of the browser's languages the UI has. The printer only sends English, and text from it (printer warnings, Valve Oil's status service, the installer's steps, QIDI's Box errors, the console) is shown as it arrives.
+Valve Oil UI is in English, French, Spanish, Hungarian, Japanese, Russian, and Simplified Chinese. The browser chooses: the language picked in **Settings → General**, kept in this browser as `vo-language`, or else the first of the browser's languages the UI has. The printer only sends English, and text from it (printer warnings, Valve Oil's status service, the installer's steps, QIDI's Box errors, the console) is shown as it arrives.
 
 Every message the UI writes is in `src/i18n/locales/<language>/<area>.json`, one file per area of the UI, as nested objects in i18next's JSON format. English is the source; the other languages have the same keys.
 

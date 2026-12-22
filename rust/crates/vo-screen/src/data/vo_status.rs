@@ -1,7 +1,7 @@
 //! Valve Oil's status (`GET api/status` on the status service), read as VO UI's `qidi/vo-status.ts` reads it, for the
 //! parts the VO screen shows: the release and firmware, what's waiting, Update now and Check now with the printer's
-//! reasons when they can't start, automatic and experimental updates, the install's steps, the last update's result,
-//! and uninstall. Missing or unreadable fields read as unknown, as VO UI's do.
+//! reasons when they can't start, automatic and experimental updates and how often the check runs, what's changed in a
+//! waiting release, the install's steps, the last update's result, and uninstall. Missing or unreadable fields read as unknown, as VO UI's do.
 //!
 //! The wording is VO UI's English (`ui/src/i18n/locales/en/updates.json` and `settings.json`).
 
@@ -19,6 +19,10 @@ pub const POLL_RECONNECT_SECS: f64 = 3.0;
 pub const FAILURES_BEFORE_UNAVAILABLE: u32 = 3;
 /// How long a finished update's success is shown.
 pub const SUCCESS_SHOWN_SECS: f64 = 24.0 * 3600.0;
+/// How often the update check may ask GitHub for a new release, in hours, in VO UI's order, and the default, which a
+/// missing or unknown `auto_update.check_hours` reads as.
+pub const CHECK_HOURS: [u32; 6] = [1, 6, 12, 24, 168, 720];
+pub const DEFAULT_CHECK_HOURS: u32 = 6;
 
 /// A reason the printer gives for refusing an action.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -42,6 +46,17 @@ pub struct Pending {
     pub current: Option<String>,
     pub board: Option<String>,
     pub reinstall: bool,
+    /// A release's changes since the installed one, newest release first.
+    pub notes: Vec<ReleaseNote>,
+    /// A page with the changes the notes leave out, when they stop short of the installed release.
+    pub notes_url: Option<String>,
+}
+
+/// One release's changes, by title. Their links aren't kept, since the screen can't open them.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ReleaseNote {
+    pub version: String,
+    pub changes: Vec<String>,
 }
 
 /// An update run as the status records it.
@@ -159,6 +174,8 @@ pub struct Status {
     pub experimental: Option<bool>,
     pub source_checked: Option<bool>,
     pub window: Option<Window>,
+    /// One of [`CHECK_HOURS`].
+    pub check_hours: u32,
     pub checked_at: Option<f64>,
     pub check_result: Option<String>,
     pub check_message: String,
@@ -249,6 +266,26 @@ pub fn parse_job(v: &Value) -> Option<Job> {
     })
 }
 
+/// A waiting release's notes: entries without a version or a titled change are skipped, as are changes without a
+/// title.
+fn parse_notes(v: &Value) -> Vec<ReleaseNote> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| {
+            let version = opt_text(&n["version"])?;
+            let changes: Vec<String> =
+                n["changes"].as_array().into_iter().flatten().filter_map(|c| opt_text(&c["title"])).collect();
+            (!changes.is_empty()).then_some(ReleaseNote { version, changes })
+        })
+        .collect()
+}
+
+/// `auto_update.check_hours`, or the default when it's missing or not one of [`CHECK_HOURS`].
+fn parse_check_hours(v: &Value) -> u32 {
+    v.as_u64().and_then(|h| CHECK_HOURS.into_iter().find(|c| u64::from(*c) == h)).unwrap_or(DEFAULT_CHECK_HOURS)
+}
+
 fn parse_progress(v: &Value) -> Option<Progress> {
     let state =
         v["state"].as_str().filter(|s| ["running", "succeeded", "failed", "interrupted", "handed_off"].contains(s))?;
@@ -306,6 +343,7 @@ pub fn parse(v: &Value) -> Option<Status> {
         experimental: opt_bool(&auto["experimental"]),
         source_checked: opt_bool(&auto["source_checked"]),
         window,
+        check_hours: parse_check_hours(&auto["check_hours"]),
         checked_at: opt_time(&check["at"]),
         check_at_text: opt_text(&check["at"]),
         check_result: opt_text(&check["result"]),
@@ -326,6 +364,8 @@ pub fn parse(v: &Value) -> Option<Status> {
                     current: opt_text(&p["current"]),
                     board: opt_text(&p["board"]),
                     reinstall: p["reinstall"] == Value::Bool(true),
+                    notes: if kind == "release" { parse_notes(&p["notes"]) } else { Vec::new() },
+                    notes_url: if kind == "release" { opt_text(&p["notes_url"]) } else { None },
                 })
             })
             .collect(),
@@ -531,6 +571,13 @@ impl Status {
             .then(|| self.check_message.clone())
     }
 
+    /// What's changed in the waiting release, newest release first, and the page with the changes they leave out.
+    /// None when no release waits or its notes are unknown.
+    pub fn release_notes(&self) -> Option<(&[ReleaseNote], Option<&str>)> {
+        let release = self.pending.iter().find(|p| p.kind == "release" && !p.notes.is_empty())?;
+        Some((&release.notes, release.notes_url.as_deref()))
+    }
+
     /// What's waiting, one line each, as VO UI's `waitingText`.
     pub fn waiting_lines(&self, language: Language) -> Vec<String> {
         self.pending
@@ -547,6 +594,7 @@ impl Status {
                     (Some(v), Some(c)) => match language {
                         Language::Hungarian => format!("Valve Oil {v} (telepítve {c})"),
                         Language::English => format!("Valve Oil {v} (this printer has {c})"),
+                        Language::French => format!("Valve Oil {v} (cette imprimante a la {c})"),
                         Language::Russian => format!("Valve Oil {v} (на принтере установлена {c})"),
                         Language::Chinese => format!("Valve Oil {v}（此打印机为 {c}）"),
                         Language::Japanese => format!("Valve Oil {v}（このプリンターは {c}）"),
@@ -558,6 +606,7 @@ impl Status {
                     (Some(v), Some(c)) => match language {
                         Language::Hungarian => format!("QIDI firmware {v} (telepítve {c})"),
                         Language::English => format!("QIDI firmware {v} (this printer has {c})"),
+                        Language::French => format!("Firmware QIDI {v} (cette imprimante a le {c})"),
                         Language::Russian => format!("Прошивка QIDI {v} (на принтере установлена {c})"),
                         Language::Chinese => format!("QIDI 固件 {v}（此打印机为 {c}）"),
                         Language::Japanese => format!("QIDI ファームウェア {v}（このプリンターは {c}）"),
@@ -565,6 +614,7 @@ impl Status {
                     (Some(v), None) => match language {
                         Language::Hungarian => format!("QIDI firmware {v}"),
                         Language::English => format!("QIDI firmware {v}"),
+                        Language::French => format!("Firmware QIDI {v}"),
                         Language::Russian => format!("Прошивка QIDI {v}"),
                         Language::Chinese => format!("QIDI 固件 {v}"),
                         Language::Japanese => format!("QIDI ファームウェア {v}"),
@@ -574,6 +624,7 @@ impl Status {
                     Some(name) => match language {
                         Language::Hungarian => format!("Új firmware · {name}"),
                         Language::English => format!("New firmware for {name}"),
+                        Language::French => format!("Nouveau firmware pour {name}"),
                         Language::Russian => format!("Новая прошивка для {name}"),
                         Language::Chinese => format!("{name} 的新固件"),
                         Language::Japanese => format!("{name} の新しいファームウェア"),
@@ -621,6 +672,7 @@ impl Status {
                 Some(Pending { reinstall: true, version: Some(v), .. }) => (match language {
                     Language::Hungarian => format!("Újratelepíted a Valve Oil {v} verziót? Fájlok hiányoznak vagy megváltoztak. A Klipper újraindul, a gép pár percig nem használható."),
                     Language::English => format!("Install Valve Oil {v} again now? Its files on the printer are missing or changed. Klipper restarts while it installs, so the printer can't be used for a few minutes."),
+                    Language::French => format!("Réinstaller Valve Oil {v} maintenant ? Ses fichiers sur l’imprimante sont absents ou modifiés. Klipper redémarre pendant l’installation, donc l’imprimante sera inutilisable quelques minutes."),
                     Language::Russian => format!("Установить Valve Oil {v} заново? Его файлы на принтере отсутствуют или изменены. Во время установки Klipper перезапустится, поэтому принтер будет недоступен несколько минут."),
                     Language::Chinese => format!("立即重新安装 Valve Oil {v} 吗？打印机上的文件缺失或被更改。安装期间 Klipper 会重启，因此打印机有几分钟无法使用。"),
                     Language::Japanese => format!("Valve Oil {v} を今すぐ再インストールしますか？プリンター上のファイルが見つからないか、変更されています。インストール中は Klipper が再起動するため、数分間プリンターを使えません。"),
@@ -628,6 +680,7 @@ impl Status {
                 Some(Pending { reinstall: false, version: Some(v), .. }) => (match language {
                     Language::Hungarian => format!("Telepíted a Valve Oil {v} verziót? A Klipper újraindul, a gép pár percig nem használható."),
                     Language::English => format!("Install Valve Oil {v} now? Klipper restarts while it installs, so the printer can't be used for a few minutes."),
+                    Language::French => format!("Installer Valve Oil {v} maintenant ? Klipper redémarre pendant l’installation, donc l’imprimante sera inutilisable quelques minutes."),
                     Language::Russian => format!("Установить Valve Oil {v} сейчас? Во время установки Klipper перезапустится, поэтому принтер будет недоступен несколько минут."),
                     Language::Chinese => format!("立即安装 Valve Oil {v} 吗？安装期间 Klipper 会重启，因此打印机有几分钟无法使用。"),
                     Language::Japanese => format!("Valve Oil {v} を今すぐインストールしますか？インストール中は Klipper が再起動するため、数分間プリンターを使えません。"),
@@ -688,6 +741,10 @@ pub fn job_message(message: &str, language: Language) -> &str {
             Language::Japanese,
             "This drive mixes Valve Oil releases. Empty its QD_Update folder and extract the USB download to the drive again.",
         ) => "このドライブには複数の Valve Oil リリースが混在しています。QD_Update フォルダーを空にして、USB 用のダウンロードをもう一度ドライブに展開してください。",
+        (
+            Language::French,
+            "This drive mixes Valve Oil releases. Empty its QD_Update folder and extract the USB download to the drive again.",
+        ) => "Cette clé mélange plusieurs versions de Valve Oil. Videz son dossier QD_Update et décompressez à nouveau le téléchargement USB sur la clé.",
         _ => message,
     }
 }
@@ -713,6 +770,7 @@ pub fn usb_reason(st: &Status, d: &UsbDrive, language: Language) -> Option<Strin
                 Some(installed) => match language {
                     Language::Hungarian => format!("Régebbi a telepítettnél ({installed})"),
                     Language::English => format!("Older than the installed {installed}"),
+                    Language::French => format!("Plus ancienne que la {installed} installée"),
                     Language::Russian => format!("Старее установленной версии {installed}"),
                     Language::Chinese => format!("低于已安装的版本 {installed}"),
                     Language::Japanese => format!("インストール済みの {installed} より古い"),
@@ -795,6 +853,23 @@ pub fn usb_reason(st: &Status, d: &UsbDrive, language: Language) -> Option<Strin
             (Language::Chinese, "installer_missing") => "打印机上缺少 Valve Oil 安装程序".to_string(),
             (Language::Japanese, "installer_missing") => {
                 "プリンターに Valve Oil インストーラーがありません".to_string()
+            }
+            (Language::French, "printing") => "Une impression est en cours".to_string(),
+            (Language::French, "heaters_on") => "Un chauffage est allumé".to_string(),
+            (Language::French, "run_in_progress" | "installer_busy") => {
+                "Une autre mise à jour est en cours".to_string()
+            }
+            (Language::French, "check_running") => "Valve Oil recherche des mises à jour".to_string(),
+            (Language::French, "usb_installer_running") => "L’installeur USB tourne déjà".to_string(),
+            (Language::French, "firmware_update_pending") => {
+                "Une mise à jour du firmware QIDI n’est pas terminée. Terminez-la d’abord avec Mettre à jour"
+                    .to_string()
+            }
+            (Language::French, "printer_state_unknown") => {
+                "Klipper n’a pas indiqué si l’imprimante est au repos".to_string()
+            }
+            (Language::French, "installer_missing") => {
+                "L’installeur de Valve Oil est absent de l’imprimante".to_string()
             }
             _ => sentence(&b.message).trim_end_matches('.').to_string(),
         })
@@ -880,6 +955,13 @@ pub fn update_blocked_text(blocked_by: &[Blocker], language: Language) -> String
         (Language::Japanese, "installer_missing") => {
             Some("プリンターに Valve Oil インストーラーがありません。「今すぐアップデート」を使うには Valve Oil を再インストールしてください。")
         }
+        (Language::French, "run_in_progress") => Some("Disponible une fois la mise à jour en cours terminée."),
+        (Language::French, "installer_busy") => Some("Valve Oil recherche des mises à jour ou installe. Disponible une fois terminé."),
+        (Language::French, "check_running") => Some("Valve Oil recherche des mises à jour. Disponible une fois la recherche terminée."),
+        (Language::French, "printing") => Some("Une impression est en cours ou en pause. Disponible une fois terminée."),
+        (Language::French, "heaters_on") => Some("Un chauffage est allumé. Disponible une fois tous les chauffages éteints."),
+        (Language::French, "printer_state_unknown") => Some("Klipper n’a pas indiqué si l’imprimante est au repos. Disponible une fois prête."),
+        (Language::French, "installer_missing") => Some("L’installeur de Valve Oil est absent de l’imprimante. Réinstallez Valve Oil pour utiliser Mettre à jour."),
         _ => None,
     }
     })
@@ -913,6 +995,12 @@ pub fn uninstall_blocked_text(blocked_by: &[Blocker], language: Language) -> Str
         (Language::Chinese, "installer_missing") => Some("打印机上缺少 Valve Oil 安装程序。请改用 SSH 卸载。"),
         (Language::Japanese, "installer_missing") => {
             Some("プリンターに Valve Oil インストーラーがありません。SSH でアンインストールしてください。")
+        }
+        (Language::French, "firmware_update_pending") => {
+            Some("Une mise à jour du firmware QIDI n’est pas terminée. Terminez-la d’abord avec Mettre à jour.")
+        }
+        (Language::French, "installer_missing") => {
+            Some("L’installeur de Valve Oil est absent de l’imprimante. Désinstallez plutôt par SSH.")
         }
         _ => None,
     };
@@ -948,11 +1036,37 @@ fn reasons(
             None => match language {
                 Language::Chinese => format!("{unknown}：{}。", b.message),
                 Language::Japanese => format!("{unknown}：{}。", b.message),
+                Language::French => format!("{unknown} : {}.", b.message),
                 _ => format!("{unknown}: {}.", b.message),
             },
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// How often the update check asks GitHub, as Settings → Updates' choice names it. Hours not offered read as the
+/// default's.
+pub fn check_hours_label(hours: u32, language: Language) -> &'static str {
+    match hours {
+        1 => language.select("Every hour", "Каждый час"),
+        12 => language.select("Every 12 hours", "Каждые 12 часов"),
+        24 => language.select("Once a day", "Раз в день"),
+        168 => language.select("Once a week", "Раз в неделю"),
+        720 => language.select("Once a month", "Раз в месяц"),
+        _ => language.select("Every 6 hours", "Каждые 6 часов"),
+    }
+}
+
+/// A refused or failed save of how often to check, with the service's reason.
+pub fn check_hours_error(error: &str, language: Language) -> String {
+    match language {
+        Language::English => format!("Couldn't save how often to check: {error}"),
+        Language::Hungarian => format!("Nem sikerült menteni a keresés gyakoriságát: {error}"),
+        Language::Russian => format!("Не удалось сохранить частоту проверки: {error}"),
+        Language::Chinese => format!("无法保存检查频率：{error}"),
+        Language::Japanese => format!("確認間隔を保存できませんでした: {error}"),
+        Language::French => format!("Impossible d’enregistrer la fréquence de recherche : {error}"),
+    }
 }
 
 /// A failed request's text: the service's `error`, else its status.
@@ -973,6 +1087,23 @@ pub fn progress_step(step: &str, language: Language) -> String {
             if let Some(target) = step.strip_prefix(prefix) {
                 return format!("{label} {target}");
             }
+        }
+        return super::i18n::text(language, step).into();
+    }
+    if language == Language::French {
+        for (prefix, label) in [
+            ("Unpacking QIDI firmware ", "Décompression du firmware QIDI"),
+            ("Installing QIDI firmware ", "Installation du firmware QIDI"),
+            ("Installing Valve Oil for QIDI firmware ", "Installation de Valve Oil pour le firmware QIDI"),
+            ("Installing Valve Oil ", "Installation de Valve Oil"),
+            ("QIDI firmware ", "Firmware QIDI"),
+        ] {
+            if let Some(target) = step.strip_prefix(prefix) {
+                return format!("{label} {target}");
+            }
+        }
+        if step.starts_with("QIDI Box ") && step.ends_with(" firmware") {
+            return format!("Firmware {}", step.trim_end_matches(" firmware"));
         }
         return super::i18n::text(language, step).into();
     }
@@ -1104,26 +1235,31 @@ pub fn install_title(p: &Progress, language: Language) -> String {
     match (language, &p.from_version, &p.to_version) {
         (Language::Hungarian, Some(f), Some(t)) if f != t => format!("Valve Oil frissítése · {f} → {t}"),
         (Language::English, Some(f), Some(t)) if f != t => format!("Updating Valve Oil from {f} to {t}"),
+        (Language::French, Some(f), Some(t)) if f != t => format!("Mise à jour de Valve Oil de {f} vers {t}"),
         (Language::Russian, Some(f), Some(t)) if f != t => format!("Обновление Valve Oil с {f} до {t}"),
         (Language::Chinese, Some(f), Some(t)) if f != t => format!("正在将 Valve Oil 从 {f} 更新到 {t}"),
         (Language::Japanese, Some(f), Some(t)) if f != t => format!("Valve Oil を {f} から {t} にアップデート中"),
         (Language::Hungarian, Some(_), Some(t)) => format!("Valve Oil {t} újratelepítése"),
         (Language::English, Some(_), Some(t)) => format!("Installing Valve Oil {t} again"),
+        (Language::French, Some(_), Some(t)) => format!("Réinstallation de Valve Oil {t}"),
         (Language::Russian, Some(_), Some(t)) => format!("Повторная установка Valve Oil {t}"),
         (Language::Chinese, Some(_), Some(t)) => format!("正在重新安装 Valve Oil {t}"),
         (Language::Japanese, Some(_), Some(t)) => format!("Valve Oil {t} を再インストール中"),
         (Language::Hungarian, Some(_), None) => "Valve Oil újratelepítése".into(),
         (Language::English, Some(_), None) => "Installing Valve Oil again".into(),
+        (Language::French, Some(_), None) => "Réinstallation de Valve Oil".into(),
         (Language::Russian, Some(_), None) => "Повторная установка Valve Oil".into(),
         (Language::Chinese, Some(_), None) => "正在重新安装 Valve Oil".into(),
         (Language::Japanese, Some(_), None) => "Valve Oil を再インストール中".into(),
         (Language::Hungarian, None, Some(t)) => format!("Valve Oil {t} telepítése"),
         (Language::English, None, Some(t)) => format!("Installing Valve Oil {t}"),
+        (Language::French, None, Some(t)) => format!("Installation de Valve Oil {t}"),
         (Language::Russian, None, Some(t)) => format!("Установка Valve Oil {t}"),
         (Language::Chinese, None, Some(t)) => format!("正在安装 Valve Oil {t}"),
         (Language::Japanese, None, Some(t)) => format!("Valve Oil {t} をインストール中"),
         (Language::Hungarian, None, None) => "Valve Oil telepítése".into(),
         (Language::English, None, None) => "Installing Valve Oil".into(),
+        (Language::French, None, None) => "Installation de Valve Oil".into(),
         (Language::Russian, None, None) => "Установка Valve Oil".into(),
         (Language::Chinese, None, None) => "正在安装 Valve Oil".into(),
         (Language::Japanese, None, None) => "Valve Oil をインストール中".into(),
@@ -1135,18 +1271,23 @@ pub fn origin_text(origin: Option<&str>, language: Language) -> &'static str {
     match (language, origin) {
         (Language::Hungarian, Some("ssh")) => "SSH-ról indítva",
         (Language::English, Some("ssh")) => "Started over SSH",
+        (Language::French, Some("ssh")) => "Lancée par SSH",
         (Language::Russian, Some("ssh")) => "Запущено через SSH",
         (Language::Hungarian, Some("usb")) => "USB-ről indítva",
         (Language::English, Some("usb")) => "Started from a USB drive",
+        (Language::French, Some("usb")) => "Lancée depuis une clé USB",
         (Language::Russian, Some("usb")) => "Запущено с USB-накопителя",
         (Language::Hungarian, Some("automatic")) => "Automatikusan indult",
         (Language::English, Some("automatic")) => "Started by automatic updates",
+        (Language::French, Some("automatic")) => "Lancée par les mises à jour automatiques",
         (Language::Russian, Some("automatic")) => "Запущено автоматическим обновлением",
         (Language::Hungarian, Some("update_now")) => "A Frissítés most gombbal indítva",
         (Language::English, Some("update_now")) => "Started from Update now",
+        (Language::French, Some("update_now")) => "Lancée depuis Mettre à jour",
         (Language::Russian, Some("update_now")) => "Запущено кнопкой «Обновить сейчас»",
         (Language::Hungarian, Some("firmware_update")) => "Folytatás a QIDI firmware-frissítés után",
         (Language::English, Some("firmware_update")) => "Continuing after the QIDI firmware update",
+        (Language::French, Some("firmware_update")) => "Suite de la mise à jour du firmware QIDI",
         (Language::Russian, Some("firmware_update")) => "Продолжение после обновления прошивки QIDI",
         (Language::Chinese, Some("ssh")) => "通过 SSH 启动",
         (Language::Japanese, Some("ssh")) => "SSH から開始",
@@ -1160,6 +1301,7 @@ pub fn origin_text(origin: Option<&str>, language: Language) -> &'static str {
         (Language::Japanese, Some("firmware_update")) => "QIDI ファームウェアのアップデート後に続行",
         (Language::Hungarian, _) => "Valve Oil telepítő",
         (Language::English, _) => "Valve Oil installer",
+        (Language::French, _) => "Installeur Valve Oil",
         (Language::Russian, _) => "Установщик Valve Oil",
         (Language::Chinese, _) => "Valve Oil 安装程序",
         (Language::Japanese, _) => "Valve Oil インストーラー",
@@ -1191,46 +1333,55 @@ pub fn result_title(u: &Update, language: Language) -> String {
     let what = match (language, u.state.as_str(), u.kind.as_str()) {
         (Language::Hungarian, "succeeded", "automatic") => "Automatikus frissítés kész",
         (Language::English, "succeeded", "automatic") => "The automatic update finished",
+        (Language::French, "succeeded", "automatic") => "La mise à jour automatique est terminée",
         (Language::Russian, "succeeded", "automatic") => "Автоматическое обновление завершено",
         (Language::Chinese, "succeeded", "automatic") => "自动更新已完成",
         (Language::Japanese, "succeeded", "automatic") => "自動アップデートが完了しました",
         (Language::Hungarian, "succeeded", "install") => "A Valve Oil telepítője végzett",
         (Language::English, "succeeded", "install") => "The Valve Oil installer finished",
+        (Language::French, "succeeded", "install") => "L’installeur Valve Oil a terminé",
         (Language::Russian, "succeeded", "install") => "Установщик Valve Oil завершил работу",
         (Language::Chinese, "succeeded", "install") => "Valve Oil 安装程序已完成",
         (Language::Japanese, "succeeded", "install") => "Valve Oil インストーラーが完了しました",
         (Language::Hungarian, "succeeded", _) => "Frissítés kész",
         (Language::English, "succeeded", _) => "The update finished",
+        (Language::French, "succeeded", _) => "La mise à jour est terminée",
         (Language::Russian, "succeeded", _) => "Обновление завершено",
         (Language::Chinese, "succeeded", _) => "更新已完成",
         (Language::Japanese, "succeeded", _) => "アップデートが完了しました",
         (Language::Hungarian, "failed", "automatic") => "Sikertelen automatikus frissítés",
         (Language::English, "failed", "automatic") => "The automatic update failed",
+        (Language::French, "failed", "automatic") => "La mise à jour automatique a échoué",
         (Language::Russian, "failed", "automatic") => "Автоматическое обновление завершилось ошибкой",
         (Language::Chinese, "failed", "automatic") => "自动更新失败",
         (Language::Japanese, "failed", "automatic") => "自動アップデートに失敗しました",
         (Language::Hungarian, "failed", "install") => "A Valve Oil telepítő hibát jelzett",
         (Language::English, "failed", "install") => "The Valve Oil installer failed",
+        (Language::French, "failed", "install") => "L’installeur Valve Oil a échoué",
         (Language::Russian, "failed", "install") => "Установщик Valve Oil завершился ошибкой",
         (Language::Chinese, "failed", "install") => "Valve Oil 安装程序失败",
         (Language::Japanese, "failed", "install") => "Valve Oil インストーラーが失敗しました",
         (Language::Hungarian, "failed", _) => "Sikertelen frissítés",
         (Language::English, "failed", _) => "The update failed",
+        (Language::French, "failed", _) => "La mise à jour a échoué",
         (Language::Russian, "failed", _) => "Обновление завершилось ошибкой",
         (Language::Chinese, "failed", _) => "更新失败",
         (Language::Japanese, "failed", _) => "アップデートに失敗しました",
         (Language::Hungarian, _, "automatic") => "Az automatikus frissítés félbeszakadt",
         (Language::English, _, "automatic") => "The automatic update stopped before it finished",
+        (Language::French, _, "automatic") => "La mise à jour automatique s’est arrêtée avant la fin",
         (Language::Russian, _, "automatic") => "Автоматическое обновление остановилось до завершения",
         (Language::Chinese, _, "automatic") => "自动更新在完成前已停止",
         (Language::Japanese, _, "automatic") => "自動アップデートは完了前に停止しました",
         (Language::Hungarian, _, "install") => "A Valve Oil telepítése félbeszakadt",
         (Language::English, _, "install") => "The Valve Oil installer stopped before it finished",
+        (Language::French, _, "install") => "L’installeur Valve Oil s’est arrêté avant la fin",
         (Language::Russian, _, "install") => "Установщик Valve Oil остановился до завершения",
         (Language::Chinese, _, "install") => "Valve Oil 安装程序在完成前已停止",
         (Language::Japanese, _, "install") => "Valve Oil インストーラーは完了前に停止しました",
         (Language::Hungarian, _, _) => "A frissítés félbeszakadt",
         (Language::English, _, _) => "The update stopped before it finished",
+        (Language::French, _, _) => "La mise à jour s’est arrêtée avant la fin",
         (Language::Russian, _, _) => "Обновление остановилось до завершения",
         (Language::Chinese, _, _) => "更新在完成前已停止",
         (Language::Japanese, _, _) => "アップデートは完了前に停止しました",
@@ -1321,6 +1472,60 @@ mod tests {
     }
 
     #[test]
+    fn how_often_to_check_reads_unknown_hours_as_six() {
+        assert_eq!(status(json!({})).check_hours, DEFAULT_CHECK_HOURS, "missing, from an older status service");
+        for (hours, read) in [(json!(1), 1), (json!(168), 168), (json!(720), 720), (json!(5), 6), (json!("24"), 6)] {
+            let auto = json!({"enabled": true, "experimental": false, "check_hours": hours});
+            assert_eq!(status(json!({ "auto_update": auto })).check_hours, read, "{hours}");
+        }
+        assert_eq!(check_hours_label(24, Language::English), "Once a day");
+        assert_eq!(check_hours_label(0, Language::English), "Every 6 hours");
+        assert_eq!(check_hours_label(168, Language::Russian), "Раз в неделю");
+        assert_eq!(check_hours_label(720, Language::Hungarian), "Havonta");
+        assert_eq!(check_hours_label(12, Language::Chinese), "每 12 小时");
+        assert_eq!(check_hours_label(1, Language::Japanese), "1時間ごと");
+    }
+
+    #[test]
+    fn a_waiting_releases_notes_read_newest_first_without_their_links() {
+        let url = "https://github.com/thelegendtubaguy/valve-oil/compare/v26.12.06.1...v26.12.22.1";
+        let s = status(json!({"pending": [
+            {"kind": "firmware", "version": "01.01.08.01", "notes": [{"version": "x", "changes": [{"title": "y"}]}],
+             "notes_url": url},
+            {"kind": "release", "version": "26.12.22.1", "current": "26.12.06.1", "notes_url": url, "notes": [
+                {"version": "26.12.22.1", "changes": [
+                    {"title": "Lower the install memory floor",
+                     "url": "https://github.com/thelegendtubaguy/valve-oil/pull/851"},
+                    {"title": "A hand-written line", "url": null},
+                    {"title": "", "url": null},
+                    {"url": "https://github.com/thelegendtubaguy/valve-oil/pull/1"}]},
+                {"version": "26.12.21.1", "changes": []},
+                {"changes": [{"title": "No version"}]},
+                {"version": "26.12.20.1", "changes": [{"title": "Older"}]}]}]}));
+        assert_eq!(s.pending[0].notes, Vec::new(), "only a release has notes");
+        assert_eq!(s.pending[0].notes_url, None);
+        let (notes, more) = s.release_notes().unwrap();
+        assert_eq!(
+            notes,
+            [
+                ReleaseNote {
+                    version: "26.12.22.1".into(),
+                    changes: vec!["Lower the install memory floor".into(), "A hand-written line".into()],
+                },
+                ReleaseNote { version: "26.12.20.1".into(), changes: vec!["Older".into()] },
+            ]
+        );
+        assert_eq!(more, Some(url));
+
+        // From an older status service, unknown, or none: nothing to show.
+        let release = json!({"kind": "release", "version": "26.12.22.1"});
+        assert_eq!(status(json!({ "pending": [release] })).release_notes(), None);
+        let release = json!({"kind": "release", "version": "26.12.22.1", "notes": [], "notes_url": null});
+        assert_eq!(status(json!({ "pending": [release] })).release_notes(), None);
+        assert_eq!(status(json!({})).release_notes(), None);
+    }
+
+    #[test]
     fn installer_progress_translates_only_known_owned_labels() {
         assert_eq!(progress_step("System changes", Language::Russian), "Системные изменения");
         assert_eq!(
@@ -1334,6 +1539,12 @@ mod tests {
         assert_eq!(progress_step("Unknown status", Language::Russian), "Unknown status");
         assert_eq!(progress_step("System changes", Language::English), "System changes");
         assert_eq!(progress_step("System changes", Language::Chinese), "系统更改");
+        assert_eq!(progress_step("System changes", Language::French), "Modifications système");
+        assert_eq!(
+            progress_step("Installing QIDI firmware 01.01.07.02", Language::French),
+            "Installation du firmware QIDI 01.01.07.02"
+        );
+        assert_eq!(progress_step("Unknown status", Language::French), "Unknown status");
         assert_eq!(
             progress_step("Installing QIDI firmware 01.01.07.02", Language::Chinese),
             "安装 QIDI 固件 01.01.07.02"

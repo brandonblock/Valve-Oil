@@ -265,5 +265,20 @@
     "attach": "Drag the zip into <b>Logs and files</b> before you submit the issue.",
     "reminder": "Reports without it get an automatic reminder until it's attached.",
     "open": "Open the issue on GitHub"
+  },
+  "check_hours": {
+    "title": "Check for updates",
+    "every_hour": "Every hour",
+    "every_6_hours": "Every 6 hours",
+    "every_12_hours": "Every 12 hours",
+    "once_a_day": "Once a day",
+    "once_a_week": "Once a week",
+    "once_a_month": "Once a month",
+    "error": "Couldn't save how often to check: {{error}}"
+  },
+  "notes": {
+    "title": "What's changed",
+    "release": "Valve Oil {{version}}",
+    "more": "See every change on GitHub"
   }
 }

@@ -165,7 +165,7 @@ impl Service {
             self.follower
                 .copy_written(&self.write_copy(&connection, &self.inputs()));
             match route[..] {
-                ["save"] => Ok(json!({"filament": library::filament(&connection, &registry, &slots, &id)?})),
+                ["save"] => Ok(json!({"filament": library::filament(&connection, &slots, &id)?})),
                 _ => Ok(json!({"id": id})),
             }
         })();
@@ -188,7 +188,7 @@ impl Service {
         let connection = library::open(&self.paths.database)?;
         let inputs = self.inputs();
         Ok(library::copy_text(
-            &library::merged(&connection)?,
+            library::merged(&connection)?,
             inputs.max_temp,
             &inputs.held,
         ))
@@ -198,7 +198,7 @@ impl Service {
         let filaments = library::merged(connection).map_err(|refusal| io::Error::other(format!("{refusal:?}")))?;
         follow::write_copy(
             &self.paths.copy,
-            &library::copy_text(&filaments, inputs.max_temp, &inputs.held),
+            &library::copy_text(filaments, inputs.max_temp, &inputs.held),
         )
     }
 

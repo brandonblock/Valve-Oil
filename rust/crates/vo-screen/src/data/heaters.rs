@@ -98,6 +98,7 @@ pub fn target_error(value: f64, range: TargetRange, language: super::i18n::Langu
                 format!("Adj meg 0-t vagy legalább {} °C-ot.", gcode::number(range.min))
             }
             super::i18n::Language::English => format!("Enter 0 or at least {} °C.", gcode::number(range.min)),
+            super::i18n::Language::French => format!("Entrez 0 ou au moins {} °C.", gcode::number(range.min)),
             super::i18n::Language::Chinese => format!("请输入 0 或至少 {} °C。", gcode::number(range.min)),
             super::i18n::Language::Japanese => {
                 format!("0 または {} °C 以上を入力してください。", gcode::number(range.min))
@@ -111,6 +112,7 @@ pub fn target_error(value: f64, range: TargetRange, language: super::i18n::Langu
                 format!("Adj meg 0-t vagy legfeljebb {} °C-ot.", gcode::number(range.max))
             }
             super::i18n::Language::English => format!("Enter 0 or at most {} °C.", gcode::number(range.max)),
+            super::i18n::Language::French => format!("Entrez 0 ou au plus {} °C.", gcode::number(range.max)),
             super::i18n::Language::Chinese => format!("请输入 0 或不超过 {} °C。", gcode::number(range.max)),
             super::i18n::Language::Japanese => {
                 format!("0 または {} °C 以下を入力してください。", gcode::number(range.max))

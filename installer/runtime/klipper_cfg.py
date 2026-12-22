@@ -189,6 +189,22 @@ def delete_section(text: str, section_name: str) -> str:
     return "".join(lines)
 
 
+def section_copies(text: str, section_name: str) -> str | None:
+    """Every copy of the section in the file, in order, as one text, which Klipper reads as one section. None when
+    the file has none."""
+    lines, spans = _parsed(text)
+    copies = ["".join(lines[span.header_index:span.option_end]) for span in spans if span.name == section_name]
+    return "".join(copies) if copies else None
+
+
+def delete_section_copies(text: str, section_name: str) -> str:
+    lines, spans = _parsed(text)
+    kept = list(lines)
+    for span in reversed([span for span in spans if span.name == section_name]):
+        del kept[span.header_index:span.option_end]
+    return "".join(kept)
+
+
 
 def append_section(text: str, section_text: str) -> str:
     """Add a section at the end of the file's regular config, ahead of any SAVE_CONFIG block."""

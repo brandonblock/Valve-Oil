@@ -159,11 +159,6 @@ impl Framebuffer {
         unsafe { std::slice::from_raw_parts(self.map, self.map_len) }
     }
 
-    /// The bytes from one row to the next.
-    pub fn stride(&self) -> usize {
-        self.stride
-    }
-
     pub fn layout(&self) -> Layout {
         Layout {
             geometry: self.geometry,
@@ -177,22 +172,35 @@ impl Framebuffer {
         self.stride * self.geometry.height
     }
 
-    /// Copy the visible page into `frame` and return where it starts in the mapping.
-    pub fn capture(&self, frame: &mut Vec<u8>) -> Result<usize, Unavailable> {
+    /// Bring `frame`, the last capture, up to the visible page. Returns where the page starts in the mapping, and where
+    /// the two differed ([`damage`]), or None when `frame` was empty and is now the whole page.
+    pub fn capture(
+        &self,
+        frame: &mut Vec<u8>,
+        phase: usize,
+        step: usize,
+    ) -> Result<(usize, Option<Vec<Rect>>), Unavailable> {
         let info = var_info(&self.file, &self.path)?;
         let start = info[5] as usize * self.stride + info[4] as usize * 4;
         let page = self
             .mapped()
             .get(start..start + self.frame_len())
             .ok_or_else(|| Unavailable(format!("the visible page at {start} is outside the framebuffer")))?;
-        frame.clear();
-        frame.extend_from_slice(page);
-        Ok(start)
+        if frame.is_empty() {
+            frame.resize(page.len(), 0);
+            read_screen(frame, page);
+            return Ok((start, None));
+        }
+        Ok((
+            start,
+            Some(damage(self.geometry, self.stride, frame, page, phase, step)),
+        ))
     }
 
-    /// Whether every SAMPLE_STEP-th row from `phase`, of the page at `start`, differs from `frame`.
-    pub fn differs(&self, start: usize, frame: &[u8], phase: usize, step: usize) -> bool {
+    /// Whether any `step`-th row from `phase`, of the page at `start`, differs from `frame`. `row` is room for a row.
+    pub fn differs(&self, start: usize, frame: &[u8], phase: usize, step: usize, row: &mut Vec<u8>) -> bool {
         let row_bytes = self.geometry.width * 4;
+        row.resize(row_bytes, 0);
         let mapped = self.mapped();
         (phase..self.geometry.height).step_by(step).any(|y| {
             let offset = y * self.stride;
@@ -200,11 +208,50 @@ impl Framebuffer {
                 mapped.get(start + offset..start + offset + row_bytes),
                 frame.get(offset..offset + row_bytes),
             ) {
-                (Some(screen), Some(captured)) => !same(screen, captured),
+                (Some(screen), Some(captured)) => {
+                    read_screen(row, screen);
+                    !same(row, captured)
+                }
                 (screen, captured) => screen.is_some() != captured.is_some(),
             }
         })
     }
+}
+
+/// Copy framebuffer memory, which the CPU doesn't cache, into `into`, of the same length. Each load waits for the
+/// memory, so the time goes by their number: on the Max 4 a screen takes 12 ms in pairs of 16-byte registers, 25 ms by
+/// musl's memcpy, and 49 ms in fours.
+fn read_screen(into: &mut [u8], from: &[u8]) {
+    assert_eq!(into.len(), from.len());
+    #[cfg(target_arch = "aarch64")]
+    let done = {
+        let done = from.len() / 64 * 64;
+        if done > 0 {
+            // SAFETY: reads `done` bytes of `from` and writes as many to `into`, both at least that long, 64 at a time.
+            unsafe {
+                std::arch::asm!(
+                    "2:",
+                    "ldp q0, q1, [{from}]",
+                    "ldp q2, q3, [{from}, #32]",
+                    "add {from}, {from}, #64",
+                    "stp q0, q1, [{into}]",
+                    "stp q2, q3, [{into}, #32]",
+                    "add {into}, {into}, #64",
+                    "subs {left}, {left}, #64",
+                    "b.ne 2b",
+                    from = inout(reg) from.as_ptr() => _,
+                    into = inout(reg) into.as_mut_ptr() => _,
+                    left = inout(reg) done => _,
+                    out("v0") _, out("v1") _, out("v2") _, out("v3") _,
+                    options(nostack),
+                );
+            }
+        }
+        done
+    };
+    #[cfg(not(target_arch = "aarch64"))]
+    let done = 0;
+    into[done..].copy_from_slice(&from[done..]);
 }
 
 /// A rectangle of the framebuffer, in pixels.
@@ -250,22 +297,58 @@ impl Rect {
     }
 }
 
-/// Where two captured frames differ, as at most [`MAX_RECTS`] rectangles on [`BLOCK`] boundaries, top to bottom;
-/// none when they are the same. Rows that changed close together share a rectangle, as wide as their changes.
-pub fn damage(geometry: Geometry, stride: usize, before: &[u8], after: &[u8]) -> Vec<Rect> {
+/// Where `frame` and `page`, the framebuffer, differ, as at most [`MAX_RECTS`] rectangles on [`BLOCK`] boundaries, top
+/// to bottom; none when they are the same. Rows that changed close together share a rectangle, as wide as their changes.
+/// The rows that differ are copied into `frame`.
+///
+/// Reading the framebuffer is nearly all this costs, so it reads every `step`-th row from `phase`, and around each that
+/// changed the rows up and down to the first `step` in a row that didn't. A change that covers `step` rows is always
+/// found. A thinner one apart from any other is found when `phase` comes to it, as when nothing else changes.
+fn damage(geometry: Geometry, stride: usize, frame: &mut [u8], page: &[u8], phase: usize, step: usize) -> Vec<Rect> {
     let row_bytes = geometry.width * 4;
-    let mut bands: Vec<Rect> = Vec::new();
-    for y in 0..geometry.height {
-        let (Some(old), Some(new)) = (
-            before.get(y * stride..y * stride + row_bytes),
-            after.get(y * stride..y * stride + row_bytes),
-        ) else {
-            break;
+    let height = geometry
+        .height
+        .min((page.len().min(frame.len()) + stride - row_bytes) / stride);
+    let mut row = vec![0u8; row_bytes];
+    // The first and last byte that changed in each row.
+    let mut changes: Vec<Option<(usize, usize)>> = vec![None; height];
+    let mut take = |y: usize| {
+        let range = y * stride..y * stride + row_bytes;
+        read_screen(&mut row, &page[range.clone()]);
+        let old = &mut frame[range];
+        let Some(first) = first_difference(old, &row) else {
+            return false;
         };
-        let Some(first) = first_difference(old, new) else {
+        let last = last_difference(old, &row).unwrap_or(first);
+        old[first..=last].copy_from_slice(&row[first..=last]);
+        changes[y] = Some((first, last));
+        true
+    };
+    // The rows before this one have been read as far as they need to be.
+    let mut next = 0;
+    for y in (phase..height).step_by(step) {
+        if y < next || !take(y) {
+            continue;
+        }
+        let mut unchanged = 0;
+        for above in (next..y).rev() {
+            unchanged = if take(above) { 0 } else { unchanged + 1 };
+            if unchanged == step {
+                break;
+            }
+        }
+        unchanged = 0;
+        next = y + 1;
+        while next < height && unchanged < step {
+            unchanged = if take(next) { 0 } else { unchanged + 1 };
+            next += 1;
+        }
+    }
+    let mut bands: Vec<Rect> = Vec::new();
+    for (y, change) in changes.iter().enumerate() {
+        let Some((first, last)) = *change else {
             continue;
         };
-        let last = last_difference(old, new).unwrap_or(first);
         let row = Rect {
             x: first / 4,
             y,
@@ -336,8 +419,8 @@ fn last_difference(a: &[u8], b: &[u8]) -> Option<usize> {
 }
 
 /// Whether two byte runs are the same, compared 64 bytes at a time. `==` on slices calls the C library's memcmp,
-/// which musl's compares a byte at a time, and the framebuffer's memory is slow to read in small pieces.
-pub fn same(a: &[u8], b: &[u8]) -> bool {
+/// which musl's compares a byte at a time.
+fn same(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -620,7 +703,7 @@ mod tests {
     fn the_same_frame_has_no_damage() {
         let geometry = Geometry::new(64, 48);
         let frame = pattern(64, 48, 64 * 4 + 8, 1);
-        assert_eq!(damage(geometry, 64 * 4 + 8, &frame, &frame.clone()), vec![]);
+        assert_eq!(damage(geometry, 64 * 4 + 8, &mut frame.clone(), &frame, 0, 1), vec![]);
     }
 
     #[test]
@@ -631,21 +714,72 @@ mod tests {
         let mut after = before.clone();
         // Row padding isn't part of the screen.
         after[5 * stride + width * 4 + 1] ^= 0xff;
-        assert_eq!(damage(geometry, stride, &before, &after), vec![]);
+        let shown = |frame: &[u8]| -> Vec<u8> {
+            let rows = frame.chunks(stride);
+            rows.flat_map(|row| row[..width * 4].to_vec()).collect()
+        };
+        assert_eq!(damage(geometry, stride, &mut before.clone(), &after, 0, 1), vec![]);
         paint(&mut after, stride, 20, 3, 1, 1, [1, 2, 3, 0]);
-        assert_eq!(damage(geometry, stride, &before, &after), vec![rect(16, 0, 16, 16)]);
+        assert_eq!(
+            damage(geometry, stride, &mut before.clone(), &after, 0, 1),
+            vec![rect(16, 0, 16, 16)]
+        );
         // A change further down, more than BAND_GAP rows below, is a rectangle of its own.
         paint(&mut after, stride, 70, 60, 10, 4, [9, 9, 9, 0]);
         assert_eq!(
-            damage(geometry, stride, &before, &after),
+            damage(geometry, stride, &mut before.clone(), &after, 0, 1),
             vec![rect(16, 0, 16, 16), rect(64, 48, 16, 16)]
         );
         // Changes close together share one, as wide as both.
         paint(&mut after, stride, 2, 20, 1, 1, [5, 5, 5, 0]);
         assert_eq!(
-            damage(geometry, stride, &before, &after),
+            damage(geometry, stride, &mut before.clone(), &after, 0, 1),
             vec![rect(0, 0, 32, 32), rect(64, 48, 16, 16)]
         );
+        // The frame before becomes the one after, so nothing differs the next time.
+        let mut frame = before.clone();
+        damage(geometry, stride, &mut frame, &after, 0, 1);
+        assert_eq!(shown(&frame), shown(&after));
+        assert_eq!(damage(geometry, stride, &mut frame, &after, 0, 1), vec![]);
+    }
+
+    #[test]
+    fn a_changed_row_leads_to_the_whole_change() {
+        let (width, height, stride) = (96, 200, 96 * 4 + 12);
+        let geometry = Geometry::new(width, height);
+        let before = pattern(width, height, stride, 1);
+        let mut after = before.clone();
+        // As thin as a change can be and always be found, wider away from the rows looked at first.
+        paint(&mut after, stride, 40, 41, 1, 8, [1, 2, 3, 0]);
+        paint(&mut after, stride, 4, 41, 1, 1, [1, 2, 3, 0]);
+        // Close to it, and as thin as a row.
+        paint(&mut after, stride, 90, 55, 1, 1, [1, 2, 3, 0]);
+        for phase in 0..8 {
+            let mut frame = before.clone();
+            assert_eq!(
+                damage(geometry, stride, &mut frame, &after, phase, 8),
+                vec![rect(0, 32, 96, 32)],
+                "{phase}"
+            );
+            assert_eq!(damage(geometry, stride, &mut frame, &after, 0, 1), vec![], "{phase}");
+        }
+        // A row far from it is found when the phase comes to it.
+        paint(&mut after, stride, 10, 150, 1, 1, [1, 2, 3, 0]);
+        let mut frame = before.clone();
+        for phase in 0..8 {
+            damage(geometry, stride, &mut frame, &after, phase, 8);
+        }
+        assert_eq!(damage(geometry, stride, &mut frame, &after, 0, 1), vec![]);
+    }
+
+    #[test]
+    fn the_screen_is_read_whole_whatever_its_length() {
+        let screen: Vec<u8> = (0..400u32).map(|value| (value * 7) as u8).collect();
+        for length in [0, 1, 63, 64, 65, 128, 400] {
+            let mut read = vec![0; length];
+            read_screen(&mut read, &screen[..length]);
+            assert_eq!(read, screen[..length], "{length}");
+        }
     }
 
     #[test]
@@ -657,7 +791,7 @@ mod tests {
         for band in 0..10 {
             paint(&mut after, width * 4, 0, band * 80, 1, 1, [1, 1, 1, 0]);
         }
-        let rects = damage(geometry, width * 4, &before, &after);
+        let rects = damage(geometry, width * 4, &mut before.clone(), &after, 0, 1);
         assert_eq!(rects.len(), MAX_RECTS);
         // Every change is inside one of them.
         for band in 0..10 {
@@ -720,7 +854,7 @@ mod tests {
         let mut after = before.clone();
         paint(&mut after, stride, 5, 7, 20, 9, [0, 0, 255, 0]);
         paint(&mut after, stride, width - 30, height - 21, 25, 18, [255, 128, 0, 0]);
-        let rects = damage(geometry, stride, &before, &after);
+        let rects = damage(geometry, stride, &mut before.clone(), &after, 0, 1);
         assert_eq!(rects.len(), 2);
         let mut encoder = Encoder::new().unwrap();
         let mut shown = decode(whole_jpeg(&encoder.encode(layout, &before).unwrap()));
@@ -783,7 +917,7 @@ mod tests {
         let mut after = before.clone();
         paint(&mut after, stride, 3, 2, 4, 4, [0, 0, 255, 0]);
         paint(&mut after, stride, 30, 50, 4, 4, [255, 0, 0, 0]);
-        let rects = damage(geometry, stride, &before, &after);
+        let rects = damage(geometry, stride, &mut before.clone(), &after, 0, 1);
         let payload = Encoder::new().unwrap().rects_payload(layout, &after, &rects).unwrap();
         let hex: String = payload.iter().map(|byte| format!("{byte:02x}")).collect();
         let decoded: Vec<serde_json::Value> = parts(&payload)

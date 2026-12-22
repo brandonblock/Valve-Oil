@@ -135,9 +135,9 @@ fn profile(state: &crate::data::state::State, look: &Look, view: &screens::View,
 fn profile_bands(state: &crate::data::state::State, look: &Look, view: &screens::View, renderer: &Renderer, n: u32) {
     use crate::gfx::canvas::Canvas;
     use crate::gfx::geom::IRect;
-    use crate::ui::frame::{BAND_PIXELS, SCREEN};
+    use crate::ui::frame::{band_rows, SCREEN};
     let frame = screens::build(state, look, view, &renderer.fonts, None);
-    let rows = BAND_PIXELS / SCREEN.w;
+    let rows = band_rows(SCREEN.w);
     let mut data = vec![0u32; (SCREEN.w * rows) as usize];
     let mut totals: Vec<(String, f64, usize)> = Vec::new();
     let kinds: Vec<String> = frame

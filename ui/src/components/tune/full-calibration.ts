@@ -178,7 +178,7 @@ export const CHOPPER_SCRIPT = 'VO_CHOPPER_TUNING_CALIBRATE'
 export const PHASE_SCRIPT = 'VO_PHASE_CORRECTION_CALIBRATE'
 /**
  * After the page's home: Z tilt where the printer has it and Z homed again, as print start does, then a full bed mesh
- * saved as "default". Klipper's own mesh command where QIDI's adaptive BED_MESH_CALIBRATE wraps it.
+ * saved as "default". Klipper's own mesh command where Valve Oil's adaptive BED_MESH_CALIBRATE wraps it.
  */
 export function bedScript(commands: string[], zTilt: boolean) {
   const mesh = commands.includes('_BED_MESH_CALIBRATE') ? '_BED_MESH_CALIBRATE' : 'BED_MESH_CALIBRATE'

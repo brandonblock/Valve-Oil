@@ -105,14 +105,46 @@ fn allowed(blocked: Vec<Value>) -> Value {
     json!({"allowed": blocked.is_empty(), "blocked_by": blocked})
 }
 
-/// The messages of the recovery records there now, joined, or None.
-pub fn recovery(skip_sentinel: bool) -> Option<String> {
-    let found: Vec<&str> = RECOVERY_FILES
-        .iter()
-        .filter(|(path, _)| exists(path) && !(skip_sentinel && *path == SENTINEL))
-        .map(|(_, message)| *message)
-        .collect();
-    (!found.is_empty()).then(|| found.join("; "))
+/// What holds an action back now, read once for every action an answer reports on.
+pub struct Holds {
+    pub live: Live,
+    /// An update run or a job.
+    pub busy: bool,
+    /// An update check.
+    pub checking: bool,
+    /// An installer run holds its lock ([`installer_lock_held`]).
+    pub locked: bool,
+    /// The installed bundle is there.
+    pub installer: bool,
+    /// A QIDI firmware update hasn't finished.
+    pub firmware_update: bool,
+    /// Which of [`RECOVERY_FILES`] are there.
+    recovery: [bool; RECOVERY_FILES.len()],
+}
+
+impl Holds {
+    pub fn read(live: Live, busy: bool, checking: bool, locked: bool) -> Holds {
+        Holds {
+            live,
+            busy,
+            checking,
+            locked,
+            installer: is_file(BOOTSTRAP),
+            firmware_update: exists(FIRMWARE_UPDATE_RECORD),
+            recovery: RECOVERY_FILES.map(|(path, _)| exists(path)),
+        }
+    }
+
+    /// The messages of the recovery records there, joined, or None.
+    pub fn recovery(&self, skip_sentinel: bool) -> Option<String> {
+        let found: Vec<&str> = RECOVERY_FILES
+            .iter()
+            .zip(self.recovery)
+            .filter(|((path, _), there)| *there && !(skip_sentinel && *path == SENTINEL))
+            .map(|((_, message), _)| *message)
+            .collect();
+        (!found.is_empty()).then(|| found.join("; "))
+    }
 }
 
 /// The status file when it has this schema, else an empty one.
@@ -138,25 +170,27 @@ pub fn status_and_live(jobs: &Jobs, checks: &CheckNow) -> (Value, Live) {
     let (admission, admitted_at) = admission();
     let enabled = settings::auto_update_enabled();
     let update_settings = UpdateSettings::read();
-    let (installed_build, available_build, source_checked) = settings::update_builds(installed.as_deref());
+    let experimental = settings::experimental_updates();
+    let selected_channel = if experimental { "dev" } else { "release" };
+    let builds = settings::builds();
+    let (installed_build, available_build, source_checked) =
+        settings::update_builds(builds.as_ref(), installed.as_deref(), selected_channel);
     let outside = !update_settings.in_window();
     let live = live::live_printer();
-    let run_busy = jobs.busy() || run_active(&record(data.get("run")));
-    // Read once for the whole answer.
-    let locked = installer_lock_held();
-    let busy = run_busy || locked;
-    let checking = checks.running() || timer::check_running();
+    let job = jobs.read();
+    let check_now = checks.read();
+    let holds = Holds::read(
+        live,
+        Jobs::active(job.as_ref()) || run_active(record(data.get("run"))),
+        CheckNow::active(&check_now) || timer::check_running(),
+        installer_lock_held(),
+    );
+    let live = &holds.live;
     let mut pending: Vec<Object> = records(data.get("pending"))
-        .iter()
         .filter_map(pending_item)
         .filter(|item| still_waiting(item, installed.as_deref()))
         .collect();
-    let (channel, commit) = support::release_build(installed.as_deref());
-    let selected_channel = if settings::experimental_updates() {
-        "dev"
-    } else {
-        "release"
-    };
+    let (channel, commit) = support::release_build(builds.as_ref(), installed.as_deref());
     // A release the last check found on the other feed isn't waiting any more, and one found waiting from the other
     // feed than the installed build's goes once a manual install has put a build from the selected feed in place.
     pending.retain(|item| {
@@ -169,20 +203,22 @@ pub fn status_and_live(jobs: &Jobs, checks: &CheckNow) -> (Value, Live) {
         let recorded = item["blocked_by"].as_array().cloned().unwrap_or_default();
         item.insert(
             "blocked_by".into(),
-            Value::Array(live_blockers(recorded, &live, enabled, window.clone())),
+            Value::Array(live_blockers(recorded, live, enabled, window.clone())),
         );
     }
     let mut auto_update = Map::new();
     auto_update.insert("enabled".into(), json!(enabled));
-    auto_update.insert("experimental".into(), json!(settings::experimental_updates()));
+    auto_update.insert("experimental".into(), json!(experimental));
     auto_update.insert("installed_build".into(), json!(installed_build));
     auto_update.insert("available_build".into(), json!(available_build));
     auto_update.insert("source_checked".into(), json!(source_checked));
     auto_update.insert("scheduled".into(), json!(is_file(timer::TIMER)));
     auto_update.extend(update_settings.fields());
     auto_update.insert("in_window".into(), json!(!outside));
-    let mut check_now = check_now_block(run_busy, checking, locked);
-    check_now.insert("last".into(), checks.current().map_or(Value::Null, Value::Object));
+    let last_check = CheckNow::shown(&check_now).map_or(Value::Null, Value::Object);
+    let mut check_now = check_now_block(&holds);
+    check_now.insert("last".into(), last_check);
+    let manifest = firmware_manifest();
     let mut body = Map::new();
     body.insert("schema".into(), json!(1));
     body.insert("updated_at".into(), opt(text(data.get("updated_at"))));
@@ -195,7 +231,7 @@ pub fn status_and_live(jobs: &Jobs, checks: &CheckNow) -> (Value, Live) {
         json!({
             "id": text(printer.get("id")).or_else(|| text(admission.get("printer"))),
             "name": text(printer.get("name")),
-            "firmware": qidi_firmware().or_else(|| text(printer.get("firmware"))),
+            "firmware": qidi_firmware(manifest.as_ref()).or_else(|| text(printer.get("firmware"))),
             "target_firmware": text(printer.get("target_firmware")).or_else(|| text(admission.get("target_firmware"))),
         }),
     );
@@ -212,7 +248,7 @@ pub fn status_and_live(jobs: &Jobs, checks: &CheckNow) -> (Value, Live) {
             "result": result,
             "message": text(check.get("message")).unwrap_or_default(),
             "next_at": timer::next_check_at(),
-            "running": checking,
+            "running": holds.checking,
         }),
     );
     body.insert("check_now".into(), Value::Object(check_now));
@@ -233,34 +269,27 @@ pub fn status_and_live(jobs: &Jobs, checks: &CheckNow) -> (Value, Live) {
     body.insert("progress".into(), progress().map_or(Value::Null, Value::Object));
     body.insert(
         "job".into(),
-        jobs.current(data.get("run")).map_or(Value::Null, Value::Object),
+        jobs.shown(job, data.get("run")).map_or(Value::Null, Value::Object),
     );
-    body.insert("busy".into(), json!(busy));
+    body.insert("busy".into(), json!(holds.busy || holds.locked));
     body.insert(
         "printer_busy".into(),
         json!(live.as_ref().is_some_and(|codes| codes.contains(&live::PRINTING))),
     );
-    body.insert("update_now".into(), update_now(run_busy, &live, checking, locked));
-    body.insert("uninstall".into(), uninstall(run_busy, &live, checking, locked));
+    body.insert("update_now".into(), update_now(&holds));
+    body.insert("uninstall".into(), uninstall(&holds));
     body.insert("klipper".into(), klipper::body());
-    body.insert("screen".into(), screen::body(&live, run_busy, checking, locked));
+    body.insert("screen".into(), screen::body(&holds));
     let printer_id = text(printer.get("id")).or_else(|| text(admission.get("printer")));
     body.insert(
         "usb_drive".into(),
-        super::usb_drive::body(
-            printer_id.as_deref(),
-            installed.as_deref(),
-            &live,
-            run_busy,
-            locked,
-            checking,
-        ),
+        super::usb_drive::body(printer_id.as_deref(), installed.as_deref(), &holds),
     );
     body.insert("clock".into(), super::clock::status());
     let mut body = Value::Object(body);
-    let url = support::issue_url(&body);
+    let url = support::issue_url(&body, manifest.as_ref());
     body["support"] = json!({ "issue_url": url });
-    (body, live)
+    (body, holds.live)
 }
 
 /// Why a waiting update hasn't run: nothing while automatic updates are off; otherwise what the check recorded, with
@@ -284,17 +313,17 @@ fn live_blockers(recorded: Vec<Value>, live: &Live, enabled: bool, outside: Opti
 }
 
 /// Whether POST api/check-now starts a check now: every reason it would refuse.
-fn check_now_block(busy: bool, checking: bool, locked: bool) -> Map<String, Value> {
+fn check_now_block(holds: &Holds) -> Map<String, Value> {
     let mut codes = Vec::new();
-    if checking {
+    if holds.checking {
         codes.push("check_running");
     }
-    if busy {
+    if holds.busy {
         codes.push("run_in_progress");
-    } else if locked {
+    } else if holds.locked {
         codes.push("installer_busy");
     }
-    if !is_file(BOOTSTRAP) {
+    if !holds.installer {
         codes.push("installer_missing");
     }
     match allowed(blockers(&codes)) {
@@ -303,13 +332,12 @@ fn check_now_block(busy: bool, checking: bool, locked: bool) -> Map<String, Valu
     }
 }
 
-/// `locked`: whether an installer run holds its lock ([`installer_lock_held`]).
-fn action_codes(busy: bool, checking: bool, locked: bool) -> Vec<&'static str> {
-    if busy {
+fn action_codes(holds: &Holds) -> Vec<&'static str> {
+    if holds.busy {
         vec!["run_in_progress"]
-    } else if locked {
+    } else if holds.locked {
         vec!["installer_busy"]
-    } else if checking {
+    } else if holds.checking {
         vec!["check_running"]
     } else {
         Vec::new()
@@ -317,16 +345,16 @@ fn action_codes(busy: bool, checking: bool, locked: bool) -> Vec<&'static str> {
 }
 
 /// Whether POST api/update-now starts a run now: every reason it would refuse, or the run would stop at once.
-fn update_now(busy: bool, live: &Live, checking: bool, locked: bool) -> Value {
-    let mut codes = action_codes(busy, checking, locked);
-    codes.extend(live.clone().unwrap_or_else(|| vec![live::UNKNOWN]));
+fn update_now(holds: &Holds) -> Value {
+    let mut codes = action_codes(holds);
+    codes.extend(holds.live.as_deref().unwrap_or(&[live::UNKNOWN]));
     let mut blocked = blockers(&codes);
     // While a firmware update is recorded, update now continues it, and only a board's rescue has to come first
     // (installer/runtime/firmware_update.py resume_blocker); its installer step deals with an installer recovery.
-    if let Some(message) = recovery(exists(FIRMWARE_UPDATE_RECORD)) {
+    if let Some(message) = holds.recovery(holds.firmware_update) {
         blocked.push(blocker("recovery_required", &message));
     }
-    if !is_file(BOOTSTRAP) {
+    if !holds.installer {
         blocked.push(blocker("installer_missing", INSTALLER_MISSING));
     }
     allowed(blocked)
@@ -334,22 +362,24 @@ fn update_now(busy: bool, live: &Live, checking: bool, locked: bool) -> Value {
 
 /// Whether POST api/uninstall starts one now: every reason it would refuse, or the uninstall would stop at once. The
 /// uninstall's own check lets a Klipper halted on an error through (safety.ensure_printer_idle allow_halted).
-fn uninstall(busy: bool, live: &Live, checking: bool, locked: bool) -> Value {
-    let mut codes = action_codes(busy, checking, locked);
+fn uninstall(holds: &Holds) -> Value {
+    let mut codes = action_codes(holds);
     codes.extend(
-        live.clone()
-            .unwrap_or_else(|| vec![live::UNKNOWN])
-            .into_iter()
-            .filter(|code| *code != live::NOT_READY),
+        holds
+            .live
+            .as_deref()
+            .unwrap_or(&[live::UNKNOWN])
+            .iter()
+            .filter(|code| **code != live::NOT_READY),
     );
-    if exists(FIRMWARE_UPDATE_RECORD) {
+    if holds.firmware_update {
         codes.push("firmware_update_pending");
     }
     let mut blocked = blockers(&codes);
-    if let Some(message) = recovery(false) {
+    if let Some(message) = holds.recovery(false) {
         blocked.push(blocker("recovery_required", &message));
     }
-    if !is_file(BOOTSTRAP) {
+    if !holds.installer {
         blocked.push(blocker("installer_missing", INSTALLER_MISSING));
     }
     allowed(blocked)
@@ -362,7 +392,6 @@ fn pending_item(item: &Object) -> Option<Object> {
         .filter(|kind| PENDING_KINDS.contains(kind))?;
     let release = kind == "release";
     let blocked: Vec<Value> = records(item.get("blocked_by"))
-        .iter()
         .filter_map(|blocker| {
             let code = text(blocker.get("code"))?;
             Some(json!({"code": code, "message": text(blocker.get("message")).unwrap_or_else(|| code.clone())}))
@@ -382,7 +411,33 @@ fn pending_item(item: &Object) -> Option<Object> {
         json!(release && item.get("source_change") == Some(&json!(true))),
     );
     out.insert("blocked_by".into(), Value::Array(blocked));
+    if release {
+        out.insert("notes".into(), Value::Array(release_notes(item.get("notes"))));
+        out.insert("notes_url".into(), opt(github_page(item.get("notes_url"))));
+    }
     Some(out)
+}
+
+/// A page on GitHub, the only links the notes carry.
+fn github_page(value: Option<&Value>) -> Option<String> {
+    text(value).filter(|url| url.starts_with("https://github.com/"))
+}
+
+/// A waiting release's What's Changed lines, as the check wrote them (installer/runtime/release_notes.py): each release
+/// after the installed one, newest first, with its changes' titles and pull request pages.
+fn release_notes(notes: Option<&Value>) -> Vec<Value> {
+    records(notes)
+        .filter_map(|note| {
+            let version = text(note.get("version"))?;
+            let changes: Vec<Value> = records(note.get("changes"))
+                .filter_map(|change| {
+                    let title = text(change.get("title"))?;
+                    Some(json!({"title": title, "url": opt(github_page(change.get("url")))}))
+                })
+                .collect();
+            (!changes.is_empty()).then(|| json!({"version": version, "changes": changes}))
+        })
+        .collect()
 }
 
 /// A manual install of the waiting release, or of a later one, ends the wait before the next check rewrites the file.
@@ -438,8 +493,12 @@ pub(super) fn compare_versions(left: &[String], right: &[String]) -> std::cmp::O
 }
 
 /// The boards from whichever is newer: the status file's, or the last install's admission record.
-fn boards(recorded: Vec<Object>, admission: &Object, admitted_at: Option<String>) -> Vec<Object> {
-    let recorded: Vec<Object> = recorded.iter().filter_map(board).collect();
+fn boards<'a>(
+    recorded: impl Iterator<Item = &'a Object>,
+    admission: &Object,
+    admitted_at: Option<String>,
+) -> Vec<Object> {
+    let recorded: Vec<Object> = recorded.filter_map(board).collect();
     let checked = recorded
         .iter()
         .filter_map(|board| board["checked_at"].as_str())
@@ -449,7 +508,6 @@ fn boards(recorded: Vec<Object>, admission: &Object, admitted_at: Option<String>
         return recorded;
     };
     let admitted: Vec<Object> = records(admission.get("boards"))
-        .iter()
         .filter_map(|entry| {
             let mut source = Map::new();
             for (to, from) in [
@@ -563,7 +621,7 @@ fn run(value: Option<&Value>) -> Option<Object> {
         .get("state")
         .and_then(Value::as_str)
         .filter(|state| RUN_STATES.contains(state))?;
-    let state = if state == "running" && !run_active(&run) {
+    let state = if state == "running" && !run_active(run) {
         "interrupted"
     } else {
         state
@@ -589,7 +647,8 @@ fn run(value: Option<&Value>) -> Option<Object> {
 
 /// The install running now, or the last one, step by step; a running one whose process is gone was interrupted.
 fn progress() -> Option<Object> {
-    let data = record(read_json(PROGRESS_FILE, MAX_STATUS_BYTES).as_ref());
+    let data = read_json(PROGRESS_FILE, MAX_STATUS_BYTES);
+    let data = record(data.as_ref());
     if !py_equals(data.get("schema"), 1) {
         return None;
     }
@@ -607,7 +666,7 @@ fn progress() -> Option<Object> {
         _ => Vec::new(),
     };
     let index = py_int(data.get("index")).filter(|index| *index >= 0 && *index as usize <= steps.len());
-    let state = if state == "running" && !run_active(&data) {
+    let state = if state == "running" && !run_active(data) {
         "interrupted"
     } else {
         state
@@ -704,9 +763,13 @@ fn installed_release() -> Option<String> {
     None
 }
 
-fn qidi_firmware() -> Option<String> {
-    let data = read_json(FIRMWARE_MANIFEST, MAX_STATUS_BYTES)?;
-    text(data.get("SOC")?.as_object()?.get("version"))
+/// QIDI's record of the firmware it installed, by board.
+pub fn firmware_manifest() -> Option<Value> {
+    read_json(FIRMWARE_MANIFEST, MAX_STATUS_BYTES)
+}
+
+fn qidi_firmware(manifest: Option<&Value>) -> Option<String> {
+    text(manifest?.get("SOC")?.as_object()?.get("version"))
 }
 
 #[cfg(test)]

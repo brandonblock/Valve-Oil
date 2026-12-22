@@ -53,6 +53,8 @@ from . import auto_update
 from . import remote_screen
 from . import restart_on_exit
 from . import cpu_tuning
+from . import ethernet_mac
+from . import mainboard_id
 from . import service_priority
 from . import webcam_id
 from . import wifi_wait
@@ -172,6 +174,8 @@ SERVICE_NAMES = {
     "crowsnest.service": "the camera",
     cpu_tuning.TUNING_UNIT: "QIDI's CPU tuning",
     cpu_tuning.IRQBALANCE_UNIT: "irqbalance",
+    ethernet_mac.UNIT: "the Ethernet address setup",
+    mainboard_id.UNIT: "QIDI's board ID script",
     adb_usb_only.SERVICE: "ADB over USB",
     sshd_limits.SERVICE: "SSH",
 }
@@ -241,6 +245,9 @@ class _GuardedFilePatch:
     # A command, run as root once the file is in place, that fails when the host can't use it: the file goes back as
     # it was and the run goes on without it.
     check: tuple[str, ...] = ()
+    # patch takes only QIDI's file and the exact changes releases made to it, and carries any other edit through. A file
+    # it turns into what it makes of the original is then a release's (_written_by_valve_oil).
+    recognizes_releases: bool = False
 
     def patched(self, text: str | bytes, *, spec: SystemOptimizationsSpec, root: Path) -> str | bytes:
         return self.patched_with(text, **(self.patch_options(spec, root) if self.patch_options is not None else {}))
@@ -293,6 +300,7 @@ GUARDED_FILE_PATCHES = {
         restart_service=moonraker_spoolman.RESTART_SERVICE,
         missing_message=None,
         skip_unrecognized=True,
+        recognizes_releases=True,
     ),
     moonraker_allowed_services.OPERATION: _GuardedFilePatch(
         label="Moonraker allowed services list",
@@ -509,6 +517,32 @@ GUARDED_FILE_PATCHES = {
         )
         for operation in cpu_tuning.FILES
     },
+    # The check, run as root, finds that the drop-in gives the address QIDI's script gave; else it comes back out. The
+    # restart ends the script's loop, and finds a connected eth0 with its address already.
+    ethernet_mac.OPERATION: _GuardedFilePatch(
+        label="Ethernet address drop-in",
+        file=lambda spec: ethernet_mac.FILE,
+        patch=ethernet_mac.patch_dropin,
+        restart_service=ethernet_mac.UNIT,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        reloads_units=True,
+        restart_optional=True,
+        check=ethernet_mac.CHECK,
+    ),
+    # The restart ends a script still waiting for a USB mainboard, which lets the boot it holds up finish.
+    mainboard_id.OPERATION: _GuardedFilePatch(
+        label="board ID drop-in",
+        file=lambda spec: mainboard_id.FILE,
+        patch=mainboard_id.patch_dropin,
+        restart_service=mainboard_id.UNIT,
+        missing_message=None,
+        skip_unrecognized=True,
+        create_if_missing=True,
+        reloads_units=True,
+        restart_optional=True,
+    ),
     # The restart, only of a running usbdevice, starts adbd again without its network port.
     adb_usb_only.OPERATION: _GuardedFilePatch(
         label="ADB network setting",
@@ -1218,6 +1252,8 @@ def maybe_emit_system_dry_run(
                         "crowsnest.service": " and restart the camera",
                         cpu_tuning.TUNING_UNIT: " and pin the toolhead and USB interrupts",
                         cpu_tuning.IRQBALANCE_UNIT: " and restart irqbalance",
+                        ethernet_mac.UNIT: " and end QIDI's Ethernet address loop",
+                        mainboard_id.UNIT: " and end QIDI's board ID script",
                         adb_usb_only.SERVICE: " and restart ADB if it's running",
                         sshd_limits.SERVICE: " and reload SSH",
                     }.get(guarded.restart_service or "", "")
@@ -1985,8 +2021,9 @@ def _written_by_valve_oil(operation_id: str, *, spec: SystemOptimizationsSpec, r
                           kept: _KeptRecords) -> str | None:
     """The SHA-256 of the file of a host change whose record doesn't describe it when the file is, byte for byte, what
     some Valve Oil build wrote there over the original the record's preimage holds, so it is still Valve Oil's. The
-    builds known are this build, in any form its options give the file, the releases and dev builds up to #610 for a
-    file the package creates (host_file_versions), and the build the kept ledger copy records (_KeptRecords). None for
+    builds known are this build, in any form its options give the file, the releases a patch recognizes exactly
+    (recognizes_releases), the releases and dev builds up to #610 for a file the package creates (host_file_versions),
+    and the build the kept ledger copy records (_KeptRecords). None for
     anything else, which stays the operator's. A reviewed binary's ownership is decided by _binary_original instead."""
     guarded = GUARDED_FILE_PATCHES.get(operation_id)
     if guarded is None or guarded.binary is not None or guarded.removes or not isinstance(preimage, dict):
@@ -2013,6 +2050,12 @@ def _written_by_valve_oil(operation_id: str, *, spec: SystemOptimizationsSpec, r
                 continue  # a form this build doesn't make from that original
             if hashlib.sha256(content).hexdigest() == live:
                 return live
+            if guarded.recognizes_releases:
+                with suppress(OSError, InstallerError, UnicodeDecodeError):
+                    there = target.read_bytes()
+                    if (hashlib.sha256(there).hexdigest() == live
+                            and guarded.encoded(guarded.patched_with(guarded.decoded(there), **options)) == content):
+                        return live
     return live if live in kept.hashes(operation_id, preimage) else None
 
 
@@ -2296,9 +2339,11 @@ class _EarlierLedger:
 
 
 # What lets a YAML document hold a key that its text doesn't write on one line before its colon: an alias, which
-# repeats a mapping, and an explicit key ("? "), which may span lines. Text that is neither may match too, which only
-# means that state gets parsed.
-_YAML_ALIAS_OR_EXPLICIT_KEY = re.compile(r"(?<!\w)(?:\*[^\s,\[\]{}]|\?)")
+# repeats a mapping, and an explicit key ("? "), which may span lines. An alias starts a node, after the line's start,
+# a space, or one of [{,:, and PyYAML, which wrote these states, names it as a word (*id001). So a Jinja power (x**2)
+# or a "*" before an escaped line break in a QIDI macro the ledger keeps isn't one. Text that is neither may match
+# too, which only means that state gets parsed.
+_YAML_ALIAS_OR_EXPLICIT_KEY = re.compile(r"(?<![^\s\[{,:])\*[^\s,\[\]{}\\]|(?<!\w)\?")
 # A double-quoted key with a \x, \u, or \U escape in it, which may write an operation's name without its letters.
 _ESCAPED_KEY = re.compile(r'"((?:[^"\\\n]|\\.)*\\[xuU](?:[^"\\\n]|\\.)*)"\s*:')
 _ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|.)")
@@ -2871,6 +2916,12 @@ def apply_system_optimizations(
                                                                 block_qidi_updates=block_qidi_updates)
                 except InstallerError as exc:
                     reporter.line(getattr(exc, "message", str(exc)))
+                    if (operation_id in restore_preimages
+                            and ledger.get("outcomes", {}).get(operation_id, {}).get("source") != "recovered"):
+                        # The outcome still describes the file an earlier release wrote. Without it, a release that
+                        # recognizes the file would take it for the operator's. A recovered outcome records what was
+                        # there when the ledger was rebuilt, which can be the operator's own file.
+                        continue
                     actions.append(
                         _action_record(
                             operation_id=operation_id,
@@ -3420,9 +3471,12 @@ def apply_system_optimizations(
                     block_qidi_updates=block_qidi_updates,
                 )
             except _FileRejected as exc:
-                # The host can't use the file, so it goes back as it was and the rest of the run goes ahead.
+                # The host can't use the file, so it goes back as it was and the rest of the run goes ahead. No service
+                # has read the file yet, so none restarts for it.
                 _restore_guarded_file_preimage(operation_id, preimage, paths=paths, root=root,
-                                               sudo_password=sudo_password, run=run, restarts=restarts)
+                                               sudo_password=sudo_password, run=run,
+                                               restarts=_ServiceRestarts(paths=paths, root=root, sudo_password=sudo_password,
+                                                                         run=run, urlopen=urlopen))
                 del current_preimages[operation_id]
                 _settle_host_journal(paths, current_preimages, transaction_id)
                 _discard_unreferenced_backups([preimage], restore_preimages, paths)
@@ -3822,7 +3876,7 @@ def _apply_guarded_file_patch(operation_id: str, *, spec: SystemOptimizationsSpe
                           stderr=subprocess.STDOUT)
         if result.returncode != 0:
             said = next((line.strip() for line in (result.stdout or "").splitlines() if line.strip()), "")
-            raise _FileRejected(f"`{' '.join(guarded.check)}` rejected the {guarded.label}"
+            raise _FileRejected(f"A check on the printer rejected the {guarded.label}"
                                 + (f" ({said})" if said else "") + f", so {path} was put back as it was.")
     if guarded.service_unit:
         # enable reads the unit file itself; each reload takes seconds on the printer, so one before the restarts
@@ -5258,6 +5312,8 @@ def _selected_operation_ids(spec: SystemOptimizationsSpec, policy: dict[str, Any
         usb_tag_reader_access.OPERATION,
         *service_priority.SERVICES,
         *cpu_tuning.FILES,
+        ethernet_mac.OPERATION,
+        mainboard_id.OPERATION,
         # Valve Oil's Klipper, then the launcher, then the drop-in that runs it; restoration removes them the other way.
         KLIPPER_TREE_OPERATION,
         klipper_tree.LAUNCHER_OPERATION,
@@ -5364,7 +5420,7 @@ def _desired(operation_id: str, spec: SystemOptimizationsSpec) -> dict[str, Any]
         moonraker_speedups.KLIPPER_PATH_OPERATION, moonraker_fixes.MQTT_OPERATION, moonraker_fixes.MODULE_OPERATION,
         moonraker_fixes.PATH_OPERATION, klipper_jinja_cache.MODULE_OPERATION, klipper_jinja_cache.PATH_OPERATION,
         restart_on_exit.MOONRAKER_OPERATION, restart_on_exit.KLIPPER_OPERATION,
-        webcam_id.OPERATION, wifi_wait.OPERATION, wifi_wait.RULE_OPERATION, usb_tag_reader_access.OPERATION, *service_priority.SERVICES, *cpu_tuning.FILES, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION,
+        webcam_id.OPERATION, wifi_wait.OPERATION, wifi_wait.RULE_OPERATION, usb_tag_reader_access.OPERATION, *service_priority.SERVICES, *cpu_tuning.FILES, ethernet_mac.OPERATION, mainboard_id.OPERATION, zram_swap.UNIT_OPERATION, cpu_governor.OPERATION,
         adb_usb_only.OPERATION, sshd_limits.OPERATION, remote_screen.UNIT_OPERATION, remote_screen.SERVER_OPERATION,
         remote_screen.NGINX_OPERATION,
         addons_service.UNIT_OPERATION, addons_service.SERVER_OPERATION,
@@ -5866,6 +5922,8 @@ def _host_operation_ids(spec: SystemOptimizationsSpec) -> frozenset[str]:
             klipper_jinja_cache.PATH_OPERATION,
             *service_priority.SERVICES,
             *cpu_tuning.FILES,
+            ethernet_mac.OPERATION,
+            mainboard_id.OPERATION,
             ZRAM_SWAP_OPERATION,
             zram_swap.UNIT_OPERATION,
             cpu_governor.OPERATION,

@@ -43,7 +43,8 @@ const BYTES_PER_SAMPLE: usize = 6;
 /// loads it relaxed. The producer fills a slot and then stores `write` with release, and the consumer loads `write`
 /// with acquire before it reads the slot, so it sees the slot whole. The consumer stores `read` with release once it
 /// is done with slots, and the producer loads `read` with acquire before it fills one again, so it never overwrites a
-/// slot being read. `dropped` is a count nothing else depends on, so it is relaxed.
+/// slot being read. `dropped` is a count nothing else depends on, so it is relaxed, and the producer alone adds to it,
+/// so a load and a store do.
 ///
 /// Positions run from 0 to twice the slot count, so a full ring and an empty one differ, and stay right whatever
 /// the slot count when they wrap.
@@ -166,7 +167,8 @@ impl Ring<'_> {
     }
 
     fn drop_frame(&self) {
-        self.header.dropped.fetch_add(1, Ordering::Relaxed);
+        let dropped = self.header.dropped.load(Ordering::Relaxed);
+        self.header.dropped.store(dropped.wrapping_add(1), Ordering::Relaxed);
     }
 
     /// Producer side. Keeps the frame, or counts it dropped when the ring is full.
@@ -180,17 +182,14 @@ impl Ring<'_> {
         if write >= span || read >= span || self.pending(write, read) >= self.header.slots {
             return self.drop_frame();
         }
-        let mut slot = Slot {
-            sequence,
-            len,
-            data: [0; SLOT_DATA],
-        };
+        // SAFETY: the consumer is done with this slot, as `read` says.
+        let slot = unsafe { &mut *self.slot(write) };
         let Some(into) = slot.data.get_mut(..data.len()) else {
             return self.drop_frame();
         };
         into.copy_from_slice(data);
-        // SAFETY: the consumer is done with this slot, as `read` says.
-        unsafe { self.slot(write).write(slot) };
+        slot.sequence = sequence;
+        slot.len = len;
         self.header.write.store(self.next(write), Ordering::Release);
     }
 
@@ -205,30 +204,30 @@ impl Ring<'_> {
     /// Consumer side. Decodes whole frames, oldest first, while they fit in `out`.
     fn decode(&self, plan: &Plan, out: &mut [[f64; 4]]) -> Option<DecodeResult> {
         let (write, mut read) = self.consumer_positions()?;
-        let mut rows = out.iter_mut();
+        let mut rows = out;
         let mut result = DecodeResult::default();
         // Python's `i` carries over from the last frame that had samples.
         let mut last_index = 0i64;
         while read != write {
-            // SAFETY: the producer published this slot before storing `write`.
-            let slot = unsafe { self.slot(read).read() };
+            // SAFETY: the producer published this slot before storing `write`, and writes it again only once `read`
+            // is past it.
+            let slot = unsafe { &*self.slot(read) };
             let data = slot.data.get(..usize::from(slot.len)).unwrap_or(&[]);
             let (samples, _) = data.as_chunks::<BYTES_PER_SAMPLE>();
-            if samples.len() > rows.len() {
+            let Some((frame, rest)) = rows.split_at_mut_checked(samples.len()) else {
                 break;
-            }
+            };
+            rows = rest;
             let block_clock = plan.sequence(slot.sequence).wrapping_mul(plan.samples_per_block);
             // Python's `seq * samples_per_block - chip_base`, an int less a float.
             let msg_cdiff = block_clock as f64 - plan.chip_base;
-            for ((index, raw), row) in samples.iter().enumerate().zip(&mut rows) {
+            for ((index, raw), row) in samples.iter().enumerate().zip(frame) {
                 let time = plan.time_base + (msg_cdiff + index as f64) * plan.inv_freq;
-                let raw = [
-                    i16::from_le_bytes([raw[0], raw[1]]),
-                    i16::from_le_bytes([raw[2], raw[3]]),
-                    i16::from_le_bytes([raw[4], raw[5]]),
-                ];
-                let value =
-                    |(axis, scale): (usize, f64)| plan.round(f64::from(raw.get(axis).copied().unwrap_or(0)) * scale);
+                let (raw, _) = raw.as_chunks::<2>();
+                let value = |(axis, scale): (usize, f64)| {
+                    let raw = raw.get(axis).map_or(0, |&bytes| i16::from_le_bytes(bytes));
+                    plan.round(f64::from(raw) * scale)
+                };
                 *row = [
                     plan.round(time),
                     value(plan.axes[0]),
@@ -360,7 +359,7 @@ pub extern "C" fn vo_bulk_ring_bytes(slots: u32) -> usize {
 /// `prefix_len` of 0 or above 8.
 ///
 /// # Safety
-/// `ring` is null or points to `bytes` writable bytes, which no other call uses while this one runs.
+/// `ring` is null or points to `bytes` initialized, writable bytes, which no other call uses while this one runs.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vo_bulk_ring_init(ring: *mut c_void, bytes: usize, slots: u32, prefix_len: u32) -> i32 {
     let header = ring.cast::<Header>();

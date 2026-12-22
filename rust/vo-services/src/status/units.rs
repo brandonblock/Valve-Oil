@@ -49,11 +49,17 @@ fn asked() -> Vec<&'static str> {
     units
 }
 
-/// A unit's `ActiveState` ("active", "activating", ...); None when it isn't asked about or systemd couldn't be asked.
-pub fn active_state(unit: &str) -> Option<String> {
+/// Whether each of `wanted` has an `ActiveState` in `states`; not when it isn't asked about or systemd couldn't be asked.
+pub fn any_state<const N: usize>(wanted: [&str; N], states: &[&str]) -> [bool; N] {
     let units = asked();
-    let index = units.iter().position(|asked| *asked == unit)?;
-    active_states(&units).swap_remove(index)
+    let read = active_states(&units);
+    wanted.map(|unit| {
+        let state = units
+            .iter()
+            .position(|asked| *asked == unit)
+            .and_then(|index| read[index].as_deref());
+        state.is_some_and(|state| states.contains(&state))
+    })
 }
 
 /// Forget the kept states, after an action that can start or stop a unit.

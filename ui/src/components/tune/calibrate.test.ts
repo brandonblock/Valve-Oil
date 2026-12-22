@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { acceptedScrews, configScrews, consoleLines, endstopStates, formatOffset, formatTurn, lastProbeAccuracy, probingScrew, sampleScale, screwSummary, tiltScrews } from './calibrate'
+import { acceptedScrews, configScrews, consoleLines, endstopStates, formatOffset, formatTurn, lastProbeAccuracy, probingScrew, sampleScale, screwSummary, tiltPasses, tiltScrews } from './calibrate'
 import { meshProfiles, meshScale, meshStats } from './mesh'
 
 const lines = (...texts: string[]) => consoleLines(texts.map((text, time) => ({ text, time })))
@@ -176,5 +176,21 @@ describe('endstopStates', () => {
     expect(endstopStates({ x: 'TRIGGERED', y: 0 }, null)).toEqual({ x: 'TRIGGERED', y: 'open' })
     expect(endstopStates(undefined, null)).toBeNull()
     expect(endstopStates(undefined, { states: { x: 'open' }, over: 'null' })).toEqual({ x: 'open' })
+  })
+})
+
+describe('tiltPasses', () => {
+  const pass = (...heights: number[]) => ({ probed_points: heights.map((z, i) => [15 + i * 360, 202.5, z, 0]), adjustments: { stepper_z: 0, stepper_z1: 0 } })
+
+  it('reads how far apart the points were on each pass', () => {
+    const r = tiltPasses({ applied: true, retry_tolerance: 0.05, iterations: [pass(0.4, 0.1), pass(-0.01, 0.01)] })
+    expect(r?.tolerance).toBe(0.05)
+    expect(r?.passes.map((d) => d.toFixed(3))).toEqual(['0.300', '0.020'])
+  })
+
+  it('has nothing before a run, or from a Klipper that reports no passes', () => {
+    expect(tiltPasses(undefined)).toBeNull()
+    expect(tiltPasses({ applied: true })).toBeNull()
+    expect(tiltPasses({ applied: false, retry_tolerance: 0.05, iterations: [] })).toBeNull()
   })
 })

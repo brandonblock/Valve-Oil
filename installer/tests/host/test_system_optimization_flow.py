@@ -33,6 +33,8 @@ from installer.runtime import remote_screen
 from installer.runtime import adb_usb_only
 from installer.runtime import cpu_governor
 from installer.runtime import cpu_tuning
+from installer.runtime import ethernet_mac
+from installer.runtime import mainboard_id
 from installer.runtime import box_config as box_monitor
 from installer.runtime import qidi_agent
 from installer.runtime import klipper_chelper, klipper_tree, qidiclient_firmware_popup
@@ -71,6 +73,7 @@ from installer.runtime.system_optimizations import (
     validate_system_ledger,
 )
 from installer.runtime.uninstall import run_uninstall
+from installer.tests.host.test_moonraker_spoolman import released_files
 from installer.tests.helpers import (
     without_klipper_tree_refusal,
     EARLIER_AUTO_UPDATE_UNITS,
@@ -262,6 +265,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 "crowsnest.service",
                 cpu_tuning.TUNING_UNIT,
                 cpu_tuning.IRQBALANCE_UNIT,
+                ethernet_mac.UNIT,
+                mainboard_id.UNIT,
                 cpu_governor.SERVICE,
                 "klipper.service via Moonraker",
             ]
@@ -285,6 +290,13 @@ class SystemOptimizationFlowTests(unittest.TestCase):
             # Klipper gets the CPU before Moonraker, and both before the touchscreen app, each on its own CPUs.
             for operation, dropin in service_priority.FILES.items():
                 text = (system_root / dropin.lstrip("/")).read_text(encoding="utf-8")
+                if operation in service_priority.WEIGHT:
+                    self.assertIn(f"CPUWeight={service_priority.WEIGHT[operation]}\n", text)
+                if operation == service_priority.USER_SLICE_OPERATION:
+                    # What SSH logins run is behind every service. A slice has no nice value and isn't restarted.
+                    self.assertIn("[Slice]\n", text)
+                    self.assertNotIn(service_priority.SERVICES[operation], service_events)
+                    continue
                 self.assertIn(f"Nice={service_priority.NICE[operation]}\n", text)
                 if operation in service_priority.CPU_AFFINITY:
                     self.assertIn(f"CPUAffinity={service_priority.CPU_AFFINITY[operation]}\n", text)
@@ -1965,6 +1977,78 @@ class SystemOptimizationFlowTests(unittest.TestCase):
         for relative in intact:
             self.assertEqual((access / relative).read_bytes(), (Path(gifs["backup_dir"]) / relative).read_bytes())
 
+    def _spoolman_update(self):
+        """QIDI's spoolman.py on a host, as its bytes, and an update that changes only it: takes a ledger and returns
+        the new one and what it printed."""
+        paths, manifest, env, root = self._host_context()
+        target = root / moonraker_spoolman.FILE.lstrip("/")
+        stock = (FIXTURES_ROOT / "moonraker_spoolman.py").read_text(encoding="utf-8")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(stock.replace("\n", "\r\n").encode())
+
+        def update(ledger):
+            output = io.StringIO()
+            with mock.patch.object(system_optimizations, "_selected_operation_ids",
+                                   return_value=(moonraker_spoolman.OPERATION,)):
+                ledger = apply_system_optimizations(
+                    paths=paths, spec=manifest.system_optimizations, ledger=copy.deepcopy(ledger),
+                    reporter=PlainReporter(output), input_stream=io.StringIO(), environ=env, source="test",
+                    block_qidi_updates=True, run=fake_host_run(root), urlopen=moonraker_urlopen())
+            return ledger, output.getvalue()
+
+        written = {release: text.replace("\n", "\r\n").encode() for release, text in released_files(stock).items()}
+        first = {"policy": {"system_optimizations": "disabled"}, "restore_preimages": {}, "actions": []}
+        return target, written, update, first
+
+    def test_an_update_takes_back_a_spoolman_file_whose_record_a_refusal_lost(self):
+        """Releases up to 26.12.20.1 that refused an earlier release's spoolman.py recorded no hash for it, so later
+        ones took it for the operator's and left it on the earlier version for good."""
+        operation_id = moonraker_spoolman.OPERATION
+        target, written, update, ledger = self._spoolman_update()
+        original = target.read_bytes()
+        ledger, _ = update(ledger)
+        current = target.read_bytes()
+        self.assertNotEqual(current, original)
+        lost = copy.deepcopy(ledger)
+        lost["outcomes"][operation_id] = {"status": "unsupported", "postflight": {"path": moonraker_spoolman.FILE}}
+        for release, content in written.items():
+            with self.subTest(release):
+                target.write_bytes(content)
+                updated, output = update(lost)
+                self.assertEqual(target.read_bytes(), current)
+                self.assertNotIn("was preserved", output)
+                self.assertEqual(updated["outcomes"][operation_id]["postflight"]["sha256"],
+                                 hashlib.sha256(current).hexdigest())
+                self.assertEqual(updated["restore_preimages"][operation_id]["sha256"],
+                                 hashlib.sha256(original).hexdigest())
+                _, output = update(updated)
+                self.assertNotIn("spoolman.py", output)
+                # The operator's own edits, outside Valve Oil's lines and in them, stay.
+                for edited in (content + b"# local change\r\n", content.replace(b"_vo_scan", b"_my_scan", 1)):
+                    self.assertNotEqual(edited, content)
+                    target.write_bytes(edited)
+                    _, output = update(lost)
+                    self.assertEqual(target.read_bytes(), edited)
+                    self.assertIn("Moonraker spoolman.py was modified after install and was preserved.", output)
+
+    def test_a_refused_file_keeps_its_record_for_a_release_that_recognizes_it(self):
+        operation_id = moonraker_spoolman.OPERATION
+        target, written, update, ledger = self._spoolman_update()
+        ledger, _ = update(ledger)
+        current, earlier = target.read_bytes(), written["26.12.06.1"]
+        target.write_bytes(earlier)
+        ledger["outcomes"][operation_id]["postflight"]["sha256"] = hashlib.sha256(earlier).hexdigest()
+        refusing = dataclasses.replace(system_optimizations.GUARDED_FILE_PATCHES[operation_id],
+                                       patch=mock.Mock(side_effect=InstallerError("does not match")))
+        with mock.patch.dict(system_optimizations.GUARDED_FILE_PATCHES, {operation_id: refusing}):
+            refused, output = update(ledger)
+        self.assertIn("does not match", output)
+        self.assertEqual(target.read_bytes(), earlier)
+        self.assertEqual(refused["outcomes"][operation_id], ledger["outcomes"][operation_id])
+        _, output = update(refused)
+        self.assertEqual(target.read_bytes(), current)
+        self.assertNotIn("was repaired", output)
+
     def test_an_update_from_an_earlier_release_s_patches_rolls_back_to_them(self):
         # Issue #390: releases before 26.11.22.3 wrote the same patches under tltg names. An update whose host changes
         # failed could neither roll them back nor, at every later run, replay the rollback it left pending.
@@ -2304,7 +2388,9 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 "outcomes": {name: {"status": "applied", "desired": f"{name} on"}
                              for name, kind in held.items() if kind in ("both", "outcome")},
             }
-            document = {"schema_version": 1, "note": " ".join(operations), "system_ledger": ledger}
+            # A Jinja power and a "*" ending a line, as in a QIDI macro a section delete keeps, which are no alias.
+            note = " ".join(operations) + " {% set d = (x - a)**2 + y**2 *\n 2 %}"
+            document = {"schema_version": 1, "note": note, "system_ledger": ledger}
             # One mapping as both the preimages and the outcomes, which YAML writes once and then as an alias.
             shared = copy.deepcopy(document)
             both = {name: {**preimage, "status": "applied"} for name, kind in held.items() if kind == "both"}
@@ -2500,6 +2586,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
 
             with self.subTest("a later package replaces the tree; a failure puts the earlier one back"):
                 (source / "klippy/klippy.py").write_text("# a later klippy.py\n", encoding="utf-8")
+                # It also has the Plus 5 on the common heaters.py, so the Plus 5's own goes.
+                (source / "printers/plus5/klippy/extras/heaters.py").unlink()
                 dropin.unlink()
                 with self.assertRaises(SystemOptimizationApplyError) as failed:
                     apply(ledger, run=failing_reload)
@@ -2517,6 +2605,7 @@ class SystemOptimizationFlowTests(unittest.TestCase):
 
                 ledger = apply(failed.exception.ledger, run=reconcile_run, source="auto_update_reconcile")
                 self.assertEqual((tree / "klippy/klippy.py").read_text(encoding="utf-8"), "# a later klippy.py\n")
+                self.assertEqual((tree / "klippy/extras/heaters.py").read_text(encoding="utf-8"), "# heaters\n")
                 self.assertFalse(root.joinpath(klipper_tree.PREVIOUS.lstrip("/")).exists())
                 self.assertIn("klipper.service", restarted)
                 self.assertEqual(ledger["restore_preimages"][klipper_tree.OPERATION], klipper_tree.PREIMAGE)

@@ -113,6 +113,15 @@ pub enum FilesAction {
     MeshMenu,
     Mesh(String),
     PolarCooler(bool),
+    /// Start's Later (true) or Now (false).
+    Later(bool),
+    /// Later's date, a day later (true) or earlier.
+    Day(bool),
+    /// Later's hour, up or down.
+    Hour(bool),
+    /// Later's minute, up or down by five.
+    Minute(bool),
+    /// Start print, or with Later, Schedule.
     Start,
 }
 
@@ -278,6 +287,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &FilesView) {
             match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("A mappa nem nyílt meg. {e}"),
                 crate::data::i18n::Language::English => format!("Couldn’t open this folder: {e}"),
+                crate::data::i18n::Language::French => format!("Impossible d’ouvrir ce dossier : {e}"),
                 crate::data::i18n::Language::Russian => format!("Не удалось открыть папку: {e}"),
                 crate::data::i18n::Language::Chinese => format!("打开此文件夹失败：{e}"),
                 crate::data::i18n::Language::Japanese => format!("このフォルダーを開けませんでした：{e}"),
@@ -527,6 +537,9 @@ fn folder_line(s: &State, e: &Entry) -> String {
             }
             crate::data::i18n::Language::English => {
                 format!("Folder · changed {}", format::ago(e.modified, s.now, s.language()))
+            }
+            crate::data::i18n::Language::French => {
+                format!("Dossier · modifié {}", format::ago(e.modified, s.now, s.language()))
             }
             crate::data::i18n::Language::Russian => {
                 format!("Папка · изменена {}", format::ago(e.modified, s.now, s.language()))

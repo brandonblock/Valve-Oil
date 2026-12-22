@@ -159,7 +159,15 @@
     "mesh_load": "{{name}}を読み込む",
     "mesh_missing": "{{name}}を読み込む（未保存）",
     "polar_cooler": "Polar cooler",
-    "drying": "ベッド上でフィラメントを乾燥中です。印刷するには乾燥を停止してください。"
+    "drying": "ベッド上でフィラメントを乾燥中です。印刷するには乾燥を停止してください。",
+    "start_when": "開始",
+    "now": "今すぐ",
+    "later": "後で",
+    "date": "日付",
+    "time": "時刻",
+    "schedule": "予約",
+    "replaces": "{{time}} に予約済みの {{file}} を置き換えます。",
+    "scheduled": "{{file}} は {{time}} に開始します。"
   },
   "upload": {
     "progress": "アップロード中 {{pct}}%",

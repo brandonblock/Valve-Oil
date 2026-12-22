@@ -37,11 +37,13 @@ fn notices(n: &Network, w: &Wifi, s: &State, theme: &crate::gfx::color::Theme) -
         let text = match (s.language(), n.lost) {
             (crate::data::i18n::Language::Hungarian, true) => format!("Kapcsolódás · {ssid}… Hálózatváltáskor a gép szolgáltatásai nem érhetők el. Ha a(z) {ssid} nem működik, két percen belül visszaáll a régi hálózat."),
             (crate::data::i18n::Language::English, true) => format!("Joining {ssid}… The screen can't reach the printer's services while it changes networks. If {ssid} doesn't work, the printer goes back to its network within two minutes."),
+            (crate::data::i18n::Language::French, true) => format!("Connexion à {ssid}… L’écran ne peut pas joindre les services de l’imprimante pendant qu’elle change de réseau. Si {ssid} ne marche pas, l’imprimante revient sur son réseau dans les deux minutes."),
             (crate::data::i18n::Language::Russian, true) => format!("Подключение к {ssid}… Во время смены сети экран не видит службы принтера. Если подключение не удастся, принтер вернётся в прежнюю сеть в течение двух минут."),
             (crate::data::i18n::Language::Chinese, true) => format!("正在加入 {ssid}…切换网络期间，屏幕无法访问打印机的服务。如果 {ssid} 不可用，打印机将在两分钟内恢复原来的网络。"),
             (crate::data::i18n::Language::Japanese, true) => format!("{ssid} に接続中…ネットワークの切り替え中は、画面からプリンターのサービスに接続できません。{ssid} が使えない場合、プリンターは 2 分以内に元のネットワークに戻ります。"),
             (crate::data::i18n::Language::Hungarian, false) => format!("Kapcsolódás · {ssid}… Ez akár egy percig is tarthat. A(z) {ssid} eléréséig a gép a régi hálózaton marad."),
             (crate::data::i18n::Language::English, false) => format!("Joining {ssid}… This takes up to a minute. The printer stays on its network until {ssid} connects."),
+            (crate::data::i18n::Language::French, false) => format!("Connexion à {ssid}… Cela prend jusqu’à une minute. L’imprimante reste sur son réseau jusqu’à ce que {ssid} soit connecté."),
             (crate::data::i18n::Language::Russian, false) => format!("Подключение к {ssid}… Это занимает до минуты. Пока подключение не завершено, принтер остаётся в прежней сети."),
             (crate::data::i18n::Language::Chinese, false) => format!("正在加入 {ssid}…这最多需要一分钟。打印机留在原网络，直到 {ssid} 连接成功。"),
             (crate::data::i18n::Language::Japanese, false) => format!("{ssid} に接続中…最大 1 分かかります。{ssid} に接続できるまで、プリンターは元のネットワークのままです。"),
@@ -62,6 +64,7 @@ fn notices(n: &Network, w: &Wifi, s: &State, theme: &crate::gfx::color::Theme) -
         let text = match s.language() {
             crate::data::i18n::Language::Hungarian => format!("Keresés megszakadt. {error}"),
             crate::data::i18n::Language::English => format!("The scan didn't finish: {error}"),
+            crate::data::i18n::Language::French => format!("La recherche ne s’est pas terminée : {error}"),
             crate::data::i18n::Language::Russian => format!("Поиск сетей не завершён: {error}"),
             crate::data::i18n::Language::Chinese => format!("扫描未完成：{error}"),
             crate::data::i18n::Language::Japanese => format!("スキャンが完了しませんでした：{error}"),
@@ -206,6 +209,7 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, local: &Local) {
         let text = match s.language() {
             crate::data::i18n::Language::Hungarian => format!("{first}–{last} / {total}"),
             crate::data::i18n::Language::English => format!("{first}–{last} of {total}"),
+            crate::data::i18n::Language::French => format!("{first}–{last} sur {total}"),
             crate::data::i18n::Language::Russian => format!("{first}–{last} из {total}"),
             crate::data::i18n::Language::Chinese => format!("第 {first}–{last} 个，共 {total} 个"),
             crate::data::i18n::Language::Japanese => format!("{first}–{last} / {total}"),
@@ -259,6 +263,7 @@ fn link_text(w: &Wifi, connecting: bool, language: crate::data::i18n::Language) 
             match language {
                 crate::data::i18n::Language::Hungarian => format!("Csatlakozva · {a}"),
                 crate::data::i18n::Language::English => format!("Connected, at {a}"),
+                crate::data::i18n::Language::French => format!("Connecté, à {a}"),
                 crate::data::i18n::Language::Russian => format!("Подключено, адрес {a}"),
                 crate::data::i18n::Language::Chinese => format!("已连接，地址 {a}"),
                 crate::data::i18n::Language::Japanese => format!("接続済み、アドレス {a}"),

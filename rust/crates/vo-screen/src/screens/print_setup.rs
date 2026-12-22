@@ -4,6 +4,8 @@
 //! where one is attached. All of them are for this print only. The sources are saved as each tool's `value_t<n>`, the
 //! external spool's as slot 16 for every tool, which Valve Oil's print start prints from with the Box off until the
 //! print ends. The mesh and cooler are sent with Valve Oil's VO_PRINT_CHOICE. Use QIDI Box itself is the Box tab's.
+//! Start's Later schedules the print instead, with all of them, for a date and time up to 7 days ahead, which the
+//! printer holds and starts itself (Valve Oil's VO_PRINT_SCHEDULE).
 
 use super::files::FilesAction;
 use super::frame::CONTENT;
@@ -14,6 +16,7 @@ use crate::data::files::{
 use crate::data::format;
 use crate::data::job::FileMeta;
 use crate::data::qbox::{self, BoxState, Slot, EXTERNAL_SLOT};
+use crate::data::schedule::{self, When};
 use crate::data::state::State;
 use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
@@ -37,6 +40,10 @@ const TOGGLE_ROW: f32 = 38.0;
 const SLOT_H: f32 = 52.0;
 const LABEL_W: f32 = 92.0;
 const OPTION_ROW: f32 = 64.0;
+/// The steppers' buttons, and the date's and the time's fields between them.
+const STEP_BUTTON: f32 = 44.0;
+const DATE_FIELD: f32 = 150.0;
+const TIME_FIELD: f32 = 76.0;
 const FOOTNOTE: &str = "For this print only. The printer's settings stay as they are.";
 
 /// The print setup's choices so far.
@@ -51,6 +58,8 @@ pub struct Setup {
     pub mesh: Option<String>,
     /// The operator's polar cooler choice, when changed.
     pub polar_cooler: Option<bool>,
+    /// Start's Later: the date and time the print is to start, on the printer's clock. None for Now.
+    pub later: Option<When>,
     /// The mesh picker is open.
     pub choosing_mesh: bool,
     /// Start print is under way.
@@ -88,6 +97,7 @@ pub struct Info<'a> {
     pub busy: bool,
     /// The bed dries: Start is hidden, with a line saying to stop the dry.
     pub drying: bool,
+    /// Start print can be sent now, or with Later, Schedule for a time the printer takes.
     pub can_start: bool,
 }
 
@@ -117,7 +127,8 @@ pub fn info<'a>(s: &'a State, setup: &Setup) -> Info<'a> {
     let busy = s.printer.job_active();
     let ready = s.connected && s.printer.ready();
     let drying = crate::data::bed_dry::drying(&s.printer);
-    let can_start = ready && !busy && !drying && mapping_ok && !setup.starting && meta.is_some();
+    let time_ok = setup.later.is_none_or(|w| w.allowed(s.now));
+    let can_start = ready && !busy && !drying && mapping_ok && !setup.starting && meta.is_some() && time_ok;
     Info { meta, qbox, has_box, use_box, external, tools, defaults, chosen, mapping_ok, busy, drying, can_start }
 }
 
@@ -126,17 +137,30 @@ pub fn info<'a>(s: &'a State, setup: &Setup) -> Info<'a> {
 /// the printer's, then the print. With Use QIDI Box off no source is saved. `enable_box` is never saved here.
 pub fn start_scripts(s: &State, setup: &Setup) -> (Option<String>, Option<String>) {
     let i = info(s, setup);
-    let mapping = match &i.tools {
-        Some((tools, _)) if i.has_box && i.use_box => {
-            let lines: Vec<String> = tools
-                .iter()
-                .filter_map(|t| setup.mapping.get(&t.tool).map(|slot| crate::data::commands::map_tool(t.tool, *slot)))
-                .collect();
-            (!lines.is_empty()).then(|| lines.join("\n"))
-        }
-        _ => None,
-    };
+    let lines: Vec<String> =
+        sources(&i, setup).into_iter().map(|(tool, slot)| crate::data::commands::map_tool(tool, slot)).collect();
+    let mapping = (!lines.is_empty()).then(|| lines.join("\n"));
     (mapping, crate::data::commands::print_choice(&setup.filename, &i.chosen, &i.defaults))
+}
+
+/// Each of the file's tools and its chosen source, while Use QIDI Box is on.
+fn sources(i: &Info, setup: &Setup) -> Vec<(u32, usize)> {
+    match &i.tools {
+        Some((tools, _)) if i.has_box && i.use_box => {
+            tools.iter().filter_map(|t| setup.mapping.get(&t.tool).map(|slot| (t.tool, *slot))).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// With Later, the one line Schedule sends and the time it schedules: what Start print would send then, which the
+/// printer sends itself at that time.
+pub fn schedule_script(s: &State, setup: &Setup) -> Option<(String, f64)> {
+    let at = setup.later?.epoch();
+    let i = info(s, setup);
+    let script =
+        crate::data::commands::print_schedule(&setup.filename, at, &sources(&i, setup), &i.chosen, &i.defaults);
+    Some((script, at))
 }
 
 /// The external spool is chosen: every tool is on it, since one spool feeds the whole print.
@@ -200,6 +224,7 @@ pub fn over(ui: &mut Ui<Action>, s: &State, setup: &Setup) {
             let label = match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("Betöltés · {p}"),
                 crate::data::i18n::Language::English => format!("Load {p}"),
+                crate::data::i18n::Language::French => format!("Charger {p}"),
                 crate::data::i18n::Language::Russian => format!("Загрузить {p}"),
                 crate::data::i18n::Language::Chinese => format!("加载 {p}"),
                 crate::data::i18n::Language::Japanese => format!("{p} を読み込む"),
@@ -210,6 +235,7 @@ pub fn over(ui: &mut Ui<Action>, s: &State, setup: &Setup) {
             let label = match s.language() {
                 crate::data::i18n::Language::Hungarian => format!("Betöltés · {} (nincs mentve)", i.chosen.mesh),
                 crate::data::i18n::Language::English => format!("Load {} (not saved)", i.chosen.mesh),
+                crate::data::i18n::Language::French => format!("Charger {} (non enregistré)", i.chosen.mesh),
                 crate::data::i18n::Language::Russian => format!("Загрузить {} (не сохранено)", i.chosen.mesh),
                 crate::data::i18n::Language::Chinese => format!("加载 {}（未保存）", i.chosen.mesh),
                 crate::data::i18n::Language::Japanese => format!("{} を読み込む（未保存）", i.chosen.mesh),
@@ -274,6 +300,7 @@ fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
                 .map(|h| match s.language() {
                     crate::data::i18n::Language::Hungarian => format!("{h:.2} mm"),
                     crate::data::i18n::Language::English => format!("{h:.2} mm"),
+                    crate::data::i18n::Language::French => format!("{h:.2} mm"),
                     crate::data::i18n::Language::Russian => format!("{h:.2} мм"),
                     crate::data::i18n::Language::Chinese => format!("{h:.2} mm"),
                     crate::data::i18n::Language::Japanese => format!("{h:.2} mm"),
@@ -314,7 +341,11 @@ fn left_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect) {
         }
         return;
     }
-    let label = ui.tr(if setup.starting { "Starting…" } else { "Start print" });
+    let label = ui.tr(match (setup.later.is_some(), setup.starting) {
+        (true, _) => "Schedule",
+        (false, true) => "Starting…",
+        (false, false) => "Start print",
+    });
     widgets::button(
         ui,
         start,
@@ -370,6 +401,14 @@ fn right_column(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
     let card_h = OPTION_ROW * if polar.is_some() { 2.0 } else { 1.0 };
     options_card(ui, s, setup, i, Rect::new(r.x, y, r.w, card_h));
     y += card_h + GAP;
+    // Later is offered where Start print is, which the bed's dry hides.
+    if !i.drying {
+        y += start_card(ui, s, setup, Rect::new(r.x, y, r.w, 0.0)) + GAP;
+        if let (Some(_), Some(old)) = (setup.later, schedule::scheduled(&s.printer)) {
+            let text = schedule::replaces_text(&old, s.twelve_hour, s.language());
+            y += note(ui, r.x, y, r.w, &text, Tone::Info, true) + GAP;
+        }
+    }
     let ink_3 = ui.theme.ink_3;
     widgets::text_fit(ui, r.x + 4.0, y, lh(13.0), ui.tr(FOOTNOTE), TextStyle::new(13.0, 400), ink_3, r.w - 8.0);
     y += lh(13.0);
@@ -447,6 +486,9 @@ fn box_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, tools: &[Fi
                                 }
                                 crate::data::i18n::Language::English => {
                                     format!("No {kind} filament is loaded in the Box.")
+                                }
+                                crate::data::i18n::Language::French => {
+                                    format!("Aucun filament {kind} n’est chargé dans la Box.")
                                 }
                                 crate::data::i18n::Language::Russian => format!("В Box не загружен филамент {kind}."),
                                 crate::data::i18n::Language::Chinese => {
@@ -606,6 +648,7 @@ fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
         match s.language() {
             crate::data::i18n::Language::Hungarian => format!("Betöltés · {}", i.chosen.mesh),
             crate::data::i18n::Language::English => format!("Load {}", i.chosen.mesh),
+            crate::data::i18n::Language::French => format!("Charger {}", i.chosen.mesh),
             crate::data::i18n::Language::Russian => format!("Загрузить {}", i.chosen.mesh),
             crate::data::i18n::Language::Chinese => format!("加载 {}", i.chosen.mesh),
             crate::data::i18n::Language::Japanese => format!("{} を読み込む", i.chosen.mesh),
@@ -614,6 +657,7 @@ fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
         match s.language() {
             crate::data::i18n::Language::Hungarian => format!("Betöltés · {} (nincs mentve)", i.chosen.mesh),
             crate::data::i18n::Language::English => format!("Load {} (not saved)", i.chosen.mesh),
+            crate::data::i18n::Language::French => format!("Charger {} (non enregistré)", i.chosen.mesh),
             crate::data::i18n::Language::Russian => format!("Загрузить {} (не сохранено)", i.chosen.mesh),
             crate::data::i18n::Language::Chinese => format!("加载 {}（未保存）", i.chosen.mesh),
             crate::data::i18n::Language::Japanese => format!("{} を読み込む（未保存）", i.chosen.mesh),
@@ -656,6 +700,115 @@ fn options_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, i: &Info, r: Rect
         let ty = body_y + (body_h - TOGGLE_ROW) / 2.0;
         toggle::toggle(ui, right - toggle::WIDTH, ty, on, row, act(FilesAction::PolarCooler(!on)), enabled);
     }
+}
+
+/// Start: Now or Later, and with Later the date and the time on the printer's clock. Returns its height.
+fn start_card(ui: &mut Ui<Action>, s: &State, setup: &Setup, r: Rect) -> f32 {
+    let t = ui.theme;
+    let (ink, line) = (t.ink, t.line);
+    let h = OPTION_ROW * if setup.later.is_some() { 3.0 } else { 1.0 };
+    widgets::card(ui, Rect::new(r.x, r.y, r.w, h));
+    let x = r.x + 12.0;
+    let right = r.right() - 12.0;
+    let enabled = !setup.starting;
+    let label = |ui: &mut Ui<Action>, y: f32, text: &str| {
+        widgets::text(ui, x, y + (OPTION_ROW - lh(16.0)) / 2.0, lh(16.0), text, TextStyle::new(16.0, BOLD), ink);
+    };
+    label(ui, r.y, s.language().select("Start", "Запуск"));
+    let (now, later) = (ui.tr("Now"), ui.tr("Later"));
+    let width = |ui: &Ui<Action>, text: &str| Label::new(text, 15.0).width(ui).max(96.0);
+    let later_w = width(ui, later);
+    let later_r = Rect::new(right - later_w, r.y + (OPTION_ROW - STEP_BUTTON) / 2.0, later_w, STEP_BUTTON);
+    let now_w = width(ui, now);
+    let now_r = Rect::new(later_r.x - 8.0 - now_w, later_r.y, now_w, STEP_BUTTON);
+    let kind = |on: bool| if on { ButtonKind::On } else { ButtonKind::Plain };
+    widgets::button(
+        ui,
+        now_r,
+        kind(setup.later.is_none()),
+        Label::new(now, 15.0),
+        act(FilesAction::Later(false)),
+        enabled,
+    );
+    widgets::button(
+        ui,
+        later_r,
+        kind(setup.later.is_some()),
+        Label::new(later, 15.0),
+        act(FilesAction::Later(true)),
+        enabled,
+    );
+    let Some(when) = setup.later else { return h };
+    let divider = |ui: &mut Ui<Action>, y: f32| {
+        ui.push(Step::Box { r: Rect::new(r.x, y, r.w, 1.0), radius: 0.0, fill: line, ring: None });
+    };
+    let (language, twelve) = (s.language(), s.twelve_hour);
+    let step = |a: FilesAction, can: bool| (act(a), enabled && can);
+    let date_y = r.y + OPTION_ROW;
+    divider(ui, date_y);
+    label(ui, date_y, ui.tr("Date"));
+    let cy = date_y + OPTION_ROW / 2.0;
+    stepper(
+        ui,
+        right,
+        cy,
+        DATE_FIELD,
+        &schedule::day_text(when.day, language),
+        step(FilesAction::Day(false), when.day_step(s.now, false).is_some()),
+        step(FilesAction::Day(true), when.day_step(s.now, true).is_some()),
+    );
+    let time_y = date_y + OPTION_ROW;
+    divider(ui, time_y);
+    // Japanese's 時間 is a length of time, as the file's Time is; a time of day is 時刻.
+    let time = if language == crate::data::i18n::Language::Japanese { "時刻" } else { ui.tr("Time") };
+    label(ui, time_y, time);
+    let cy = time_y + OPTION_ROW / 2.0;
+    let minute_x = stepper(
+        ui,
+        right,
+        cy,
+        TIME_FIELD,
+        &schedule::minute_text(when.minute),
+        step(FilesAction::Minute(false), when.minute_step(false).is_some()),
+        step(FilesAction::Minute(true), when.minute_step(true).is_some()),
+    );
+    stepper(
+        ui,
+        minute_x - 12.0,
+        cy,
+        TIME_FIELD,
+        &schedule::hour_text(when.hour, twelve, language),
+        step(FilesAction::Hour(false), when.hour_step(false).is_some()),
+        step(FilesAction::Hour(true), when.hour_step(true).is_some()),
+    );
+    h
+}
+
+/// − value + ending at `right`, each button sending its action while it can. Returns where it starts.
+fn stepper(
+    ui: &mut Ui<Action>,
+    right: f32,
+    cy: f32,
+    field_w: f32,
+    value: &str,
+    down: (Action, bool),
+    up: (Action, bool),
+) -> f32 {
+    let top = cy - STEP_BUTTON / 2.0;
+    let plus = Rect::new(right - STEP_BUTTON, top, STEP_BUTTON, STEP_BUTTON);
+    let field = Rect::new(plus.x - 6.0 - field_w, top, field_w, STEP_BUTTON);
+    let minus = Rect::new(field.x - 6.0 - STEP_BUTTON, top, STEP_BUTTON, STEP_BUTTON);
+    let icon = |i| Label::new("", 20.0).icon(i, 20.0);
+    widgets::button(ui, minus, ButtonKind::Plain, icon(Icon::Minus), down.0, down.1);
+    let t = ui.theme;
+    let (inset, ink) = (t.inset, t.ink);
+    ui.push(Step::Box { r: field, radius: 10.0, fill: inset, ring: None });
+    let style = TextStyle::new(16.0, BOLD);
+    let text = ui.fit(value, &style, field_w - 12.0);
+    let w = ui.measure(&text, &style);
+    widgets::text(ui, field.center_x() - w / 2.0, cy - lh(16.0) / 2.0, lh(16.0), &text, style, ink);
+    widgets::button(ui, plus, ButtonKind::Plain, icon(Icon::Plus), up.0, up.1);
+    minus.x
 }
 
 #[cfg(test)]
@@ -816,6 +969,55 @@ mod tests {
         assert!(!info(&s, &setup).can_start);
         setup.mapping.insert(1, 1);
         assert!(info(&s, &setup).can_start);
+    }
+
+    #[test]
+    fn later_is_offered_where_start_is_and_schedules_what_start_would_send() {
+        use crate::gfx::color::Theme;
+        use crate::gfx::text::Fonts;
+        let fonts = Fonts::new();
+        let theme = Theme::dark(None);
+        let offered = |s: &State, setup: &Setup| -> Vec<Action> {
+            let mut ui: Ui<Action> = Ui::new(&fonts, &theme, None);
+            draw(&mut ui, s, setup);
+            ui.finish().hits.into_iter().map(|(_, a)| a).collect()
+        };
+        let mut s = state();
+        s.now = 1796589120.0;
+        let mut setup = Setup::new("a.gcode");
+        let i = info(&s, &setup);
+        setup.mapping = crate::data::files::match_slots(&i.tools.unwrap().0, &i.qbox.slots);
+        let hits = offered(&s, &setup);
+        assert!(hits.contains(&act(FilesAction::Later(true))) && hits.contains(&act(FilesAction::Later(false))));
+        assert!(!hits.contains(&act(FilesAction::Day(true))), "no date with Now");
+        assert_eq!(schedule_script(&s, &setup), None);
+        setup.later = Some(When::next_hour(s.now));
+        // Scrolled to the column's end, where the date and time open.
+        setup.scroll = 1000.0;
+        let hits = offered(&s, &setup);
+        assert!(hits.contains(&act(FilesAction::Day(true))) && !hits.contains(&act(FilesAction::Day(false))));
+        assert!(hits.contains(&act(FilesAction::Hour(true))) && hits.contains(&act(FilesAction::Minute(true))));
+        assert!(info(&s, &setup).can_start);
+        setup.polar_cooler = Some(true);
+        let (script, at) = schedule_script(&s, &setup).unwrap();
+        assert_eq!(at, setup.later.unwrap().epoch());
+        assert_eq!(
+            script,
+            format!("VO_PRINT_SCHEDULE FILE=\"a.gcode\" AT={} SLOTS=0:0,1:1 POLAR_COOLER=1", at as i64),
+            "the sources and the changed choice, as Start print would send them"
+        );
+        // With the Box off no source goes, as Start print saves none.
+        s.printer.merge(&json!({"save_variables": {"variables": {"box_count": 1, "enable_box": 0}}}));
+        let (script, _) = schedule_script(&s, &setup).unwrap();
+        assert!(!script.contains("SLOTS"), "{script}");
+        // Hidden with Start while the bed dries.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/print-setup-drying.json");
+        let (s, v) = crate::fixture::load(&path).unwrap();
+        let mut setup = v.setup.unwrap();
+        assert!(info(&s, &setup).drying);
+        assert!(!offered(&s, &setup).iter().any(|a| matches!(a, Action::Files(FilesAction::Later(_)))));
+        setup.later = Some(When::next_hour(s.now));
+        assert!(!offered(&s, &setup).iter().any(|a| matches!(a, Action::Files(FilesAction::Day(_)))));
     }
 
     #[test]

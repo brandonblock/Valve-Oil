@@ -224,7 +224,8 @@ class PrinterExtruder:
         axis_d = move.axes_d[ea_index]
         if (not move.axes_d[0] and not move.axes_d[1]) or axis_r < 0.:
             # Extrude only move (or retraction move) - limit accel and velocity
-            if abs(axis_d) > self.max_e_dist:
+            # Valve Oil: "not within" for each limit, so a NaN fails them too
+            if not abs(axis_d) <= self.max_e_dist:
                 raise self.printer.command_error(
                     "Extrude only move too long (%.3fmm vs %.3fmm)\n"
                     "See the 'max_extrude_only_distance' config"
@@ -232,7 +233,7 @@ class PrinterExtruder:
             inv_extrude_r = 1. / abs(axis_r)
             move.limit_speed(self.max_e_velocity * inv_extrude_r,
                              self.max_e_accel * inv_extrude_r)
-        elif axis_r > self.max_extrude_ratio:
+        elif not axis_r <= self.max_extrude_ratio:
             if axis_d <= self.nozzle_diameter * self.max_extrude_ratio:
                 # Permit extrusion if amount extruded is tiny
                 return

@@ -26,6 +26,8 @@ Run these from Fluidd's console or macro controls after installing and restartin
 
 On the Max 4, Plus 5, and Q2, the VO screen's **Settings → Calibration → Bed screws** and Valve Oil UI's **Tune → Bed** check the bed screws. **Check bed screws** homes if the printer isn't homed, levels the bed with Z tilt unless it's still leveled, then probes beside each screw, and shows the bed from above with a dial at each screw. The dial reads like a clock face. Its arc shows how far to turn the screw, from 12 o'clock, and its arrow shows which way. `01:15` is one full turn and a quarter. The front left screw is the base the others are measured against, so leave it as it is. A screw within 6 minutes of a turn shows **Level**. Turn the others, then choose **Check again**. While the printer is still homed, it probes the screws again without homing or leveling.
 
+Both also show **Deviation**, how far apart in height the two sides of the bed were on each pass of the last Z tilt adjust, beside the **Tolerance** it levels to. If the last pass is still over the tolerance, Z tilt couldn't level the bed.
+
 Klipper's `BED_SCREWS_ADJUST` still runs from the console or Valve Oil UI's **Tools** menu on the Max 4, Plus 5, and Q2. It lowers the nozzle to each screw in turn. Slide a sheet of paper under the nozzle and turn the screw until the paper drags slightly. Choose **Adjusted** if you turned it a lot, or **Accept** to go on to the next screw, and **Abort** to stop. While it runs, the VO screen opens its Bed screws page by itself and wakes up for it.
 
 Neither shows during a print. The Smart 5 has no bed screw positions set up, so it has neither.

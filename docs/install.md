@@ -241,7 +241,9 @@ An update from a USB drive, or from a `QD_Mandatory_Update.zip` file, still inst
 
 ### Automatic updates
 
-The update check runs 5 minutes after the printer starts or an install finishes, then every hour.
+The update check runs 5 minutes after the printer starts or an install finishes, then every hour. It asks GitHub for a new Valve Oil release every 6 hours unless you choose otherwise. Change that with **Check for updates** on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen or the VO screen's **Settings → Updates**, to every hour, every 12 hours, or once a day, week, or month. The checks in between still show what's waiting and install it.
+
+When a release is waiting, both Updates screens list what changed in each release since the one installed, from the release's notes on GitHub.
 
 - **Off:** it only looks. When something is waiting, the printer warning says `Automatic updates are off, so run the Valve Oil installer to install it.` Install it with the install command or **Update now**.
 - **On:** it installs what's waiting by itself while the printer is idle, with Klipper ready, no print running or paused, and every heater target 0. That includes new Valve Oil releases, the [QIDI firmware update](#qidi-firmware-updates), and board firmware, such as for a newly connected USB Box. Klipper and the touchscreen stop while boards are read or flashed. Keep the printer and every Box powered on while an update runs. When something can't install yet, the warning says `Automatic updates are on, but it hasn't been installed yet:` and why.
@@ -251,12 +253,12 @@ Turn automatic updates on or off with the **Automatic updates** switch in Fluidd
 ```bash
 ~/valve-oil/auto-update.sh --enable    # turn automatic updates on
 ~/valve-oil/auto-update.sh --disable   # turn them off
-~/valve-oil/auto-update.sh --status    # whether they're on, the update window, the last check, and what's waiting
+~/valve-oil/auto-update.sh --status    # whether they're on, the update window, how often it asks GitHub, the last check, and what's waiting
 ~/valve-oil/auto-update.sh --run       # check now; installs only with automatic updates on
 ~/valve-oil/auto-update.sh --run --check-only   # check now and install nothing, as Check now does
 ```
 
-**Check now**, on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, runs the check straight away instead of waiting for the next hour. It only looks, with automatic updates on or off, so it installs nothing and the printer can keep printing. The screen then shows what's waiting, and **Update now** installs it. Automatic updates still install it at their next check. It can't start while another check, an update, or an uninstall runs, and **Update now** and **Uninstall** can't start until it finishes.
+**Check now**, on Valve Oil UI's [Updates](valve-oil-ui.md#updates) screen, runs the check and asks GitHub straight away instead of waiting for the next check. It only looks, with automatic updates on or off, so it installs nothing and the printer can keep printing. The screen then shows what's waiting, and **Update now** installs it. Automatic updates still install it at their next check. It can't start while another check, an update, or an uninstall runs, and **Update now** and **Uninstall** can't start until it finishes.
 
 Automatic updates don't need the `qidi` password, so they keep working after you [change it](#the-qidi-password).
 

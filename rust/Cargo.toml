@@ -29,7 +29,7 @@ miniz_oxide = { version = "0.8", default-features = false, features = ["with-all
 roxmltree = { version = "0.20", default-features = false, features = ["std"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 # The FFT for the Shake&Tune analysis (`vo-services shaketune`); pure Rust, as numpy's pocketfft is C.
-rustfft = { version = "6", default-features = false }
+rustfft = { version = "6", default-features = false, features = ["neon"] }
 serde = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha1_smol = "1"
@@ -65,6 +65,12 @@ opt-level = 3
 # The VO screen's pixel loops stay a pixel at a time at "s": level 3 draws a whole Home screen in 5.3 million
 # instructions instead of 9.1 million on the printers' target, for about 140 kB more code.
 [profile.release.package.vo-screen]
+opt-level = 3
+
+# Klippy's one core runs this library, in loops small enough to grow: level 3 decodes an accelerometer sample in 95
+# instructions instead of 178, and plans and appends a resonance test's entry in 439 instead of 658, for 2.5 kB more
+# library. Both are arm64 counts from a Mac.
+[profile.release.package.vo-klippy]
 opt-level = 3
 
 # Tests and the interface tests' host build: every dependency optimized, as the VO screen's drawing crates run its

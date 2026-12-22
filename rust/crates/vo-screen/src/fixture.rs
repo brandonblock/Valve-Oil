@@ -44,8 +44,9 @@
 //! `status.vo_box_rfid.blank_tags`, and `view.box` `{"page": "edit", "slot": 0, "blank": true}` answers it.
 //!
 //! `view` may also hold Settings' `pane` (`screen`, `updates`, `network`, `printer`, `about`), Printer's Timelapse page
-//! (`timelapse`: `{"group": "parking", "top": 2}`), Settings → Screen's scroll position (`screen`: `{"scroll": 40}`),
-//! a list open over Printer or Timelapse (`choose`: `tune`, `camera`, or `park_position`), About's Time zone page
+//! (`timelapse`: `{"group": "parking", "top": 2}`), Settings → Screen's, Printer's, or Updates' scroll position (`screen`:
+//! `{"scroll": 40}`), a list open over Printer, Timelapse, or Updates (`choose`: `tune`, `camera`, `park_position`, or
+//! `check_hours`), About's Time zone page
 //! (`time_zone`: `{"region": "America", "top": 32}`), an `edit` on the keyboard
 //! (`{"what": "name"}` or `{"what": "password", "ssid": "..."}`, with `text`, `show`, and `message`), an `ask`
 //! (`update_now`, `uninstall`, `usb_install`), and `standby`. As JSON, the fields above look like:
@@ -239,8 +240,9 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
 /// Files and the print setup: `files` holds the folder as `server.files.get_directory` answers (with its `path`)
 /// and the bed mesh `profiles`; results come from `history`, metadata from `metadata`, and pictures from
 /// `thumbnails`. `view.files` is `{path, layout: "grid" | "list", sort: "newest" | "name" | "time", scroll,
-/// sorting}`, and `view.setup` is `{filename, from, mapping: {"0": 1}, mesh, polar_cooler, choosing_mesh, starting,
-/// error, scroll}`; without a mapping the slots are matched as the print setup matches them.
+/// sorting}`, and `view.setup` is `{filename, from, mapping: {"0": 1}, mesh, polar_cooler, later, choosing_mesh,
+/// starting, error, scroll}`; without a mapping the slots are matched as the print setup matches them. `later` is
+/// `{"day": 1, "hour": 9, "minute": 30}`, `day` counted from `now`'s.
 fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Setup>) {
     use crate::data::files::{self, Sort};
     let f = &v["files"];
@@ -306,6 +308,11 @@ fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Set
         setup.matched = true;
         setup.mesh = sv["mesh"].as_str().map(String::from);
         setup.polar_cooler = sv["polar_cooler"].as_bool();
+        setup.later = sv["later"].as_object().map(|w| crate::data::schedule::When {
+            day: crate::data::saver::local_day(s.now) + w.get("day").and_then(Value::as_i64).unwrap_or(0),
+            hour: w.get("hour").and_then(Value::as_u64).unwrap_or(12) as u32,
+            minute: w.get("minute").and_then(Value::as_u64).unwrap_or(0) as u32,
+        });
         setup.choosing_mesh = sv["choosing_mesh"].as_bool().unwrap_or(false);
         setup.starting = sv["starting"].as_bool().unwrap_or(false);
         setup.error = sv["error"].as_str().map(String::from);

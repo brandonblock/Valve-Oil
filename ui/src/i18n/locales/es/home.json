@@ -114,6 +114,14 @@
     "discard_title": "¿Descartar esta impresión?",
     "discard_body": "La impresora no volverá a ofrecer reanudarla, ni aquí ni en su pantalla."
   },
+  "schedule": {
+    "title": "Impresión programada",
+    "starts": "Empieza el {{time}}",
+    "cancel": "Cancelar programación",
+    "not_started": "{{file}} no empezó el {{time}}.",
+    "print_started": "Antes empezó otra impresión.",
+    "missed": "La impresora estaba apagada o Klipper estaba detenido a esa hora."
+  },
   "recent": {
     "title": "Archivos recientes",
     "all": "Todos los archivos",

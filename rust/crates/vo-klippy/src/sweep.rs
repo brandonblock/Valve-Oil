@@ -133,7 +133,7 @@ impl Segment {
             .chain(&self.start_pos)
             .chain(&self.axes_r)
             .chain(&self.end_pos)
-            .all(|value| value.is_finite())
+            .fold(true, |finite, value| finite & value.is_finite())
     }
 }
 
@@ -223,6 +223,16 @@ fn add_scaled(pos: &[f64; 3], d: f64, dir: &[f64; 3]) -> [f64; 3] {
     [pos[0] + d * dir[0], pos[1] + d * dir[1], pos[2] + d * dir[2]]
 }
 
+/// `set_junction`'s time to cover `d` between speeds `v` and `cruise_v`. A move ends or starts at its cruise speed, so
+/// at least one of its two ramps is zero and needs no division.
+fn ramp_time(d: f64, v: f64, cruise_v: f64) -> f64 {
+    if d == 0.0 {
+        d
+    } else {
+        d / ((v + cruise_v) * 0.5)
+    }
+}
+
 /// Where `run_test`'s loop is, and where the toolhead is.
 #[derive(Clone, Copy, Debug)]
 struct Run {
@@ -233,6 +243,8 @@ struct Run {
     last_freq: f64,
     /// The toolhead's `max_accel`, which `run_test` sets for every entry that accelerates.
     accel: f64,
+    /// `Move.set_junction`'s 0.5 / `accel`.
+    half_inv_accel: f64,
     /// `run_test`'s X, Y, Z.
     pos: [f64; 3],
     /// The toolhead's `commanded_pos`, which a dropped move leaves where it was.
@@ -248,6 +260,7 @@ impl Run {
             last_v: 0.0,
             last_freq: 0.0,
             accel,
+            half_inv_accel: 0.5 / accel,
             pos: start_pos,
             commanded: start_pos,
             done: false,
@@ -272,18 +285,17 @@ impl Run {
         let inv_move_d = 1.0 / move_d;
         let accel = self.accel;
         // `Move.set_junction`.
-        let half_inv_accel = 0.5 / accel;
-        let accel_d = (cruise_v2 - start_v2) * half_inv_accel;
-        let decel_d = (cruise_v2 - end_v2) * half_inv_accel;
+        let accel_d = (cruise_v2 - start_v2) * self.half_inv_accel;
+        let decel_d = (cruise_v2 - end_v2) * self.half_inv_accel;
         let cruise_d = move_d - accel_d - decel_d;
-        let start_v = sqrt(start_v2);
-        let cruise_v = sqrt(cruise_v2);
-        let end_v = sqrt(end_v2);
+        // Python takes the roots of the squares. The IEEE root of a double's square is the double itself, and no speed
+        // is so small that its square underflows, since `run_test` takes one under SNAP as zero.
+        let cruise_v = if end_v2 > start_v2 { end_v } else { start_v };
         let segment = Segment {
             print_time: *time,
-            accel_t: accel_d / ((start_v + cruise_v) * 0.5),
+            accel_t: ramp_time(accel_d, start_v, cruise_v),
             cruise_t: cruise_d / cruise_v,
-            decel_t: decel_d / ((end_v + cruise_v) * 0.5),
+            decel_t: ramp_time(decel_d, end_v, cruise_v),
             start_pos: start,
             axes_r: [dx * inv_move_d, dy * inv_move_d, dz * inv_move_d],
             start_v,
@@ -325,6 +337,7 @@ impl Run {
             }
             v = next_v;
             half_inv_accel = 0.5 / accel;
+            self.half_inv_accel = abs(half_inv_accel);
             d = (v * v - last_v2) * half_inv_accel;
         }
         let abs_v = abs(v);
@@ -337,7 +350,8 @@ impl Run {
         } else {
             self.move_to(new_pos, abs_last_v, abs_v, time, sink);
         }
-        let new_hz = floor(freq) > floor(self.last_freq);
+        // Half the entries keep the frequency of the one before, and cross no whole hertz.
+        let new_hz = freq > self.last_freq && floor(freq) > floor(self.last_freq);
         self.pos = new_pos;
         self.last_t = next_t;
         self.last_v = v;
@@ -352,6 +366,7 @@ impl Run {
             let d_decel = 0.5 * last_v * abs(last_v) / accel;
             let target = add_scaled(&self.pos, d_decel, dir);
             self.accel = accel;
+            self.half_inv_accel = 0.5 / accel;
             self.move_to(target, abs(last_v), 0.0, time, sink);
             self.pos = target;
             self.last_v = 0.0;

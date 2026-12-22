@@ -10,9 +10,11 @@
 
 //! The session's decisions: which run comes next, from the setup and every run scored so far.
 //!
-//! `Engine::run` walks the whole session from the start. Each measurement takes the next recorded run, and when the
-//! records run out it stops with the run it needs. Every decision depends only on the setup and the records, so each
-//! invocation reaches the same point.
+//! `Engine::run` walks the whole session from the start. Each measurement takes the next recorded run. When the records
+//! run out it scores the capture just made, if it was given one, and stops with the next run it needs. Every decision
+//! depends only on the setup and the records, so each invocation reaches the same point.
+
+use std::collections::BTreeMap;
 
 use super::metrics::mean;
 use super::peaks::{self, Point};
@@ -183,14 +185,15 @@ pub struct Scan {
 }
 
 impl Scan {
-    /// `build_curve`: per speed the median of its runs, and the forward and reverse medians.
+    /// `build_curve`: per speed the median of its runs, and the forward and reverse medians. A speed counts once it has
+    /// run both ways.
     fn update(&mut self) {
-        let mut speeds: Vec<i64> = self.runs.iter().map(|r| r.0).collect();
+        let runs = &self.runs[..self.runs.len() / 2 * 2];
+        let mut speeds: Vec<i64> = runs.iter().map(|r| r.0).collect();
         speeds.sort();
         speeds.dedup();
         let of = |speed: i64, dir: Option<i32>| -> Vec<f64> {
-            self.runs
-                .iter()
+            runs.iter()
                 .filter(|r| r.0 == speed && dir.is_none_or(|d| r.1 == d))
                 .map(|r| r.2)
                 .collect()
@@ -413,9 +416,15 @@ fn speeds_text(speeds: &[i64]) -> String {
     texts.join(", ")
 }
 
+/// Scores the capture of the run it is given, or says why the session can't go on.
+pub type Analyse<'a> = &'a dyn Fn(&Request) -> Result<Record, String>;
+
 pub struct Engine<'a> {
     pub setup: &'a Setup,
-    records: &'a [Record],
+    /// every run made, the one `analyse` scored last
+    pub records: Vec<Record>,
+    /// the capture just made, until it is scored
+    analyse: Option<Analyse<'a>>,
     /// the records consumed so far
     pub pos: usize,
     /// console lines, each with the number of records consumed when it was written
@@ -430,7 +439,7 @@ pub struct Engine<'a> {
 }
 
 impl<'a> Engine<'a> {
-    pub fn new(setup: &'a Setup, records: &'a [Record]) -> Engine<'a> {
+    pub fn new(setup: &'a Setup, records: Vec<Record>, analyse: Option<Analyse<'a>>) -> Engine<'a> {
         let motors = setup
             .motors
             .iter()
@@ -474,6 +483,7 @@ impl<'a> Engine<'a> {
         Engine {
             setup,
             records,
+            analyse,
             pos: 0,
             messages: Vec::new(),
             warnings: Vec::new(),
@@ -552,27 +562,31 @@ impl<'a> Engine<'a> {
     fn measure(&mut self, mut req: Request) -> Result<Result<Measured, String>, Stop> {
         req.attempt = 1;
         loop {
-            let Some(record) = self.records.get(self.pos) else {
-                return Err(Stop::Need(req));
-            };
+            if self.pos == self.records.len() {
+                let Some(analyse) = self.analyse.take() else {
+                    return Err(Stop::Need(req));
+                };
+                self.records.push(analyse(&req).map_err(Stop::Fail)?);
+            }
+            let record = &self.records[self.pos];
             if !record.matches(&req) {
                 return Err(Stop::Fail(
                     "The session's runs don't match its plan. Start the chopper tuning again.".into(),
                 ));
             }
+            let result = record.result.clone();
             self.pos += 1;
             #[cfg(test)]
             self.asked.push(req.clone());
             if let Some(m) = req.motor {
                 self.motors[m].used += 1;
             }
-            match &record.result {
-                Ok(measured) => return Ok(Ok(*measured)),
+            match result {
+                Ok(measured) => return Ok(Ok(measured)),
                 Err(why) => {
                     if req.attempt >= req.attempts {
-                        return Ok(Err(why.clone()));
+                        return Ok(Err(why));
                     }
-                    let why = why.clone();
                     self.say(format!("Run {} failed ({why}), so it runs again.", self.pos));
                     req.attempt += 1;
                 }
@@ -693,7 +707,14 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    /// Runs the scan's speeds, and works out the curve once from those that ran.
     fn sweep(&mut self, i: usize, plan: &[(i64, f64)]) -> Result<(), Stop> {
+        let ran = self.sweep_runs(i, plan);
+        self.motors[i].scan.update();
+        ran
+    }
+
+    fn sweep_runs(&mut self, i: usize, plan: &[(i64, f64)]) -> Result<(), Stop> {
         let stock = self.motors[i].stock;
         let accel = self.motors[i].geometry.accel;
         for &(speed, cruise) in plan {
@@ -702,7 +723,6 @@ impl<'a> Engine<'a> {
                 let measured = self.tune_move(i, Stage::Scan, stock, speed, dir, 0, cruise, travel, accel)?;
                 self.motors[i].scan.runs.push((speed, dir, measured.median));
             }
-            self.motors[i].scan.update();
         }
         Ok(())
     }
@@ -851,9 +871,9 @@ impl<'a> Engine<'a> {
             start.compact(),
             self.motors[i].budget
         ));
-        let mut cache: Vec<(Chopper, f64)> = Vec::new();
+        let mut cache: BTreeMap<Chopper, f64> = BTreeMap::new();
         let best = search::multi_start_descent(driver, &space, start, &mut |index, combo| {
-            if let Some(&(_, score)) = cache.iter().find(|c| c.0 == combo) {
+            if let Some(&score) = cache.get(&combo) {
                 return Ok(score);
             }
             let mut magnitudes = Vec::new();
@@ -875,7 +895,7 @@ impl<'a> Engine<'a> {
                 score,
                 start: index,
             });
-            cache.push((combo, score));
+            cache.insert(combo, score);
             Ok::<f64, Stop>(score)
         })?;
         self.motors[i].descent_best = Some(best);
@@ -1299,8 +1319,17 @@ impl<'a> Engine<'a> {
 }
 
 /// Replays the session: the engine where it stopped, and why, or None at the session's end.
-pub fn replay<'a>(setup: &'a Setup, records: &'a [Record]) -> (Engine<'a>, Option<Stop>) {
-    let mut engine = Engine::new(setup, records);
+pub fn replay<'a>(setup: &'a Setup, records: &[Record]) -> (Engine<'a>, Option<Stop>) {
+    replay_with(setup, records.to_vec(), None)
+}
+
+/// [`replay`], going on through the capture just made.
+pub fn replay_with<'a>(
+    setup: &'a Setup,
+    records: Vec<Record>,
+    analyse: Option<Analyse<'a>>,
+) -> (Engine<'a>, Option<Stop>) {
+    let mut engine = Engine::new(setup, records, analyse);
     let stop = engine.run().err();
     (engine, stop)
 }

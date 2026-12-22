@@ -15,7 +15,13 @@ NEVER = 9999999999999999.
 
 
 def load_extra(name: str, module_name: str | None = None, *, stand_ins: dict | None = None):
-    """Import Valve Oil's Klipper module installer/klipper/extras/<name>.py, as vo_<name> unless named."""
+    """Import Valve Oil's Klipper module installer/klipper/extras/<name>.py, as vo_<name> unless named. It finds
+    Klipper's own configfile, whether or not a test before it in the same process put Klipper's folder on sys.path."""
+    stand_ins = dict(stand_ins or {})
+    if "configfile" not in stand_ins:
+        stand_ins["configfile"] = (sys.modules.get("configfile") or sys.modules.get("vo_test_configfile")
+                                   or load_source("vo_test_configfile", KLIPPY / "configfile.py"))
+        sys.modules.setdefault("vo_test_configfile", stand_ins["configfile"])
     return load_source(module_name or f"vo_{name}", EXTRAS_ROOT / f"{name}.py", stand_ins=stand_ins)
 
 

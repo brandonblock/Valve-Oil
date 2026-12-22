@@ -35,12 +35,15 @@ pub fn moonraker() -> Client {
 
 /// Python's `urllib.parse.quote(name, safe="")`.
 pub fn quote(text: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(text.len() + text.len() / 2);
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-' | b'~') {
             out.push(byte as char);
         } else {
-            out.push_str(&format!("%{byte:02X}"));
+            const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+            out.push('%');
+            out.push(DIGITS[usize::from(byte >> 4)] as char);
+            out.push(DIGITS[usize::from(byte & 15)] as char);
         }
     }
     out
@@ -59,10 +62,10 @@ pub fn objects(names: &[&str]) -> Result<Object, ()> {
         .collect::<Vec<_>>()
         .join("&");
     let status = match moonraker().get_json(&format!("/printer/objects/query?{query}"), ANSWER) {
-        Ok(answer) => answer
-            .get("result")
-            .and_then(|result| result.get("status"))
-            .cloned()
+        Ok(mut answer) => answer
+            .get_mut("result")
+            .and_then(|result| result.get_mut("status"))
+            .map(Value::take)
             .ok_or(())?,
         Err(Error::Transport(_)) => {
             let wanted: Map<String, Value> = names
@@ -194,9 +197,8 @@ fn read_printer() -> Live {
     }
     let status = objects(&wanted).ok()?;
     remember_board_versions(&boards, &status);
-    let state = record(status.get("print_stats")).get("state").cloned();
-    let state = match state {
-        Some(Value::String(state)) if !state.is_empty() => state,
+    let state = match record(status.get("print_stats")).get("state") {
+        Some(Value::String(state)) if !state.is_empty() => state.as_str(),
         // A Klipper halted on an error has no print state; nothing is updated onto it.
         _ => {
             return Some(vec![if klipper_state().as_deref() == Some("error") {
@@ -206,17 +208,17 @@ fn read_printer() -> Live {
             }])
         }
     };
-    let Some(Value::Bool(active)) = record(status.get("virtual_sdcard")).get("is_active").cloned() else {
+    let Some(Value::Bool(active)) = record(status.get("virtual_sdcard")).get("is_active") else {
         return Some(vec![UNKNOWN]);
     };
-    if active || matches!(state.as_str(), "printing" | "paused" | "extracting") {
+    if *active || matches!(state, "printing" | "paused" | "extracting") {
         return Some(vec![PRINTING]);
     }
     if record(status.get("webhooks")).get("state") != Some(&json!("ready")) {
         return Some(vec![NOT_READY]);
     }
     let heaters = match record(status.get("heaters")).get("available_heaters") {
-        Some(Value::Array(names)) => names.clone(),
+        Some(Value::Array(names)) => names,
         _ => return Some(vec![UNKNOWN]),
     };
     let names: Option<Vec<String>> = heaters

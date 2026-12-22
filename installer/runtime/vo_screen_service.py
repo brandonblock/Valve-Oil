@@ -58,12 +58,15 @@ _BACKLIGHT = ("/bin/sh -c 'for f in /sys/class/backlight/*/brightness; do [ -e \
               "&& chmod g+w \"$f\"; done; exit 0'")
 
 # Started at boot like QIDI's app, and by the touchscreen helper. It starts only while it hasn't fallen back. It runs
-# as qidi with the framebuffer's and touchscreen's groups, off Klipper's CPUs (1 and 2), behind every print-critical
-# service, and within a CPU ceiling well above its budget (1% of a core idle, 2% printing). The program holds its own
-# memory to its budget (10 MB), which is measured (rust/crates/vo-screen/bench/measure.sh). The printers' kernels have
-# no memory cgroup controller, so a MemoryMax= would do nothing. A crash restarts it a few times. Once the start limit
-# is hit, or at once for a panel it can't draw on (exit status 78), systemd marks it failed and the fallback unit draws
-# the fallback screen.
+# as qidi with the framebuffer's and touchscreen's groups, off Klipper's CPUs (1 and 2). Moonraker's higher weight
+# (service_priority.WEIGHT) gives it a CPU both want first. The VO screen's own weight stays the default: at 10, a tap,
+# Stop's too, took up to 440 ms to show with both of Moonraker's CPUs busy, as while its ffmpeg renders a timelapse. The
+# quota of one CPU leaves Moonraker the other of its two, and following a finger takes over half of one.
+#
+# Its budget is far lower, 1% of a core idle and 2% printing. The program holds its own memory to its budget (10 MB),
+# which is measured (rust/crates/vo-screen/bench/measure.sh). The printers' kernels have no memory cgroup controller,
+# so a MemoryMax= would do nothing. A crash restarts it a few times. Once the start limit is hit, or at once for a panel
+# it can't draw on (exit status 78), systemd marks it failed and the fallback unit draws the fallback screen.
 UNIT_CONTENT = UNIT_MARKER + f"""\
 # Valve Oil's touchscreen app, the VO screen. Installed by Valve Oil.
 [Unit]
@@ -86,7 +89,7 @@ RestartSec=3
 RestartPreventExitStatus=78
 Nice=10
 CPUAffinity=0 3
-CPUQuota=50%
+CPUQuota=100%
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only

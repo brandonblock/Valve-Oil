@@ -166,6 +166,7 @@ pub fn password_problem(password: &str, language: Language) -> Option<&'static s
         return Some(match language {
             Language::Hungarian => "A Wi-Fi-jelszó 8–63 karakter lehet.",
             Language::English => "A Wi-Fi password has 8 to 63 characters.",
+            Language::French => "Un mot de passe Wi-Fi fait de 8 à 63 caractères.",
             Language::Russian => "Пароль Wi-Fi должен содержать от 8 до 63 символов.",
             Language::Chinese => "Wi-Fi 密码长度为 8 到 63 个字符。",
             Language::Japanese => "Wi-Fi のパスワードは 8〜63 文字です。",
@@ -175,6 +176,7 @@ pub fn password_problem(password: &str, language: Language) -> Option<&'static s
         return Some(match language {
             Language::Hungarian => "A jelszó ékezet nélküli betűket, számokat, szóközt és jeleket tartalmazhat.",
             Language::English => "A Wi-Fi password has only letters without accents, digits, spaces, and symbols.",
+            Language::French => "Un mot de passe Wi-Fi ne contient que des lettres sans accents, des chiffres, des espaces et des symboles.",
             Language::Russian => "Пароль Wi-Fi может содержать только латинские буквы, цифры, пробелы и символы.",
             Language::Chinese => "Wi-Fi 密码仅包含不带重音的字母、数字、空格和符号。",
             Language::Japanese => {
@@ -192,15 +194,19 @@ pub fn blocked_text(blocked_by: &[Blocker], language: Language) -> String {
         .map(|b| match (language, b.code.as_str()) {
             (Language::Hungarian, "scan_running") => "Keresés folyamatban.".to_string(),
             (Language::English, "scan_running") => "A scan is running.".to_string(),
+            (Language::French, "scan_running") => "Une recherche est en cours.".to_string(),
             (Language::Russian, "scan_running") => "Идёт поиск сетей.".to_string(),
             (Language::Hungarian, "join_running") => "Kapcsolódás folyamatban.".to_string(),
             (Language::English, "join_running") => "A network is being joined.".to_string(),
+            (Language::French, "join_running") => "Une connexion à un réseau est en cours.".to_string(),
             (Language::Russian, "join_running") => "Выполняется подключение к сети.".to_string(),
             (Language::Hungarian, "no_wifi_adapter") => "Nincs Wi-Fi-adapter a gépben.".to_string(),
             (Language::English, "no_wifi_adapter") => "This printer has no Wi-Fi adapter.".to_string(),
+            (Language::French, "no_wifi_adapter") => "Cette imprimante n’a pas d’adaptateur Wi-Fi.".to_string(),
             (Language::Russian, "no_wifi_adapter") => "В принтере нет адаптера Wi-Fi.".to_string(),
             (Language::Hungarian, "switch_running") => "A Wi-Fi be- vagy kikapcsolása folyamatban.".to_string(),
             (Language::English, "switch_running") => "Wi-Fi is being turned on or off.".to_string(),
+            (Language::French, "switch_running") => "Le Wi-Fi est en cours d’activation ou de désactivation.".to_string(),
             (Language::Russian, "switch_running") => "Wi-Fi включается или выключается.".to_string(),
             (Language::Hungarian, "printing") => {
                 "Nyomtatás folyik vagy szünetel. A Wi-Fi a nyomtatás végéig nem módosítható.".to_string()
@@ -208,6 +214,7 @@ pub fn blocked_text(blocked_by: &[Blocker], language: Language) -> String {
             (Language::English, "printing") => {
                 "A print is running or paused. Wi-Fi can't be changed until it finishes.".to_string()
             }
+            (Language::French, "printing") => "Une impression est en cours ou en pause. Le Wi-Fi ne peut pas être modifié avant la fin.".to_string(),
             (Language::Russian, "printing") => {
                 "Идёт печать или она на паузе. Wi-Fi можно будет изменить после её завершения.".to_string()
             }
@@ -217,11 +224,13 @@ pub fn blocked_text(blocked_by: &[Blocker], language: Language) -> String {
             (Language::English, "printer_state_unknown") => {
                 "Klipper hasn't said whether a print is running. Wi-Fi can be changed once it does.".to_string()
             }
+            (Language::French, "printer_state_unknown") => "Klipper n’a pas indiqué si une impression est en cours. Le Wi-Fi pourra être modifié dès qu’il l’aura fait.".to_string(),
             (Language::Russian, "printer_state_unknown") => {
                 "Klipper не сообщил, идёт ли печать. Wi-Fi можно будет изменить, когда он сообщит.".to_string()
             }
             (Language::Hungarian, _) => format!("A Wi-Fi most nem módosítható. {}.", b.message),
             (Language::English, _) => format!("Wi-Fi can't be changed now: {}.", b.message),
+            (Language::French, _) => format!("Le Wi-Fi ne peut pas être modifié maintenant : {}.", b.message),
             (Language::Russian, _) => format!("Wi-Fi сейчас нельзя изменить: {}.", b.message),
             (Language::Chinese, "scan_running") => "正在扫描。".to_string(),
             (Language::Japanese, "scan_running") => "スキャン中です。".to_string(),
@@ -255,9 +264,11 @@ pub fn join_outcome(j: &Join, language: Language) -> (String, bool) {
         return match (language, &j.address) {
             (Language::Hungarian, Some(a)) => (format!("Csatlakozva · {ssid}. A gép címe {a}."), true),
             (Language::English, Some(a)) => (format!("Joined {ssid}. The printer's address there is {a}."), true),
+            (Language::French, Some(a)) => (format!("Connecté à {ssid}. L’adresse de l’imprimante y est {a}."), true),
             (Language::Russian, Some(a)) => (format!("Подключено к {ssid}. Адрес принтера в этой сети: {a}."), true),
             (Language::Hungarian, None) => (format!("Kapcsolódva · {ssid}."), true),
             (Language::English, None) => (format!("Joined {ssid}."), true),
+            (Language::French, None) => (format!("Connecté à {ssid}."), true),
             (Language::Russian, None) => (format!("Подключено к {ssid}."), true),
             (Language::Chinese, Some(a)) => (format!("已加入 {ssid}。打印机在该网络上的地址为 {a}。"), true),
             (Language::Japanese, Some(a)) => {
@@ -274,6 +285,9 @@ pub fn join_outcome(j: &Join, language: Language) -> (String, bool) {
         (Language::English, Some("wrong_password")) => {
             format!("{ssid} didn't accept the password. The printer stayed on its network.")
         }
+        (Language::French, Some("wrong_password")) => {
+            format!("{ssid} n’a pas accepté le mot de passe. L’imprimante est restée sur son réseau.")
+        }
         (Language::Russian, Some("wrong_password")) => {
             format!("Сеть {ssid} не приняла пароль. Принтер остался в прежней сети.")
         }
@@ -283,12 +297,18 @@ pub fn join_outcome(j: &Join, language: Language) -> (String, bool) {
         (Language::English, Some("not_found")) => {
             format!("The printer couldn't find {ssid}. It stayed on its network.")
         }
+        (Language::French, Some("not_found")) => {
+            format!("L’imprimante n’a pas trouvé {ssid}. Elle est restée sur son réseau.")
+        }
         (Language::Russian, Some("not_found")) => format!("Принтер не нашёл сеть {ssid} и остался в прежней сети."),
         (Language::Hungarian, Some("timed_out")) => {
             format!("A(z) {ssid} csatlakozási ideje lejárt. A korábbi hálózat maradt.")
         }
         (Language::English, Some("timed_out")) => {
             format!("The printer didn't connect to {ssid} in time. It stayed on its network.")
+        }
+        (Language::French, Some("timed_out")) => {
+            format!("L’imprimante ne s’est pas connectée à {ssid} à temps. Elle est restée sur son réseau.")
         }
         (Language::Russian, Some("timed_out")) => {
             format!("Принтер не успел подключиться к {ssid} и остался в прежней сети.")
@@ -298,6 +318,9 @@ pub fn join_outcome(j: &Join, language: Language) -> (String, bool) {
         }
         (Language::English, Some("no_address")) => {
             format!("{ssid} didn't give the printer an address. It stayed on its network.")
+        }
+        (Language::French, Some("no_address")) => {
+            format!("{ssid} n’a pas donné d’adresse à l’imprimante. Elle est restée sur son réseau.")
         }
         (Language::Russian, Some("no_address")) => {
             format!("Сеть {ssid} не выдала принтеру адрес. Принтер остался в прежней сети.")
@@ -331,6 +354,9 @@ pub fn join_outcome(j: &Join, language: Language) -> (String, bool) {
         }
         (Language::English, _) => {
             format!("{ssid} wasn't joined. {}", j.error.as_deref().unwrap_or("")).trim_end().to_string()
+        }
+        (Language::French, _) => {
+            format!("Connexion à {ssid} échouée. {}", j.error.as_deref().unwrap_or("")).trim_end().to_string()
         }
         (Language::Russian, _) => {
             format!("Не удалось подключиться к {ssid}. {}", j.error.as_deref().unwrap_or("")).trim_end().to_string()

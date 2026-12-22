@@ -571,13 +571,12 @@ class QueryStatusHelper:
             cquery = {}
             for obj_name, req_items in subscription.items():
                 res = read(obj_name)
-                if req_items is None:
-                    req_items = list(res.keys())
-                    if req_items:
-                        subscription[obj_name] = req_items
                 if is_query:
-                    cquery[obj_name] = {ri: res.get(ri, None)
-                                        for ri in req_items}
+                    if req_items is None:
+                        cquery[obj_name] = dict(res)
+                    else:
+                        cquery[obj_name] = {ri: res.get(ri, None)
+                                            for ri in req_items}
                     continue
                 lres = last_query.get(obj_name, {})
                 if res is lres:
@@ -588,20 +587,30 @@ class QueryStatusHelper:
                     # Valve Oil: nor has an equal one, compared in C
                     continue
                 cres = {}
-                if obj_name in DEEP_COMPARISON_MODULES:
-                    # QIDI: send only the nested parts that changed
-                    for ri in req_items:
-                        rd = res.get(ri, None)
-                        last_val = lres.get(ri, None)
-                        if rd != last_val:
-                            diff_result = self._status_diff(rd, last_val)
-                            if diff_result is not None:
-                                cres[ri] = diff_result
+                last = lres.get
+                if req_items is None:
+                    for ri, rd in res.items():
+                        if rd != last(ri):
+                            cres[ri] = rd
                 else:
                     for ri in req_items:
                         rd = res.get(ri, None)
-                        if rd != lres.get(ri, None):
+                        if rd != last(ri):
                             cres[ri] = rd
+                if obj_name in DEEP_COMPARISON_MODULES:
+                    # QIDI: send only the nested parts that changed
+                    for ri, rd in list(cres.items()):
+                        diff_result = self._status_diff(rd, last(ri))
+                        if diff_result is None:
+                            del cres[ri]
+                        else:
+                            cres[ri] = diff_result
+                if req_items is None and res.keys() != lres.keys():
+                    # Valve Oil, as upstream c8d9a79e5: a subscription to
+                    # the whole object also gets each field that came or
+                    # went since the last pass, null for one that went
+                    for ri in res.keys() ^ lres.keys():
+                        cres[ri] = res.get(ri, None)
                 if cres:
                     cquery[obj_name] = cres
             # Send data

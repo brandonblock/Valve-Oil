@@ -71,9 +71,14 @@ fn full_calibration_actions_fit_in_every_language() {
         ("calibration-interrupted-ru", "I checked the saved mesh"),
         ("calibration-chopper-ru", "Run chopper tuning"),
     ] {
-        for language in
-            [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese]
-        {
+        for language in [
+            Language::English,
+            Language::Russian,
+            Language::Hungarian,
+            Language::Chinese,
+            Language::Japanese,
+            Language::French,
+        ] {
             let (mut state, view) = fixture::load(&path(name)).expect("fixture");
             state.system.prefs.language = language;
             let look = Look::new(&state.identity);
@@ -86,7 +91,14 @@ fn full_calibration_actions_fit_in_every_language() {
 #[test]
 fn tag_homing_and_repeat_buttons_keep_full_labels() {
     let renderer = Renderer::new();
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         for (name, labels) in [
             ("home", vec!["Print again"]),
             ("home-power-loss", vec!["Resume print", "Discard"]),
@@ -141,7 +153,14 @@ fn tag_homing_and_repeat_buttons_keep_full_labels() {
 #[test]
 fn print_actions_fit_while_printing_paused_and_resuming() {
     let renderer = Renderer::new();
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         for (name, resuming, key) in [
             ("printing", false, "Pause"),
             ("printing-paused-external", false, "Resume"),
@@ -168,7 +187,14 @@ fn print_actions_fit_while_printing_paused_and_resuming() {
 #[test]
 fn current_object_status_does_not_touch_exclusion_button() {
     let renderer = Renderer::new();
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         let (mut state, view) = fixture::load(&path("objects")).expect("fixture");
         state.system.prefs.language = language;
         let look = Look::new(&state.identity);
@@ -191,7 +217,14 @@ fn current_object_status_does_not_touch_exclusion_button() {
 #[test]
 fn fan_tile_keeps_full_heading_and_auxiliary_reading() {
     let renderer = Renderer::new();
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         for speed in [0.0, 0.4, 1.0] {
             let (mut state, view) = fixture::load(&path("printing")).expect("fixture");
             state.system.prefs.language = language;
@@ -220,7 +253,14 @@ fn fan_tile_keeps_full_heading_and_auxiliary_reading() {
 #[test]
 fn print_action_transitions_redraw_exactly() {
     use vo_screen::ui::frame::MemoryPanel;
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         let (mut state, view) = fixture::load(&path("printing")).expect("fixture");
         state.system.prefs.language = language;
         let look = Look::new(&state.identity);
@@ -250,9 +290,14 @@ fn all_fixtures_build_in_every_language() {
         if file.extension().is_none_or(|ext| ext != "json") {
             continue;
         }
-        for language in
-            [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese]
-        {
+        for language in [
+            Language::English,
+            Language::Russian,
+            Language::Hungarian,
+            Language::Chinese,
+            Language::Japanese,
+            Language::French,
+        ] {
             let (mut state, view) = fixture::load(&file).expect("fixture");
             state.system.prefs.language = language;
             let look = Look::new(&state.identity);
@@ -267,7 +312,14 @@ fn all_fixtures_build_in_every_language() {
 #[test]
 fn resume_confirm_shows_the_whole_safety_check_inside_its_card() {
     let renderer = Renderer::new();
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         let (mut state, view) = fixture::load(&path("power-loss-resume")).expect("fixture");
         state.system.prefs.language = language;
         let look = Look::new(&state.identity);
@@ -319,7 +371,14 @@ fn resume_confirm_shows_the_whole_safety_check_inside_its_card() {
 #[test]
 fn chopper_tuning_shows_its_motor_stage_and_progress_in_every_language() {
     let renderer = Renderer::new();
-    for language in [Language::English, Language::Russian, Language::Hungarian, Language::Chinese, Language::Japanese] {
+    for language in [
+        Language::English,
+        Language::Russian,
+        Language::Hungarian,
+        Language::Chinese,
+        Language::Japanese,
+        Language::French,
+    ] {
         let (mut state, view) = fixture::load(&path("calibration-chopper-running")).expect("fixture");
         state.system.prefs.language = language;
         let look = Look::new(&state.identity);
@@ -372,5 +431,50 @@ fn chinese_wrap_breaks_between_characters_and_keeps_punctuation() {
         assert_eq!(lines.concat(), quoted, "at {width} px: {lines:?}");
         assert!(lines.iter().skip(1).all(|l| !l.starts_with(['”', '…', '，'])), "at {width} px: {lines:?}");
         assert!(lines.iter().all(|l| !l.ends_with('“')), "at {width} px: {lines:?}");
+    }
+}
+
+/// Bed screws' Z tilt card sits between the page's text and its button, or the reason nothing can start, in every
+/// language.
+#[test]
+fn the_z_tilt_card_fits_in_every_language() {
+    let renderer = Renderer::new();
+    for (name, action) in [
+        ("bed-screws-z-tilt", None),
+        ("bed-screws-z-tilt-failed", Some("Try again")),
+        ("bed-screws-results", Some("Check again")),
+    ] {
+        for language in [
+            Language::English,
+            Language::Russian,
+            Language::Hungarian,
+            Language::Chinese,
+            Language::Japanese,
+            Language::French,
+        ] {
+            for printing in [false, true] {
+                let (mut state, view) = fixture::load(&path(name)).expect("fixture");
+                state.system.prefs.language = language;
+                if printing {
+                    state.printer.merge(&serde_json::json!({"print_stats": {"state": "printing"}}));
+                }
+                let look = Look::new(&state.identity);
+                let frame = screens::build(&state, &look, &view, &renderer.fonts, None);
+                let label = i18n::text(language, "Z tilt deviation").to_uppercase();
+                let at = frame
+                    .items
+                    .iter()
+                    .position(|item| matches!(&item.step, Step::Text { text, .. } if *text == label))
+                    .unwrap_or_else(|| panic!("{name}: no {label:?}"));
+                let Step::Box { r: card, .. } = frame.items[at - 1].step else { panic!("{name}: no card") };
+                check_content(&frame.items[at..at + 5], card, &renderer, 14.0);
+                let below = match action {
+                    Some(action) if !printing => button(&frame, i18n::text(language, action), &renderer).y,
+                    // The reason's three lines at most, at the side's foot.
+                    _ => screens::frame::CONTENT.bottom() - 48.0,
+                };
+                assert!(card.bottom() + 8.0 <= below, "{name} {language:?}: the card ends at {}", card.bottom());
+            }
+        }
     }
 }

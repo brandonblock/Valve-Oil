@@ -7,6 +7,8 @@
 
 use rustfft::num_complex::Complex64;
 
+pub use crate::shaketune::dsp::median;
+
 pub type C = Complex64;
 
 /// Python's `round(x, digits)`: the correctly rounded decimal, ties to even on the exact value.
@@ -38,8 +40,35 @@ pub fn significant(x: f64, significant: usize) -> f64 {
     if !x.is_finite() || x == 0.0 {
         return x;
     }
-    let precision = significant.saturating_sub(1);
-    format!("{x:.precision$e}").parse().unwrap_or(x)
+    significant_quickly(x, significant).unwrap_or_else(|| {
+        let precision = significant.saturating_sub(1);
+        format!("{x:.precision$e}").parse().unwrap_or(x)
+    })
+}
+
+/// The powers of ten a float holds exactly
+const TENS: [f64; 23] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20,
+    1e21, 1e22,
+];
+
+/// `x`'s digits, 1 to 9 of them, as a whole number, times or over an exact power of ten, which gives the float the
+/// decimal parses to. None where scaling's error could change a digit, and for the largest and smallest numbers.
+fn significant_quickly(x: f64, significant: usize) -> Option<f64> {
+    let least = *TENS[..9].get(significant.checked_sub(1)?)?;
+    let mut shift = significant as i32 - 1 - x.abs().log10().floor() as i32;
+    loop {
+        let ten = *TENS.get(shift.unsigned_abs() as usize)?;
+        let scaled = if shift < 0 { x / ten } else { x * ten };
+        if scaled.abs() < least {
+            // The logarithm rounded up to a whole number
+            shift += 1;
+            continue;
+        }
+        let digits = scaled.round();
+        let unclear = ((scaled - digits).abs() - 0.5).abs() < 1e-6;
+        return (scaled.abs() < 10. * least && !unclear).then(|| if shift < 0 { digits * ten } else { digits / ten });
+    }
 }
 
 /// Python's `"%g" % x`.
@@ -110,34 +139,31 @@ pub fn rect(r: f64, phi: f64) -> C {
     C::new(r * phi.cos(), r * phi.sin())
 }
 
-/// numpy's median: the middle value, or the mean of the middle two.
-pub fn median(values: &[f64]) -> f64 {
-    let mut v = values.to_vec();
-    v.sort_by(f64::total_cmp);
-    let n = v.len();
-    if n == 0 {
-        return f64::NAN;
-    }
-    if n % 2 == 1 {
-        v[n / 2]
-    } else {
-        (v[n / 2 - 1] + v[n / 2]) / 2.0
-    }
-}
-
 /// A sum with Neumaier's compensation, close to numpy's pairwise sum.
 pub fn sum(values: impl IntoIterator<Item = f64>) -> f64 {
-    let (mut s, mut c) = (0.0f64, 0.0f64);
+    let mut total = Compensated::default();
     for x in values {
-        let t = s + x;
-        if s.abs() >= x.abs() {
-            c += (s - t) + x;
-        } else {
-            c += (x - t) + s;
-        }
-        s = t;
+        total.add(x);
     }
-    s + c
+    total.s + total.c
+}
+
+#[derive(Default)]
+struct Compensated {
+    s: f64,
+    c: f64,
+}
+
+impl Compensated {
+    fn add(&mut self, x: f64) {
+        let t = self.s + x;
+        if self.s.abs() >= x.abs() {
+            self.c += (self.s - t) + x;
+        } else {
+            self.c += (x - t) + self.s;
+        }
+        self.s = t;
+    }
 }
 
 pub fn mean(values: &[f64]) -> f64 {
@@ -145,12 +171,12 @@ pub fn mean(values: &[f64]) -> f64 {
 }
 
 pub fn csum(values: impl IntoIterator<Item = C>) -> C {
-    let (mut re, mut im) = (Vec::new(), Vec::new());
+    let (mut re, mut im) = (Compensated::default(), Compensated::default());
     for v in values {
-        re.push(v.re);
-        im.push(v.im);
+        re.add(v.re);
+        im.add(v.im);
     }
-    C::new(sum(re), sum(im))
+    C::new(re.s + re.c, im.s + im.c)
 }
 
 /// splitmix64, the generator the reference script and the tests share, and the verification's random order.
@@ -211,5 +237,33 @@ mod tests {
         let q = cdiv(C::new(1.0, 2.0), C::new(3.0, -4.0));
         assert!((q - C::new(-0.2, 0.4)).norm() < 1e-15);
         assert_eq!(median(&[4.0, 1.0, 3.0, 2.0]), 2.5);
+    }
+
+    #[test]
+    fn digits_are_the_decimals() {
+        let check = |x: f64| {
+            for digits in [5, 7, 9] {
+                let precision = digits - 1;
+                let decimal: f64 = format!("{x:.precision$e}").parse().unwrap();
+                assert_eq!(significant(x, digits), decimal, "{x:e} to {digits}");
+            }
+        };
+        // Every magnitude, ties, and each side of a power of ten
+        let mut random = SplitMix(7);
+        for i in 0..100_000 {
+            let mantissa = random.next_u64() as f64 / u64::MAX as f64 * 2. - 1.;
+            let scale = 10f64.powi(i % 60 - 30);
+            for whole in [1e5, 1e7, 1e9] {
+                check((mantissa * whole).round() / 2. * scale);
+                check((mantissa * whole).round() + 0.5);
+            }
+            check(mantissa * scale);
+        }
+        for power in -30..30 {
+            let ten: f64 = format!("1e{power}").parse().unwrap();
+            for x in [ten, ten.next_down(), ten.next_up(), ten * 0.999995, ten * 1.00005] {
+                check(x);
+            }
+        }
     }
 }

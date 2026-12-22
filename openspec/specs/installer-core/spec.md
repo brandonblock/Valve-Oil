@@ -162,6 +162,11 @@ Install, reinstall, restore, and uninstall SHALL execute as serialized, idle-pri
 - **THEN** install and update go on and preserve the target as user-modified, and uninstall leaves it as it is
 - **AND** a section or option found twice in the file still refuses the install
 
+#### Scenario: A stock section Valve Oil replaces whatever it holds
+- **WHEN** a guarded section delete is marked to replace the section even if edited, such as QIDI's `BED_MESH_CALIBRATE`, and the operator has edited the section, put it in twice, removed it, or deleted its file
+- **THEN** install and update delete every copy and go on, rather than refusing as for another section that differs from QIDI's
+- **AND** uninstall puts back each copy as the operator left it, and leaves a removed section or file removed
+
 #### Scenario: A value an earlier release set is replaced
 - **WHEN** a guarded option holds the desired value an earlier release recorded in the ownership ledger, such as the print error macro `OPTIMIZED_CANCEL_PRINT_ON_ERROR` that became `VO_CANCEL_PRINT_ON_ERROR` in 26.11.18.2
 - **THEN** install and update set the current desired value, and uninstall restores the stock value

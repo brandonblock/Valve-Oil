@@ -49,8 +49,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use vo_common::pyjson;
 use vo_http::{ActionCheck, HttpError, Reply, Request, Server};
 
+use body::Holds;
 use jobs::{CheckNow, Diagnostics, Jobs, Kind};
 use settings::UpdateSettings;
 use util::{log, Object};
@@ -137,20 +139,20 @@ struct Shared {
     /// Held while an answer is made, so pollers that ask meanwhile wait for it instead of making their own.
     making: Mutex<()>,
     /// The last answer, when it was made, and the generation it was made in.
-    last: Mutex<Option<(Instant, u64, Value)>>,
+    last: Mutex<Option<(Instant, u64, Bytes)>>,
     /// Moves on with each POST, so no answer made before one is shared after it.
     generation: AtomicU64,
 }
 
 impl Shared {
-    fn fresh(&self, max_age: Duration) -> Option<Value> {
+    fn fresh(&self, max_age: Duration) -> Option<Bytes> {
         let last = self.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let (at, generation, body) = last.as_ref()?;
         (*generation == self.generation.load(Ordering::SeqCst) && at.elapsed() < max_age).then(|| body.clone())
     }
 
     /// An answer made within `max_age`, or a new one from `make`.
-    fn get(&self, max_age: Duration, make: impl FnOnce() -> Value) -> Value {
+    fn get(&self, max_age: Duration, make: impl FnOnce() -> Value) -> Bytes {
         if let Some(body) = self.fresh(max_age) {
             return body;
         }
@@ -159,7 +161,7 @@ impl Shared {
             return body;
         }
         let generation = self.generation.load(Ordering::SeqCst);
-        let body = make();
+        let body = Bytes(Arc::new(pyjson::dumps(&make()).into_bytes()));
         *self.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
             Some((Instant::now(), generation, body.clone()));
         body
@@ -253,24 +255,12 @@ impl Service {
 
     fn get(&self, request: &Request) -> Reply {
         match route(request.path()) {
-            Some("status") => Reply::json(
-                200,
-                &self
-                    .shared
-                    .get(vo_common::clock::seconds(SHARED_SECONDS), || self.status()),
-            ),
+            Some("status") => self
+                .shared
+                .get(vo_common::clock::seconds(SHARED_SECONDS), || self.status())
+                .reply(),
             Some("support-bundle") => self.support_bundle(),
-            Some("diagnostics") => {
-                let body = self.diagnostics.current_json();
-                let length = body.len();
-                Reply::stream(
-                    200,
-                    "application/json",
-                    Box::new(std::io::Cursor::new(Bytes(body))),
-                    length,
-                )
-                .header("Cache-Control", "no-store")
-            }
+            Some("diagnostics") => Bytes(self.diagnostics.current_json()).reply(),
             Some("wifi") => Reply::json(200, &self.wifi.body(None)),
             Some("time-zone") => Reply::bytes(200, "application/json", time_zone::body_json().into_bytes())
                 .header("Cache-Control", "no-store"),
@@ -330,7 +320,8 @@ impl Service {
                 let (status, live) = body::status_and_live(&self.jobs, &self.checks);
                 let busy = self.jobs.busy() || status["run"]["state"] == json!("running");
                 let checking = status["check"]["running"] == json!(true);
-                let blocked = screen::blockers(&live, busy, checking, live::installer_lock_held());
+                let holds = Holds::read(live, busy, checking, live::installer_lock_held());
+                let blocked = screen::blockers(&holds, screen::installed());
                 if !blocked.is_empty() {
                     return Err(Refusal::conflict("The VO screen can't be started again now", blocked));
                 }
@@ -437,8 +428,17 @@ impl Service {
     }
 }
 
-/// Shared bytes sent as they are.
+/// A JSON answer's bytes, shared and sent as they are.
+#[derive(Clone)]
 struct Bytes(Arc<Vec<u8>>);
+
+impl Bytes {
+    fn reply(self) -> Reply {
+        let length = self.0.len();
+        Reply::stream(200, "application/json", Box::new(std::io::Cursor::new(self)), length)
+            .header("Cache-Control", "no-store")
+    }
+}
 
 impl AsRef<[u8]> for Bytes {
     fn as_ref(&self) -> &[u8] {
@@ -473,13 +473,14 @@ fn reply(refusal: Refusal, route: Option<&str>) -> Reply {
     }
 }
 
-/// Switch automatic updates, experimental updates, the update window, and its timezone, as posted.
+/// Switch automatic updates, experimental updates, the update window, its timezone, and how often the check asks GitHub,
+/// as posted.
 fn auto_update(body: &Object) -> Result<(), Refusal> {
-    const KEYS: [&str; 4] = ["enabled", "experimental", "window", "timezone"];
+    const KEYS: [&str; 5] = ["enabled", "experimental", "window", "timezone", "check_hours"];
     if body.is_empty() || !body.keys().all(|key| KEYS.contains(&key.as_str())) {
         return Err(Refusal::request(
             400,
-            "Expected any of \"enabled\", \"experimental\", \"window\", and \"timezone\", such as {\"enabled\": true}.",
+            "Expected any of \"enabled\", \"experimental\", \"window\", \"timezone\", and \"check_hours\", such as {\"enabled\": true}.",
         ));
     }
     let enabled = body.get("enabled").map(Value::as_bool);
@@ -500,6 +501,10 @@ fn auto_update(body: &Object) -> Result<(), Refusal> {
     if body.contains_key("window") {
         settings.window = settings::window_from(body.get("window")).map_err(|error| Refusal::request(400, error))?;
     }
+    if body.contains_key("check_hours") {
+        settings.check_hours =
+            settings::check_hours_from(body.get("check_hours")).map_err(|error| Refusal::request(400, error))?;
+    }
     // A browser's zone sent with a window sets the printer's only while nothing has set it.
     let timezone = match body.get("timezone") {
         None => None,
@@ -512,16 +517,25 @@ fn auto_update(body: &Object) -> Result<(), Refusal> {
         time_zone::set(name, "browser")?;
         settings = UpdateSettings {
             window: settings.window,
+            check_hours: settings.check_hours,
             ..UpdateSettings::read()
         };
     }
     let saved = (|| -> std::io::Result<()> {
-        if body.contains_key("window") {
+        if body.contains_key("window") || body.contains_key("check_hours") {
             settings.save()?;
+        }
+        if body.contains_key("window") {
             log(&format!(
                 "Update window {} in {}",
                 settings.window_text(),
                 settings.timezone.as_deref().unwrap_or("UTC")
+            ));
+        }
+        if body.contains_key("check_hours") {
+            log(&format!(
+                "Update check asks GitHub every {} hours",
+                settings.check_hours
             ));
         }
         if let Some(Some(enabled)) = enabled {

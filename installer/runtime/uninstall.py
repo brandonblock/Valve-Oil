@@ -1046,12 +1046,8 @@ def _build_uninstall_file_changes(
 
 
 def _section_text_or_deleted(text: str, section: str) -> str:
-    try:
-        return klipper_cfg.resolve_unique_section(text, section).text
-    except klipper_cfg.TargetResolutionError as exc:
-        if exc.reason == "missing":
-            return patches.SECTION_DELETED
-        raise
+    # Every copy, as an install deletes each copy of a section it replaces whatever it holds.
+    return klipper_cfg.section_copies(text, section) or patches.SECTION_DELETED
 
 
 

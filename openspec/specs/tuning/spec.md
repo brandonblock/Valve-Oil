@@ -560,6 +560,25 @@ Tune's Bed tab SHALL load the newest matching bed-soak run needed by Setup and S
 - **THEN** Tune refreshes that run with priority whether or not Past runs is open
 - **AND** closing Past runs does not stop live progress or Setup's latest-run guidance
 
+### Requirement: What Z tilt measured in both UIs
+On printers with `[z_tilt]`, Valve Oil UI's Tune → Bed and the VO screen's Bed screws page SHALL show, from Klipper's `z_tilt` status, how far apart the probed points were on each pass of the last Z tilt adjust, the first and the latest among them, and the tolerance it levels to. It SHALL show whatever started the run, and SHALL mark the latest pass level only while Klipper reports Z tilt applied.
+
+#### Scenario: Z tilt adjust running
+- **WHEN** a pass finishes, or the operator opens the page partway through a run
+- **THEN** both UIs show the passes measured so far
+
+#### Scenario: Z tilt adjust fails
+- **WHEN** a run stops because the bed doesn't come level
+- **THEN** both UIs keep the passes it measured
+
+#### Scenario: Motors turned off after a run
+- **WHEN** the motors turn off after a run that leveled the bed
+- **THEN** both UIs keep its passes and no longer mark the bed level
+
+#### Scenario: Nothing measured
+- **WHEN** no run has started since Klipper started, or Klipper doesn't report the passes
+- **THEN** neither UI shows a result
+
 ### Requirement: Bed screw check in both UIs
 Between prints, on printers with `[screws_tilt_adjust]`, Valve Oil UI's Tune → Bed and the VO screen's Settings → Calibration SHALL offer the bed screw check: home only when the printer isn't homed, Z tilt where it isn't applied, then `SCREWS_TILT_CALCULATE`. Both SHALL show the bed from above, the stage running, and the screw being probed. Results SHALL show each screw's turn and direction, its height against the base screw, and whether it is level, within 6 minutes of a turn.
 

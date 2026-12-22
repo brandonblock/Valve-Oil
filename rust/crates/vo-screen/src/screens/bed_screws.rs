@@ -173,6 +173,19 @@ pub fn max_deviation(turns: &[Turn]) -> f64 {
     turns.iter().map(|t| t.dz.abs()).fold(0.0, f64::max)
 }
 
+/// How far apart the points were on each pass of the last `Z_TILT_ADJUST`: empty before a run, and with a Klipper that
+/// doesn't report its passes, such as QIDI's.
+pub fn tilt_passes(s: &State) -> Vec<f64> {
+    let passes = s.printer.get("z_tilt", "iterations").as_array().into_iter().flatten();
+    passes
+        .filter_map(|pass| {
+            let points = pass["probed_points"].as_array()?.iter().filter_map(|p| p[2].as_f64());
+            let (low, high) = points.fold((f64::MAX, f64::MIN), |(low, high), z| (low.min(z), high.max(z)));
+            (low <= high).then_some(high - low)
+        })
+        .collect()
+}
+
 /// The screw a `probe at X,Y is z=` console line probed: the nearest one.
 pub fn probed_screw(line: &str, screws: &[Screw]) -> Option<usize> {
     let rest = line.trim_start_matches("//").trim().strip_prefix("probe at ")?;
@@ -624,6 +637,52 @@ fn reason(ui: &mut Ui<Action>, side: Rect, why: &'static str) {
     }
 }
 
+/// What the last Z tilt adjust measured, pass by pass as it runs, in a card under the side's first. A run of more
+/// passes than fit keeps the first and the latest ones.
+fn tilt_result(ui: &mut Ui<Action>, s: &State, above: Rect) {
+    let passes = tilt_passes(s);
+    let Some(&last) = passes.last() else { return };
+    let t = ui.theme;
+    let (ink, ink_2, good, warn) = (t.ink, t.ink_2, t.good, t.warn);
+    let tolerance = s.printer.num("z_tilt", "retry_tolerance").filter(|t| *t > 0.0);
+    let color = if tolerance.is_some_and(|t| last > t) {
+        warn
+    } else if s.printer.get("z_tilt", "applied").as_bool() == Some(true) {
+        good
+    } else {
+        ink
+    };
+    let h = 12.0 + lh(11.0) + 2.0 + lh(15.0) + if tolerance.is_some() { lh(13.0) } else { 0.0 } + 12.0;
+    let r = Rect::new(above.x, above.bottom() + 10.0, above.w, h);
+    widgets::card(ui, r);
+    let x = r.x + 14.0;
+    let mut y = r.y + 12.0;
+    widgets::section_label(ui, x, y, ui.tr("Z tilt deviation"));
+    y += lh(11.0) + 2.0;
+    let (style, bold) = (TextStyle::new(15.0, 400), TextStyle::new(15.0, BOLD));
+    let last = format!("{last:.3}");
+    let room = r.w - 28.0 - ui.measure(&last, &bold) - ui.measure(" mm", &style);
+    let mut before: Vec<String> = passes[..passes.len() - 1].iter().map(|d| format!("{d:.3} → ")).collect();
+    while before.len() > 1 && ui.measure(&before.concat(), &style) > room {
+        // The second pass gives way to an ellipsis, then the ones after it go.
+        if before[1] != "… → " {
+            before[1] = "… → ".into();
+        } else if before.len() > 2 {
+            before.remove(2);
+        } else {
+            break;
+        }
+    }
+    let mut pen = x + widgets::text(ui, x, y, lh(15.0), &before.concat(), style, ink_2);
+    pen += widgets::text(ui, pen, y, lh(15.0), &last, bold, color);
+    widgets::text(ui, pen, y, lh(15.0), " mm", style, ink_2);
+    y += lh(15.0);
+    if let Some(tolerance) = tolerance {
+        let text = format!("{} {tolerance:.3} mm", ui.tr("Tolerance"));
+        widgets::text(ui, x, y, lh(13.0), &text, TextStyle::new(13.0, 400), ink_2);
+    }
+}
+
 /// Buttons stacked from the side's foot up: (kind, label, icon, height, action).
 fn buttons(ui: &mut Ui<Action>, side: Rect, list: &[(ButtonKind, &'static str, Option<Icon>, f32, f32, Act)]) {
     let mut y = side.bottom();
@@ -647,7 +706,8 @@ fn ready_side(ui: &mut Ui<Action>, s: &State, side: Rect) {
         }
         Stage::Homing => "Homes, then probes beside each screw and shows how far to turn it.",
     };
-    card_text(ui, side, "Not checked yet", body);
+    let card = card_text(ui, side, "Not checked yet", body);
+    tilt_result(ui, s, card);
     if let Some(why) = blocked(s) {
         reason(ui, side, why);
         return;
@@ -696,6 +756,7 @@ fn results_side(ui: &mut Ui<Action>, s: &State, side: Rect, turns: &[Turn]) {
         widgets::text(ui, r.x + 14.0, y, 13.0 * 1.375, &l, style, ink_2);
         y += 13.0 * 1.375;
     }
+    tilt_result(ui, s, r);
     if let Some(why) = blocked(s) {
         reason(ui, side, why);
         return;
@@ -709,7 +770,9 @@ fn results_side(ui: &mut Ui<Action>, s: &State, side: Rect, turns: &[Turn]) {
 fn turn_screws(lang: Language, n: usize) -> String {
     match lang {
         Language::English if n == 1 => "Turn 1 screw".into(),
+        Language::French if n == 1 => "Tourner 1 vis".into(),
         Language::English => format!("Turn {n} screws"),
+        Language::French => format!("Tourner {n} vis"),
         Language::Hungarian => format!("Forgass el {n} csavart"),
         Language::Russian => {
             format!("Поверните {n} {}", crate::data::i18n::plural(n as u64, "винт", "винта", "винтов"))
@@ -802,6 +865,7 @@ fn running_side(ui: &mut Ui<Action>, s: &State, side: Rect, stage: Stage, first:
     let within = if stage == Stage::Probing && count > 0 { (probing as f32 + 0.5) / count as f32 } else { 0.5 };
     let fraction = (at as f32 + within) / total as f32;
     widgets::bar(ui, Rect::new(r.x + 14.0, y + 8.0, r.w - 28.0, 8.0), fraction);
+    tilt_result(ui, s, r);
 }
 
 fn failed_side(ui: &mut Ui<Action>, s: &State, side: Rect, phase: &Phase) {
@@ -830,6 +894,7 @@ fn failed_side(ui: &mut Ui<Action>, s: &State, side: Rect, phase: &Phase) {
         widgets::text(ui, r.x + 14.0, y, 14.0 * 1.375, &l, style, ink_2);
         y += 14.0 * 1.375;
     }
+    tilt_result(ui, s, r);
     if let Some(why) = blocked(s) {
         reason(ui, side, why);
         return;
@@ -939,6 +1004,7 @@ pub fn from_fixture(v: &Value) -> BedScrewsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gfx::color::Theme;
     use serde_json::json;
 
     fn state(status: Value) -> State {
@@ -1065,6 +1131,64 @@ mod tests {
         assert!(turns[3].level());
         assert!((max_deviation(&turns) - 0.875).abs() < 1e-9);
         assert!(results(&state(json!({TILT: {"results": {}}})), 4).is_empty());
+    }
+
+    /// Klipper's `z_tilt` after passes whose two points were these far apart.
+    fn tilted(passes: &[f64], applied: bool) -> Value {
+        let pass = |off: &f64| json!({"probed_points": [[15.0, 202.5, off, 0], [375.0, 202.5, 0.0, 0]]});
+        let iterations: Vec<Value> = passes.iter().map(pass).collect();
+        json!({"z_tilt": {"applied": applied, "retry_tolerance": 0.05, "iterations": iterations}})
+    }
+
+    /// The Z tilt card's lines, and the latest pass's color.
+    fn tilt_card(s: &State) -> (Vec<String>, Option<Color>) {
+        let renderer = crate::ui::frame::Renderer::new();
+        let theme = Theme::dark(None);
+        let mut ui = Ui::new(&renderer.fonts, &theme, None);
+        tilt_result(&mut ui, s, Rect::new(0.0, 0.0, SIDE, 0.0));
+        let (mut lines, mut color) = (Vec::new(), None);
+        for item in ui.finish().items {
+            if let Step::Text { text, style, color: c, .. } = item.step {
+                if style.size == 15.0 && style.weight == BOLD {
+                    color = Some(c);
+                }
+                lines.push(text);
+            }
+        }
+        (lines, color)
+    }
+
+    #[test]
+    fn z_tilt_passes_show_as_klipper_reports_them() {
+        let theme = Theme::dark(None);
+        assert!(tilt_card(&state(json!({"z_tilt": {"applied": true}}))).0.is_empty(), "QIDI's Klipper has no passes");
+        let mut s = state(tilted(&[], false));
+        assert!(tilt_card(&s).0.is_empty(), "nothing before a run");
+        s.printer.merge(&tilted(&[0.312], false));
+        let running = tilt_card(&s);
+        assert_eq!(
+            running,
+            (["Z TILT DEVIATION", "0.312", " mm", "Tolerance 0.050 mm"].map(String::from).to_vec(), Some(theme.warn))
+        );
+        s.printer.merge(&tilted(&[0.312, 0.061, 0.021], true));
+        let (lines, color) = tilt_card(&s);
+        assert_eq!((lines[1].as_str(), lines[2].as_str(), color), ("0.312 → 0.061 → ", "0.021", Some(theme.good)));
+        // The motors turned off: what it measured stays, but the bed no longer counts as level.
+        s.printer.merge(&json!({"z_tilt": {"applied": false}}));
+        assert_eq!(tilt_card(&s), (lines, Some(theme.ink)));
+        // Klipper restarted.
+        s.printer.merge(&tilted(&[], false));
+        assert!(tilt_card(&s).0.is_empty());
+    }
+
+    #[test]
+    fn a_long_z_tilt_run_keeps_its_first_and_latest_passes() {
+        let passes: Vec<f64> = (0..31).map(|i| 0.9 - i as f64 / 100.0).collect();
+        let (lines, _) = tilt_card(&state(tilted(&passes, false)));
+        assert_eq!((lines[1].as_str(), lines[2].as_str()), ("0.900 → … → 0.610 → ", "0.600"));
+        // Heights too wide for the card still draw.
+        let (lines, _) = tilt_card(&state(tilted(&[123456789.0; 3], false)));
+        assert_eq!(lines[1], "123456789.000 → … → ");
     }
 
     #[test]
