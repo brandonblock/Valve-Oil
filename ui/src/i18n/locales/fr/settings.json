@@ -71,6 +71,10 @@
       "label": "Fichiers et éditeur",
       "sub": "Tri, glisser-déposer, éditeur"
     },
+    "share": {
+      "label": "Partage réseau",
+      "sub": "Fichiers d’impression sur un serveur"
+    },
     "gcode_preview": {
       "label": "Aperçu G-code",
       "sub": "Largeurs de ligne, miroir, chargement auto"
@@ -739,5 +743,16 @@
     "more_named": "À quoi sert {{name}}",
     "unit_s": "s",
     "unit_h": "h"
+  },
+  "share": {
+    "title": "Partage réseau",
+    "kind": "Type",
+    "server": "Serveur",
+    "folder": "Dossier",
+    "user": "Nom d’utilisateur",
+    "password": "Mot de passe",
+    "saved": "Le partage réseau est configuré",
+    "remove_title": "Supprimer le partage réseau ?",
+    "remove_body": "Les fichiers copiés depuis ce partage restent sur l’imprimante."
   }
 }

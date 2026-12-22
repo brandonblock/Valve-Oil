@@ -16,7 +16,10 @@ vo-common = { path = "crates/vo-common" }
 vo-http = { path = "crates/vo-http" }
 vo-moonraker = { path = "crates/vo-moonraker" }
 vo-screen = { path = "crates/vo-screen" }
+vo-share = { path = "crates/vo-share" }
 libc = "0.2"
+# Compiles the SMB and NFS clients in crates/vo-share/vendor.
+cc = "1"
 # The VO screen's drawing: shapes and pictures, SVG, text shaping, glyph coverage, and PNG thumbnails.
 ab_glyph_rasterizer = "0.1"
 bytemuck = "1"

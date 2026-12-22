@@ -101,7 +101,7 @@ CHECKS = (
     Check("spec-size", (PY, "scripts/check_spec_size.py"), paths=("openspec/specs/", "scripts/check_spec_size.py")),
     # vo-services and vo_klippy.so: their source, unit and interface tests, license notices, and the committed builds.
     # CI runs it on an arm64 runner of its own, where the build's container runs natively.
-    Check("rust", (PY, "scripts/check_vo_services.py"),
+    Check("rust", (PY, "scripts/check_vo_services.py"), lane="rust",
           paths=("rust/", "installer/system/vo_services/", "installer/system/klipper_tree/vo_klippy.so",
                  "installer/tests/interface/", "scripts/build_vo_services.py",
                  "scripts/check_vo_services.py", "scripts/rust_licenses.py", "scripts/shaketune_reference.py",
@@ -116,6 +116,11 @@ CHECKS = (
                  "ui/public/valve-tag-mark.svg"),
           # Nothing builds or tests rust/'s Markdown, which the docs check covers.
           ignore=("*.md",), needs=("rust",), real_time=True),
+    # The network share against real SMB, NFS, and FTP servers. Its container is arm64 and runs the committed program, so
+    # CI runs it on the Rust check's runner.
+    Check("shares", (PY, "scripts/check_shares.py"),
+          paths=("rust/crates/vo-share/", "rust/vo-services/src/shares/", "scripts/check_shares.py"),
+          ignore=("*.md",), lane="rust", real_time=True),
     Check("firmware", (FIRMWARE_PY, "scripts/check_firmware.py"),
           paths=("firmware/", "scripts/build_*_firmware.py", "scripts/check_*_firmware.py",
                  "scripts/flash_*_firmware.py", "scripts/check_thr_flashing.py", "scripts/thr_bootloaders.py",

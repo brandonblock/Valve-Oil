@@ -176,5 +176,32 @@
   "screen": {
     "title": "Files",
     "roots": "File roots"
+  },
+  "share": {
+    "tab": "Share",
+    "empty": "No print files here.",
+    "more": "Only the first {{limit}} files and folders are shown.",
+    "copying": "Copying {{name}}",
+    "progress": "{{copied}} of {{size}}",
+    "stopped": "The copy stopped because the printer started something else.",
+    "error": {
+      "address": "Enter the server’s name or address, such as 192.168.1.20 or 192.168.1.20:445.",
+      "folder": "Enter the folder on the server.",
+      "password": "Enter the password for this server.",
+      "path": "This isn’t a print file on the share.",
+      "none": "No network share is set up.",
+      "printing": "The share can’t be used while the printer is busy.",
+      "waiting": "The share is busy with something else. Try again in a moment.",
+      "space": "There isn’t enough free storage on the printer for this file.",
+      "storage": "The file couldn’t be saved on the printer.",
+      "unreachable": "The server doesn’t answer. Check its address, that it’s on, and that the printer’s network can reach it.",
+      "signin": "The server refused the printer. Check the user name, the password, and who may use the folder.",
+      "notfound": "The server doesn’t have this folder or file.",
+      "lost": "The server stopped answering.",
+      "cancelled": "The copy was cancelled.",
+      "service": "The printer’s network share service doesn’t answer.",
+      "other": "The share couldn’t be used.",
+      "other_detail": "The share couldn’t be used. {{detail}}"
+    }
   }
 }

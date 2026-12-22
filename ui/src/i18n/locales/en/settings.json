@@ -71,6 +71,10 @@
       "label": "Files and editor",
       "sub": "Sorting, drag-and-drop, editor"
     },
+    "share": {
+      "label": "Network share",
+      "sub": "Print files on a server"
+    },
     "gcode_preview": {
       "label": "G-code preview",
       "sub": "Line widths, flip, auto load"
@@ -739,5 +743,16 @@
     "more_named": "What {{name}} does",
     "unit_s": "s",
     "unit_h": "h"
+  },
+  "share": {
+    "title": "Network share",
+    "kind": "Type",
+    "server": "Server",
+    "folder": "Folder",
+    "user": "User name",
+    "password": "Password",
+    "saved": "The network share is set up",
+    "remove_title": "Remove the network share?",
+    "remove_body": "The files copied from it stay on the printer."
   }
 }

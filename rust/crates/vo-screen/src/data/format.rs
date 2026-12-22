@@ -106,6 +106,17 @@ pub fn display_name(path: &str) -> String {
     base.to_string()
 }
 
+/// `fmtSize`: "512 B", "12 KB", "12.4 MB", "1.2 GB".
+pub fn size(bytes: u64) -> String {
+    let b = bytes as f64;
+    match bytes {
+        0..=1023 => format!("{bytes} B"),
+        1024..=1_048_575 => format!("{:.0} KB", b / 1024.0),
+        1_048_576..=1_073_741_823 => format!("{:.1} MB", b / 1_048_576.0),
+        _ => format!("{:.1} GB", b / 1_073_741_824.0),
+    }
+}
+
 /// A weight in grams as VO UI's Spoolman card shows it: "412 g", "1 kg", "1.2 kg".
 pub fn weight(grams: f64, language: Language) -> String {
     let (g_unit, kg_unit) = match language {

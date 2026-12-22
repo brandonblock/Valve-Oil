@@ -176,5 +176,32 @@
   "screen": {
     "title": "Fájlok",
     "roots": "Gyökérmappák"
+  },
+  "share": {
+    "tab": "Megosztás",
+    "empty": "Itt nincs nyomtatható fájl.",
+    "more": "Csak az első {{limit}} fájl és mappa látszik.",
+    "copying": "{{name}} másolása",
+    "progress": "{{copied}} / {{size}}",
+    "stopped": "A másolás leállt, mert a nyomtató másba kezdett.",
+    "error": {
+      "address": "Add meg a szerver nevét vagy címét, például 192.168.1.20 vagy 192.168.1.20:445.",
+      "folder": "Add meg a mappát a szerveren.",
+      "password": "Add meg a jelszót ehhez a szerverhez.",
+      "path": "Ez nem nyomtatható fájl a megosztáson.",
+      "none": "Nincs beállítva hálózati megosztás.",
+      "printing": "A megosztás nem használható, amíg a nyomtató dolgozik.",
+      "waiting": "A megosztás éppen mással foglalt. Próbáld újra egy pillanat múlva.",
+      "space": "Nincs elég szabad hely a nyomtatón ehhez a fájlhoz.",
+      "storage": "A fájlt nem sikerült menteni a nyomtatóra.",
+      "unreachable": "A szerver nem válaszol. Ellenőrizd a címét, hogy be van-e kapcsolva, és hogy a nyomtató hálózata eléri-e.",
+      "signin": "A szerver elutasította a nyomtatót. Ellenőrizd a felhasználónevet, a jelszót és a mappa jogosultságait.",
+      "notfound": "A szerveren nincs ilyen mappa vagy fájl.",
+      "lost": "A szerver nem válaszol tovább.",
+      "cancelled": "A másolás megszakítva.",
+      "service": "A nyomtató hálózati megosztás szolgáltatása nem válaszol.",
+      "other": "A megosztást nem sikerült használni.",
+      "other_detail": "A megosztást nem sikerült használni. {{detail}}"
+    }
   }
 }

@@ -20,32 +20,40 @@ pub struct Answer {
 
 /// `GET api/<route>`.
 pub fn get(route: &str) -> Result<Answer, String> {
-    request(&vo_common::net::local(ADDRESS), "GET", route, None)
+    request(&vo_common::net::local(ADDRESS), "status", TIMEOUT, "GET", route, None)
 }
 
 /// `POST api/<route>` with a JSON body.
 pub fn post(route: &str, body: &Value) -> Result<Answer, String> {
-    request(&vo_common::net::local(ADDRESS), "POST", route, Some(body))
+    request(&vo_common::net::local(ADDRESS), "status", TIMEOUT, "POST", route, Some(body))
 }
 
-/// One request to the status service at `address`. Blocks for up to 15 seconds; call it off the drawing thread.
-pub fn request(address: &str, method: &str, route: &str, body: Option<&Value>) -> Result<Answer, String> {
+/// One request to a Valve Oil service at `address`, whose name its `X-Valve-Oil` header carries. Blocks for up to
+/// `timeout`; call it off the drawing thread.
+pub fn request(
+    address: &str,
+    service: &str,
+    timeout: Duration,
+    method: &str,
+    route: &str,
+    body: Option<&Value>,
+) -> Result<Answer, String> {
     let addr: SocketAddr = address.parse().map_err(|e| format!("{address}: {e}"))?;
-    let mut sock = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| format!("status service: {e}"))?;
-    sock.set_read_timeout(Some(TIMEOUT)).ok();
-    sock.set_write_timeout(Some(TIMEOUT)).ok();
+    let mut sock = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("{service} service: {e}"))?;
+    sock.set_read_timeout(Some(timeout)).ok();
+    sock.set_write_timeout(Some(timeout)).ok();
     let payload = body.map(|b| serde_json::to_vec(b).unwrap_or_default()).unwrap_or_default();
     let mut head =
-        format!("{method} /api/{route} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Valve-Oil: status\r\nConnection: close\r\n");
+        format!("{method} /api/{route} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Valve-Oil: {service}\r\nConnection: close\r\n");
     if body.is_some() {
         head += &format!("Content-Type: application/json\r\nContent-Length: {}\r\n", payload.len());
     }
     head += "\r\n";
     sock.write_all(head.as_bytes())
         .and_then(|_| sock.write_all(&payload))
-        .map_err(|e| format!("status service: {e}"))?;
+        .map_err(|e| format!("{service} service: {e}"))?;
     let mut raw = Vec::new();
-    sock.take(MAX_BODY as u64).read_to_end(&mut raw).map_err(|e| format!("status service: {e}"))?;
+    sock.take(MAX_BODY as u64).read_to_end(&mut raw).map_err(|e| format!("{service} service: {e}"))?;
     parse_response(&raw)
 }
 
@@ -129,7 +137,7 @@ mod tests {
             conn.write_all(b"HTTP/1.0 200 OK\r\n\r\n{\"ok\":true}").unwrap();
             String::from_utf8_lossy(&got).to_string()
         });
-        let answer = request(&addr, "POST", "check-now", Some(&json!({}))).unwrap();
+        let answer = request(&addr, "status", TIMEOUT, "POST", "check-now", Some(&json!({}))).unwrap();
         assert_eq!(answer.body, json!({"ok": true}));
         let sent = server.join().unwrap();
         assert!(sent.starts_with("POST /api/check-now HTTP/1.1\r\n"));

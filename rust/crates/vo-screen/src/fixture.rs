@@ -237,10 +237,11 @@ pub fn from_value(v: &Value, dir: &Path) -> (State, View) {
     )
 }
 
-/// Files and the print setup: `files` holds the folder as `server.files.get_directory` answers (with its `path`)
+/// Files and the print setup: `files` holds the folder as `server.files.get_directory` answers (with its `path`),
+/// `usb` for a drive that's in while the share shows,
 /// and the bed mesh `profiles`; results come from `history`, metadata from `metadata`, and pictures from
 /// `thumbnails`. `view.files` is `{path, layout: "grid" | "list", sort: "newest" | "name" | "time", scroll,
-/// sorting}`, and `view.setup` is `{filename, from, mapping: {"0": 1}, mesh, polar_cooler, later, choosing_mesh,
+/// sorting}`, `share` the network share as its service answers `state`, and `view.setup` is `{filename, from, mapping: {"0": 1}, mesh, polar_cooler, later, choosing_mesh,
 /// starting, error, scroll}`; without a mapping the slots are matched as the print setup matches them. `later` is
 /// `{"day": 1, "hour": 9, "minute": 30}`, `day` counted from `now`'s.
 fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Setup>) {
@@ -250,6 +251,8 @@ fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Set
         let path = f["listing"]["path"].as_str().unwrap_or("");
         s.files.listing = Some(files::parse_listing(path, &f["listing"]));
     }
+    s.files.usb = f["usb"] == true;
+    s.share = crate::data::shares::Share::parse(&v["share"]);
     s.files.error = f["error"].as_str().filter(|e| !e.is_empty()).map(String::from);
     s.files.history =
         v["history"]["jobs"].as_array().into_iter().flatten().filter_map(files::PastPrint::parse).collect();
@@ -273,6 +276,7 @@ fn files_fixture(s: &mut State, v: &Value, dir: &Path) -> (FilesView, Option<Set
         tab: match fv["tab"].as_str() {
             Some("folders") => crate::screens::files::FilesTab::Folders,
             Some("usb") => crate::screens::files::FilesTab::Usb,
+            Some("share") => crate::screens::files::FilesTab::Share,
             _ => crate::screens::files::FilesTab::Files,
         },
         path: fv["path"].as_str().unwrap_or("").to_string(),

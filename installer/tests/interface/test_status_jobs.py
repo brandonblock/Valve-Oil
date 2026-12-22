@@ -458,6 +458,9 @@ class Jobs(StatusCase):
         (logs / "valve-oil-usb-handoff.log").write_text("hand-off\n")
         # The boot animation's log says whether it played, and so whether the display left the boot logo (#604).
         (logs / "vo_boot_animation.log").write_text("not played: the touchscreen app runs\n")
+        # These hold passwords, so they stay out.
+        for name in ("notifications.json", "share.json"):
+            self.printer.write(f"{PRINTER_DATA}/valve_oil/{name}", '{"password": "secret"}')
         self.printer.write(f"{STATE_DIR}/job.log", "update output\n")
         self.printer.write("/home/qidi/.cache/valve-oil/addons/job.log", "addon output\n")
         self.printer.write(f"{PRINTER_DATA}/.vo_time_zone.json",

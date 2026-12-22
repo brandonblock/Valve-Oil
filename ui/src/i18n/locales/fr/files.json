@@ -176,5 +176,32 @@
   "screen": {
     "title": "Fichiers",
     "roots": "Racines des fichiers"
+  },
+  "share": {
+    "tab": "Partage",
+    "empty": "Aucun fichier d’impression ici.",
+    "more": "Seuls les {{limit}} premiers fichiers et dossiers sont affichés.",
+    "copying": "Copie de {{name}}",
+    "progress": "{{copied}} sur {{size}}",
+    "stopped": "La copie s’est arrêtée, car l’imprimante a commencé autre chose.",
+    "error": {
+      "address": "Entrez le nom ou l’adresse du serveur, par exemple 192.168.1.20 ou 192.168.1.20:445.",
+      "folder": "Entrez le dossier sur le serveur.",
+      "password": "Entrez le mot de passe de ce serveur.",
+      "path": "Ce n’est pas un fichier d’impression du partage.",
+      "none": "Aucun partage réseau n’est configuré.",
+      "printing": "Le partage est indisponible pendant que l’imprimante est occupée.",
+      "waiting": "Le partage est déjà utilisé. Réessayez dans un instant.",
+      "space": "L’imprimante n’a pas assez d’espace libre pour ce fichier.",
+      "storage": "Le fichier n’a pas pu être enregistré sur l’imprimante.",
+      "unreachable": "Le serveur ne répond pas. Vérifiez son adresse, qu’il est allumé et que le réseau de l’imprimante peut l’atteindre.",
+      "signin": "Le serveur a refusé l’imprimante. Vérifiez le nom d’utilisateur, le mot de passe et les droits d’accès au dossier.",
+      "notfound": "Le serveur n’a pas ce dossier ou ce fichier.",
+      "lost": "Le serveur ne répond plus.",
+      "cancelled": "La copie a été annulée.",
+      "service": "Le service de partage réseau de l’imprimante ne répond pas.",
+      "other": "Le partage n’a pas pu être utilisé.",
+      "other_detail": "Le partage n’a pas pu être utilisé. {{detail}}"
+    }
   }
 }

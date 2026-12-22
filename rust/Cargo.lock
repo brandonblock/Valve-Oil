@@ -1296,6 +1296,15 @@ dependencies = [
  "vo-http",
  "vo-moonraker",
  "vo-screen",
+ "vo-share",
+]
+
+[[package]]
+name = "vo-share"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "libc",
 ]
 
 [[package]]

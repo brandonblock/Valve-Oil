@@ -75,7 +75,7 @@ jobs:
           fi
       - name: Plan
         id: plan
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --plan --github-output "$GITHUB_OUTPUT"
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --skip shares --plan --github-output "$GITHUB_OUTPUT"
       - if: steps.plan.outputs.node == 'true' || steps.plan.outputs.openspec == 'true'
         uses: actions/setup-node@v6
         with:
@@ -114,7 +114,7 @@ jobs:
       - name: Install test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - name: Run checks
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --skip core-tests --skip rust --skip shares
 
   # The core tests, shared over four runners. Each shard plans the same shares from the same test times and runs
   # its own; the checks job then checks the shards planned alike, so together they ran every test.
@@ -169,7 +169,7 @@ jobs:
       - *base
       - name: Plan
         id: plan
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust --plan --github-output "$GITHUB_OUTPUT"
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust --only shares --plan --github-output "$GITHUB_OUTPUT"
       - if: steps.plan.outputs.run == 'true'
         name: Install the Rust toolchain rust/rust-toolchain.toml pins
         run: |
@@ -206,8 +206,8 @@ jobs:
         name: Install the test requirements
         run: python3 -m pip install -r installer/tests/requirements.txt
       - if: steps.plan.outputs.run == 'true'
-        name: Run the Rust check
-        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust
+        name: Run the Rust checks
+        run: python3 scripts/check_changed.py ${{ steps.base.outputs.args }} --only rust --only shares
 
   # Every check passed. The core test shards planned alike, so none of the tests went unrun. A pull request run then
   # records the tree it checked and the commit it merged with, so the push that merges it onto that commit needn't

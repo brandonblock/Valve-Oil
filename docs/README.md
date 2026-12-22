@@ -12,6 +12,7 @@
 - [Fluidd](fluidd.md): installing this project's Fluidd build, the Printer screen service, restarting a frozen touchscreen. For using Fluidd itself, see [thelegendtubaguy/fluidd](https://github.com/thelegendtubaguy/fluidd).
 - [Add-ons](addons.md): installing OctoEverywhere, Obico, Tailscale, ZeroTier, and other optional programs from Fluidd
 - [Notifications](notifications.md): messages about your prints on your phone, in Discord, by email, and through many other services
+- [Network shares](network-shares.md): printing files from a folder on a NAS or computer over SMB, NFS, or FTP
 - [Valve Oil UI](valve-oil-ui.md): this project's own web interface, at the printer's address, with everything Fluidd does on these printers and the Updates screen. Fluidd is at `/fluidd/`.
 - [The VO screen](vo-screen.md): Valve Oil's touchscreen app in place of QIDI's, its settings, and what happens when it can't run
 - [Valve Oil's Klipper](klipper.md): upstream Klipper v0.14 with QIDI's changes, run in place of QIDI's Klipper, and adding your own Klipper modules

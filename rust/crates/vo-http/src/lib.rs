@@ -17,7 +17,7 @@ pub mod websocket;
 pub use action::{ActionCheck, HttpError};
 
 use std::io::{self, Cursor, Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -39,6 +39,14 @@ impl Server {
             .next()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no address to listen on"))?;
         let server = tiny_http::Server::http(address).map_err(io::Error::other)?;
+        Ok(Server {
+            inner: Arc::new(server),
+        })
+    }
+
+    /// Serve a socket that listens already, such as one systemd holds ([`vo_common::listen`]).
+    pub fn listening(listener: TcpListener) -> io::Result<Server> {
+        let server = tiny_http::Server::from_listener(listener, None).map_err(io::Error::other)?;
         Ok(Server {
             inner: Arc::new(server),
         })
