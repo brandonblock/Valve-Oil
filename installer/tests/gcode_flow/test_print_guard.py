@@ -145,6 +145,27 @@ class PrintGuardTests(checks.FlowTestCase):
         printer.reactor.advance(printer.reactor.monotonic())
         self.assertEqual(printer.status("print_stats")["state"], "complete")
 
+    def test_a_calibration_keeps_the_installer_out_until_it_has_finished(self):
+        module = load_extra("print_guard")
+        printer = self.printer()
+        gcode, ran = printer.gcode, []
+
+        def calibrate(gcmd):
+            with self.assertRaises(LockAcquisitionError), acquire(printer.root / module.INSTALLER_LOCK):
+                self.fail("Updater entered during a calibration")
+            ran.append(gcmd.get_command())
+
+        guard = printer.lookup_object("vo_print_guard")
+        for name in ("VO_PHASE_CORRECTION_CALIBRATE", "VO_CHOPPER_TUNING_CALIBRATE", "AXES_SHAPER_CALIBRATION"):
+            gcode.register_command(name, None)
+            gcode.register_command(name, guard._guarded(name, calibrate))
+            printer.run(name)
+            self.assertEqual(ran.pop(), name)
+            with acquire(printer.root / module.INSTALLER_LOCK), \
+                    self.assertRaisesRegex(printer.command_error, "installer is running"):
+                printer.run(name)
+            self.assertEqual(ran, [])
+
     def test_pending_firmware_survives_process_unlock_and_failed_start_releases_lock(self):
         printer = self.printer()
         marker = printer.root / ".vo_firmware_update_pending.json"

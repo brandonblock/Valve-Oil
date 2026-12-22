@@ -94,8 +94,10 @@ AUTO_UPDATE_ALREADY_CURRENT = "Auto-update check: already current."
 AUTO_UPDATE_AVAILABLE = "Auto-update check: update available; running installer."
 AUTO_UPDATE_RECONCILING = "Auto-update check: Valve Oil's installation requires reconciliation; running installer."
 AUTO_UPDATE_COMPLETE = "Auto-update complete."
-AUTO_UPDATE_SKIPPED_ANOTHER_RUN = "Update check skipped because another installer run is in progress; the next check runs after it."
-AUTO_UPDATE_SKIPPED_ACTIVE_PRINT = "Auto-update skipped because a print is active or paused, or a heater is on."
+AUTO_UPDATE_SKIPPED_ANOTHER_RUN = ("Update check skipped because another installer run or a calibration is in progress; "
+                                   "the next check runs after it.")
+AUTO_UPDATE_SKIPPED_ACTIVE_PRINT = ("Auto-update skipped because a print is active or paused, a heater is on, or Klipper is "
+                                    "running a command, such as a calibration.")
 AUTO_UPDATE_SKIPPED_OUTSIDE_WINDOW = "Auto-update waits for the update window, {window}."
 AUTO_UPDATE_SKIPPED_UNKNOWN_STATE = "Auto-update skipped because printer state could not be determined."
 AUTO_UPDATE_REPAIRING = "Auto-update check: the last update didn't finish and Klipper is halted on an error; installing it once more."
@@ -136,6 +138,8 @@ COULD_NOT_DETERMINE_PRINTER_STATE = "Could not determine printer state."
 CANNOT_CONTINUE_ACTIVE_PRINT = "Cannot continue while a print is active or paused."
 REFUSED_DURING_PRINT = "A print is running or paused, so this was not done: {action}."
 CANNOT_CONTINUE_HEATER_ON = "Cannot continue while a heater is on. Turn the heaters off, then try again."
+CANNOT_CONTINUE_COMMAND_RUNNING = ("Cannot continue while Klipper is running a command, such as a calibration. Wait until it "
+                                   "has finished, then try again.")
 KLIPPER_BUSY = "Klipper has not been idle long enough."
 NOT_ENOUGH_FREE_SPACE = "There is not enough free space to continue."
 NOT_ENOUGH_MEMORY = ("The printer has {free} MB of memory free, and an install needs {required} MB. Restart the printer, "
@@ -155,7 +159,8 @@ QIDI_KLIPPER_CHOICE_DROPPED = "QIDI's Klipper is no longer a choice. Valve Oil's
 RESTARTING_HALTED_KLIPPER = "Restarting the Klipper service to clear the error. Please wait..."
 HALTED_KLIPPER_DID_NOT_START = "Klipper still did not start with Valve Oil's files, so they were put back and nothing else was changed. Check the error in Fluidd, fix it, then run the installer again."
 NEW_INSTALL_KLIPPER_NOT_READY = "{detail}, so nothing was installed. Valve Oil installs only on a printer that works on QIDI's firmware: fix the error Fluidd or the touchscreen shows, then run the installer again."
-KLIPPER_SERVICE_RESTART_DEFERRED_ACTIVE_PRINT = "Klipper service restart remains pending because a print is active or paused, or a heater is on."
+KLIPPER_SERVICE_RESTART_DEFERRED_ACTIVE_PRINT = ("Klipper service restart remains pending because a print is active or paused, a "
+                                                 "heater is on, or Klipper is running a command.")
 KLIPPER_SERVICE_RESTART_DEFERRED_UNKNOWN_STATE = "Klipper service restart remains pending because printer state could not be verified."
 KLIPPER_SERVICE_RESTARTING = "Restarting the Klipper service. Please wait..."
 KLIPPER_SERVICE_RESTARTED = "Klipper service process restarted and verified."
@@ -193,7 +198,8 @@ INSTALL_SUMMARY_PROMPT_INSTRUCTION = "Type Y/YES to install. Nothing needs you a
 INSTALL_SUMMARY_DECLINED = "Nothing was changed."
 UNINSTALL_REBOOT_PROMPT = "Restart the printer at the end if the restored system changes need it?"
 UNINSTALL_REBOOT_PROMPT_INSTRUCTION = "Type Y/YES to restart it about 10 seconds after the uninstall, once the printer is idle, or N/NO to restart it yourself later."
-RESTART_KLIPPER_SKIPPED_BUSY = "Klipper was not restarted because a print is active or paused, or a heater is on. Restart Klipper to apply changes."
+RESTART_KLIPPER_SKIPPED_BUSY = ("Klipper was not restarted because a print is active or paused, a heater is on, or Klipper is "
+                                "running a command. Restart Klipper to apply changes.")
 COULD_NOT_RESTART_KLIPPER = "Could not restart Klipper automatically. Restart Klipper to apply changes."
 
 USER_MODIFIED_PATCH_TARGETS = "User-modified patch targets:"

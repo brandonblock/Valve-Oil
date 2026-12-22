@@ -97,6 +97,7 @@
       "check_running": "Valve Oil 正在检查更新。检查完成后可用。",
       "printing": "打印正在进行或已暂停。打印完成后可用。",
       "heaters_on": "加热器已开启。所有加热器关闭后可用。",
+      "klipper_busy": "Klipper 正在执行命令，例如校准。完成后可用。",
       "printer_state_unknown": "Klipper 尚未说明打印机是否空闲。就绪后可用。",
       "installer_missing": "打印机上缺少 Valve Oil 安装程序。请重新安装 Valve Oil 以使用立即更新。"
     }

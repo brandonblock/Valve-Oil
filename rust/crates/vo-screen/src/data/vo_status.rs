@@ -801,6 +801,14 @@ pub fn usb_reason(st: &Status, d: &UsbDrive, language: Language) -> Option<Strin
             (Language::Hungarian, "heaters_on") => "Aktív a fűtés".to_string(),
             (Language::English, "heaters_on") => "A heater is on".to_string(),
             (Language::Russian, "heaters_on") => "Включён нагреватель".to_string(),
+            (Language::Hungarian, "klipper_busy") => "A Klipper parancsot futtat, például kalibrálást".to_string(),
+            (Language::English, "klipper_busy") => "Klipper is running a command, such as a calibration".to_string(),
+            (Language::Russian, "klipper_busy") => "Klipper выполняет команду, например калибровку".to_string(),
+            (Language::Chinese, "klipper_busy") => "Klipper 正在执行命令，例如校准".to_string(),
+            (Language::Japanese, "klipper_busy") => {
+                "Klipper がキャリブレーションなどのコマンドを実行中です".to_string()
+            }
+            (Language::French, "klipper_busy") => "Klipper exécute une commande, comme une calibration".to_string(),
             (Language::Hungarian, "run_in_progress" | "installer_busy") => "Másik frissítés fut".to_string(),
             (Language::English, "run_in_progress" | "installer_busy") => "Another update is running".to_string(),
             (Language::Russian, "run_in_progress" | "installer_busy") => "Выполняется другое обновление".to_string(),
@@ -929,6 +937,18 @@ pub fn update_blocked_text(blocked_by: &[Blocker], language: Language) -> String
         }
         (Language::Chinese, "heaters_on") => Some("加热器已开启。所有加热器关闭后可用。"),
         (Language::Japanese, "heaters_on") => Some("ヒーターがオンです。すべてのヒーターがオフになると利用できます。"),
+        (Language::Hungarian, "klipper_busy") => {
+            Some("A Klipper parancsot futtat, például kalibrálást. A befejezése után érhető el.")
+        }
+        (Language::English, "klipper_busy") => {
+            Some("Klipper is running a command, such as a calibration. Available once it finishes.")
+        }
+        (Language::Russian, "klipper_busy") => {
+            Some("Klipper выполняет команду, например калибровку. Станет доступно после её завершения.")
+        }
+        (Language::Chinese, "klipper_busy") => Some("Klipper 正在执行命令，例如校准。完成后可用。"),
+        (Language::Japanese, "klipper_busy") => Some("Klipper がキャリブレーションなどのコマンドを実行中です。終わると利用できます。"),
+        (Language::French, "klipper_busy") => Some("Klipper exécute une commande, comme une calibration. Disponible une fois terminée."),
         (Language::Hungarian, "printer_state_unknown") => {
             Some("A Klipper még nem jelezte, hogy szabad-e a gép. Várj a készenlétre.")
         }
