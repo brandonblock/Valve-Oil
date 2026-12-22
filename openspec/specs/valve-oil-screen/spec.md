@@ -229,11 +229,15 @@ When Klipper stops with an error, the VO screen SHALL show Klipper's own message
 - **THEN** the touchscreen shows the shutdown reason Klipper reported and offers a firmware restart
 
 ### Requirement: The VO screen yields to printing
-The VO screen SHALL run with lower priority than the print-critical services, off the CPUs reserved for Klipper, and within a CPU limit. On every supported printer it SHALL use at most 1% of a core while the printer is idle and 2% while it prints, hold at most 10 MB resident, show a tap's result on the panel within 20 ms, and draw its first frame within 1 second of starting.
+The VO screen SHALL run with lower priority than the print-critical services, off the CPUs reserved for Klipper, and within a CPU limit. When it and another service want the same CPU, the other SHALL get most of it, and the VO screen SHALL still get enough to answer a touch. On every supported printer it SHALL use at most 1% of a core while the printer is idle and 2% while it prints, hold at most 10 MB resident, show a tap's result on the panel within 20 ms, and draw its first frame within 1 second of starting.
 
 #### Scenario: Print with the VO screen on the touchscreen
 - **WHEN** a print runs with the VO screen on the touchscreen
 - **THEN** the VO screen's service stays within its CPU limit and off Klipper's CPUs, and uses at most 2% of a core
+
+#### Scenario: Moonraker and the VO screen want the same CPU
+- **WHEN** Moonraker and the VO screen are both busy on one CPU
+- **THEN** Moonraker gets about ten times the VO screen's share of it, and the VO screen keeps the rest
 
 #### Scenario: Memory without a unit limit
 - **WHEN** the VO screen runs on a supported printer, whose kernel has no memory cgroup controller to enforce a unit's memory limit
@@ -249,6 +253,10 @@ The VO screen SHALL use VO UI's dark theme: its colors, type, spacing, corner ra
 #### Scenario: The same thing in both UIs
 - **WHEN** an operator looks at a Box slot, a heater, or the print card on the VO screen and in VO UI
 - **THEN** both show it with the same colors, type, and layout
+
+#### Scenario: Following a finger
+- **WHEN** an operator drags a list on a panel that tells when it refreshes
+- **THEN** each refresh shows at most one new frame, drawn after the refresh starts, with the list where the finger was last
 
 #### Scenario: Smaller glass
 - **WHEN** the VO screen runs on a Smart 5

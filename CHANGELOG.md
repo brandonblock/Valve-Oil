@@ -12,6 +12,7 @@
 - When Klipper stops because a motor driver switched itself off, its message now also gives the driver's status, which says what the fault was, such as `ShortToGND_A` or `OvertempError`. Before, it gave only `drv_err`.
 - Small `G2` and `G3` arcs now print round. Klipper drew every arc with 1 mm lines, 0.1 mm off a curve of 1 mm radius, and now uses shorter lines on curves under 10 mm radius to keep within 0.0125 mm. Spiral lifts and circular nozzle wipes no longer get skipped at some positions, and an arc whose end is straight in or out from its start no longer shuts Klipper down.
 - An error in a `[delayed_gcode]` section's template, such as an `action_raise_error` in your own start-up check, now shows in the console. Before, it was only in `klippy.log`.
+- Lists on the VO screen now follow your finger more smoothly. Scrolling a long page such as **Settings → Printer** used to stall for a moment many times a second, because the VO screen reached its CPU limit. It now does less work for each frame and can use CPU nobody else wants, and Moonraker still comes first. On the Smart 5 and Plus 5 every change of the screen also draws faster.
 - The USB tag reader now connects and reads tags. On earlier releases it never became ready, because Valve Oil read every reply from it as zeros. See [USB tag reader](docs/usb-tag-reader.md).
 
 ## 26.12.20.1

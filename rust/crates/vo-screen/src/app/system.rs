@@ -268,7 +268,7 @@ impl Local {
 
 /// Settings' tabs and the keyboard, drawn unseen once at startup so their first visit doesn't wait for glyphs.
 pub fn warm_views() -> Vec<View> {
-    let panes = [Pane::Screen, Pane::Updates, Pane::Network, Pane::About];
+    let panes = [Pane::Screen, Pane::Updates, Pane::Network, Pane::Printer, Pane::Calibration, Pane::About];
     let mut views: Vec<View> = panes
         .into_iter()
         .map(|pane| View {
@@ -2302,7 +2302,7 @@ mod tests {
     #[test]
     fn warms_every_settings_tab_and_the_keyboard() {
         let views = warm_views();
-        assert_eq!(views.len(), 5);
+        assert_eq!(views.len(), 7);
         assert!(views.iter().all(|v| v.tab == Tab::Settings));
         assert!(views.last().unwrap().settings.edit.is_some());
     }

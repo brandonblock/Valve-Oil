@@ -215,11 +215,11 @@ pub fn make(
     use crate::gfx::canvas::Canvas;
     use crate::gfx::geom::IRect;
     use crate::gfx::image::Shrink;
-    use crate::ui::frame::{BAND_PIXELS, SCREEN};
+    use crate::ui::frame::{band_rows, SCREEN};
     let (w, h) = (SCREEN.w as usize, SCREEN.h as usize);
     let shrink = |size: (usize, usize)| (size, Shrink::new(w, h, size));
     let mut shrinks = [card.then(|| shrink(preview_size())), row.then(|| shrink(ROW_PREVIEW))];
-    let rows = BAND_PIXELS / SCREEN.w;
+    let rows = band_rows(SCREEN.w);
     let mut data = vec![0u32; (rows * SCREEN.w) as usize];
     for y in (0..SCREEN.h).step_by(rows as usize) {
         let band = IRect::new(0, y, SCREEN.w, rows.min(SCREEN.h - y));
