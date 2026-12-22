@@ -118,7 +118,7 @@
     "turn_off": "关闭",
     "box_locked": "此 Box 中装入的耗材无法加热。",
     "target_positive": "请输入高于 0 °C 的目标温度。",
-    "breakpoints_error": "请输入大于 0 的数字，或留空。",
+    "breakpoints_error": "请输入 2 到 11 之间的整数，或留空。",
     "calibrate_title": "{{kind}} 校准 {{name}}",
     "calibrate": "校准",
     "target_temperature": "目标温度（°C）",

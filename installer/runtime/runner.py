@@ -21,7 +21,7 @@ from .auto_update import (
     settle_installed_bundle,
     record_installed_build,
 )
-from .board_firmware import UNADMITTED_STATES, existing_installation
+from .board_firmware import existing_installation
 from .box_enablement import (
     maybe_initialize_box_motion,
     maybe_enable_box,
@@ -125,21 +125,17 @@ from .system_optimizations import (
     SystemOptimizationApplyError,
     SystemOptimizationRecoveryError,
     klipper_tree_refusal,
-    discard_legacy_system_ledger_migration,
     EarlierLedgers,
     earlier_system_ledgers,
     install_may_recover,
-    finalize_legacy_system_ledger_migration,
     load_carried_system_ledger,
     recovered_system_ledger,
     maybe_apply_system_optimizations,
     maybe_emit_system_dry_run,
     migrate_legacy_system_ledger,
     record_unfinished_host_rollback,
-    recover_pending_legacy_system_ledger_migration,
     system_ledger_needs_migration,
     system_root_allowed,
-    validate_legacy_system_ledger,
     validate_system_ledger,
 )
 
@@ -158,23 +154,6 @@ def ensure_klipper_ready_for_new_install(paths: RuntimePaths, *, urlopen=urllib.
         raise NewInstallKlipperNotReadyError(exc.message) from exc
     except PrinterStateError as exc:
         raise NewInstallKlipperNotReadyError("Klipper's state could not be read") from exc
-
-
-def block_qidi_package_updates(admission) -> bool | None:
-    """The block_qidi_updates value for system optimizations, from this printer's boards (board_firmware.BoardAdmission).
-
-    True blocks QIDI's package updates once the THR and the mainboard have been read: whether this release admits them
-    or a read found one it doesn't, which keeps a QIDI update from taking the printer to firmware no release supports
-    while the operator's support issue is open. None keeps the touchscreen app as it is (blocked stays blocked;
-    otherwise not blocked): nothing is known, because a board wasn't read this run and has no earlier record, or there
-    is no admission record at all. Nothing switches QIDI's updater back on but uninstall.
-    """
-    if admission is None:
-        return None
-    boards = [status for status in admission.boards if status.kind != "box"]
-    if all(status.admitted or status.state in UNADMITTED_STATES for status in boards):
-        return True
-    return None
 
 
 def _replace_legacy_system_ledger(state, ledger):
@@ -204,13 +183,11 @@ def _run_install(
     disk_usage=shutil.disk_usage,
     environ: dict[str, str] | None = None,
     system_options: SystemOptimizationCliOptions | None = None,
-    block_qidi_updates: bool | None = True,
     auto_updates: bool | None = None,
     run=None,
 ) -> InstallResult:
-    """block_qidi_updates: the caller's block_qidi_package_updates() decision for this printer's boards. auto_updates:
-    the operator's answer about automatic updates (install_flow.py), applied once the install is done; None leaves them
-    as they are.
+    """auto_updates: the operator's answer about automatic updates (install_flow.py), applied once the install is done;
+    None leaves them as they are.
 
     Nothing here asks a question: the caller asked them all before the run (install_flow.py). input_stream is kept for
     the legacy manual-install reset and sudo, which take it from the terminal only when the run has one."""
@@ -240,7 +217,6 @@ def _run_install(
     ensure_install_paths_safe(paths=paths, manifest=manifest)
     state_path = paths.printer_data_root / manifest.state_file
     if not dry_run:
-        recover_pending_legacy_system_ledger_migration(paths, state_path)
         remove_stale_record(state_path)
     prior_state = None
     compatibility = load_supported_upgrade_sources(
@@ -256,7 +232,7 @@ def _run_install(
             validate_installed_state_identity(prior_state, manifest)
             validate_patch_ledger(prior_state, compatibility)
             if system_ledger_needs_migration(prior_state.system_ledger):
-                validate_legacy_system_ledger(prior_state.system_ledger, manifest=manifest, paths=paths, environ=env)
+                migrate_legacy_system_ledger(prior_state.system_ledger, manifest=manifest, paths=paths)
             else:
                 validate_system_ledger(prior_state.system_ledger, manifest=manifest, paths=paths)
         except (CompatibilityValidationError, StateValidationError) as exc:
@@ -434,7 +410,6 @@ def _run_install(
             prior_state=prior_state,
             cli_options=system_options,
             environ=env,
-            block_qidi_updates=block_qidi_updates,
             run=run,
         )
         reporter.line(boot_logo.dry_run_line(env))
@@ -460,7 +435,6 @@ def _run_install(
         system_options=system_options,
         source_results=source_results,
         config_changes=config_changes,
-        block_qidi_updates=block_qidi_updates,
         auto_updates=auto_updates,
         run=run,
     )
@@ -549,7 +523,6 @@ def _execute_install(
     system_options: SystemOptimizationCliOptions,
     source_results=(),
     config_changes=(),
-    block_qidi_updates: bool | None = True,
     auto_updates: bool | None = None,
     run=subprocess.run,
 ) -> InstallResult:
@@ -560,8 +533,6 @@ def _execute_install(
         printer_data_root=paths.printer_data_root,
         source_directory=manifest.backup.source_directory,
     )
-    migrated_paths: list[Path] = []
-    migration_committed = False
     patch_results = list(plan.patch_results)
     active_patches = _active_install_patches(manifest, detected_firmware)
     active_section_patches = _active_install_section_patches(manifest, detected_firmware)
@@ -574,13 +545,7 @@ def _execute_install(
         if prior_state is not None and system_ledger_needs_migration(prior_state.system_ledger):
             prior_state = _replace_legacy_system_ledger(
                 prior_state,
-                migrate_legacy_system_ledger(
-                    prior_state.system_ledger,
-                    manifest=manifest,
-                    paths=paths,
-                    environ=environ,
-                    created_paths=migrated_paths,
-                ),
+                migrate_legacy_system_ledger(prior_state.system_ledger, manifest=manifest, paths=paths),
             )
         touched_files = set(state_paths(state_path))
         touched_files.update(paths.printer_data_root / spec.file for spec in manifest.install.ensure_lines)
@@ -767,7 +732,6 @@ def _execute_install(
                 cli_options=system_options,
                 environ=environ,
                 auto_update_child=environ.get(LOCK_HELD_ENV) == "1",
-                block_qidi_updates=block_qidi_updates,
                 run=run,
                 urlopen=urlopen,
                 applied=journal.commit,
@@ -793,8 +757,6 @@ def _execute_install(
             )
         journal.commit()
         clear_install_started(paths)
-        migration_committed = True
-        finalize_legacy_system_ledger_migration(paths)
         boot_logo.install(paths, reporter=reporter, environ=environ, input_stream=input_stream, run=run)
     except BaseException as exc:
         reporter.debug(
@@ -823,15 +785,11 @@ def _execute_install(
                 # still owns stays recorded, in the state just put back and in the copy kept beside it.
                 record_unfinished_host_rollback(paths, state_path=state_path, prior_state=prior_state,
                                                 ledger=exc.ledger, environ=environ)
-                migration_committed = True
-                finalize_legacy_system_ledger_migration(paths)
             _restart_klipper_on_put_back_files(paths, started=klipper_before, urlopen=urlopen)
         else:
             # Once the state is committed with the host changes, Valve Oil's files stay installed: the boot logo that
             # comes after isn't undone by the journal, and a later run finishes it.
             _note_outcome(exc, errors.OUTCOME_INSTALLED if journal.committed else errors.OUTCOME_UNCHANGED)
-        if not journal.committed and not migration_committed:
-            discard_legacy_system_ledger_migration(paths, migrated_paths)
         raise
 
     result = InstallResult(

@@ -118,7 +118,7 @@
     "turn_off": "Éteindre",
     "box_locked": "Le filament chargé dans cette Box ne peut pas être chauffé.",
     "target_positive": "Entrez une consigne au-dessus de 0 °C.",
-    "breakpoints_error": "Entrez un nombre supérieur à 0, ou laissez vide.",
+    "breakpoints_error": "Entrez un nombre entier de 2 à 11, ou laissez vide.",
     "calibrate_title": "Calibration {{kind}} de {{name}}",
     "calibrate": "Calibrer",
     "target_temperature": "Température de consigne (°C)",

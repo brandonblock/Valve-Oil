@@ -79,6 +79,10 @@
       "label": "延时摄影",
       "sub": "摄像头、停靠、渲染"
     },
+    "notifications": {
+      "label": "通知",
+      "sub": "打印相关消息"
+    },
     "addons": {
       "label": "附加组件",
       "sub": "远程访问与网络"
@@ -299,6 +303,39 @@
     "updates": "Valve Oil 更新",
     "github": "GitHub 上的 Valve Oil",
     "open_fluidd": "打开 Fluidd"
+  },
+  "notifications": {
+    "title": "通知",
+    "add": "添加服务",
+    "empty": "添加 ntfy、Discord 或 Telegram 等服务，接收打印相关消息。",
+    "choose": "选择服务",
+    "change": "更改",
+    "guide": "设置方法",
+    "by_link": "链接",
+    "by_details": "详细信息",
+    "link_from": "来自 {{service}} 的链接",
+    "apprise_address": "Apprise 地址",
+    "optional": "可选",
+    "encrypted": "加密连接",
+    "events": "在以下情况通知我",
+    "photo": "发送摄像头照片",
+    "test": "发送测试",
+    "test_sent": "已向 {{name}} 发送测试",
+    "last_failed": "上一条消息发送失败。{{error}}",
+    "remove_confirm": "{{service}} 将不再收到此打印机的消息。",
+    "fields_missing": "还需要：{{fields}}",
+    "fields_apart": "这些字段不能一起使用。请清除不用的字段。",
+    "address_missing": "请输入地址。",
+    "name_missing": "请输入名称。",
+    "no_answer": "打印机上的通知服务没有响应。",
+    "event": {
+      "attention": "打印需要你处理",
+      "finished": "打印已完成",
+      "failed": "打印失败或 Klipper 已停止",
+      "started": "打印已开始",
+      "cancelled": "打印已取消",
+      "resumed": "打印已继续"
+    }
   },
   "addons": {
     "title": "附加组件",

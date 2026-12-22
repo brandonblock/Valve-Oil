@@ -362,14 +362,6 @@ class SystemServicesSpec:
 
 
 @dataclass(frozen=True)
-class SystemQidiClientStaticGifsSpec:
-    archive: str
-    sha256: str
-    destination: str
-    restart_service: str
-
-
-@dataclass(frozen=True)
 class SystemMoonrakerMetadata3mfSpec:
     file: str
     restart_service: str
@@ -407,6 +399,11 @@ class SystemWheelSpec:
 
 @dataclass(frozen=True)
 class SystemMoonrakerSpeedupsSpec:
+    wheels: tuple[SystemWheelSpec, ...]
+
+
+@dataclass(frozen=True)
+class SystemAppriseSpec:
     wheels: tuple[SystemWheelSpec, ...]
 
 
@@ -471,13 +468,13 @@ class SystemOptimizationsSpec:
     dns: SystemDnsSpec
     apt_sources: SystemAptSourcesSpec
     services: SystemServicesSpec
-    qidiclient_static_gifs: SystemQidiClientStaticGifsSpec
     moonraker_metadata_3mf: SystemMoonrakerMetadata3mfSpec
     moonraker_file_manager: SystemMoonrakerMetadata3mfSpec
     fluidd_box_filament_ids: SystemFluiddBundleSpec
     fluidd_build: SystemFluiddBuildSpec
     valve_oil_ui: SystemValveOilUiSpec
     moonraker_speedups: SystemMoonrakerSpeedupsSpec
+    apprise: SystemAppriseSpec
     zram_swap: SystemZramSwapSpec
     klipper_box_config: SystemMoonrakerMetadata3mfSpec
     klipper_print_stats_manager: SystemMoonrakerMetadata3mfSpec

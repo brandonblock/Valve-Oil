@@ -72,8 +72,6 @@ def check_bundle(archive_path: Path, workspace: Path) -> None:
     bundle_root = extract_root / BUNDLE_ROOT_NAME
     if not (bundle_root / "restore.sh").exists():
         raise SystemExit("bundle smoke test is missing restore.sh")
-    if not (bundle_root / "installer/system/qidiclient-static-gifs.tar.gz").exists():
-        raise SystemExit("bundle smoke test is missing qidiclient static GIF archive")
     for printer in load_manifest(bundle_root / "installer/package.yaml").printers:
         for firmware in printer.firmware:
             snapshot_root = bundle_root / "installer" / printer.stock_snapshot(firmware) / "config"

@@ -7,9 +7,8 @@ from .naming import has_marker
 
 # Valve Oil's filament library (filament_library.py) is served to Valve Oil UI and Valve Oil's Fluidd through the
 # Fluidd nginx site (see remote_screen.NGINX_BLOCK) by `vo-services filaments` (vo_services.py), the library's only
-# writer besides the installer. It keeps the touchscreen copy of the library current and asks Moonraker to restart
-# QIDI's touchscreen app between prints after a change. It reads the ID registry from the installed bundle
-# (installer/filaments/ids.json under ~/valve-oil).
+# writer besides the installer. It keeps the copy of the library the VO screen reads current. It reads the ID registry
+# from the installed bundle (installer/filaments/ids.json under ~/valve-oil).
 UNIT_OPERATION = "filaments_service_unit"
 UNIT = "vo-filaments.service"
 UNIT_FILE = f"/etc/systemd/system/{UNIT}"

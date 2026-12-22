@@ -8,6 +8,7 @@ import io
 import json
 import os
 import pwd
+import re
 import shlex
 import shutil
 import socket
@@ -500,6 +501,35 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
                                 "#*# [tmc2240 stepper_x]\n#*# driver_semin = 2\n#*#\n"
                                 "#*# [bed_mesh default]\n#*# version = 1\n")
         self.assertTrue(results.is_file())
+
+    def test_uninstall_puts_the_nozzle_back_on_pid(self):
+        # QIDI's Klipper doesn't start on MPC or on an option it doesn't know. MPC_CALIBRATE's values are in the
+        # SAVE_CONFIG block, and the operator's heater_power in the section itself.
+        printer_root, paths, _ = self._fixture("01.01.02.01", source_variant="sync-reset")
+        self._run_install(paths)
+        cfg = printer_root / "config/printer.cfg"
+        text = cfg.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        before = text
+        text = re.sub(r"(?m)^(control *: *pid.*)$", r"#\1", text, count=1)
+        text = text.replace("[extruder]\n", "[extruder]\nheater_power: 60\n", 1)
+        self.assertNotEqual(text, before)
+        text = (text.rstrip("\n") + "\n#*#\n#*# [extruder]\n#*# control = mpc\n#*# heater_power = 60.0\n"
+                "#*# heater_power_drop = 0.00140\n"
+                "#*# block_heat_capacity = 11.3000\n#*# metal_heat_capacity = 5.8100\n#*# metal_transfer = 1.2700\n"
+                "#*# sensor_responsiveness = 0.5170\n#*# ambient_transfer = 0.06850\n"
+                "#*# fan_ambient_transfer = 0.06850, 0.07900, 0.08950\n")
+        cfg.write_bytes(text.replace("\n", "\r\n").encode())
+
+        run_uninstall(paths, self.manifest, self.compatibility, PlainReporter(io.StringIO()),
+                      input_stream=io.StringIO("Y\n"), urlopen=self._fixture_urlopen(printer_root))
+
+        body, block = cfg.read_bytes().decode("utf-8").replace("\r\n", "\n").split(klipper_cfg.AUTOSAVE_HEADER)
+        self.assertTrue(block.endswith("#*# [extruder]\n#*# control = pid\n"), block)
+        extruder = body.split("[extruder]\n", 1)[1].split("\n[", 1)[0]
+        self.assertIn("pid_Kp", extruder)
+        for option in ("heater_power", "block_heat_capacity", "metal_heat_capacity", "metal_transfer", "sensor_responsiveness",
+                       "ambient_transfer"):
+            self.assertNotIn(option, body + block)
 
     def test_q2_firmware_is_identified_by_its_soc_file_name(self):
         for key in Q2_FIRMWARES:
@@ -2096,6 +2126,42 @@ class SourcePatchLifecycleMatrixTests(unittest.TestCase):
         self.assertEqual(valve_oil_status.load_status(paths).run.step, auto_update.REPAIR_STEP)
         self.assertEqual(check("error", last_run=None, installs=installs), "skipped-klipper-not-ready")
         self.assertEqual(len(installs), 1)
+
+    def test_an_install_waits_out_klippers_start_up_commands_but_not_a_calibration(self):
+        """Reading a board restarts Klipper, and the install's idle check took Klipper's own start-up commands for a
+        calibration, so every update that read a board was refused (issue #891)."""
+        for label, command_seconds in (("start-up commands", 6), ("a calibration", 3600)):
+            with self.subTest(label):
+                printer_root, paths, _ = self._fixture("01.01.06.03")
+                printer = self._fixture_urlopen(printer_root)
+                before = snapshot_runtime_tree(printer_data_root=printer_root, source_directory="config")
+                now = [0.0]
+
+                def urlopen(request, timeout=0):
+                    url = getattr(request, "full_url", str(request))
+                    if "webhooks&heaters&idle_timeout" in url:
+                        return _BytesResponse(json.dumps({"result": {"status": {
+                            "webhooks": {"state": "ready"}, "heaters": {"available_heaters": []},
+                            "idle_timeout": {"state": "Printing" if now[0] < command_seconds else "Ready"},
+                            "manual_probe": {}, "bed_screws": {}}}}).encode())
+                    return printer(request, timeout=timeout)
+
+                def sleep(seconds):
+                    now[0] += seconds
+
+                def install():
+                    clock = types.SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)
+                    with mock.patch("installer.runtime.safety.time", clock):
+                        run_install(paths, self.manifest, PlainReporter(io.StringIO()), urlopen=urlopen)
+
+                if command_seconds == 6:
+                    install()
+                    self.assertTrue((paths.config_root / "vo_state.json").exists())
+                else:
+                    with self.assertRaises(errors.CommandRunningError):
+                        install()
+                    self.assertEqual(snapshot_runtime_tree(printer_data_root=printer_root, source_directory="config"), before)
+                self.assertLess(now[0], 300)
 
     def test_new_release_waits_while_a_heater_is_on_outside_a_print(self):
         # Restarting Klipper with a heater on shuts its MCU down until a firmware restart.

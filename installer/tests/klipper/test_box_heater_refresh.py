@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import unittest
 
-from installer.tests.helpers import REPO_ROOT, load_source
-from installer.tests.klipper_fakes import NEVER, Reactor, load_extra
+from installer.tests.klipper_fakes import NEVER, Reactor, load_extra, load_heaters
 
 
 box_heater_refresh = load_extra("box_heater_refresh", "extras.vo_box_heater_refresh")
 # Valve Oil's Klipper's heaters: QIDI's heater and PID control on upstream Klipper 0.14.
-klippy_heaters = load_source("vo_test_klippy_heaters", REPO_ROOT / "klipper/klippy/extras/heaters.py")
+klippy_heaters, _ = load_heaters("vo_test_box_refresh_extras")
 
 
 class Pwm:

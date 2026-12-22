@@ -412,6 +412,7 @@ impl App {
                 self.gesture(g);
             }
             self.print_tick(now);
+            self.uninstall_tick(now);
             self.probe_notice_tick(now);
             self.blank_tag_tick();
             if self.trim_at.is_some_and(|at| now >= at) {
@@ -531,6 +532,7 @@ impl App {
             self.view.settings.motion.due(),
             self.gestures.hold_due(),
             self.view.print.due(),
+            self.view.settings.uninstall_hold.map(|h| h.due()),
             self.view.control.due(),
             self.view.toast.as_ref().map(|t| t.until),
             self.trim_at,
@@ -787,6 +789,10 @@ impl App {
     }
 
     fn gestured(&mut self, g: Gesture) {
+        // Letting go of Yes, Uninstall or sliding off it before the hold is done does nothing.
+        if !matches!(g, Gesture::Hold(..)) {
+            self.view.settings.uninstall_hold = None;
+        }
         if self.probe_notice_shown() {
             return self.probe_notice_gesture(g);
         }
@@ -799,6 +805,7 @@ impl App {
         match g {
             Gesture::Press(x, y) => {
                 self.pressed = hit(&self.hits, x, y);
+                self.uninstall_press((x, y));
                 self.print_press();
                 self.time_zone_press();
                 self.timelapse_press();

@@ -2,8 +2,6 @@
 
 Except for the third-party material identified below, repository-authored content is licensed under the GNU General Public License version 3 only (`GPL-3.0-only`) in [`LICENSE`](LICENSE).
 
-`installer/system/qidiclient-static-gifs.tar.gz` was authored by the project maintainer and is covered by the repository license.
-
 ## GPL-3.0-only components
 
 The full GPLv3 text is available in [`LICENSE`](LICENSE) and [`LICENSES/GPL-3.0-only.txt`](LICENSES/GPL-3.0-only.txt).
@@ -61,6 +59,16 @@ The fixture contains the unmodified `MetadataStorage` class and metascan handler
 - Path: `installer/system/vo_moonraker_mqtt.py`
 
 The file is Moonraker `v0.9.3`'s `moonraker/components/mqtt.py`, Copyright (C) 2021 Eric Callahan, distributed under GNU GPLv3, with the contact address left out of its copyright line. Valve Oil changed it on 2026-11-22: a header says where it comes from, and its `load_component` at the end loads a stand-in that connects nowhere when `moonraker.conf` has no `[mqtt]` section.
+
+### Kalico
+
+- Source: <https://github.com/KalicoCrew/kalico> (`klippy/extras/control_mpc.py` at `5ae413a4`)
+- License: GPL-3.0
+- Paths:
+  - `klipper/klippy/extras/control_mpc.py`
+  - `klipper/klippy/extras/mpc_calibrate.py`
+
+Valve Oil wrote its MPC from Kalico's control law and calibration steps, starting 2026-12-22. `control_mpc.py`'s header says what differs.
 
 ### Shake&Tune
 
@@ -314,6 +322,10 @@ Release bundles carry unmodified copies of the add-on files pinned under `addons
 Tailscale is not carried in release bundles. When the operator installs the Tailscale add-on, the printer downloads Tailscale's own unmodified build for arm64 from <https://pkgs.tailscale.com>, pinned by sha256 under `addons:`. Tailscale is licensed under the BSD 3-Clause License; its source is at <https://github.com/tailscale/tailscale>.
 
 ZeroTier is not carried in release bundles either. When the operator installs the ZeroTier add-on, the printer downloads ZeroTier's own unmodified Debian 11 package for arm64 from <https://download.zerotier.com>, pinned by sha256 under `addons:`, and keeps only its `zerotier-one` program. ZeroTier's agent is licensed under the Mozilla Public License 2.0, and the other components in ZeroTier's build under the ZeroTier Source-Available License for Non-Commercial Use; its source and both licences are at <https://github.com/zerotier/ZeroTierOne>.
+
+## Apprise in release bundles
+
+Release bundles carry unmodified Python wheels from PyPI of [Apprise](https://github.com/caronc/apprise), licensed under the BSD 2-Clause License, and of the packages it needs, pinned under `system_optimizations.apprise` in [`installer/package.yaml`](installer/package.yaml). The bundle builder downloads them; they are not part of this repository. Each wheel carries its own license in its `.dist-info` directory.
 
 ## Montserrat
 

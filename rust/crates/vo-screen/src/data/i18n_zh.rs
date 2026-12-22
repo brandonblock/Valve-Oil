@@ -660,7 +660,6 @@ pub fn chinese(source: &str) -> &str {
         "Unhomed axes will move with no limits, so the toolhead can hit the frame and the bed can hit the nozzle. After each move the motors switch off, so every axis needs homing again before printing." => "未回零的轴会在没有限位的情况下移动，工具头可能撞到机架，热床可能撞到喷嘴。每次移动后电机会关闭，因此打印前每个轴都需要重新回零。",
         "Uninstall" => "卸载",
         "Uninstall Valve Oil" => "卸载 Valve Oil",
-        "Uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI and this screen, and turns automatic updates off. It also puts QIDI's firmware back on the toolhead board (THR), the mainboard, and the USB Boxes that run Valve Oil's. The QIDI firmware version stays as it is. Klipper and Moonraker restart several times while it runs, so the printer can't be used for up to ten minutes. Keep it powered on until it finishes." => "从此打印机卸载 Valve Oil？这会恢复 Valve Oil 在 QIDI 文件中更改的一切：QIDI 的 Fluidd、Klipper 和 Moonraker 文件，以及 QIDI 的触摸屏应用（它将再次提供 QIDI 的固件更新）。它会移除 Valve Oil UI 和此屏幕，并关闭自动更新。它还会将 QIDI 固件恢复到运行 Valve Oil 固件的工具头板卡（THR）、主板和 USB Box 上。QIDI 固件版本保持不变。运行期间 Klipper 和 Moonraker 会重启多次，因此打印机会有最长十分钟不可用。完成前请保持通电。",
         "Uninstalling Valve Oil" => "正在卸载 Valve Oil",
         "Unknown" => "未知",
         "Unknown filament" => "未知耗材",
@@ -776,8 +775,11 @@ pub fn chinese(source: &str) -> &str {
         "Scheduled print" => "预约打印",
         "Cancel schedule" => "取消预约",
         "Another print started first." => "另一个打印任务先开始了。",
+        "Are you really sure you want to uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI and this screen, and turns automatic updates off. It also puts QIDI's firmware back on the toolhead board (THR), the mainboard, and the USB Boxes that run Valve Oil's. The QIDI firmware version stays as it is. Klipper and Moonraker restart several times while it runs, so the printer can't be used for up to ten minutes. Keep it powered on until it finishes." => "真的确定要从此打印机卸载 Valve Oil 吗？这会恢复 Valve Oil 在 QIDI 文件中更改的一切：QIDI 的 Fluidd、Klipper 和 Moonraker 文件，以及 QIDI 的触摸屏应用（它将再次提供 QIDI 的固件更新）。它会移除 Valve Oil UI 和此屏幕，并关闭自动更新。它还会将 QIDI 固件恢复到运行 Valve Oil 固件的工具头板卡（THR）、主板和 USB Box 上。QIDI 固件版本保持不变。运行期间 Klipper 和 Moonraker 会重启多次，因此打印机会有最长十分钟不可用。完成前请保持通电。",
         "The printer was off or Klipper was stopped at that time." => "当时打印机已关闭或 Klipper 已停止。",
         "OK" => "确定",
+        "Yes, Uninstall" => "是的，卸载",
+        "hold" => "长按",
         _ => source,
     }
 }

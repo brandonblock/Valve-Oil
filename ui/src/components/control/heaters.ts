@@ -9,7 +9,7 @@ import { encodeGcodeParamValue, gcode } from './gcode'
 import { t } from '../../i18n'
 import { prettyName } from '../../lib/format'
 
-export type HeaterConfig = { min_temp?: number; max_temp?: number; target_min_temp?: number; target_max_temp?: number; control?: string }
+export type HeaterConfig = { min_temp?: number; max_temp?: number; target_min_temp?: number; target_max_temp?: number }
 
 export type TargetRange = { min: number; max: number; locked: boolean }
 

@@ -41,13 +41,16 @@ from installer.runtime.manifest import load_manifest
 from installer.runtime.models import RuntimePaths
 from installer.runtime.system_optimizations import SYSTEM_ROOT_ENV
 from installer.tests.helpers import (
+    QIDI_ANIMATIONS,
     REPO_ROOT,
     add_merged_usr,
+    change_touchscreen_app,
     fake_klipper_tree,
     fake_system_root,
     homing_fixture_bytes,
     homing_smart5_fixture_bytes,
     homing_sync_reset_fixture_bytes,
+    recognize_touchscreen_changes,
     stock_printer_data,
     temp_path,
     with_fluidd_build,
@@ -119,7 +122,7 @@ def fixture(printer: str, firmware: str | None = None) -> Fixture:
     # same ones, written by the start state from the fixture's pins.
     scratch = temp_path("vo-safety-klipper-")
     manifest, tree_patch = fake_klipper_tree(scratch, manifest, firmware)
-    patches = [tree_patch]
+    patches = [tree_patch, recognize_touchscreen_changes()]
     if printer == "q2":
         # QIDI's second account, which the Q2's sudoers lets run sudo and this machine doesn't have.
         from unittest import mock
@@ -461,34 +464,32 @@ def _build_stock_tree(root: Path, fix: Fixture) -> None:
     _qidi_animations(root, fix)
 
 
-# The folders and animations of the still images' archive that QIDI's touchscreen app lacks, by printer, as QIDI's SOC
-# packages hold the app: the Plus 5's (01.01.02.01, 01.01.02.02) has startup/remove/remove_img_4 with only its still
-# images in it, and the Smart 5's (01.01.02.01) has no such folder. The install adds the still images there.
+# The animations and folders QIDI's touchscreen app lacks, by printer, as QIDI's SOC packages hold the app: the Plus 5's
+# (01.01.02.01, 01.01.02.02) has startup/remove/remove_img_4 with only its still images in it, and the Smart 5's
+# (01.01.02.01) has no such folder. Releases before 26.12.23.1 added their still images there.
 QIDI_APP_LACKS = {"plus5": ("startup/remove/remove_img_4/*",),
                   "smart5": ("startup/remove/remove_img_4", "startup/remove/remove_img_4/*")}
 
 
 def _qidi_animations(root: Path, fix: Fixture) -> None:
-    """The touchscreen app's animations, which Valve Oil's still images replace: one of QIDI's for each image the
-    install writes, where the app ships it (`QIDI_APP_LACKS`). Each of the app's folders also holds one of QIDI's
-    other images, for the images and folders QIDI keeps in every one of them."""
+    """The touchscreen app's animations that releases before 26.12.23.1 put still images over, where the app ships them
+    (`QIDI_APP_LACKS`). Each of the app's folders also holds one of QIDI's other images, for the images and folders QIDI
+    keeps in every one of them."""
     import fnmatch
-    import tarfile as tar_module
 
-    spec = fix.manifest.system_optimizations.qidiclient_static_gifs
-    destination = root / spec.destination.lstrip("/")
+    from installer.runtime import touchscreen_files
+
+    access = root / touchscreen_files.IMAGES.lstrip("/")
     lacks = QIDI_APP_LACKS.get(fix.printer, ())
-    with tar_module.open(REPO_ROOT / "installer" / spec.archive, "r:gz") as archive:
-        for member in archive.getmembers():
-            target = destination / member.name
-            if any(fnmatch.fnmatchcase(member.name, pattern) for pattern in lacks):
-                continue
-            if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-                (target / "qidi.png").write_bytes(f"QIDI's image in {member.name}\n".encode())
-            elif member.isfile() and not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(f"QIDI's animation {member.name}\n".encode())
+    folders = {str(parent) for name in QIDI_ANIMATIONS for parent in Path(name).parents if parent.name}
+    for name in sorted([*folders, *QIDI_ANIMATIONS]):
+        if any(fnmatch.fnmatchcase(name, pattern) for pattern in lacks):
+            continue
+        if name in folders:
+            (access / name).mkdir(parents=True, exist_ok=True)
+            (access / name / "qidi.png").write_bytes(f"QIDI's image in {name}\n".encode())
+        elif not (access / name).exists():
+            (access / name).write_bytes(f"QIDI's animation {name}\n".encode())
 
 
 def build_stock(root: Path, fix: Fixture) -> None:
@@ -538,7 +539,9 @@ def build_tltg_era(root: Path, fix: Fixture) -> None:
     """A release before 26.11.22.3, which named Valve Oil's files tltg: this release installed, then printer_data,
     printer.cfg's include, and the installed state put back under the earlier names, as
     installer/tests/lifecycle/test_earlier_names.py ages a printer, with automatic updates on as releases up to
-    26.11.12.2 turned them on: their update check's units, without a marker, and their enrollment file.
+    26.11.12.2 turned them on: their update check's units, without a marker, and their enrollment file. QIDI's
+    touchscreen app is patched, with still images over its animations, and the records of both are in the ledger
+    (`change_touchscreen_app`).
 
     The rest keeps this release's names. The Klipper modules match the config sections the macros folder holds, which
     the Klipper load the check runs (installer/tests/gcode_flow) takes from this checkout, and Valve Oil's ledger of
@@ -551,6 +554,7 @@ def build_tltg_era(root: Path, fix: Fixture) -> None:
     build_installed(root, fix)
     printer = _printer(root, fix)
     data = printer.printer_data
+    change_touchscreen_app(printer.paths, fix.manifest, printer.env)
     as_earlier_releases_wrote_state(data / fix.manifest.state_file)
     for earlier, current, _ in earlier_names.PRINTER_DATA_MOVES:
         if (data / current).exists() and current != earlier_names.MACROS:

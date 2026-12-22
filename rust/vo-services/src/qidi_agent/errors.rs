@@ -2,7 +2,7 @@
 //!
 //! The app kept a list of QIDI error entries in memory, answered the agent method get_all_error_list with it, and sent
 //! each addition and removal as the agent event ui_assistant_message_update, which QIDI's Moonraker mqtt component
-//! forwarded to QIDI's cloud. Valve Oil patches that duty out of the app, so this does it from what Moonraker shows;
+//! forwarded to QIDI's cloud. The app doesn't run while Valve Oil is installed, so this does it from what Moonraker shows;
 //! Valve Oil keeps the printer off QIDI's cloud, so the events reach only Moonraker's clients.
 //!
 //! Entries are built as the app built them. Each code's definition is QIDI_Client/resource/qidi_client_error/<code>/
@@ -29,8 +29,8 @@
 //! - QDC_300_002_005_001 to 012 and QDC_300_005_005_002: added while multi_color_controller.box_warning_info holds the
 //!   warning's exact text, removed while it doesn't.
 //! - QDC_100_005_005_001, new mainboard or THR firmware: added while a board's reported version doesn't start with the
-//!   version in QIDI's firmware manifest, the comparison of Valve Oil's patched app. The app judged each board as its
-//!   version arrived, so the later one decided; this judges both together.
+//!   version in QIDI's firmware manifest, so Valve Oil's own builds of it count as that version. The app judged each
+//!   board as its version arrived, so the later one decided; this judges both together.
 //!
 //! Codes left out:
 //!
@@ -41,7 +41,7 @@
 //! - QDC_500_005_005_001 and 002, QIDI's AI service's foreign-object and spaghetti reports: Valve Oil keeps that service
 //!   stopped, so nothing reports either.
 //! - QDC_100_005_005_002, 003, and 004: the closed-loop motor and buffer versions reach the app through its own checks,
-//!   and Valve Oil's patch makes the app treat QIDI's online update as offering nothing, so 004 never shows.
+//!   and Valve Oil keeps the printer off QIDI's servers, so 004, QIDI's online update, has nothing to offer.
 //! - QDC_300_005_005_001, new Box firmware: the app compares each Box's version from its own device scan with the
 //!   manifest's targets by Box generation. Valve Oil flashes its own Box images, and a comparison not taken from the app
 //!   would send false notices to QIDI's cloud.

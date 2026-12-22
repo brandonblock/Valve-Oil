@@ -562,7 +562,7 @@ def remove_installable_soc(paths, *, remove_file) -> str | None:
 
     The touchscreen's per-board update installs the SOC package it finds there whenever the folder's manifest names
     another SOC version than the running app's. Between installing the new package and replacing the folder, the new
-    app (not yet patched) would install the old package again. Returns the removed file's name, if any.
+    app would install the old package again. Returns the removed file's name, if any.
     """
     update = update_dir(paths)
     try:

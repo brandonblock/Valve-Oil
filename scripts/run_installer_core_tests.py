@@ -36,7 +36,7 @@ DURATIONS = REPO_ROOT / "build/test-durations.json"
 # A module that took this long last time runs a test at a time where its tests allow.
 SPLIT_SECONDS = 10
 INTERFACE_PORTS_ENV = "VO_SERVICES_TEST_PORTS"
-INTERFACE_FIXED_PORTS = (7125, 7130, 7131, 7132, 7133, 7134, 8080)
+INTERFACE_FIXED_PORTS = (7125, 7130, 7131, 7132, 7133, 7134, 7136, 8080)
 
 
 def test_modules() -> list[str]:

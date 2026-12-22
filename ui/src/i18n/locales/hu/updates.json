@@ -238,7 +238,8 @@
   "uninstall": {
     "title": "Valve Oil eltávolítása",
     "button": "Eltávolítás",
-    "confirm": "Eltávolítod a Valve Oilt? Visszaállnak a QIDI eredeti Fluidd-, Klipper- és Moonraker-fájljai és a kijelző alkalmazása, így a QIDI-frissítések ismét elérhetők lesznek. Eltűnik a Valve Oil felülete, ez az oldal is, és kikapcsol az automatikus frissítés. A fejpanelre (THR), az alaplapra és a Valve Oil firmware-ét futtató USB-s Boxokra visszakerül a QIDI firmware. A gép QIDI firmware-verziója változatlan. A Klipper és a Moonraker többször újraindul. A gép akár tíz percig nem használható. A végéig ne kapcsold ki!",
+    "confirm": "Biztosan eltávolítod a Valve Oilt? Visszaállnak a QIDI eredeti Fluidd-, Klipper- és Moonraker-fájljai és a kijelző alkalmazása, így a QIDI-frissítések ismét elérhetők lesznek. Eltűnik a Valve Oil felülete, ez az oldal is, és kikapcsol az automatikus frissítés. A fejpanelre (THR), az alaplapra és a Valve Oil firmware-ét futtató USB-s Boxokra visszakerül a QIDI firmware. A gép QIDI firmware-verziója változatlan. A Klipper és a Moonraker többször újraindul. A gép akár tíz percig nem használható. A végéig ne kapcsold ki!",
+    "confirm_yes": "Igen, eltávolítás <hint>nyomva tartva</hint>",
     "undo_optimizations": "Rendszeroptimalizálás visszavonása is",
     "undo_optimizations_sub": "Visszaállítja a QIDI lapozási, processzor-, tárhely- és csomagforrás-beállításait és a letiltott szolgáltatásokat. Szükség esetén a gép eltávolítás után újraindul.",
     "running_title": "Valve Oil eltávolítása",

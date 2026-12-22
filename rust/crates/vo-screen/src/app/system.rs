@@ -20,6 +20,7 @@ use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::panel::backlight;
 use crate::panel::touch::Touch;
+use crate::screens::print_flow::HOLD_TO_ACT;
 use crate::screens::settings::{
     self, screen, Act, Ask, Edit, Editing, Local as SettingsView, Pane, TimeZonePage, TimelapsePage,
 };
@@ -1011,7 +1012,7 @@ impl App {
                 tz.clock_error.clear();
                 self.status_call(Call::SetClock, "clock", Some(json!({ "clock": pick })));
             }
-            Act::Brightness | Act::Stay => {}
+            Act::Brightness | Act::Stay | Act::HoldUninstall => {}
             Act::Language(language) => {
                 self.state.system.prefs.language = language;
                 self.send(commands::screen_language(language));
@@ -1316,6 +1317,31 @@ impl App {
                 let (call, route, body) = answer(&ask, undo);
                 self.status_call(call, route, Some(body));
             }
+        }
+    }
+
+    /// A finger went down at `at`: on Yes, Uninstall, the hold starts.
+    pub(super) fn uninstall_press(&mut self, at: (f32, f32)) {
+        if self.pressed == Some(Action::Settings(Act::HoldUninstall)) {
+            let now = Instant::now();
+            self.view.settings.uninstall_hold = Some(settings::UninstallHold { at, since: now, shown: now });
+        }
+    }
+
+    /// Fills Yes, Uninstall while it's held, and uninstalls once it's been held long enough. Anything that has come up
+    /// over the button ends the hold.
+    pub(super) fn uninstall_tick(&mut self, now: Instant) {
+        let Some(hold) = self.view.settings.uninstall_hold.filter(|h| h.due() <= now) else { return };
+        self.dirty = true;
+        let top = self.hits.iter().rev().find(|(r, _)| r.contains(hold.at.0, hold.at.1)).map(|(_, a)| a);
+        if top != Some(&Action::Settings(Act::HoldUninstall)) {
+            self.view.settings.uninstall_hold = None;
+        } else if now < hold.since + HOLD_TO_ACT {
+            self.view.settings.uninstall_hold = Some(settings::UninstallHold { shown: now, ..hold });
+        } else {
+            self.view.settings.uninstall_hold = None;
+            self.pressed = None;
+            self.settings_act(Act::Confirm);
         }
     }
 
@@ -1920,6 +1946,62 @@ mod tests {
         );
         app.settings_act(Act::CloseUsb);
         assert!(app.state.system.updates.usb(crate::data::format::now()).is_none());
+    }
+
+    #[test]
+    fn uninstall_starts_only_once_yes_is_held_long_enough() {
+        use crate::panel::touch::Gesture;
+        let yes = Action::Settings(Act::HoldUninstall);
+        let asked = || {
+            let mut app = app("tests/fixtures/settings-updates-confirm-uninstall.json");
+            app.draw(Instant::now());
+            let (r, _) = app.hits.iter().rev().find(|(_, a)| *a == yes).expect("Yes, Uninstall");
+            let at = (r.center_x(), r.center_y());
+            app.gesture(Gesture::Press(at.0, at.1));
+            (app, at)
+        };
+        let done = |app: &App| app.view.settings.uninstall_hold.unwrap().since + HOLD_TO_ACT;
+        let waiting =
+            |app: &App| app.view.settings.ask == Some(Ask::Uninstall) && !app.state.system.updates.uninstall_pending;
+
+        // A tap, letting go early, and sliding off leave the question open.
+        for ends in [
+            &[Gesture::Tap(0.0, 0.0)][..],
+            &[Gesture::Hold(0.0, 0.0), Gesture::Release],
+            &[Gesture::Drag { from: (0.0, 0.0), to: (0.0, 0.0) }],
+        ] {
+            let (mut app, (x, y)) = asked();
+            let end = done(&app);
+            for g in ends {
+                app.gesture(match g {
+                    Gesture::Tap(..) => Gesture::Tap(x, y),
+                    Gesture::Hold(..) => Gesture::Hold(x, y),
+                    Gesture::Drag { .. } => Gesture::Drag { from: (x, y), to: (x, y - 40.0) },
+                    g => *g,
+                });
+            }
+            app.drag_now(Instant::now());
+            app.uninstall_tick(end);
+            assert!(waiting(&app), "{ends:?}");
+        }
+
+        // Something that came up over the button ends the hold.
+        let (mut app, _) = asked();
+        let end = done(&app);
+        app.hits.push((Rect::new(0.0, 0.0, 800.0, 480.0), Action::Settings(Act::Stay)));
+        app.uninstall_tick(end);
+        assert!(waiting(&app) && app.view.settings.uninstall_hold.is_none());
+
+        // Held: it fills, then uninstalls once, and letting go does nothing more.
+        let (mut app, (x, y)) = asked();
+        let end = done(&app);
+        app.gesture(Gesture::Hold(x, y));
+        app.uninstall_tick(end - Duration::from_millis(100));
+        assert!(waiting(&app) && app.dirty);
+        app.uninstall_tick(end);
+        assert!(app.view.settings.ask.is_none() && app.state.system.updates.uninstall_pending);
+        app.gesture(Gesture::Release);
+        assert!(app.view.settings.ask.is_none() && app.view.settings.uninstall_hold.is_none());
     }
 
     fn app_with_usb_refused() -> App {

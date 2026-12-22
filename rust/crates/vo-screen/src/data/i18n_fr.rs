@@ -653,7 +653,6 @@ pub fn french(source: &str) -> &str {
         "Unhomed axes will move with no limits, so the toolhead can hit the frame and the bed can hit the nozzle. After each move the motors switch off, so every axis needs homing again before printing." => "Les axes sans origine bougeront sans limites, donc la tête peut toucher le cadre et le plateau peut toucher la buse. Après chaque déplacement, les moteurs se coupent, donc il faudra refaire l’origine de tous les axes avant d’imprimer.",
         "Uninstall" => "Désinstaller",
         "Uninstall Valve Oil" => "Désinstaller Valve Oil",
-        "Uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI and this screen, and turns automatic updates off. It also puts QIDI's firmware back on the toolhead board (THR), the mainboard, and the USB Boxes that run Valve Oil's. The QIDI firmware version stays as it is. Klipper and Moonraker restart several times while it runs, so the printer can't be used for up to ten minutes. Keep it powered on until it finishes." => "Désinstaller Valve Oil de cette imprimante ? Tout ce que Valve Oil a changé dans les fichiers QIDI est remis : le Fluidd de QIDI, les fichiers Klipper et Moonraker, et l’appli de l’écran tactile QIDI, qui propose à nouveau les mises à jour QIDI. Valve Oil UI et cet écran sont retirés, et les mises à jour automatiques désactivées. Le firmware QIDI est aussi remis sur la carte de la tête (THR), la carte mère et les Box USB qui ont celui de Valve Oil. La version du firmware QIDI ne change pas. Klipper et Moonraker redémarrent plusieurs fois, donc l’imprimante est inutilisable jusqu’à dix minutes. Laissez-la allumée jusqu’à la fin.",
         "Uninstalling Valve Oil" => "Désinstallation de Valve Oil",
         "Unknown" => "Inconnu",
         "Unknown filament" => "Filament inconnu",
@@ -762,6 +761,7 @@ pub fn french(source: &str) -> &str {
         "Verifying" => "Vérification",
         "Which filament is it? The slot is set to it now, and the tag is written the next time it comes past the reader." => "Quel est ce filament ? L’emplacement est réglé dessus maintenant, et l’étiquette sera écrite au prochain passage devant le lecteur.",
         "Another print started first." => "Une autre impression a démarré avant.",
+        "Are you really sure you want to uninstall Valve Oil from this printer? It puts back everything Valve Oil changed in QIDI's files: QIDI's Fluidd, Klipper and Moonraker files, and QIDI's touchscreen app, which offers QIDI's firmware updates again. It removes Valve Oil UI and this screen, and turns automatic updates off. It also puts QIDI's firmware back on the toolhead board (THR), the mainboard, and the USB Boxes that run Valve Oil's. The QIDI firmware version stays as it is. Klipper and Moonraker restart several times while it runs, so the printer can't be used for up to ten minutes. Keep it powered on until it finishes." => "Voulez-vous vraiment désinstaller Valve Oil de cette imprimante ? Tout ce que Valve Oil a changé dans les fichiers QIDI est remis : le Fluidd de QIDI, les fichiers Klipper et Moonraker, et l’appli de l’écran tactile QIDI, qui propose à nouveau les mises à jour QIDI. Valve Oil UI et cet écran sont retirés, et les mises à jour automatiques désactivées. Le firmware QIDI est aussi remis sur la carte de la tête (THR), la carte mère et les Box USB qui ont celui de Valve Oil. La version du firmware QIDI ne change pas. Klipper et Moonraker redémarrent plusieurs fois, donc l’imprimante est inutilisable jusqu’à dix minutes. Laissez-la allumée jusqu’à la fin.",
         "Cancel schedule" => "Annuler la programmation",
         "Date" => "Date",
         "Every 12 hours" => "Toutes les 12 heures",
@@ -778,6 +778,8 @@ pub fn french(source: &str) -> &str {
         "Scheduled print" => "Impression programmée",
         "The printer was off or Klipper was stopped at that time." => "L’imprimante était éteinte ou Klipper arrêté à ce moment-là.",
         "What's changed" => "Nouveautés",
+        "Yes, Uninstall" => "Oui, désinstaller",
+        "hold" => "maintenir",
         _ => source,
     }
 }

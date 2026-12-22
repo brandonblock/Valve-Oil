@@ -4,12 +4,11 @@
 //!
 //! - `GET /api/library`: the merged view with each filament's origin, Valve Oil's values for an edit, the slots
 //!   holding it, the migration report, and the next free ID.
-//! - `GET /api/qidi.json`: the touchscreen copy's filaments in QIDI's `filament-0.4.json` shape, for Fluidd's pickers:
+//! - `GET /api/qidi.json`: the VO screen's copy's filaments in QIDI's `filament-0.4.json` shape, for Fluidd's pickers:
 //!   those the extruder reaches and those saved slots hold ([`library::offered`]).
 //! - `POST /api/save`, `/api/delete`, `/api/reset`, and `/api/report/dismiss` change it ([`library`]).
 //!
-//! After every change, and at start, it writes the touchscreen copy QIDI's app reads, and restarts the app between
-//! prints ([`follow`]). Each request runs on a thread of its own, and changes are made one at a time.
+//! After every change, and at start, it writes the copy the VO screen reads ([`follow`]). Each request runs on a thread of its own, and changes are made one at a time.
 
 mod follow;
 mod library;
@@ -30,7 +29,7 @@ use library::Refusal;
 
 const LISTEN: &str = "127.0.0.1:7135";
 const DATABASE: &str = "/home/qidi/printer_data/valve_oil/filaments.db";
-/// QIDI's app reads this copy in place of its own `filament-0.4.json`, and the VO screen reads it too.
+/// The copy the VO screen reads, in the format of QIDI's `filament-0.4.json`.
 const COPY: &str = "/home/qidi/printer_data/valve_oil/qidi-filaments.json";
 /// Every ID any release shipped, from the installed package (`installer/filaments/ids.json`).
 const REGISTRY: &str = "/home/qidi/valve-oil/installer/filaments/ids.json";
@@ -91,7 +90,7 @@ pub fn main(args: &[String]) -> u8 {
             };
             following.follower.run(&*following, &printer);
         })
-        .expect("a thread for the touchscreen copy");
+        .expect("a thread for the VO screen's copy");
     let server = match Server::bind(&*vo_common::net::local(LISTEN)) {
         Ok(server) => server,
         Err(error) => {
@@ -194,7 +193,7 @@ impl Service {
         ))
     }
 
-    fn write_copy(&self, connection: &rusqlite::Connection, inputs: &Inputs) -> io::Result<bool> {
+    fn write_copy(&self, connection: &rusqlite::Connection, inputs: &Inputs) -> io::Result<()> {
         let filaments = library::merged(connection).map_err(|refusal| io::Error::other(format!("{refusal:?}")))?;
         follow::write_copy(
             &self.paths.copy,
@@ -232,7 +231,7 @@ impl follow::Library for Service {
     }
 
     /// The copy's write at start, after a failed one, or for new inputs, taken between changes.
-    fn write_copy(&self, inputs: &Inputs) -> io::Result<bool> {
+    fn write_copy(&self, inputs: &Inputs) -> io::Result<()> {
         let _writing = self.writing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let connection =
             library::open(&self.paths.database).map_err(|refusal| io::Error::other(format!("{refusal:?}")))?;

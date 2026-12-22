@@ -1311,6 +1311,8 @@ system_optimizations:
       - xl2tpd
       - bluetooth
       - algo_app.service
+  # Nothing reads this. Earlier releases' updaters load this file after they install this release, and refuse one without
+  # it (scripts/check_release_manifest_loads.py). The archive is gone (touchscreen_files.py).
   qidiclient_static_gifs:
     archive: system/qidiclient-static-gifs.tar.gz
     sha256: 616c11226addbc09c9d4dc83b0e1d359f15e2f4c1d84c1d8bb008f841d616fce
@@ -1344,6 +1346,50 @@ system_optimizations:
       - url: https://files.pythonhosted.org/packages/d4/f0/855cfe0abc7e51a05b13311a017fcc967142067180f24cdcfe7ba047e4f3/uvloop-0.23.0-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
         archive: system/moonraker-speedups/uvloop-0.23.0-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
         sha256: 55d6f4135d914305929fe9e9c44d8b5383a9b3fa1bee3bfcf60ee97e01af07ea
+  # Apprise, which sends notifications (installer/system/vo_notify.py), and what it needs, as wheels for the printers'
+  # Python (3.9, aarch64). The bundle builder downloads and verifies them, and the printer unpacks them the first time
+  # someone sets up a notification. For a new release, resolve `apprise==<version>` as scripts/lock_addon.py does.
+  apprise:
+    wheels:
+      - url: https://files.pythonhosted.org/packages/cf/38/71c1bb9d94f60ea50928383acd8b9d536697b432d290000d5aeb3a7fb661/apprise-2.4.0-py3-none-any.whl
+        archive: system/apprise/apprise-2.4.0-py3-none-any.whl
+        sha256: 99c154c730ec8bec469aeb7b35c110801f74c89947c566cfa285e67cf16655ac
+      - url: https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl
+        archive: system/apprise/certifi-2026.11.20-py3-none-any.whl
+        sha256: 7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
+      - url: https://files.pythonhosted.org/packages/33/58/12085fc9b5de48c4146a837e62f8300a8301f60ad90a60c57f5088127dc3/charset_normalizer-3.5.3-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
+        archive: system/apprise/charset_normalizer-3.5.3-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
+        sha256: 2f2d973d3c79fbd1066d63d1bafb2ade66934c0840ed149f6fac13c3fdf80793
+      - url: https://files.pythonhosted.org/packages/7e/d4/7ebdbd03970677812aac39c869717059dbb71a4cfc033ca6e5221787892c/click-8.1.8-py3-none-any.whl
+        archive: system/apprise/click-8.1.8-py3-none-any.whl
+        sha256: 63c132bbbed01578a06712a2d1f497bb62d9c1c0d329b7903a866228027263b2
+      - url: https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl
+        archive: system/apprise/idna-3.20-py3-none-any.whl
+        sha256: ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c
+      - url: https://files.pythonhosted.org/packages/fa/5e/f8e9a1d23b9c20a551a8a02ea3637b4642e22c2626e3a13a9a29cdea99eb/importlib_metadata-8.7.1-py3-none-any.whl
+        archive: system/apprise/importlib_metadata-8.7.1-py3-none-any.whl
+        sha256: 5a1f80bf1daa489495071efbb095d75a634cf28a8bc299581244063b53176151
+      - url: https://files.pythonhosted.org/packages/70/ae/44c4a6a4cbb496d93c6257954260fe3a6e91b7bed2240e5dad2a717f5111/markdown-3.9-py3-none-any.whl
+        archive: system/apprise/markdown-3.9-py3-none-any.whl
+        sha256: 9f4d91ed810864ea88a6f32c07ba8bee1346c0cc1f6b1f9f6c822f2a9667d280
+      - url: https://files.pythonhosted.org/packages/df/ef/3b8adde1b32a6f540758bff734d3442c621734c83708e5f02b0ba2f43b84/oauthlib-4.0.1-py3-none-any.whl
+        archive: system/apprise/oauthlib-4.0.1-py3-none-any.whl
+        sha256: 498a298876e996301950a5b053d12c31628bb7b895db03666430c69ce182eb61
+      - url: https://files.pythonhosted.org/packages/d0/cd/f0cfc8c74f8a030017a2b9c771b7f47e5dd702c3e28e5b2071374bda2948/pyyaml-6.0.3-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
+        archive: system/apprise/pyyaml-6.0.3-cp39-cp39-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl
+        sha256: 3c5677e12444c15717b902a5798264fa7909e41153cdf9ef7ad571b704a63dd9
+      - url: https://files.pythonhosted.org/packages/3b/5d/63d4ae3b9daea098d5d6f5da83984853c1bbacd5dc826764b249fe119d24/requests_oauthlib-2.0.0-py2.py3-none-any.whl
+        archive: system/apprise/requests_oauthlib-2.0.0-py2.py3-none-any.whl
+        sha256: 7dd8a5c40426b779b0868c404bdef9768deccf22749cde15852df527e6269b36
+      - url: https://files.pythonhosted.org/packages/1e/db/4254e3eabe8020b458f1a747140d32277ec7a271daf1d235b70dc0b4e6e3/requests-2.32.5-py3-none-any.whl
+        archive: system/apprise/requests-2.32.5-py3-none-any.whl
+        sha256: 2462f94637a34fd532264295e186976db0f5d453d1cdd31473c85a6a161affb6
+      - url: https://files.pythonhosted.org/packages/39/08/aaaad47bc4e9dc8c725e68f9d04865dbcb2052843ff09c97b08904852d84/urllib3-2.6.3-py3-none-any.whl
+        archive: system/apprise/urllib3-2.6.3-py3-none-any.whl
+        sha256: bf272323e553dfb2e87d9bfd225ca7b0f467b919d7bbd355436d3fd37cb0acd4
+      - url: https://files.pythonhosted.org/packages/08/8a/0861bec20485572fbddf3dfba2910e38fe249796cb73ecdeb74e07eeb8d3/zipp-3.23.1-py3-none-any.whl
+        archive: system/apprise/zipp-3.23.1-py3-none-any.whl
+        sha256: 0b3596c50a5c700c9cb40ba8d86d9f2cc4807e9bedb06bcdf7fac85633e444dc
   # Compressed swap in RAM for QIDI's kernel, which ships without zram. The modules load only on these exact kernel
   # builds; scripts/build_kernel_modules.py rebuilds them from kernel/ and checks these hashes. The Plus 5's #3 differs
   # from the Max 4's #4 only in its build string and the bytes that string shifts, and the Smart 5's #15 from the

@@ -41,8 +41,8 @@ pub const TEMP_STEP: f64 = 5.0;
 pub const SETTLE_TAPS: Duration = Duration::from_millis(300);
 /// How long a sent value is shown before Klipper reports it, at most.
 pub const SHOW_SENT: Duration = Duration::from_secs(2);
-/// How long Cancel is held to cancel without asking, as VO UI's hold button.
-pub const CANCEL_HOLD: Duration = Duration::from_millis(1200);
+/// How long Cancel is held to cancel without asking, and Yes, Uninstall to uninstall, as VO UI's hold button.
+pub const HOLD_TO_ACT: Duration = Duration::from_millis(1200);
 /// How long a sent Resume or continue keeps its buttons busy at most, waiting for Moonraker's answer.
 pub const BUSY_AT_MOST: Duration = Duration::from_secs(120);
 

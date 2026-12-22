@@ -131,7 +131,7 @@ function HeaterRow({ obj, boxLimit }: { obj: string; boxLimit: number | null }) 
           items={[
             { label: t('control.temps.turn_off'), onSelect: () => send(heaterGcode(obj, 0)), disabled: printing || !ready || target === 0 },
             { label: <span className="code">PID_CALIBRATE</span>, onSelect: () => setCalibrate('pid'), disabled: printing || !ready }, // i18n-ignore: command names
-            mpc && { label: <span className="code">MPC_CALIBRATE</span>, onSelect: () => setCalibrate('mpc'), disabled: printing || !ready || cfg?.control !== 'mpc' }, // i18n-ignore: command names
+            mpc && obj === 'extruder' && { label: <span className="code">MPC_CALIBRATE</span>, onSelect: () => setCalibrate('mpc'), disabled: printing || !ready }, // i18n-ignore: command names
           ]}
         />
       </div>
@@ -146,13 +146,13 @@ function CalibrateDialog({ obj, kind, onClose }: { obj: string; kind: 'pid' | 'm
   const advertised = usePrinter((s) => advertisedMax(s.settings, obj))
   const printing = useJobActive()
   const ready = useKlippyReady()
-  const [target, setTarget] = useState('100')
+  const [target, setTarget] = useState(kind === 'mpc' ? '200' : '100')
   const [breakpoints, setBreakpoints] = useState('')
   const range = targetRange(cfg, advertised)
   const value = Number(target)
   const error = target.trim() === '' || !(value > 0) ? t('control.temps.target_positive') : targetError(value, range)
   const bp = breakpoints.trim() === '' ? null : Number(breakpoints)
-  const bpError = bp != null && !(bp > 0) ? t('control.temps.breakpoints_error') : null
+  const bpError = bp != null && !(Number.isInteger(bp) && bp >= 2 && bp <= 11) ? t('control.temps.breakpoints_error') : null
   const name = heaterName(obj)
   const command = kind === 'pid' ? 'PID_CALIBRATE' : 'MPC_CALIBRATE'
   const run = () => {

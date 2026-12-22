@@ -14,8 +14,8 @@ LEGACY_BUNDLE_ROOT_NAME = "tltg-optimized-macros"
 LEGACY_ARCHIVE_NAME = f"{LEGACY_BUNDLE_ROOT_NAME}.tar.gz"
 # Valve Oil's working files in the printer user's home: a folder each for the update check's downloads
 # (auto-update), a QIDI firmware update's package and logs (firmware-update), the jobs of the status and add-ons
-# services (status, addons), which `vo-services` names itself, and the USB hand-off's
-# bundle copy and update-folder result (usb), which installer/usb/ names itself.
+# services (status, addons), which `vo-services` names itself, the notifications service's Apprise and last-seen print
+# (notify), and the USB hand-off's bundle copy and update-folder result (usb), which installer/usb/ names itself.
 CACHE_DIRECTORY = ".cache/valve-oil"
 # The same folders under their earlier names, which an install removes (auto_update.retire_legacy_bundle).
 LEGACY_CACHE_DIRECTORIES = (".cache/tltg-auto-update", ".cache/tltg-firmware-update", ".cache/tltg-status",

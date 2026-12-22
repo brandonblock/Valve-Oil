@@ -118,7 +118,7 @@
     "turn_off": "Apagar",
     "box_locked": "El filamento cargado en este Box no se puede calentar.",
     "target_positive": "Introduce un objetivo mayor que 0 °C.",
-    "breakpoints_error": "Introduce un número mayor que 0, o déjalo vacío.",
+    "breakpoints_error": "Introduce un número entero de 2 a 11, o déjalo vacío.",
     "calibrate_title": "Calibrar {{kind}}: {{name}}",
     "calibrate": "Calibrar",
     "target_temperature": "Temperatura objetivo (°C)",

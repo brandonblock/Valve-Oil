@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     # Dev bundles share a package version, so the build ID tells open tabs a newer dev build was installed.
     ui_version = manifest.package.version if args.channel == "release" else f"{manifest.package.version}+{args.build_id or 'local'}"
     ui_archive, ui_sha256 = build_valve_oil_ui(manifest, ui_version)
-    speedup_wheels = fetch_moonraker_speedups(manifest)
+    system_wheels = [*fetch_moonraker_speedups(manifest), *fetch_wheels(manifest.system_optimizations.apprise.wheels)]
     addon_files = fetch_addon_files(manifest)
     box_stock_name, box_stock = fetch_box_stock_image(manifest)
 
@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     # After the last change to package.yaml. The printer reads these in place of the YAML they were made from.
     for name in ("installer/package.yaml", "installer/supported_upgrade_sources.yaml"):
         yaml_twin.write(bundle_root / name)
-    for wheel, cached in speedup_wheels:
+    for wheel, cached in system_wheels:
         destination = bundle_root / "installer" / wheel.archive
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(cached, destination)
@@ -384,9 +384,16 @@ def pin_valve_oil_ui(package_yaml: Path, sha256: str) -> None:
 
 
 def fetch_moonraker_speedups(manifest) -> list[tuple[object, Path]]:
-    """Return the pinned Moonraker speedup wheels, downloading each once and verifying it against the manifest."""
+    """Return the pinned Moonraker speedup wheels, checked to go together as the printer checks them."""
+    fetched = fetch_wheels(manifest.system_optimizations.moonraker_speedups.wheels)
+    moonraker_speedups.wheel_files((cached, wheel.sha256) for wheel, cached in fetched)
+    return fetched
+
+
+def fetch_wheels(wheels) -> list[tuple[object, Path]]:
+    """Return pinned wheels, downloading each once and verifying it against the manifest."""
     fetched = []
-    for wheel in manifest.system_optimizations.moonraker_speedups.wheels:
+    for wheel in wheels:
         cached = DOWNLOAD_CACHE / f"{wheel.sha256}-{Path(wheel.archive).name}"
         if not cached.is_file():
             print(f"Downloading {Path(wheel.archive).name} from {wheel.url}", file=sys.stderr)
@@ -399,7 +406,6 @@ def fetch_moonraker_speedups(manifest) -> list[tuple[object, Path]]:
             partial.write_bytes(data)
             partial.replace(cached)
         fetched.append((wheel, cached))
-    moonraker_speedups.wheel_files((cached, wheel.sha256) for wheel, cached in fetched)
     return fetched
 
 

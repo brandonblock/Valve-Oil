@@ -4,6 +4,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import os, logging, math, threading
+from . import control_mpc
 
 
 ######################################################################
@@ -63,8 +64,18 @@ class Heater:
         self.last_pwm_value = 0.
         # Setup control algorithm sub-class
         algos = {'watermark': ControlBangBang, 'pid': ControlPID}
+        self.is_hotend = short_name.startswith('extruder')
+        if self.is_hotend:
+            algos['mpc'] = setup_mpc
         algo = config.getchoice('control', algos)
         self.control = algo(self, config)
+        if self.is_hotend:
+            # Valve Oil: the options of the control that isn't in use stay in
+            # the section, so PID_CALIBRATE and MPC_CALIBRATE can switch
+            control_mpc.read_model(config)
+            self.heater_power = control_mpc.read_heater_power(config)
+            for option in ('pid_Kp', 'pid_Ki', 'pid_Kd'):
+                config.getfloat(option, None)
         # Setup output heater pin
         heater_pin = config.get('heater_pin')
         ppins = self.printer.lookup_object('pins')
@@ -76,6 +87,8 @@ class Heater:
         # Load additional modules
         self.printer.load_object(config, "verify_heater %s" % (short_name,))
         self.printer.load_object(config, "pid_calibrate")
+        if self.is_hotend:
+            self.printer.load_object(config, "mpc_calibrate")
         gcode = self.printer.lookup_object("gcode")
         gcode.register_mux_command("SET_HEATER_TEMPERATURE", "HEATER",
                                    short_name, self.cmd_SET_HEATER_TEMPERATURE,
@@ -150,6 +163,8 @@ class Heater:
         return self.max_power
     def get_smooth_time(self):
         return self.smooth_time
+    def get_soft_start(self):
+        return SoftStart(self)
     def set_temp(self, degrees):
         if degrees and not self.min_temp <= degrees <= self.max_temp:
             raise self.printer.command_error(
@@ -226,6 +241,32 @@ class Heater:
     def set_can_wait(self, value):
         self.can_wait = value
 
+# QIDI: the soft start. The chamber's begins each time its output leaves 0, and
+# an open_5s_limit heater's each time its target does.
+class SoftStart:
+    def __init__(self, heater):
+        self.is_chamber = heater.name == "heater_generic chamber"
+        self.max_output = None
+        if self.is_chamber:
+            self.max_output = heater.get_max_power() * CHAMBER_SOFT_START_POWER
+        elif heater.open_5s_limit:
+            self.max_output = heater.get_max_power() * heater.open_5s_limit_power
+        self.was_on = False
+        self.start_time = None
+    def limit(self, read_time, target_temp, output):
+        if self.max_output is None:
+            return output
+        is_on = (output if self.is_chamber else target_temp) > 0.
+        if not is_on:
+            self.start_time = None
+        elif not self.was_on:
+            self.start_time = read_time
+        self.was_on = is_on
+        if is_on and read_time - self.start_time < SOFT_START_TIME:
+            return min(output, self.max_output)
+        return output
+
+
 ######################################################################
 # Bang-bang control algo
 ######################################################################
@@ -272,27 +313,8 @@ class ControlPID:
         self.prev_temp_time = 0.
         self.prev_temp_deriv = 0.
         self.prev_temp_integ = 0.
-        # QIDI: the soft start. The chamber's begins each time its output
-        # leaves 0, and an open_5s_limit heater's each time its target does.
         self.is_chamber = heater.name == "heater_generic chamber"
-        self.soft_start_power = None
-        if self.is_chamber:
-            self.soft_start_power = CHAMBER_SOFT_START_POWER
-        elif heater.open_5s_limit:
-            self.soft_start_power = heater.open_5s_limit_power
-        self.was_on = False
-        self.start_time = None
-    def _soft_start(self, read_time, target_temp, bounded_co):
-        is_on = (bounded_co if self.is_chamber else target_temp) > 0.
-        if not is_on:
-            self.start_time = None
-        elif not self.was_on:
-            self.start_time = read_time
-        self.was_on = is_on
-        if is_on and read_time - self.start_time < SOFT_START_TIME:
-            return min(bounded_co,
-                       self.heater_max_power * self.soft_start_power)
-        return bounded_co
+        self.soft_start = SoftStart(heater)
     def temperature_update(self, read_time, temp, target_temp):
         heater_bed = self.printer.lookup_object('heater_bed')
         time_diff = read_time - self.prev_temp_time
@@ -312,8 +334,7 @@ class ControlPID:
         # Valve Oil: co comes first in min(), so a NaN gives 0 and not full
         # power
         bounded_co = max(0., min(co, self.heater_max_power))
-        if self.soft_start_power is not None:
-            bounded_co = self._soft_start(read_time, target_temp, bounded_co)
+        bounded_co = self.soft_start.limit(read_time, target_temp, bounded_co)
 
         if self.is_chamber and heater_bed.heater_bed_state != 2 and self.heater.heat_with_heater_bed == 1:
             self.heater.set_pwm(read_time, 0.)
@@ -339,6 +360,18 @@ class ControlPID:
         temp_diff = target_temp - smoothed_temp
         return (abs(temp_diff) > PID_SETTLE_DELTA
                 or abs(self.prev_temp_deriv) > PID_SETTLE_SLOPE)
+
+
+def setup_mpc(heater, config):
+    # Valve Oil: model predictive control, once MPC_CALIBRATE has measured the
+    # hotend. PID runs it when a part of the model is missing.
+    model = control_mpc.read_model(config)
+    if model is not None:
+        return control_mpc.ControlMPC(heater, model, heater.get_soft_start())
+    pconfig = config.get_printer().lookup_object('configfile')
+    pconfig.runtime_warning(
+        "The nozzle runs on PID until MPC_CALIBRATE has measured it")
+    return ControlPID(heater, config)
 
 
 ######################################################################

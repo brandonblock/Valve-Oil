@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .fs_atomic import atomic_write_text
-from .klipper_cfg import AUTOSAVE_HEADER
+from .klipper_cfg import AUTOSAVE_HEADER, OPTION_ABSENT, TargetResolutionError, option_value, set_option_value
 
 # Klipper's own header (klippy/configfile.py); its SAVE_CONFIG writes the block below it exactly so.
 KLIPPER_HEADER = ("\n" + AUTOSAVE_HEADER + "\n#*# DO NOT EDIT THIS BLOCK OR BELOW. The contents are auto-generated.\n"
@@ -33,6 +33,9 @@ PROFILE_SECTIONS = ("bed_mesh", "skew_correction")
 # The X/Y chopper registers vo_chopper_tuning saves to the SAVE_CONFIG block, by driver section and option.
 CHOPPER_SECTION = re.compile(r"tmc\w+\s+stepper_[xy]$", re.IGNORECASE)
 CHOPPER_OPTIONS = frozenset({"driver_tbl", "driver_toff", "driver_hstrt", "driver_hend", "driver_tpfd"})
+# What MPC_CALIBRATE saves to [extruder] besides `control` (klipper/klippy/extras/control_mpc.py).
+MPC_OPTIONS = ("heater_power", "heater_power_drop", "block_heat_capacity", "metal_heat_capacity",
+               "metal_transfer", "sensor_responsiveness", "ambient_transfer", "fan_ambient_transfer")
 SECTION_LINE = re.compile(r"^\[(?P<name>[^\]]+)\]")
 # Klipper's _strip_duplicates: what a body line's comment and option name are.
 COMMENT = re.compile(r"[#;].*$")
@@ -116,6 +119,41 @@ def without_chopper_registers(text: str) -> str:
     vo_chopper_tuning nothing puts the stock registers in place for the sensorless home, so the drivers go back to the
     stock ones they homed on before. The rest of the block stays, and a driver section left empty goes. Text with no
     such registers, or a block Klipper couldn't read, comes back as it is."""
+    def without(name, options):
+        if not CHOPPER_SECTION.match(name):
+            return options
+        return {option: lines for option, lines in options.items() if option not in CHOPPER_OPTIONS}
+    return _edit_block(text, without)
+
+
+def without_mpc(text: str) -> str:
+    """printer.cfg's text with the nozzle back on PID, which uninstall needs: QIDI's Klipper has no MPC, and doesn't
+    start on `control: mpc` or an option it doesn't know. The PID values are still in the section, since MPC_CALIBRATE
+    leaves them. Both the body and the SAVE_CONFIG block are changed, and text without MPC comes back as it is."""
+    try:
+        if option_value(text, "extruder", "control").strip() == "mpc":
+            text = set_option_value(text, "extruder", "control", "pid")
+    except TargetResolutionError:
+        pass  # SAVE_CONFIG commented it out for the block's
+    for option in MPC_OPTIONS:
+        try:
+            text = set_option_value(text, "extruder", option, OPTION_ABSENT)
+        except TargetResolutionError:
+            continue
+
+    def without(name, options):
+        if name != "extruder":
+            return options
+        left = {option: lines for option, lines in options.items() if option not in MPC_OPTIONS}
+        if "control" in left and left["control"][0].split("=", 1)[-1].strip() == "mpc":
+            left["control"] = ["control = pid"]
+        return left
+    return _edit_block(text, without)
+
+
+def _edit_block(text: str, edit) -> str:
+    """The text with each section of its SAVE_CONFIG block as edit(name, options) gives it. A section left empty goes.
+    Text whose block doesn't change, or that Klipper couldn't read, comes back as it is."""
     position = text.find(AUTOSAVE_HEADER)
     if position < 0:
         return text
@@ -123,18 +161,10 @@ def without_chopper_registers(text: str) -> str:
         sections = _sections(_block_contents(text))
     except ValueError:
         return text
-    kept: dict[str, dict[str, list[str]]] = {}
-    changed = False
-    for name, options in sections.items():
-        if CHOPPER_SECTION.match(name):
-            left = {option: lines for option, lines in options.items() if option not in CHOPPER_OPTIONS}
-            changed = changed or len(left) != len(options)
-            if not left:
-                continue
-            options = left
-        kept[name] = options
-    if not changed:
+    kept = {name: edit(name, options) for name, options in sections.items()}
+    if kept == sections:
         return text
+    kept = {name: options for name, options in kept.items() if options or not sections[name]}
     body = text[:position]
     newline = "\r\n" if "\r\n" in body else "\n"
     body = body.rstrip()

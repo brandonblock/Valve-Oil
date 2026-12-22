@@ -79,6 +79,10 @@
       "label": "タイムラプス",
       "sub": "カメラ、パーキング、レンダリング"
     },
+    "notifications": {
+      "label": "通知",
+      "sub": "印刷に関するメッセージ"
+    },
     "addons": {
       "label": "アドオン",
       "sub": "リモートアクセスとネットワーク"
@@ -299,6 +303,39 @@
     "updates": "Valve Oil のアップデート",
     "github": "GitHub の Valve Oil",
     "open_fluidd": "Fluidd を開く"
+  },
+  "notifications": {
+    "title": "通知",
+    "add": "サービスを追加",
+    "empty": "ntfy、Discord、Telegram などのサービスを追加すると、印刷に関するメッセージが届きます。",
+    "choose": "サービスを選択",
+    "change": "変更",
+    "guide": "設定方法",
+    "by_link": "リンク",
+    "by_details": "詳細",
+    "link_from": "{{service}} のリンク",
+    "apprise_address": "Apprise アドレス",
+    "optional": "任意",
+    "encrypted": "暗号化接続",
+    "events": "通知するタイミング",
+    "photo": "カメラの写真を送信",
+    "test": "テストを送信",
+    "test_sent": "{{name}} にテストを送信しました",
+    "last_failed": "前回のメッセージは送信できませんでした。{{error}}",
+    "remove_confirm": "{{service}} にはこのプリンターからのメッセージが届かなくなります。",
+    "fields_missing": "未入力: {{fields}}",
+    "fields_apart": "これらの項目は一緒に使えません。使わない項目を消してください。",
+    "address_missing": "アドレスを入力してください。",
+    "name_missing": "名前を入力してください。",
+    "no_answer": "プリンターの通知サービスが応答しませんでした。",
+    "event": {
+      "attention": "印刷に対応が必要なとき",
+      "finished": "印刷が完了したとき",
+      "failed": "印刷が失敗したとき、または Klipper が停止したとき",
+      "started": "印刷を開始したとき",
+      "cancelled": "印刷がキャンセルされたとき",
+      "resumed": "印刷を再開したとき"
+    }
   },
   "addons": {
     "title": "アドオン",

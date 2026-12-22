@@ -36,6 +36,7 @@ from .models import (
     SourcePatchSpec,
     SourcePatchVariantSpec,
     StateSpec,
+    SystemAppriseSpec,
     SystemAptSourcesSpec,
     SystemDnsSpec,
     SystemFluiddBuildSpec,
@@ -43,7 +44,6 @@ from .models import (
     SystemFluiddBundleSpec,
     SystemFluiddFilamentConfigSpec,
     SystemOptimizationsSpec,
-    SystemQidiClientStaticGifsSpec,
     SystemMoonrakerMetadata3mfSpec,
     SystemMoonrakerSpeedupsSpec,
     SystemRockchipRootSyncSpec,
@@ -769,6 +769,22 @@ def _addon_artifact(item: Any, key: str) -> SystemWheelSpec:
     )
 
 
+def _system_wheels(system_raw: dict[str, Any], key: str) -> tuple[SystemWheelSpec, ...]:
+    """The pinned wheels of one system_optimizations entry, which the bundle carries under installer/system/."""
+    wheels = _require_mapping(system_raw, key).get("wheels")
+    if not isinstance(wheels, list) or not wheels:
+        raise ManifestValidationError(f"Expected non-empty list at {key}.wheels.")
+    return tuple(
+        SystemWheelSpec(
+            url=_validate_https_url(_require_str(item, "url")),
+            archive=_validate_relative_path(_require_str(item, "archive"), allowed_roots=("system",)),
+            sha256=_require_sha256(item, "sha256"),
+        )
+        for item in wheels
+        if _ensure_mapping_entry(item, f"{key}.wheels")
+    )
+
+
 def _parse_system_optimizations(raw: dict[str, Any]) -> SystemOptimizationsSpec | None:
     system_raw = raw.get("system_optimizations")
     if system_raw is None:
@@ -779,16 +795,11 @@ def _parse_system_optimizations(raw: dict[str, Any]) -> SystemOptimizationsSpec 
     dns_raw = _require_mapping(system_raw, "dns")
     apt_raw = _require_mapping(system_raw, "apt_sources")
     services_raw = _require_mapping(system_raw, "services")
-    gifs_raw = _require_mapping(system_raw, "qidiclient_static_gifs")
     moonraker_metadata_raw = _require_mapping(system_raw, "moonraker_metadata_3mf")
     moonraker_file_manager_raw = _require_mapping(system_raw, "moonraker_file_manager")
     fluidd_box_raw = _require_mapping(system_raw, "fluidd_box_filament_ids")
     fluidd_build_raw = _require_mapping(system_raw, "fluidd_build")
     valve_oil_ui_raw = _require_mapping(system_raw, "valve_oil_ui")
-    speedups_raw = _require_mapping(system_raw, "moonraker_speedups")
-    wheels_raw = speedups_raw.get("wheels")
-    if not isinstance(wheels_raw, list) or not wheels_raw:
-        raise ManifestValidationError("Expected non-empty list at moonraker_speedups.wheels.")
     zram_raw = _require_mapping(system_raw, "zram_swap")
     klipper_box_raw = _require_mapping(system_raw, "klipper_box_config")
     klipper_print_stats_raw = _require_mapping(system_raw, "klipper_print_stats_manager")
@@ -813,14 +824,6 @@ def _parse_system_optimizations(raw: dict[str, Any]) -> SystemOptimizationsSpec 
         services=SystemServicesSpec(
             disable=_require_unique_str_list(services_raw, "disable"),
         ),
-        qidiclient_static_gifs=SystemQidiClientStaticGifsSpec(
-            archive=_validate_relative_path(
-                _require_str(gifs_raw, "archive"), allowed_roots=("system",)
-            ),
-            sha256=_require_sha256(gifs_raw, "sha256"),
-            destination=_validate_absolute_path(_require_str(gifs_raw, "destination")),
-            restart_service=_require_str(gifs_raw, "restart_service"),
-        ),
         moonraker_metadata_3mf=SystemMoonrakerMetadata3mfSpec(
             file=_validate_absolute_path(_require_str(moonraker_metadata_raw, "file")),
             restart_service=_require_str(moonraker_metadata_raw, "restart_service"),
@@ -844,17 +847,8 @@ def _parse_system_optimizations(raw: dict[str, Any]) -> SystemOptimizationsSpec 
             archive=_validate_relative_path(_require_str(valve_oil_ui_raw, "archive"), allowed_roots=("system",)),
             sha256=_require_sha256(valve_oil_ui_raw, "sha256") if "sha256" in valve_oil_ui_raw else None,
         ),
-        moonraker_speedups=SystemMoonrakerSpeedupsSpec(
-            wheels=tuple(
-                SystemWheelSpec(
-                    url=_validate_https_url(_require_str(item, "url")),
-                    archive=_validate_relative_path(_require_str(item, "archive"), allowed_roots=("system",)),
-                    sha256=_require_sha256(item, "sha256"),
-                )
-                for item in wheels_raw
-                if _ensure_mapping_entry(item, "moonraker_speedups.wheels")
-            ),
-        ),
+        moonraker_speedups=SystemMoonrakerSpeedupsSpec(wheels=_system_wheels(system_raw, "moonraker_speedups")),
+        apprise=SystemAppriseSpec(wheels=_system_wheels(system_raw, "apprise")),
         zram_swap=_parse_zram_swap(zram_raw),
         klipper_box_config=SystemMoonrakerMetadata3mfSpec(
             file=_validate_absolute_path(_require_str(klipper_box_raw, "file")),

@@ -1,11 +1,11 @@
 # vo:box-monitor
 """Valve Oil's Box monitor: writes box.cfg for the USB QIDI Boxes connected, and restarts Klipper for them when idle.
 It also keeps MCU_ID.cfg naming the mainboard and removes SAVE_CONFIG's printer-*.cfg backups, as QIDI's app did at
-its start and when the mainboard connected, as Valve Oil's patch has taken those duties from the app.
+its start and when the mainboard connected.
 
 Installed by Valve Oil as /usr/local/lib/vo_box_monitor.py and run by vo-box-monitor.service, which a udev rule
-starts when a USB Box connects or disconnects, and which also runs once at boot. Valve Oil's patch of QIDI's touchscreen
-app stops the app from writing box.cfg (installer/runtime/qidiclient_firmware_popup.py).
+starts when a USB Box connects or disconnects, and which also runs once at boot. QIDI's touchscreen app, which writes
+box.cfg too, doesn't run while Valve Oil is installed.
 
 Once the Boxes found have stayed the same for SETTLE_SECONDS, which outlasts a Box board reset, the monitor writes
 box.cfg in the layout QIDI's app writes, only when the file would change, and restarts Klipper only while no print runs

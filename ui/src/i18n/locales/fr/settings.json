@@ -79,6 +79,10 @@
       "label": "Timelapse",
       "sub": "Caméra, rangement de la tête, rendu"
     },
+    "notifications": {
+      "label": "Notifications",
+      "sub": "Messages sur les impressions"
+    },
     "addons": {
       "label": "Modules complémentaires",
       "sub": "Accès à distance et réseau"
@@ -299,6 +303,39 @@
     "updates": "Mises à jour de Valve Oil",
     "github": "Valve Oil sur GitHub",
     "open_fluidd": "Ouvrir Fluidd"
+  },
+  "notifications": {
+    "title": "Notifications",
+    "add": "Ajouter un service",
+    "empty": "Ajoutez un service, comme ntfy, Discord ou Telegram, pour recevoir des messages sur vos impressions.",
+    "choose": "Choisir un service",
+    "change": "Changer",
+    "guide": "Comment le configurer",
+    "by_link": "Lien",
+    "by_details": "Détails",
+    "link_from": "Lien de {{service}}",
+    "apprise_address": "Adresse Apprise",
+    "optional": "Facultatif",
+    "encrypted": "Connexion chiffrée",
+    "events": "M’avertir quand",
+    "photo": "Envoyer une photo de la caméra",
+    "test": "Envoyer un test",
+    "test_sent": "Test envoyé à {{name}}",
+    "last_failed": "Le dernier message a échoué. {{error}}",
+    "remove_confirm": "{{service}} ne recevra plus de messages de cette imprimante.",
+    "fields_missing": "Il manque : {{fields}}",
+    "fields_apart": "Ces champs ne vont pas ensemble. Effacez ceux que vous n’utilisez pas.",
+    "address_missing": "Saisissez l’adresse.",
+    "name_missing": "Saisissez un nom.",
+    "no_answer": "Le service de notifications de l’imprimante n’a pas répondu.",
+    "event": {
+      "attention": "L’impression a besoin de vous",
+      "finished": "L’impression est terminée",
+      "failed": "L’impression a échoué ou Klipper s’est arrêté",
+      "started": "L’impression a commencé",
+      "cancelled": "L’impression a été annulée",
+      "resumed": "L’impression a repris"
+    }
   },
   "addons": {
     "title": "Modules complémentaires",
