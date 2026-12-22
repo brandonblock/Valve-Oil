@@ -2,7 +2,7 @@
 
 ## Reading on
 
-A Snapmaker U1 spool carries a MIFARE Classic 1K tag. Each sector's key A is HKDF-SHA256 (RFC 5869) of the tag's UID, with the salt `Snapmaker_qwertyuiop[,.;]` and the info `key_a_<sector>`, as the U1's firmware derives it. Its read is the last MIFARE attempt in the read tree, after QIDI's, Creality's, and Bambu Lab's keys, so only a tag none of them open pays for it: two refused logins at sector 0 before the one that opens. It reads blocks 1, 4, and 5 of sectors 0 and 1, through the block read Bambu Lab's tags use, which now takes the keys and blocks it reads. The write's tag check names it as Snapmaker's and never writes it, and tag reports read its sectors with the key and decode it.
+A Snapmaker U1 spool carries a MIFARE Classic 1K tag. Each sector's key A is HKDF-SHA256 (RFC 5869) of the tag's first four UID bytes, with the salt `Snapmaker_qwertyuiop[,.;]` and the info `key_a_<sector>`, as the U1's firmware derives it. Its read is the last MIFARE attempt in the read tree, after QIDI's, Creality's, and Bambu Lab's keys, so only a tag none of them open pays for it: seven refused logins before the one that opens, two of QIDI's, two of Creality's with its key as key A and as key B, and three of Bambu Lab's at sector 0, its key twice and the default key. It reads blocks 1, 4, and 5 of sectors 0 and 1, through the block read Bambu Lab's tags use, which now takes the keys and blocks it reads. The write's tag check names it as Snapmaker's and never writes it, and tag reports read its sectors with the key and decode it.
 
 ## Decoding
 
