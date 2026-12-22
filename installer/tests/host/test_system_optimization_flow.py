@@ -33,6 +33,8 @@ from installer.runtime import remote_screen
 from installer.runtime import adb_usb_only
 from installer.runtime import cpu_governor
 from installer.runtime import cpu_tuning
+from installer.runtime import ethernet_mac
+from installer.runtime import mainboard_id
 from installer.runtime import box_config as box_monitor
 from installer.runtime import qidi_agent
 from installer.runtime import klipper_chelper, klipper_tree, qidiclient_firmware_popup
@@ -262,6 +264,8 @@ class SystemOptimizationFlowTests(unittest.TestCase):
                 "crowsnest.service",
                 cpu_tuning.TUNING_UNIT,
                 cpu_tuning.IRQBALANCE_UNIT,
+                ethernet_mac.UNIT,
+                mainboard_id.UNIT,
                 cpu_governor.SERVICE,
                 "klipper.service via Moonraker",
             ]
