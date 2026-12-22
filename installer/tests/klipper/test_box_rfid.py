@@ -215,8 +215,9 @@ class Spi:
 class BoxRfid:
     """QIDI's box_rfid as the module sees it, with its slot read (box_rfid.so, harness 2026-12-03): start_rfid_read
     saves the slot's box_stepper and the start time and polls through _schedule_rfid_read, looked up on the instance,
-    every 0.3 s for up to 30 s. Two identical blocks in a row set had_get_value, save the slot's filament through
-    box_extras.save_variable, and clear read_rfid_timer; running out clears it with had_get_value still False."""
+    every 0.3 s for up to 30 s. Two identical blocks set had_get_value, save the slot's filament through
+    box_extras.save_variable, and clear read_rfid_timer; running out clears it with had_get_value still False. A poll
+    that finds no tag keeps the block before it (harness 2026-12-22, all four printers)."""
 
     def __init__(self, mcu):
         self.oid, self.mcu, self.spi, self.read_rfid_timer = 21, mcu, Spi(), None
@@ -234,7 +235,8 @@ class BoxRfid:
             self.had_get_value, self.read_rfid_timer = True, None
             self.saved.append((self.stepper.stepper_name, message["data"]))
             return Reactor.NEVER
-        self.temp_message_1 = message
+        if message["status"] == 1:
+            self.temp_message_1 = message
         if eventtime - self.rfid_read_start_time >= 30:
             self.read_rfid_timer = None
             return Reactor.NEVER
@@ -669,6 +671,27 @@ class BoxRfidTests(unittest.TestCase):
         self.read_slot()
         self.assertEqual(self.rfid.saved[-1], ("slot7", QIDI_SPOOL["block4"]))
         self.assertEqual(self.printer.events[-1], (box_rfid.SLOT_READ_EVENT, 7, None, None, None))
+
+    def test_a_tag_missed_between_qidis_two_reads_still_names_the_slots_tag(self):
+        """On a Max 4 (2026-12-22) QIDI took 1A's tag on every read, but its UID never reached Spoolman. The spool
+        turns during the read, so polls between QIDI's two reads can find no tag, or lose it partway, and QIDI keeps
+        the first read through them. Two tags on either side of a missed poll still name none."""
+        first = Tag("classic", **QIDI_SPOOL)
+        second = Tag("classic", uid=bytes.fromhex("0badcafe"), **QIDI_SPOOL)
+        for polls, named in (((first, None, first), first), ((first, None, None, None, first), first),
+                             ((first, None, second), None)):
+            with self.subTest(polls=len(polls), named=named is not None):
+                module = self.module()
+                reader = module.readers["card_reader_4"]
+                send, tags = reader.send, iter(polls)
+
+                def turning(data):
+                    self.reader.tag = next(tags)
+                    return send(data)
+                reader.send = turning
+                self.read_slot()
+                self.assertEqual(self.rfid.saved[-1], ("slot7", QIDI_SPOOL["block4"]))
+                self.assertEqual(self.printer.events[-1][3], named and named.uid.hex().upper())
 
     def test_a_blank_tag_that_comes_past_in_a_slot_read_asks_for_the_spools_filament(self):
         """A spool whose tag is blank read as no tag, and the slot kept what it had. A blank tag that came past the
