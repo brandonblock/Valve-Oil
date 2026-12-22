@@ -127,48 +127,6 @@ Rescue SHALL transfer only with a backup whose bootloader and application are ad
 - **THEN** no service is stopped and no transfer is attempted
 - **AND** a pending record left while the board still runs its application is cleared and its recorded services are started again
 
-### Requirement: Firmware generation is bound to a known release
-The generator SHALL accept only the supported vendor archive and THR image, preserve the input, reject existing output destinations, and emit separately identified artifacts with checksums and provenance. Unknown, modified, or already-patched inputs MUST fail without producing a firmware package.
-
-#### Scenario: Known release produces traceable artifacts
-- **WHEN** the operator supplies the recognized vendor archive and a new output destination
-- **THEN** generation produces a patched firmware ZIP, standalone THR image, checksums, and a provenance report identifying the input and output hashes
-- **AND** the original archive remains unchanged
-
-#### Scenario: Unsafe input or destination is rejected
-- **WHEN** the input is unrecognized, modified, already patched, or the destination already exists
-- **THEN** generation fails without overwriting existing data or emitting a firmware package
-
-### Requirement: THR changes are limited to the FIFO correction, CS1237 fixes, and its version
-The generated THR SHALL request another task when the LIS2DW FIFO holds samples and rearm polling when it is empty. It SHALL end each wait for the CS1237 load cell after 150 ms and run the load-cell homing trigger with interrupts masked. Its dictionary SHALL differ from stock only in the version and the `CS1237 timeout` string. The package MUST keep every other payload, the firmware manifest, and internal filenames. Generation MUST NOT flash hardware.
-
-#### Scenario: FIFO handling changes without replacing vendor components
-- **WHEN** a recognized package is patched and verified
-- **THEN** the THR differs only at the approved instruction edits, the helpers they call, and its data dictionary, and handles empty and nonempty FIFO states correctly
-- **AND** sample reporting and overflow accounting remain intact
-- **AND** the dictionary the THR serves through `identify` is identical to stock apart from the version and the `CS1237 timeout` string
-- **AND** all other archive members are byte-identical to the input
-
-#### Scenario: Load cell stops answering
-- **WHEN** the CS1237 doesn't signal a reading during a load-cell command
-- **THEN** the THR shuts down with `CS1237 timeout` 150 ms after the wait began, and Klipper reports it, instead of the THR being reset by its watchdog
-- **AND** while the CS1237 answers within the limit, every load-cell command behaves exactly as stock
-
-#### Scenario: Load cell triggers a homing move
-- **WHEN** the load cell triggers during homing or probing
-- **THEN** the THR runs the trigger and its stop callbacks with interrupts masked, as QIDI's `02.02.01.09` does, unmasks them after, and records the same trigger reason and state as stock
-
-### Requirement: Each THR image has its own patch manifest
-The THR fix SHALL be generated from one of QIDI's THR images with that image's own patch manifest: `02.02.01.08` for the Max 4, Plus 5, and Q2, versioned `02.02.01.08-valve-oil.2`, or `02.02.01.09` for the Smart 5, versioned `02.02.01.09-valve-oil.2`.
-
-#### Scenario: Smart 5 THR image
-- **WHEN** QIDI's Smart 5 `02.02.01.09` THR image is patched with the Smart 5 manifest
-- **THEN** the result reports `02.02.01.09-valve-oil.2` and differs from QIDI's image only in the FIFO correction, the CS1237 wait limit, and the version
-
-#### Scenario: Q2 THR image
-- **WHEN** a Q2 on firmware `01.01.03.04`, whose package carries the same `02.02.01.08` THR image as the Max 4's, has its THR brought to its pinned image
-- **THEN** the pinned image is the `02.02.01.08-valve-oil.2` build from `max4-thr-valve-oil-v2.json`
-
 ### Requirement: Box changes are limited to the shutdown fix, RFID commands, reader wait bound, tag read status, and auto-feed fixes
 The Box image SHALL be generated only from the pinned stock `02.03.01.21` application. It SHALL differ from it only in the shutdown fix, the RFID commands, the reader wait bound, the tag read status, the auto-feed fixes, the handler bodies and command-table entries that hold their code, and its data dictionary. The bundle MUST NOT contain a QIDI Box image; the installer generates the patched image on the printer.
 
@@ -244,8 +202,8 @@ The THR transfer SHALL require supported firmware, idle ready state with zero he
 #### Scenario: Known stock or patched application is detected
 - **WHEN** safe preconditions hold and readback matches an admitted image
 - **THEN** stock firmware receives only the THR image pinned for the target firmware with retained recovery files
-- **AND** an already-patched board is verified without another erase or transfer
-- **AND** a board with an earlier build listed in the manifest receives the pinned patch of QIDI's stock THR image from the THR firmware backups or the printer's update folder, with that stock image as the transfer's recovery backup, and without one no erase or transfer occurs
+- **AND** a board already on it is verified without another erase or transfer
+- **AND** a board with an earlier image of this project's receives it with QIDI's stock THR image as the transfer's recovery backup, and without one no erase or transfer occurs
 - **AND** only previously active services are restored and printer readiness is checked
 
 #### Scenario: Klipper is still restarting
@@ -263,7 +221,7 @@ The THR transfer SHALL require supported firmware, idle ready state with zero he
 
 #### Scenario: Interrupted transfer falls back to stock firmware
 - **WHEN** a recovery-mode transfer reports that the stock fallback image was programmed
-- **THEN** the installer verifies complete readback against the stock application, restores previous service states without a firmware blocker, keeps input shaper calibration, and reports that this project's THR firmware was not applied
+- **THEN** the installer verifies complete readback against the stock application, restores previous service states without a firmware blocker, and reports that this project's THR firmware was not applied
 
 #### Scenario: Admission fails or firmware work is interrupted
 - **WHEN** firmware admission fails or firmware work does not reach verified readback
@@ -274,7 +232,7 @@ The THR transfer SHALL require supported firmware, idle ready state with zero he
 #### Scenario: A transfer that doesn't reach verified readback is rescued
 - **WHEN** the transfer fails or its readback doesn't verify
 - **THEN** the installer runs the THR tool's rescue of the record before anything else
-- **AND** a rescue that verifies the pinned image counts as flashed, and one that verifies another admitted image counts as not applied; either restores previous service states and removes the record
+- **AND** a rescue that verifies the pinned image counts as flashed, and one that verifies another admitted image counts as not applied; either restores previous service states and removes the record once Klipper has connected to the THR
 
 #### Scenario: A flash the installer didn't finish is finished later
 - **WHEN** the record remains because the installer was stopped, the printer restarted or lost power, or a rescue couldn't finish
@@ -388,7 +346,7 @@ The tool SHALL refuse serial access unless the operator confirms the printer is 
 - **THEN** the tool fails before opening the UART
 
 ### Requirement: Erasing transfers require known images and recovery artifacts
-The tool SHALL accept only supported stock or patched THR images and a bootloader identity whose transfer behavior has been validated. An erasing transfer MUST require explicit write confirmation and validated application/bootloader backups, and MUST use the transfer behavior validated for the bootloader identified by readback. Unknown inputs MUST fail before serial access.
+The tool SHALL write only the pinned THR image and QIDI's stock one and a bootloader identity whose transfer behavior has been validated. An erasing transfer MUST require explicit write confirmation and validated application/bootloader backups, and MUST use the transfer behavior validated for the bootloader identified by readback. Unknown inputs MUST fail before serial access.
 
 #### Scenario: Confirmed known-image transfer
 - **WHEN** an operator supplies a supported image, valid backups, explicit write confirmation, and readback identifies an admitted bootloader that returns its expected reply
@@ -461,14 +419,14 @@ A recovery-mode transfer SHALL keep a journal of the image being written, the da
 - **THEN** a running application is read back as it is, and otherwise the rescue waits out any session and tries a new one, except on a bootloader that halts after a quiet session
 
 ### Requirement: A rescue sends start only into a session that must be new
-A rescue MUST NOT send start to a bootloader unless no session from the interrupted transfer can still be open, and either the bootloader's startup window, if it is in one, must still be open or the transfer's journal shows the application erased and not yet whole again.
+A rescue MUST NOT send start to a bootloader unless no session from the interrupted transfer can still be open, and either the bootloader's startup window, if it is in one, must still be open or the transfer's journal shows the application erased and not yet whole again. A rescue that writes QIDI's image over a whole one instead needs the bootloader's own proof that it stays.
 
 #### Scenario: A bootloader answers after a restart of unknown time
 - **WHEN** a bootloader answers a rescue with no journal from this boot
 - **THEN** a bootloader that waits after a quiet session gets start only while time since boot shows its startup window must still be open, or after any window must have ended, and any other bootloader is left to jump, unless the journal shows the application erased and not yet whole again, when any build that answered gets start
 
 ### Requirement: thr-firmware.sh puts QIDI's THR firmware back
-The installer bundle SHALL provide `thr-firmware.sh` with a read-only `status`, and `install` and `restore` actions that write only after the operator types `FLASH`, never inside an automatic update. `restore` SHALL write QIDI's stock THR image, from the THR firmware backups or `~/update`, with the same recovery, rescue record, and readback verification as an install, including on a printer Valve Oil was uninstalled from. `restore` SHALL also run with Klipper stopped in error or shutdown.
+The installer bundle SHALL provide `thr-firmware.sh` with a read-only `status`, and `install` and `restore` actions that write only after the operator types `FLASH`, never inside an automatic update. `restore` SHALL write QIDI's stock THR image, from the THR firmware backups or `~/update`, or rebuilt from the patched image the THR holds, with the same recovery, rescue record, and readback verification as an install, including on a printer Valve Oil was uninstalled from.
 
 #### Scenario: Restore after an uninstall
 - **WHEN** the operator runs `thr-firmware.sh restore` on a printer whose THR runs Valve Oil's firmware and confirms with `FLASH`
@@ -476,8 +434,8 @@ The installer bundle SHALL provide `thr-firmware.sh` with a read-only `status`, 
 - **AND** where Valve Oil isn't installed, its boot rescue unit, generator, and catch are removed
 
 #### Scenario: No copy of QIDI's image
-- **WHEN** neither the THR firmware backups nor `~/update` hold QIDI's stock THR image
-- **THEN** `restore` stops before stopping a service or writing to the THR
+- **WHEN** neither the THR firmware backups nor `~/update` hold QIDI's stock THR image, and it can't be rebuilt from the THR's
+- **THEN** `restore` stops before writing to the THR, says which image it needs, and starts the services that were running
 
 #### Scenario: A restore that didn't finish
 - **WHEN** a restore is interrupted after the THR was erased
@@ -492,3 +450,135 @@ The installer bundle SHALL provide `thr-firmware.sh` with a read-only `status`, 
 #### Scenario: Restore while Klipper is stopped and the THR doesn't answer
 - **WHEN** the THR answers no read during a restore that went ahead with Klipper stopped
 - **THEN** nothing is written to the THR, the services that were running start again, and the restore says the THR firmware was not changed
+
+### Requirement: The open THR image is reproducible from source
+The open THR firmware SHALL be built from a pinned upstream Klipper commit, the patch and sources in this repository, and pinned build packages, and the same sources SHALL give the same bytes. One image SHALL serve every supported printer. It SHALL be linked at the address QIDI's THR bootloader starts and fit the flash and RAM that QIDI's own image uses. The release bundle SHALL carry the image with its sources, and the installer SHALL write it only when its SHA-256 is the pinned one.
+
+#### Scenario: Built twice
+- **WHEN** the image is built twice from the same sources
+- **THEN** both images are identical and match the recorded checksum
+
+#### Scenario: Version
+- **WHEN** a THR running the open firmware reports its version
+- **THEN** it reports the open image's own version, the same on every printer
+
+### Requirement: The open THR image works with the installed Klipper
+The open THR firmware SHALL answer every command that Valve Oil's Klipper, QIDI's Klipper, and QIDI's compiled modules send the THR for each supported printer's configuration, in the formats QIDI's image uses, so that changing between the images, or uninstalling Valve Oil, needs no matching change on the printer's computer. It SHALL reset into QIDI's bootloader on the same command as QIDI's image.
+
+#### Scenario: Klipper connects
+- **WHEN** Valve Oil's or QIDI's Klipper connects to a THR running the open firmware with a supported printer's stock configuration
+- **THEN** every command that configuration needs exists, and the load cell's configuration, zero, and readings have the same meaning as with QIDI's image
+
+#### Scenario: Going back
+- **WHEN** a transfer tool asks the running open firmware to reset
+- **THEN** the board restarts into QIDI's bootloader, which is unchanged
+
+### Requirement: Z homing stops when the load cell stops measuring
+While the load cell is armed for homing, the open THR firmware SHALL stop the move with the host's error reason when it has had no usable reading for 10 ms, when a reading is at the chip's limit, when the chip didn't keep the configuration it was sent, or when no zero was taken. A reading that was not taken cleanly SHALL be dropped rather than compared.
+
+#### Scenario: Load cell dies during homing
+- **WHEN** the load cell stops answering while the nozzle moves toward the bed
+- **THEN** the move stops within 15 ms and Klipper reports a load cell error instead of a homed axis
+
+#### Scenario: One spoiled reading
+- **WHEN** one reading is garbled while the nozzle is clear of the bed
+- **THEN** homing goes on
+
+### Requirement: The open THR firmware uses only whole load cell readings
+The open THR firmware SHALL use a load cell reading, for a single reading, the zero, or homing, only when it saw the chip finish that reading just before the read began and the read ended before the chip's next update. It SHALL throw away any other and wait for the next.
+
+#### Scenario: A reading asked for at rest
+- **WHEN** Klipper asks for one reading at any moment while nothing else reads the load cell
+- **THEN** the reply is a whole reading, never parts of two
+
+#### Scenario: Homing starts
+- **WHEN** homing starts at any moment with nothing on the nozzle
+- **THEN** no spoiled reading ends it
+
+### Requirement: Open THR firmware waits for the load cell have a limit
+The open THR firmware SHALL shut down with `CS1237 timeout` when a load cell command has waited 150 ms without a usable reply from the chip, and SHALL go on answering Klipper and feeding its watchdog meanwhile.
+
+#### Scenario: No load cell
+- **WHEN** Klipper configures a load cell that never answers
+- **THEN** Klipper reports `CS1237 timeout`, and the THR stays connected
+
+### Requirement: The open THR image reports late events and carries on
+The open THR firmware SHALL run an event that is already late, and SHALL report it instead of shutting down. It SHALL send at most one such report a second, each with the number of late events since the last and the worst lateness among them. The limits that turn a heater off or stop a homing move when Klipper's updates stop SHALL stay as upstream has them. Valve Oil's Klipper configuration SHALL show each report in the console.
+
+#### Scenario: One late event
+- **WHEN** one event reaches the THR after it was due
+- **THEN** the event runs, the THR stays connected, and the console says once how many events ran late and by how much
+
+#### Scenario: A burst of late steps
+- **WHEN** late steps keep arriving for several seconds
+- **THEN** no step is lost, and the THR reports at most once a second with the count and the worst lateness
+
+#### Scenario: Heater updates stop
+- **WHEN** Klipper stops sending updates for a heater that is on
+- **THEN** the THR turns the heater off at its time limit and shuts down
+
+### Requirement: A THR that doesn't answer with its new image gets QIDI's image back
+From before its first erase until Klipper has connected to the THR on its new image, a THR flash SHALL stay on record for the next start of the printer. An image written whole and not read back SHALL be replaced with QIDI's at the next power-on, and one that was read back SHALL NOT be written over. The rescue MUST NOT erase a whole image until the bootloader is proved to stay for longer than it could answer on its way into the application.
+
+#### Scenario: The image never answers
+- **WHEN** a completely written image hangs, faults, keeps resetting, or never answers serial
+- **THEN** the installer says that the THR doesn't answer and to turn the printer off and on, and Klipper stays stopped
+- **AND** that power-on puts QIDI's stock image on the THR, verified by readback with its bootloader unchanged, and the record is gone
+
+#### Scenario: Only the printer's computer restarts
+- **WHEN** the printer's computer restarts without the THR losing power, or an install or update starts, while the record is there
+- **THEN** nothing is written over a whole image, one that answers is kept, and one that doesn't is still replaced at the next power-on
+
+#### Scenario: Power is lost during the flash
+- **WHEN** power is lost before the readback
+- **THEN** the next power-on finishes the image when it was partly written, and puts QIDI's back when it was whole or the reply to the erase never came
+- **AND** a flash that was stopped before its first erase leaves the THR as it was, and later runs aren't held up by it
+- **AND** a THR that ends on QIDI's image is shown as waiting for its firmware, and the next install or update flashes it
+
+#### Scenario: Power is lost during the recovery
+- **WHEN** power is lost while QIDI's image is being written
+- **THEN** the next power-on writes it again
+
+#### Scenario: The bootloader is reached too late
+- **WHEN** a power-on finds the bootloader in its last second before it starts the application, or not at all, or it doesn't show that it stays
+- **THEN** nothing is erased, and every later power-on tries again
+
+#### Scenario: Klipper doesn't start after the flash
+- **WHEN** the image was read back and Klipper then can't connect to the THR
+- **THEN** the image counts as one that doesn't answer
+- **AND** when Klipper doesn't start for any other reason, the THR keeps its image through every later start
+
+#### Scenario: An image that didn't answer on this board
+- **WHEN** an install or update runs on a THR that got QIDI's image back because the pinned image didn't answer
+- **THEN** it leaves the THR as it is without stopping Klipper for it and says why, until a release pins another image
+- **AND** `thr-firmware.sh install` tries the same image again
+
+#### Scenario: A record from an earlier release
+- **WHEN** an update finds the unfinished flash of an earlier release's THR image
+- **THEN** the THR ends on QIDI's image, and the update then flashes the pinned one
+
+### Requirement: A THR on an earlier Valve Oil image can always move on
+The installer SHALL move a THR from any image this project released to the pinned one. The transfer's fallback, and `thr-firmware.sh restore`, SHALL use QIDI's image from the THR firmware backups or `~/update`, and SHALL otherwise rebuild it from an image that was made by patching QIDI's. A rebuilt image MUST NOT be used unless its SHA-256 is that of QIDI's image.
+
+#### Scenario: No copy of QIDI's image
+- **WHEN** a THR holds an earlier patched image and the printer has no copy of QIDI's
+- **THEN** QIDI's image is rebuilt from what the THR holds, and the THR gets the pinned image
+
+#### Scenario: Unknown bytes
+- **WHEN** the THR holds an image that matches none the release knows
+- **THEN** nothing is rebuilt from it or written to it
+
+### Requirement: Input shaper calibration is asked for only when the THR's measurements changed
+A THR that moves between QIDI's image and one of this project's SHALL raise the input shaper printer warning, whichever run moved it. One that moves between this project's images SHALL NOT, and SHALL leave a warning that is already due.
+
+#### Scenario: From QIDI's image
+- **WHEN** an install or update moves the THR from QIDI's image, or a restore puts QIDI's back
+- **THEN** the printer warning asks for input shaper calibration until another one is saved
+
+#### Scenario: From an earlier Valve Oil image
+- **WHEN** an update moves the THR from any image this project released to the pinned one
+- **THEN** the saved calibration stays valid with no warning, unless one was already due
+
+#### Scenario: A failed update
+- **WHEN** an update from an earlier Valve Oil image ends on QIDI's image
+- **THEN** the printer warning asks for input shaper calibration

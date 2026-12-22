@@ -62,6 +62,11 @@ def board_spec(manifest: dict) -> dict:
     raise ValueError("Not a board firmware manifest")
 
 
+def build_size(spec: dict, build: str) -> int:
+    """The size of the "stock" or "patched" image. A patched image has the stock one's unless it names its own."""
+    return spec.get(build + "_size", spec["size"])
+
+
 PREDECESSOR = "predecessor"
 CARRIED = "carried"
 
@@ -70,8 +75,8 @@ def known_images(spec: dict) -> dict[str, dict]:
     """Every application a board may hold that the manifest admits, by SHA-256: {"identity", "size", "version",
     "reports"}, where "reports" is the version the board reports while running it.
 
-    "stock" is QIDI's image the build is made from and "patched" this project's build; "superseded" entries are earlier
-    builds of this project, made from the same stock image. "predecessors" are QIDI's images of an earlier board version,
+    "stock" is QIDI's image the build is made from, or replaces, and "patched" this project's build; "superseded"
+    entries are earlier builds of this project for the same stock image. "predecessors" are QIDI's images of an earlier board version,
     as an earlier QIDI package carries them: admitted as what a board runs, never programmed, and replaced by the pinned
     image only once the printer runs the target firmware, whose package carries the stock version. "carried" entries
     are QIDI's images a target firmware's package carries in place of the stock image, as the Q2's carries Box
@@ -84,12 +89,12 @@ def known_images(spec: dict) -> dict[str, dict]:
     known.update({entry["sha256"]: {"identity": CARRIED, "size": entry["size"], "version": entry["version"],
                                     "reports": entry["reports"]}
                   for entry in spec.get("carried", ())})
-    known.update({entry["sha256"]: {"identity": "superseded", "size": spec["size"], "version": entry["version"],
+    known.update({entry["sha256"]: {"identity": "superseded", "size": entry.get("size", spec["size"]), "version": entry["version"],
                                     "reports": entry["version"]}
                   for entry in spec.get("superseded", ())})
     for build in ("stock", "patched"):
-        known[spec[build + "_sha256"]] = {"identity": build, "size": spec["size"], "version": spec[build + "_version"],
-                                          "reports": spec[build + "_version"]}
+        known[spec[build + "_sha256"]] = {"identity": build, "size": build_size(spec, build),
+                                          "version": spec[build + "_version"], "reports": spec[build + "_version"]}
     return known
 
 
@@ -121,7 +126,8 @@ def pinned_image(manifest: dict, firmware: str) -> dict:
     if build not in ("patched", "stock"):
         raise ValueError(f"No image is pinned for QIDI firmware {firmware}")
     spec = board_spec(manifest)
-    return {"build": build, "version": spec[build + "_version"], "size": spec["size"], "sha256": spec[build + "_sha256"]}
+    return {"build": build, "version": spec[build + "_version"], "size": build_size(spec, build),
+            "sha256": spec[build + "_sha256"]}
 
 
 def restore_image(manifest: dict, firmware: str) -> dict:

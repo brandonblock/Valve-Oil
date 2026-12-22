@@ -196,7 +196,13 @@ class Peer:
 
 def run_tool(manifest, arguments):
     """The flashing tool's main with the THR manifest the images belong to."""
-    return tool.main([*arguments, "--manifest", manifest["patch_id"] + ".json"])
+    name, _ = tool.manifest_for_stock(manifest["thr"]["stock_sha256"])
+    return tool.main([*arguments, "--manifest", name])
+
+
+def packets(image):
+    """Identity, start, the data packets, and end."""
+    return (len(image) + 1023) // 1024 + 3
 
 
 def check_admission(stock, patched, boot, manifest, profile):
@@ -225,9 +231,10 @@ def check_admission(stock, patched, boot, manifest, profile):
                     with contextlib.redirect_stderr(io.StringIO()):
                         assert run_tool(manifest, args) == 1
             # A transfer for a target firmware programs only the image pinned for it or QIDI's stock image.
-            pinned = next(firmware for firmware, build in manifest["targets"].items() if build == "patched")
+            pinned = [firmware for firmware, build in manifest.get("targets", {}).items() if build == "patched"][:1]
             for firmware, image_path, reaches in (("09.09.09.09", patched_path, False), ("09.09.09.09", stock_path, False),
-                                                   (pinned, patched_path, True), (pinned, stock_path, True)):
+                                                   *((firmware, path, True) for firmware in pinned
+                                                     for path in (patched_path, stock_path))):
                 with patch.object(tool, "require_ownership", side_effect=ValueError("stop before UART")) as ownership:
                     with contextlib.redirect_stderr(io.StringIO()):
                         assert run_tool(manifest, ["transfer", "--image", str(image_path), "--confirm-write", "--backup-dir",
@@ -386,7 +393,7 @@ def check_transfer(stock, patched, boot, manifest, profile):
             assert result["transfer_acknowledged"] and not result["verified"]
             actual = board.application(len(image)) if board else b"".join(peer.pages[index] for index in sorted(peer.pages))
             assert actual == image
-            assert len(peer.sent) == (38 if mode == "normal" else 39)
+            assert len(peer.sent) == packets(image) + (mode != "normal")
             if board:
                 assert board.erases == list(range(*profile.erase_range))
                 padded_end = (len(image) + 1023) // 1024 * 1024
@@ -404,7 +411,7 @@ def check_transfer(stock, patched, boot, manifest, profile):
                 assert len(board.writes) == 256
         else:
             raise AssertionError("Ambiguous packet-zero acknowledgement was retried")
-    for mode, expected_packets in (("lost-start-ack", 2), ("lost-end-ack", 38)):
+    for mode, expected_packets in (("lost-start-ack", 2), ("lost-end-ack", packets(patched))):
         board = NativeBoard(boot, stock) if boot else None
         peer = Peer(mode, board, profile)
         try:
@@ -516,6 +523,7 @@ def main():
         if boot:
             check_admission(stock, patched, boot, manifest, profile)
             check_capture(stock, boot, manifest)
+            check_capture(patched, boot, manifest)
             with patch.object(tool.thr_bootloaders, "ADMITTED_BOOTLOADERS", frozenset()):
                 check_capture(stock, boot, manifest)
         else:
@@ -525,6 +533,7 @@ def main():
             with patch.dict(PROFILES, {fixture_profile.sha256: fixture_profile}), patch.object(tool.thr_bootloaders, "ADMITTED_BOOTLOADERS", admitted):
                 check_admission(stock, patched, fixture, manifest, fixture_profile)
                 check_capture(stock, fixture, manifest)
+                check_capture(patched, fixture, manifest)
                 with patch.object(tool.thr_bootloaders, "ADMITTED_BOOTLOADERS", frozenset()):
                     check_capture(stock, fixture, manifest)
         reports.append({"bootloader_sha256": profile.sha256, "native_bootloader": bool(boot),

@@ -71,7 +71,7 @@ While an install or update has Klipper stopped, the touchscreen shows Valve Oil'
 
 An install restarts Klipper once the printer is idle, without asking. If a print or a heater has started by then, it leaves Klipper alone and says so.
 
-At the end, without asking, it flashes [Valve Oil's board firmware](firmware.md) to each board that doesn't have it yet: the THR, the Max 4's mainboard, and each USB Box. Klipper and the touchscreen stop for a minute or two while it does. Keep the printer and every Box powered on until the installer finishes. **After the THR is flashed, open [Tune → Full calibration](valve-oil-ui.md) in Valve Oil UI or [Settings → Calibration](vo-screen.md#full-calibration) on the VO screen. Run its steps in order, from input shaper to the print Z offset.**
+At the end, without asking, it flashes [Valve Oil's board firmware](firmware.md) to each board that doesn't have it yet: the THR, the Max 4's mainboard, and each USB Box. Klipper and the touchscreen stop for a minute or two while it does. Keep the printer and every Box powered on until the installer finishes. **After a new install, or whenever the installer says to calibrate, open [Tune → Full calibration](valve-oil-ui.md) in Valve Oil UI or [Settings → Calibration](vo-screen.md#full-calibration) on the VO screen. Run its steps in order, from input shaper to the print Z offset.**
 
 While Valve Oil is installed, the touchscreen doesn't offer QIDI's firmware updates. Valve Oil delivers them instead. See [QIDI's own firmware updates](#qidis-own-firmware-updates).
 

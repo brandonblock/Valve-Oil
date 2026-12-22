@@ -50,7 +50,6 @@ from .state_file import copy_path, state_paths
 from .sudo import authenticate_sudo, run_sudo
 from .thr_firmware import (
     BACKUP_DIRECTORY as THR_BACKUP_DIRECTORY,
-    FLASHED as THR_FLASHED,
     ThrFirmwareError,
     flash_thr_firmware,
     wait_for_thr_printer_ready,
@@ -80,7 +79,7 @@ QIDI_APPLICATION = "qidi"
 # Printer warnings read these from Klipper's log folder; vo_box_firmware_box<N>.json is the Box flow's own.
 LOG_REPORTS = {"thr": "vo_thr_firmware.json", "mcu": "vo_mainboard_firmware.json"}
 BOX_LOG_REPORT = re.compile(r"^vo_box_firmware_box(\d+)\.json$")
-# The input shaper calibration saved when a run last flashed the THR; printer warnings ask for a new calibration while
+# The input shaper calibration saved when the THR last moved between QIDI's image and Valve Oil's; printer warnings ask for a new calibration while
 # the saved one is still this.
 THR_SHAPER_MARKER = "vo_input_shaper_thr_flash.json"
 
@@ -431,7 +430,7 @@ def still_holds(prior, version, pinned):
 
 
 def read_session(paths, reporter, boards, *, environ, input_stream, run, urlopen, sleep, clock, resolve_usb,
-                 thr_manifest="max4-thr-valve-oil-v2.json"):
+                 thr_manifest="thr-02.02.01.08.json"):
     """Read each board's snapshot with its tool, with Klipper, the touchscreen, and the update timer stopped.
 
     Returns board name -> (report path, report, problem); report is None when the board could not be read. Raises
@@ -490,7 +489,7 @@ def read_session(paths, reporter, boards, *, environ, input_stream, run, urlopen
 
 
 def _read_each(paths, reporter, boards, *, states, service_action, run, roots, tools, python, resolve_usb, reports,
-               thr_manifest="max4-thr-valve-oil-v2.json"):
+               thr_manifest="thr-02.02.01.08.json"):
     """Stop the services and read each board into `reports`; the caller starts the services again.
 
     The boards are read at the same time: each tool reads one board through its own port (the THR's UART, or the
@@ -970,8 +969,13 @@ def _saved_shaper(paths) -> dict[str, str]:
     return values
 
 
-def mark_thr_flashed(paths) -> None:
-    """Fluidd's input shaper warning after a THR flash, until printer.cfg holds another calibration."""
+def mark_thr_changed(paths, thr, before, after) -> bool:
+    """The input shaper warning after a THR moved between QIDI's image and one of Valve Oil's, until printer.cfg holds
+    another calibration. Returns whether it did. QIDI's image reads the accelerometer wrong and every image of Valve
+    Oil's reads it right, so a calibration stays valid from one of Valve Oil's to the next, and a warning that is
+    already due stays."""
+    if (before == thr["stock_sha256"]) == (after == thr["stock_sha256"]):
+        return False
     target = _log_dir(paths) / THR_SHAPER_MARKER
     try:
         ensure_runtime_path_has_no_symlink_components(printer_data_root=paths.printer_data_root, target=target)
@@ -979,6 +983,7 @@ def mark_thr_flashed(paths) -> None:
         atomic_write_text(target, json.dumps(_saved_shaper(paths), indent=2) + "\n", mode=0o644)
     except (OSError, InstallerError):
         pass
+    return True
 
 
 def _settle_shaper_marker(paths) -> None:
@@ -1108,8 +1113,6 @@ def deliver_board_firmware(
         results.append(BoardResult(board, outcome, waiting_detail(printer) if outcome == "waiting" else ""))
         if outcome in ("current", "flashed"):
             statuses[board] = replace(status, state=CURRENT, application=pinned.build, version=pinned.version)
-        if board == "thr" and outcome == THR_FLASHED:
-            mark_thr_flashed(paths)
 
     boxes = [name for name, status in statuses.items() if status.kind == "box" and status.state == NEEDS_IMAGE
              and (status.application != QIDI_APPLICATION or deliverable_now(status, printer, firmware, paths.bundle_root))]
