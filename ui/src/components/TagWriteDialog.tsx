@@ -42,7 +42,7 @@ const ownJob = (job: TagJob | undefined, after: number) => (job && job.run > aft
 /** Why a tag wasn't written, in the operator's terms. */
 function refusal(layout: string, reason?: string, code?: string) {
   if (code === 'openspool_tag') return t('box.tag.refusal_openspool')
-  const brands: Record<string, string> = { anycubic: 'Anycubic', elegoo: 'Elegoo', creality: 'Creality', tigertag: 'TigerTag', opentag3d: 'OpenTag3D' }
+  const brands: Record<string, string> = { anycubic: 'Anycubic', elegoo: 'Elegoo', creality: 'Creality', tigertag: 'TigerTag', opentag3d: 'OpenTag3D', snapmaker: 'Snapmaker' }
   if (brands[layout]) return t('box.tag.refusal_brand', { brand: brands[layout] })
   const known: Record<string, string> = { bambu: t('box.tag.refusal_bambu'), locked: t('box.tag.refusal_locked'), unsupported: t('box.tag.refusal_unsupported') }
   // Otherwise the printer's reason, in English.

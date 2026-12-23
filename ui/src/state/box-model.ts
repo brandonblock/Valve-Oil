@@ -466,7 +466,7 @@ export function tagSets(format: TagFormat, written: string, result?: { reads_as?
  * The format of the NFC tag a Box slot's spool was read from, as vo_box_rfid's slot_tags names it. A QIDI tag that also
  * carries a filament name (`qidi+name`) is QIDI's, and a format this list doesn't know is a generic NFC tag (`nfc`).
  */
-export type SlotTagFormat = 'qidi' | 'openspool' | 'bambu' | 'creality' | 'anycubic' | 'elegoo' | 'tigertag' | 'opentag3d' | 'nfc'
+export type SlotTagFormat = 'qidi' | 'openspool' | 'bambu' | 'creality' | 'anycubic' | 'elegoo' | 'tigertag' | 'opentag3d' | 'snapmaker' | 'nfc'
 
 // Each format's name, the same in every language.
 const SLOT_TAG_NAMES: Record<Exclude<SlotTagFormat, 'nfc'>, string> = {
@@ -478,6 +478,7 @@ const SLOT_TAG_NAMES: Record<Exclude<SlotTagFormat, 'nfc'>, string> = {
   elegoo: 'Elegoo',
   tigertag: 'TigerTag',
   opentag3d: 'OpenTag3D',
+  snapmaker: 'Snapmaker',
 }
 
 /** A slot_tags value as a format, or null when it names none. */

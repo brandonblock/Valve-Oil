@@ -20,6 +20,10 @@ The J1 and Dual profiles repeat the single-color ones in everything the catalog 
 
 The generator derives Polymaker ASA from QIDI's newest list on each run. This one gave it QIDI ASA's current drying settings, where the module held an earlier copy's.
 
+## The slot's chip and the write dialog
+
+Valve Oil UI and the VO screen list Snapmaker among the formats they name, so the slot's chip names it, and a refused write gives the same translated sentence as for Creality's tags.
+
 ## Spoolman tag scans
 
-A scan names the format `snapmaker`. The scan text that 26.12.21.1 through 26.12.22.3 installed is kept as a generation of its own, and the older generations are cut from it, so an install written by any release upgrades as before.
+A scan names the format `snapmaker`. The scan text that 26.12.21.1 through 26.12.22.4 installed is kept as a generation of its own, and the older generations are cut from it, so an install written by any release upgrades as before.

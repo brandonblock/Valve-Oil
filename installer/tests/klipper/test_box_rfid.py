@@ -88,6 +88,7 @@ BAMBU_BLOCKS = {
 SNAPMAKER_BLOCKS = {
     1: b"Snapmaker".ljust(16, b"\0"), 4: bytes.fromhex("01000100030000000100").ljust(16, b"\0"),
     5: bytes.fromhex("1a2b3c").ljust(16, b"\0"),
+    9: bytes.fromhex("37000600e600be000100410041004100"),  # drying, nozzle, and bed temperatures
 }
 # Snapmaker's key A for sectors 0, 1, and 15 of UID c0ffee42, as OpenSSL's HMAC computes the two HKDF steps.
 SNAPMAKER_KEYS = ("267c6ee8eb5d", "ef4949fdfa0b", "f6a8b07e5e33")
@@ -669,6 +670,7 @@ class BoxRfidTests(unittest.TestCase):
                                                      "material": "PLA SnapSpeed", "colors": ["1A2B3C"]})
         sectors = report["read"]["readable_sectors"]
         self.assertEqual([sector["key_a"] for sector in sectors.values()], ["snapmaker"] * 16)
+        self.assertEqual(sectors["2"]["blocks"][1], SNAPMAKER_BLOCKS[9].hex())  # Bambu's serial number block only
         self.assertNotIn("c0ffee42", json.dumps(report))
 
     def test_snapmaker_keys_come_from_the_first_four_uid_bytes(self):

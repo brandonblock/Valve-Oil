@@ -1179,8 +1179,6 @@ class TagReader(TagCard):
                 decoded = area is not None and decode_creality(area, self.owner.catalog)
                 if decoded:
                     return self._vendor(info, decoded)
-                # Valve Oil UI and the VO screen show a reason after "The tag" unless they have a message of their
-                # own for the layout, as they do for Bambu Lab's, so Snapmaker's takes the form the vendor tags' do.
                 for layout, keys, uid_of, reason in (("bambu", bambu_keys, uid_tail, "a Bambu Lab tag"),
                                                      ("snapmaker", snapmaker_keys, uid_bytes, "holds Snapmaker data")):
                     status, ident = self._reselect()
@@ -1244,8 +1242,7 @@ class TagReader(TagCard):
         if decoded.layout == "openspool":
             return dict(info, layout="openspool", writable=True, brand=decoded.brand, material=decoded.material,
                         colors=decoded.colors, sets_id=filament_id, sets_name=name)
-        brand = {"opentag3d": "OpenTag3D", "tigertag": "TigerTag", "snapmaker": "Snapmaker"}.get(
-            decoded.layout, decoded.brand)
+        brand = {"opentag3d": "OpenTag3D", "tigertag": "TigerTag"}.get(decoded.layout, decoded.brand)
         return dict(info, layout=decoded.layout, writable=False, colors=decoded.colors,
                     reason="holds %s data" % (brand,), sets_id=filament_id, sets_name=name)
 
@@ -1367,7 +1364,9 @@ class TagReader(TagCard):
             if decoded:
                 report["decoded"] = {"format": decoded.layout, "brand": decoded.brand,
                                      "material": decoded.material, "colors": decoded.colors}
-            if decoded or any(sector["key_a"] == "bambu" for sector in sectors.values()):
+            # On a Snapmaker tag block 9 holds temperatures, not a serial number.
+            if (decoded and decoded.layout != "snapmaker"
+                    or any(sector["key_a"] == "bambu" for sector in sectors.values())):
                 for block in BAMBU_PRIVATE_BLOCKS:
                     if sectors.get(block // 4, {}).get("blocks", [None] * 4)[block % 4]:
                         sectors[block // 4]["blocks"][block % 4] = "00" * 16

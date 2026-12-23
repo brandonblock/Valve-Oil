@@ -153,6 +153,7 @@ fn refusal_for(layout: &str, reason: Option<&str>, language: crate::data::i18n::
         "creality" => Some("Creality"),
         "tigertag" => Some("TigerTag"),
         "opentag3d" => Some("OpenTag3D"),
+        "snapmaker" => Some("Snapmaker"),
         _ => None,
     };
     if let Some(brand) = brand {

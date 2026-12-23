@@ -440,7 +440,7 @@ def patch_spoolman(text: str) -> str:
     # Normalize a current install to the previous version for the same exact checks.
     scans = newline.join(SCAN_PATCHED) + newline
     remote = newline.join(SCAN_REMOTE) + newline
-    # The scan generations earlier releases installed. 26.12.21.1 through 26.12.22.3 installed one that doesn't name
+    # The scan generations earlier releases installed. 26.12.21.1 through 26.12.22.4 installed one that doesn't name
     # Snapmaker tags, 26.12.19.1 and 26.12.20.1 one, 26.12.17.2 and 26.12.18.1 one without card_uids that still
     # accepts slot 16, 26.12.14.1 through 26.12.17.1 one that rejects it, and 26.12.06.1 one that doesn't know
     # OpenSpool tags either. Recognizing all of them lets an install written by any of them upgrade instead of
