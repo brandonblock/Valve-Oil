@@ -537,8 +537,8 @@ class LoadAlert:
         if self._pending(UNMEASURED):
             return "z_offset", ""
         runout = self._status("vo_box_runout_continue", eventtime)
-        if runout.get("cause") == "tangled":
-            return "tangled", ""
+        if runout.get("cause") in ("no_slot", "tangled"):
+            return runout["cause"], ""
         if self._pending(LOAD_RETRY):
             return "box_step", "BOX_LOAD"
         sub = self._status("print_stats_manager", eventtime).get("sub_status")

@@ -1,0 +1,30 @@
+# Issue #903: a print file changed to T4 with one Box. QIDI's tool change saved the tool and paused, and its resume
+# looked up slot4, which no Box has, so Klipper shut down and the print was lost. The fix asks for a slot instead of
+# running either, and ends an unexpected error in QIDI's Box commands during a print as a command error.
+# Property: S2.5
+# Run: --printer max4 --flow tool_without_slot --start box
+diff --git a/installer/klipper/extras/box_flow_recovery.py b/installer/klipper/extras/box_flow_recovery.py
+index 5a137e71..3c5ec186 100644
+--- a/installer/klipper/extras/box_flow_recovery.py
++++ b/installer/klipper/extras/box_flow_recovery.py
+@@ -399,10 +399,7 @@ CHUTE_WIPES = ("DROP_TRASH", "WIPE_NOZZLE_DROP")
+ # own handling (cmd_T_MANAGER).
+ PRINT_START_LOAD = "BOX_PRINT_START"
+ RESUME_LOAD = "TRY_RESUME_PRINT"
+-GUARDED_COMMANDS = (RESUME_LOAD, PRINT_START_LOAD,
+-                    "LOAD_FILAMENT_CONTROL", "UNLOAD_FILAMENT_CONTROL",
+-                    "EJECT_FILAMENT_CONTROL", "FLOW_RETRY", "FLOW_STOP",
+-                    "EXTRUSION_AND_FLUSH", "CLEAR_TOOLCHANGE_STATE")
++GUARDED_COMMANDS = ()
+ # The wipe that starts with a move to the chute when the toolhead isn't
+ # there, how far from _km_globals' park position still counts as there, mm,
+ # and the move.
+@@ -2135,7 +2132,7 @@ class BoxFlowRecovery:
+         if str(variables.get("enable_box", 0)) != "1":
+             return None
+         slot = str(variables.get("value_t%d" % (tool,)) or "slot%d" % (tool,))
+-        return None if slot in tracker.slots else slot
++        return None
+ 
+     def _from_print_file(self):
+         sdcard = self.printer.lookup_object("virtual_sdcard", None)

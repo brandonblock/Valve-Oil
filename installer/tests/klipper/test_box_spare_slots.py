@@ -553,7 +553,7 @@ class GrabTests(unittest.TestCase):
         self.assertEqual((stepper.get_trapq(), stepper.get_stepper_kinematics()), (stepper.vendor_tq, "vendor-sk"))
         self.assertFalse(printer.stepper_enable.lookup_enable("slot2").enabled)
         self.assertEqual(printer.variables["slot2"], 3)
-        self.assertEqual(printer.status(), {"print_slots": [0], "moving": [], "queued": []})
+        self.assertEqual(printer.status(), {"print_slots": [0], "print_tools": [0], "moving": [], "queued": []})
         # A slot grabbed mid-print keeps its tag unread after the print.
         printer.print_state = "complete"
         printer.box_extras.b_endstop_state = 1
@@ -863,7 +863,7 @@ class EjectTests(unittest.TestCase):
         self.assertNotIn("runout_2", printer.variables)
         self.assertTrue(printer.slots[2].slot_not_unload)
         self.assertFalse(printer.stepper_enable.lookup_enable("slot2").enabled)
-        self.assertEqual(printer.status(), {"print_slots": [0], "moving": [], "queued": []})
+        self.assertEqual(printer.status(), {"print_slots": [0], "print_tools": [0], "moving": [], "queued": []})
         self.assertEqual(printer.toolhead.dwells, [])
         self.assertIn("Box slot 1C ejected.", printer.gcode.responses)
         self.assertEqual(gcmd.responses, ["Ejecting Box slot 1C."])

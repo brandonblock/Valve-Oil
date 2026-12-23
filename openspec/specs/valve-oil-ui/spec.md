@@ -313,6 +313,11 @@ Valve Oil UI's Home SHALL list the sources a runout can continue from, as `VO_RU
 - **WHEN** the external spool runs out with a Box connected
 - **THEN** the runout screen lists the matching Box slots instead of the pause card
 
+#### Scenario: A tool with no Box slot
+- **WHEN** the print waits for a slot for T4
+- **THEN** Home says T4 has no Box slot, with the material and color the file has for it, and lists the slots offered
+- **AND** Resume doesn't show
+
 #### Scenario: Resume after a Box slot runout
 - **WHEN** a Box slot runs out
 - **THEN** the job card's Resume, which tries that slot again, shows only while the slot has filament at its inlet and isn't already offered as a new spool

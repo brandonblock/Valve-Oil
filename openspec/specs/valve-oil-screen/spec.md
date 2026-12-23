@@ -578,6 +578,11 @@ The screen SHALL show a pending request at once and prevent duplicate submission
 - **THEN** the operator can page through all of them four at a time, see the slot, material and color when known, and distinguish the Suggested spool from a replacement in the original slot
 - **AND** paging does not send a command or move the external spool or retry controls
 
+#### Scenario: A tool with no Box slot
+- **WHEN** the print waits for a slot for T4
+- **THEN** the runout screen says T4 has no Box slot, with the material and color the file has for it, and lists the slots offered
+- **AND** Resume doesn't show
+
 #### Scenario: Trying the slot that ran out again
 - **WHEN** a Box slot runs out
 - **THEN** Try again shows only while that slot has filament at its inlet and isn't already offered as a new spool

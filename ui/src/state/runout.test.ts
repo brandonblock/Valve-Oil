@@ -9,20 +9,27 @@ const EXTERNAL = { runout: true, source: 'external', tool: 0, runout_slot: 16, f
 // After the Box couldn't feed 1C, T2's PETG slot, as from a tangled spool: 1C is marked Tangled and isn't offered, and
 // neither is the external spool.
 const TANGLED = { ...BOX, cause: 'tangled', choices: [7], tangled: [2] }
+// A file that prints with T4 on a printer with one Box, whose slots end at 1D (3).
+const NO_SLOT = { runout: true, source: 'box', cause: 'no_slot', tool: 4, runout_slot: 4, family: 'PLA', color: '#FAFAFA', choices: [0, 3], suggested: -1, continuing: -1, error: '' }
 
 describe('runoutStatus', () => {
   it("carries the printer's choices, in order, with the one the runout setting would pick", () => {
-    expect(runoutStatus(BOX, 'paused')).toEqual({ source: 'box', cause: 'runout', slot: 2, tool: 2, family: 'PETG', choices: [7, 16], suggested: 7, continuing: null, error: '' })
+    expect(runoutStatus(BOX, 'paused')).toEqual({ source: 'box', cause: 'runout', slot: 2, tool: 2, family: 'PETG', color: '', choices: [7, 16], suggested: 7, continuing: null, error: '' })
   })
 
   it('takes an external spool runout, with no family when its filament has no type', () => {
-    expect(runoutStatus(EXTERNAL, 'paused')).toEqual({ source: 'external', cause: 'runout', slot: 16, tool: 0, family: '', choices: [0, 1, 4], suggested: null, continuing: null, error: '' })
+    expect(runoutStatus(EXTERNAL, 'paused')).toEqual({ source: 'external', cause: 'runout', slot: 16, tool: 0, family: '', color: '', choices: [0, 1, 4], suggested: null, continuing: null, error: '' })
   })
 
   it("takes a pause QIDI's Box caused when it couldn't feed the slot as a tangle, and anything else as a runout", () => {
     expect(runoutStatus(TANGLED, 'paused')).toMatchObject({ source: 'box', cause: 'tangled', slot: 2, choices: [7] })
     expect(runoutStatus({ ...BOX, cause: 'runout' }, 'paused')?.cause).toBe('runout')
     expect(runoutStatus({ ...BOX, cause: 'something new' }, 'paused')?.cause).toBe('runout')
+  })
+
+  it('takes a tool with no Box slot as its own cause, also when it is set to the external spool', () => {
+    expect(runoutStatus(NO_SLOT, 'paused')).toMatchObject({ source: 'box', cause: 'no_slot', tool: 4, family: 'PLA', color: '#FAFAFA', choices: [0, 3] })
+    expect(runoutStatus({ ...NO_SLOT, tool: 1, runout_slot: 16 }, 'paused')).toMatchObject({ source: 'box', cause: 'no_slot', tool: 1 })
   })
 
   it('reports the slot loading, the external spool among them, and why the last continue failed', () => {
@@ -87,6 +94,12 @@ describe('Resume after a runout', () => {
     expect(retryOffered(r(TANGLED), box([2, 5, 7], 5, 5))).toBe(true)
     // Not before that slot reaches the toolhead.
     expect(retryOffered(r(BOX), box([5, 7], 5))).toBe(false)
+  })
+
+  // Resuming one shut Klipper down (issue #903).
+  it('never shows for a tool with no Box slot', () => {
+    expect(retryOffered(r(NO_SLOT), box([0, 3], 2, 3))).toBe(false)
+    expect(retryOffered(r({ ...NO_SLOT, tool: 2, runout_slot: 16 }), box([0, 3], 16))).toBe(false)
   })
 
   it('always shows after an external spool runout', () => {

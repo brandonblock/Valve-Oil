@@ -116,9 +116,16 @@ Valve Oil's macros SHALL keep external-spool runout policy independent from vend
 #### Scenario: A start tool on no connected USB Box prints from the external spool
 - **WHEN** a print starts with the USB Box stack loaded and the Box enabled
 - **AND** the start tool's slot is on no connected USB Box, such as T4 with one Box or a tool mapped to the external spool
+- **AND** the print uses only that tool, every tool it uses is mapped to the external spool, or the file doesn't say which tools it uses
 - **THEN** print start turns the Box off, records that print start turned it off, and prepares the external spool without `BOX_PRINT_START`
 - **AND** the start tool change and the rest of the print take their external-spool paths
 - **AND** a tool mapped to a connected Box slot, or any tool on a printer without the USB Box stack, keeps the Box start
+
+#### Scenario: A print that uses several tools asks for the missing slots
+- **WHEN** a print starts with the Box enabled, its start G-code doesn't rule out tool changes, and its file uses several tools, at least one of them on no connected USB Box
+- **THEN** the print pauses before anything loads or leaves the nozzle, with every such tool to be given a slot through `VO_RUNOUT_CONTINUE`
+- **AND** the start goes on once each has one
+- **AND** filament at the toolhead with the hub clear asks about the external spool first
 
 #### Scenario: Use QIDI Box on with no Box attached prints from the external spool
 - **WHEN** a print starts with the Box enabled and no Box attached, by the Box-availability definition
@@ -549,19 +556,23 @@ Valve Oil's configuration SHALL refuse `LOAD_FILAMENT_CONTROL` of a Box slot, fr
 - **THEN** the vendor load runs unchanged
 
 ### Requirement: QIDI Box tool change only during a print
-Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused, and otherwise SHALL move nothing and say how to load a slot instead. During a print, it SHALL refuse the operator's tool change to a tool on no connected Box, and a vendor tool-change step that raises an error instead of failing SHALL pause the tool-change flow on that step and pause the print, as a failed step does, unless Klipper has shut down.
+Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused, and otherwise move nothing and say how to load a slot. During a print, a change to a tool on no connected Box SHALL be refused from the operator, and SHALL pause to ask for a slot from the print file. A vendor tool-change step that raises an error SHALL pause the flow on that step and the print, as a failed step does, unless Klipper has shut down.
 
 #### Scenario: Tool change outside a print
 - **WHEN** `T<n>` or `T_MANAGER T=<n>` runs with no print running or paused
 - **THEN** no vendor Box flow starts, no heater target changes, and the console names the tool and says to use the QIDI Box card's Load or `LOAD_FILAMENT_CONTROL SLOT=<n>`
 
 #### Scenario: Tool change during a print
-- **WHEN** `T<n>` runs while a print is running or paused, and its slot is on a connected Box or the print file sent it
+- **WHEN** `T<n>` runs while a print is running or paused, and its slot is on a connected Box
 - **THEN** the vendor tool change runs unchanged
 
 #### Scenario: The operator's tool change to a slot on no Box
 - **WHEN** the operator sends `T<n>` or `T_MANAGER T=<n>` while a print is running or paused, with Use QIDI Box on, and the tool's slot is on no connected USB Box, such as `T4` with one Box
 - **THEN** it's refused with an error that names the tool and its slot, before QIDI's code saves the tool, so the saved tool stays as it was and the print resumes on its own tool instead of Klipper shutting down
+
+#### Scenario: The print file's tool change to a slot on no Box
+- **WHEN** the print file sends `T<n>` with Use QIDI Box on and the tool's slot is on no connected USB Box
+- **THEN** QIDI's tool change doesn't run, the tool is saved as the print's, and the print pauses at the chute with the nozzle off to ask for a slot
 
 #### Scenario: The operator's TOOL_CHANGE_START during a print
 - **WHEN** the operator sends QIDI's `TOOL_CHANGE_START` while a print is running or paused

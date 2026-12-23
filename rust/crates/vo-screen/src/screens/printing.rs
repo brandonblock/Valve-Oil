@@ -605,7 +605,7 @@ mod tests {
         let mut s = State::default();
         s.printer.merge(&json!({"vo_load_alert": {"waiting": false, "pause": null}}));
         assert_eq!(pause_reason(&s), None, "the operator's own pause");
-        for screen in ["box_runout", "tangled", "spool_choice"] {
+        for screen in ["box_runout", "no_slot", "tangled", "spool_choice"] {
             s.printer.merge(&json!({"vo_load_alert": {"pause": {"reason": screen, "step": "", "since": 1.0}}}));
             assert_eq!(pause_reason(&s), None, "{screen} has a screen of its own");
         }

@@ -26,6 +26,7 @@ use crate::data::printer::{Klippy, Printer};
 use crate::data::qbox::EXTERNAL_SLOT;
 use crate::data::start_stages::{self, Stage};
 use crate::data::state::State;
+use crate::gfx::color::Color;
 use crate::gfx::geom::Rect;
 use crate::ui::frame::Ui;
 use crate::ui::keypad::Key;
@@ -215,6 +216,10 @@ pub struct Runout {
     /// QIDI's wrap detection paused the print because the Box couldn't feed the slot (`cause` "tangled"), not a
     /// runout.
     pub tangled: bool,
+    /// The tool the print waits on, when the file uses one with no slot on the printer (`cause` "no_slot"), such as T4
+    /// with one Box. `family` and `color` are then the file's for it, and `slot` the one no Box has.
+    pub no_slot: Option<usize>,
+    pub color: Option<Color>,
     /// The slot the print's Resume carries on from: the running tool's saved slot (`value_t<tool>`), which a Box load
     /// during the pause moves, else the slot that ran out.
     pub resume_slot: usize,
@@ -223,11 +228,12 @@ pub struct Runout {
 impl Runout {
     /// The external spool ran out, rather than a Box slot.
     pub fn external(&self) -> bool {
-        self.slot == EXTERNAL_SLOT
+        self.slot == EXTERNAL_SLOT && self.no_slot.is_none()
     }
 }
 
-/// `useRunout`: the print is paused because a Box slot ran out, or the external spool with a Box connected.
+/// `useRunout`: the print is paused because a Box slot ran out, or the external spool with a Box connected, or because
+/// a tool the file uses has no slot.
 pub fn runout(p: &Printer) -> Option<Runout> {
     let r = p.status.get("vo_box_runout_continue")?;
     if p.text("print_stats", "state") != "paused" || r.get("runout").and_then(|v| v.as_bool()) != Some(true) {
@@ -242,6 +248,7 @@ pub fn runout(p: &Printer) -> Option<Runout> {
         .and_then(|tool| crate::data::qbox::slot_number(p.variable(&format!("value_t{tool}"))))
         .filter(|s| *s <= EXTERNAL_SLOT)
         .unwrap_or(slot);
+    let cause = r.get("cause").and_then(|v| v.as_str());
     Some(Runout {
         slot,
         family: r.get("family").and_then(|v| v.as_str()).unwrap_or("").to_string(),
@@ -249,7 +256,9 @@ pub fn runout(p: &Printer) -> Option<Runout> {
         suggested: slot_at("suggested"),
         continuing: slot_at("continuing"),
         error: r.get("error").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        tangled: r.get("cause").and_then(|v| v.as_str()) == Some("tangled"),
+        tangled: cause == Some("tangled"),
+        no_slot: slot_at("tool").filter(|_| cause == Some("no_slot")),
+        color: r.get("color").and_then(|v| v.as_str()).and_then(Color::parse),
         resume_slot,
     })
 }
@@ -361,6 +370,21 @@ pub fn bar_for(s: &State, job: &Job, screen: Option<&Screen>) -> Option<Bar> {
                 crate::data::qbox::slot_label(r.slot)
             };
             let status = match (s.language(), r.tangled) {
+                _ if r.no_slot.is_some() => {
+                    let tool = r.no_slot.unwrap_or_default();
+                    match s.language() {
+                        crate::data::i18n::Language::Hungarian => format!("Szünet · T{tool}: nincs hozzá Box-hely"),
+                        crate::data::i18n::Language::English => format!("Paused · T{tool} has no Box slot"),
+                        crate::data::i18n::Language::French => {
+                            format!("Pause · T{tool} n’a pas d’emplacement dans la Box")
+                        }
+                        crate::data::i18n::Language::Russian => format!("Пауза · Для T{tool} нет слота Box"),
+                        crate::data::i18n::Language::Chinese => format!("暂停 · T{tool} 没有对应的 Box 槽位"),
+                        crate::data::i18n::Language::Japanese => {
+                            format!("一時停止 · T{tool} に対応する Box スロットがありません")
+                        }
+                    }
+                }
                 (crate::data::i18n::Language::Hungarian, false) => format!("Szünet · {slot} kifogyott"),
                 (crate::data::i18n::Language::English, false) => format!("Paused · {slot} ran out"),
                 (crate::data::i18n::Language::French, false) => format!("Pause · {slot} est vide"),

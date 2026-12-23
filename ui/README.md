@@ -29,6 +29,7 @@ The fake Moonraker (`dev/fake-moonraker.mjs`) models a Max 4 on firmware 01.01.0
 | `no-box` | No QIDI Box, the external spool loaded; a load waits 8 seconds for filament at the toolhead |
 | `runout` | The `printing` print paused because 1C, T2's PETG slot, ran out. The printer offers 2D, which holds the same filament, then the external spool. `VO_RUNOUT_CONTINUE` continues from one of them after heating and loading for 8 seconds, `VO_RUNOUT_FAIL` makes the next one fail as a load QIDI couldn't finish, and `VO_RUNOUT_REFILL` puts a new spool in 1C, which is then offered too. Resume with 1C still empty stays paused on `QDE_004_005` |
 | `tangled` | The same print paused because the Box couldn't feed 1C (`QDE_004_013`), with its filament still at the toolhead and 1C marked Tangled. The printer offers only 2D. Resume carries on from 1C and clears its mark, `VO_BOX_TANGLE_CLEAR SLOT=<n>` clears a slot's mark, and Load of a Tangled slot is refused |
+| `no-slot` | The same print paused at its start because its file prints with T8, which has no slot on two Boxes. The printer offers the slots that hold the file's PLA, and `VO_RUNOUT_CONTINUE` gives T8 the chosen one and prints. No Resume shows |
 
 `VO_BOX_RFID_WRITE` and `VO_BOX_RFID_TEST` write and scan made-up spool tags: 1A holds a QIDI tag, 1D (an empty slot, so the Box turns its spool) and 2C blank tags, 2A Elegoo data, and 2D a locked tag; 1B and 1C have none.
 

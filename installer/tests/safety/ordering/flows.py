@@ -173,6 +173,15 @@ def _tool_change_steps(run):
             print_text("print with a filament change", _ended(run.printer_id, job.text))]
 
 
+def _tool_without_slot_steps(run):
+    """Issue #903: the print file changes to T4 with one Box. The operator resumes, then gives it slot 1."""
+    filaments = [slicer.Filament(temperature=220)] * 5
+    job = slicer.print_with_change("orca", run.printer_id, filaments=filaments, current=0, following=4)
+    return [("start position", _ready_to_print),
+            print_text("print that changes to a tool with no slot", _ended(run.printer_id, job.text)),
+            wait(5.), command("RESUME"), command("VO_RUNOUT_CONTINUE SLOT=1")]
+
+
 def _ready_to_print(run, at=(150., 150., 2.)):
     """The printer as print start leaves it, as FlowPrinter.start_print sets it, for a print file with no start."""
     printer = run.printer
@@ -350,6 +359,7 @@ FLOWS = {flow.name: flow for flow in (
     Flow("print", _print_steps, ("no_box", "box", "box_off", "enable_box_no_box", "external_with_box", "at_chute",
                                  "after_error_cancel", "motors_off_part", "no_filament")),
     Flow("tool_change", _tool_change_steps, ("box", "no_box")),
+    Flow("tool_without_slot", _tool_without_slot_steps, ("box",)),
     Flow("runout", _runout_steps, ("box",)),
     Flow("external_runout", _external_runout_steps, ("external_with_box",)),
     Flow("hub_runout", _hub_runout_steps, ("box_auto_reload",)),

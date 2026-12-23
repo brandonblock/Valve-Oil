@@ -74,6 +74,12 @@
 # runout continue could switch to. Until the file is read, or when it names
 # no tools, every tool T0 to T15 counts. Outside a print it's None. Eject
 # refuses those slots.
+#
+# print_tools is the tools the file names, or None. Print start needs them
+# before it heats and loads, to ask about a tool with no Box slot, so it sends
+# _VO_READ_PRINT_TOOLS, which reads what is left of the file's first and last
+# MiB before it returns. tool_filament() gives the type and color the file has
+# for a tool.
 
 import logging
 import re
@@ -107,6 +113,7 @@ QIDI_WAIT_LIMIT = 30.
 QIDI_WAIT_STEP = 0.05
 READ_CHUNK = 65536
 READ_SPAN = 1 << 20
+READ_PAUSE = 0.001
 MAX_LINE = 4096
 PRINT_STATES = ("printing", "paused")
 EMPTY, PARKED, LOADED, AT_INLET, SLOT_FAILED, LOAD_FAILED = 0, 1, 2, 3, -1, -2
@@ -115,6 +122,8 @@ TOOL_LINES = (
     ("used_extruders", re.compile(rb"^;\s*used_extruders\s*=\s*(.*)$")),
     ("referenced_tools", re.compile(rb"^;\s*referenced_tools\s*=\s*(.*)$")),
     ("filament_used", re.compile(rb"^;\s*filament used \[mm\]\s*=\s*(.*)$")),
+    ("filament_type", re.compile(rb"^;\s*filament_type\s*=\s*(.*)$")),
+    ("filament_colour", re.compile(rb"^;\s*filament_colour\s*=\s*(.*)$")),
 )
 MISSING = object()
 
@@ -157,6 +166,17 @@ def parse_tools(found):
         if tools:
             return tools
     return None
+
+
+def parse_filament(found, tool):
+    """(type, color as #RRGGBB) the file has for TOOL, each "" if unknown."""
+    values = []
+    for key in ("filament_type", "filament_colour"):
+        parts = found.get(key, b"").decode("utf-8", "replace").split(";")
+        values.append(_text(parts[tool]) if tool < len(parts) else "")
+    kind, color = values
+    match = re.match(r"^(#[0-9A-Fa-f]{6})(?:[0-9A-Fa-f]{2})?$", color)
+    return kind, match.group(1).upper() if match else ""
 
 
 def tools_file(sdcard, path):
@@ -259,6 +279,8 @@ class BoxSpareSlots:
         self.print_state = None
         self.print_file = None
         self.file_tools = None
+        # What the file's lines say (FileTools.found), once it is read.
+        self.file_lines = {}
         self.reader = None
         self.print_slots = None
         self.slots_key = None
@@ -269,6 +291,9 @@ class BoxSpareSlots:
         self.gcode.register_command(
             "_VO_BOX_SPARE_SLOT_HUB", self.cmd_HUB,
             desc="Run a grabbed QIDI Box slot to the hub and read its tag")
+        self.gcode.register_command(
+            "_VO_READ_PRINT_TOOLS", self.cmd_READ_PRINT_TOOLS,
+            desc="Read which tools the print's file uses")
         self.printer.register_event_handler("klippy:connect", self._connect)
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("klippy:shutdown",
@@ -643,13 +668,16 @@ class BoxSpareSlots:
             # A new print: its tools are read again.
             self.print_file = path
             self.file_tools = None
+            self.file_lines = {}
             self.reader = FileTools(tools_file(sdcard, path)) if path \
                 else None
         elif state not in PRINT_STATES:
             self.print_file = self.file_tools = self.reader = None
+            self.file_lines = {}
         self.print_state = state
         if self.reader is not None and self.reader.step():
             self.file_tools = self.reader.tools()
+            self.file_lines = self.reader.found
             logging.info("vo_box_spare_slots: the print names tools %s",
                          sorted(self.file_tools) if self.file_tools
                          else "none")
@@ -660,6 +688,25 @@ class BoxSpareSlots:
             self.slots_key = key
             self.slots_time = eventtime
             self.print_slots = self.compute_print_slots(eventtime)
+
+    def cmd_READ_PRINT_TOOLS(self, gcmd):
+        if not self.slots:
+            return
+        try:
+            self._update_print(self.reactor.monotonic())
+            while self.reader is not None:
+                # Klipper's other timers run between chunks.
+                self.reactor.pause(self.reactor.monotonic() + READ_PAUSE)
+                self._update_print(self.reactor.monotonic())
+        except Exception:
+            # Print start goes on, and a tool with no Box slot pauses the
+            # print when the file gets to it.
+            logging.exception("vo_box_spare_slots: reading the print's tools"
+                              " failed")
+
+    def tool_filament(self, tool):
+        """(type, color) the print's file has for TOOL, each "" if unknown."""
+        return parse_filament(self.file_lines, tool)
 
     # ----------------------------------------------------------------- timer
     def _tick(self, eventtime):
@@ -1065,6 +1112,8 @@ class BoxSpareSlots:
         queued = (set(self.grabs) | set(self.hub_runs) | set(self.ejects)) \
             - moving
         return {"print_slots": self.print_slots,
+                "print_tools": None if self.file_tools is None
+                else sorted(self.file_tools),
                 "moving": sorted(moving), "queued": sorted(queued)}
 
 
