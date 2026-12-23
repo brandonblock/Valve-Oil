@@ -95,7 +95,17 @@
 # VALUE='slot16', which save_variables can't parse, so the load fails. With
 # the toolhead and hub clear, a Box slot named there isn't loaded, so outside
 # a print and a running flow the external spool is recorded first, and QIDI
-# skips its own save.
+# skips its own save. A paused print is the same.
+#
+# The external spool's load waiting for filament: QIDI's step sets a timer that
+# sends FLOW_RETRY 5 s later, until filament comes, without taking Klipper's
+# G-code lock (harness, 2026-12-23, every 01.01.07.x, 01.01.02.x and Q2 build,
+# with a Box and without). A print resumed meanwhile had the load heat, move,
+# and purge in the middle of the resume or the print, and any error in it, such
+# as the Q2's M109 macro already running, shut Klipper down. QIDI's retry now
+# waits for the lock, fails as a command does, and stops the load once a print
+# runs or the paused print it was sent in has ended. Until the load ends or is stopped, a paused print's resume is refused.
+# A load sent while a print runs is refused, unless the print file sent it.
 #
 # Relative positioning left over from an earlier command, such as G91 from a
 # script that stopped with an error before its G90, sent QIDI's flows'
@@ -365,6 +375,13 @@ import threading
 import greenlet
 
 EXTERNAL_SLOT = "slot16"
+EXTERNAL_LOAD_STEP = "EXT_LOAD"
+EXTERNAL_WIPE_STEP = "EXT_WIPE"
+# Klipper's own module, whose run_script and serial input take the G-code lock.
+GCODE_MODULE = "gcode"
+STILL_LOADING = ("The external spool is still loading. Push its filament into "
+                 "the toolhead and let the load finish, or stop the load with "
+                 "FLOW_STOP or Stop on the QIDI Box card.")
 HEATER_OFF = "M104 S0"
 HUB_SLOT_VARIABLE = "vo_box_hub_slot"
 # Slot motion for stranded filament, mm and mm/s.
@@ -811,6 +828,10 @@ class BoxFlowRecovery:
         self._cold_requested = None
         # The flow a cold unload or eject left paused, for FLOW_RETRY.
         self._cold_task = None
+        # The flow an error left paused, with no retry of QIDI's coming.
+        self._errored_task = None
+        # The external spool's load was sent while a print was paused.
+        self._loading_for_print = False
         # QIDI's external wipe was checked, and wrapped if its build needs it.
         self._external_wipe_fixed = False
         # T_MANAGER is running a print's tool change.
@@ -888,7 +909,9 @@ class BoxFlowRecovery:
         for name in GUARDED_COMMANDS:
             self._guard_command(name)
         for name, handler in (
+                ("RESUME", self.cmd_RESUME),
                 ("TRY_RESUME_PRINT", self.cmd_TRY_RESUME_PRINT),
+                ("FLOW_RETRY", self.cmd_FLOW_RETRY),
                 ("FLOW_STOP", self.cmd_FLOW_STOP),
                 ("LOAD_FILAMENT_CONTROL", self.cmd_LOAD_FILAMENT_CONTROL),
                 ("UNLOAD_FILAMENT_CONTROL", self.cmd_UNLOAD_FILAMENT_CONTROL),
@@ -1040,6 +1063,7 @@ class BoxFlowRecovery:
                 cold = self._cold_task is not None \
                     and self._task() is self._cold_task
             self._flows += 1
+            self._errored_task = None
             try:
                 with self._fan_scope():
                     if not cold:
@@ -2025,7 +2049,7 @@ class BoxFlowRecovery:
                      "switched to absolute for the Box flow")
 
     def _pause_after_error(self, error):
-        task = self._task()
+        task = self._errored_task = self._task()
         step = getattr(task, "current_step", None)
         if task is None or not step or self.printer.is_shutdown() \
                 or getattr(task, "is_paused", False) \
@@ -2164,8 +2188,77 @@ class BoxFlowRecovery:
     def _ask_for_a_slot(self):
         self.gcode.run_script_from_command("_VO_ASK_TOOL_SLOT")
 
+    # ------------------------------------------------- external spool's load
+    def _external_load(self):
+        """Whether QIDI's external spool load is running or waiting. Its last
+        step, the wipe, ends paused on some builds with the load done."""
+        if self._flow_paused() and self._task() is self._errored_task:
+            return False
+        task = self.controller.get_status(
+            self.reactor.monotonic()).get("task") or {}
+        return EXTERNAL_LOAD_STEP in (task.get("current_queue") or ()) \
+            and not (task.get("is_paused")
+                     and task.get("current_step") == EXTERNAL_WIPE_STEP)
+
+    def refuse_while_loading(self, gcmd):
+        """Fail GCMD, which would resume a paused print, while the external
+        spool's load isn't done."""
+        pause_resume = self.printer.lookup_object("pause_resume", None)
+        if self.controller is not None \
+                and getattr(pause_resume, "is_paused", False) \
+                and self._external_load():
+            logging.info("vo_box_flow_recovery: %s refused: the external "
+                         "spool is still loading", gcmd.get_command())
+            raise gcmd.error(STILL_LOADING)
+
+    def _holds_gcode_lock(self):
+        """Whether the running code was started by a script or the serial
+        input, which hold Klipper's G-code lock, rather than by a timer."""
+        frame = sys._getframe(1)
+        while frame is not None:
+            if frame.f_code.co_name in ("run_script", "_process_data") \
+                    and frame.f_globals.get("__name__") == GCODE_MODULE:
+                return True
+            frame = frame.f_back
+        return False
+
+    def cmd_FLOW_RETRY(self, gcmd):
+        task = self._task()
+        if self._holds_gcode_lock() \
+                or task is not None and not self._external_load():
+            return self.originals["FLOW_RETRY"](gcmd)
+        if task is None:
+            # The load was stopped after QIDI set its timer.
+            return None
+        with self.gcode.get_mutex():
+            if self._task() is not task or not self._flow_paused():
+                return None
+            state = self._print_state()
+            if state == "printing" \
+                    or self._loading_for_print and state != "paused":
+                gcmd.respond_info(
+                    "The external spool's load is stopped, because %s."
+                    % ("a print is running" if state == "printing"
+                       else "the paused print has ended"))
+                self._stop_from_command()
+                return None
+            try:
+                return self.originals["FLOW_RETRY"](gcmd)
+            except self.printer.command_error as e:
+                # Raised from a timer, it would shut Klipper down.
+                logging.exception("vo_box_flow_recovery: the external spool's "
+                                  "load failed")
+                self.gcode.respond_raw("!! The external spool's load failed. "
+                                       "%s" % (e,))
+        return None
+
     # ----------------------------------------------------------------- resume
+    def cmd_RESUME(self, gcmd):
+        self.refuse_while_loading(gcmd)
+        return self.originals["RESUME"](gcmd)
+
     def cmd_TRY_RESUME_PRINT(self, gcmd):
+        self.refuse_while_loading(gcmd)
         runout = self.printer.lookup_object("vo_box_runout_continue", None)
         if hasattr(runout, "tool_without_slot") \
                 and runout.tool_without_slot() is not None:
@@ -2427,6 +2520,11 @@ class BoxFlowRecovery:
 
     def cmd_LOAD_FILAMENT_CONTROL(self, gcmd):
         number = gcmd.get_int("SLOT", None)
+        if self._print_state() == "printing" and not self._from_print_file():
+            message = ("Filament can't be loaded while a print is running. "
+                       "Pause the print first.")
+            logging.info("vo_box_flow_recovery: %s", message)
+            raise gcmd.error(message)
         if number is not None and 0 <= number < 16 \
                 and not self._box_enabled():
             message = ("Box load of %s not run: Use QIDI Box is off, so the "
@@ -2436,6 +2534,7 @@ class BoxFlowRecovery:
             logging.info("vo_box_flow_recovery: %s", message)
             raise gcmd.error(message)
         if number == 16:
+            self._loading_for_print = self._print_state() == "paused"
             try:
                 self._record_external_load()
             except Exception:
@@ -2445,14 +2544,14 @@ class BoxFlowRecovery:
 
     def _record_external_load(self):
         """Before the external spool's load into an empty toolhead with the
-        Box hub clear, outside a print and a running flow, saves
+        Box hub clear, outside a running print and a running flow, saves
         last_load_slot as the external spool when it names a Box slot, so
         QIDI's own save of it, which some builds can't parse, is skipped."""
         adapter = getattr(self.controller, "box_adapter", None)
         if type(adapter).__name__ != "BoxAdapterV1":
             return
         tracker = self._tracker()
-        if tracker is None or self._print_state() in ("printing", "paused"):
+        if tracker is None or self._print_state() == "printing":
             return
         if self._task() is not None and not self._flow_paused():
             return

@@ -1219,7 +1219,8 @@ class MaterialDatabaseJosn:
 
 class BoxAdapterV2:
     """multi_color_controller.so's RS-485 adapter, which it uses with no USB Box (runtime, project Plus 5, no Box,
-    2026-11-10; harness, the 01.01.02.01 build with no Box objects). Its decisions and steps aren't recorded."""
+    2026-11-10; harness, the 01.01.02.01 build with no Box objects). Its external spool's steps are the
+    ExternalAdapter's, with the same scripts and the same retry timer as with a Box. Its Box steps aren't recorded."""
 
     def __init__(self, vendor):
         self.vendor = vendor
@@ -1228,9 +1229,29 @@ class BoxAdapterV2:
     def init_steps_method(self, manager):
         for step in set(step for steps in FLOW_MAP.values() for step in steps):
             manager.method_map[step] = _no_stand_in(step)
+        external = self.vendor.controller.extre
+        manager.method_map.update({"EXT_HEAT": external.heat, "EXT_CUT": external.cut, "EXT_UNLOAD": external.unload,
+                                   "EXT_BITE": external.bite, "EXT_LOAD": external.load, "EXT_WIPE": external.wipe})
 
     def flow_decision_func(self, action, slot):
-        raise HarnessGap("QIDI's RS-485 adapter's flow decisions have no stand-in")
+        """The external spool's flows with no Box attached, paused or not (harness, 2026-12-23, each printer's real
+        modules with [box485] and [box2base], every build the same but for the code the Smart 5 doesn't send). A Box
+        slot's load is an internal error there."""
+        vendor = self.vendor
+        manager = vendor.controller.task_queue_manager
+        manager.clear_flow_parameters()
+        if slot != EMPTY_SLOT or action == "EJECT":
+            raise HarnessGap("QIDI's RS-485 adapter's flow decisions for a Box slot have no stand-in")
+        toolhead = vendor.toolhead_detects()
+        loaded = vendor.variables().get("last_load_slot", EMPTY_SLOT) or EMPTY_SLOT
+        if action == "UNLOAD" and not toolhead:
+            return 0
+        if action == "LOAD" and toolhead and loaded != EMPTY_SLOT:
+            if not vendor.controller_smart5:
+                vendor.report("QDE_004_029")
+            return 0
+        manager.current_flow_temp = UNKNOWN_FILAMENT_TOP
+        return 6 if action == "LOAD" else 7
 
     def filament_printing_manager(self, tool):
         """T_MANAGER's tool change through the RS-485 adapter. On 01.01.07.02 with no Box attached it sends

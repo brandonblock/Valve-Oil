@@ -322,6 +322,21 @@ class RunoutContinueTests(checks.FlowTestCase):
         self.assertEqual(printer.variables()["enable_box"], 1)
         self.assertEqual(printer.variables()["vo_box_off_for_external_tool"], 0)
 
+    def test_resuming_before_the_external_load_is_done_leaves_the_print_to_resume_by_itself(self):
+        """QIDI's load ran in the middle of that resume, and on the Q2 its M109 shut Klipper down."""
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                printer, _ = self.runout(printer_id, after=END)
+                self.continue_from(printer, 16)
+                printer.set_filament_detected(True)
+                with self.assertRaisesRegex(printer.command_error, "still loading"):
+                    printer.command("RESUME")
+                self.assertTrue(printer.status("pause_resume")["is_paused"])
+                self.settle(printer, 150.)
+                self.assertFalse(printer.is_shutdown(), printer.shutdown_message)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertEqual(printer.variables()["enable_box"], 1)
+
     def test_an_external_load_that_is_stopped_turns_the_box_back_on(self):
         printer, _ = self.runout("max4")
         self.continue_from(printer, 16)
