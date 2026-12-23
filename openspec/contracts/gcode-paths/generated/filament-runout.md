@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/filament-runout.path.json`
 
 Condition: `Klipper runs the runout G-code after the command that was running ends; filament is back or no print is running`
 
-Source: `installer/klipper/macros/filament.cfg:79-81`
+Source: `installer/klipper/macros/filament.cfg:81-83`
 
 Direct visible macro calls in branch slice:
 
@@ -33,7 +33,7 @@ Forbidden patterns:
 
 Condition: `the print is running and the toolhead sensor still reads empty`
 
-Source: `installer/klipper/macros/filament.cfg:82-100`
+Source: `installer/klipper/macros/filament.cfg:84-102`
 
 Direct visible macro calls in branch slice:
 
@@ -59,7 +59,7 @@ Forbidden patterns:
 
 Condition: `the print is paused; a print start waiting on the external spool question resumes through _VO_START_SPOOL_CHOICE first, and one whose Box load failed through _VO_START_LOAD_RETRY, and one whose Z offset couldn't be measured through _VO_START_UNMEASURED; a tool with no Box slot asks for one and stays paused, before anything heats`
 
-Source: `installer/klipper/macros/filament.cfg:754-795`
+Source: `installer/klipper/macros/filament.cfg:756-797`
 
 Direct visible macro calls in branch slice:
 

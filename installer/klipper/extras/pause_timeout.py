@@ -54,7 +54,6 @@ TIMELAPSE_PAUSES = {
 }
 IDLE_MESSAGE = ("Nothing has run for %g hours, so the heaters and the part"
                 " fan are off.")
-TIMELAPSE_WAIT = "_VO_TIMELAPSE_WAIT"
 
 
 class TimelapseWait:
@@ -65,7 +64,7 @@ class TimelapseWait:
         self.name = name
 
     def render(self, context=None):
-        return "%s MACRO=%s" % (TIMELAPSE_WAIT, self.name)
+        return "_VO_TIMELAPSE_WAIT MACRO=%s" % (self.name,)
 
 
 class IdleGcode:
@@ -144,16 +143,16 @@ class PauseTimeout:
             original = self.gcode.register_command(name, None)
             if original is None:
                 continue
-            if wait is None:
-                self.gcode.register_command(name, original)
-                continue
-            self.waits[name] = wait.timer_gcode
-            wait.timer_gcode = TimelapseWait(name)
+            handler = original
+            if wait is not None:
+                self.waits[name] = wait.timer_gcode
+                wait.timer_gcode = TimelapseWait(name)
+                handler = self._timelapse_macro(name, original)
             self.gcode.register_command(
-                name, self._timelapse_macro(name, original),
-                desc=self.gcode.gcode_help.get(name))
+                name, handler, desc=self.gcode.gcode_help.get(name))
         if self.waits:
-            self.gcode.register_command(TIMELAPSE_WAIT, self.cmd_TIMELAPSE_WAIT)
+            self.gcode.register_command("_VO_TIMELAPSE_WAIT",
+                                        self.cmd_TIMELAPSE_WAIT)
 
     # -------------------------------------------------------- timelapse pauses
     def _timelapse_macro(self, name, original):
