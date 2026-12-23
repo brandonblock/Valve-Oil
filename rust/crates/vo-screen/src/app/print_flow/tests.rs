@@ -63,6 +63,21 @@ fn ordinary_external_pause_keeps_its_resume_button() {
 }
 
 #[test]
+fn resume_waits_for_the_external_spools_load() {
+    let mut a = app();
+    (a.state, a.view) = crate::fixture::load(Path::new("tests/fixtures/printing-paused-external.json")).unwrap();
+    let offers = |a: &App, action: Action| frame(a).hits.iter().any(|(_, act)| *act == action);
+    for step in ["EXT_BITE", "EXT_LOAD"] {
+        let task = json!({"flow_id":6,"current_queue":[step,"EXT_WIPE"],"current_step":step,"is_paused":true});
+        a.state.printer.merge(&json!({"multi_color_controller":{"task":task}}));
+        assert!(!offers(&a, Action::Resume) && offers(&a, Action::Tune) && offers(&a, Action::Cancel), "{step}");
+    }
+    let idle = json!({"flow_id":null,"current_queue":[],"current_step":"","is_paused":false});
+    a.state.printer.merge(&json!({"multi_color_controller":{"task":idle}}));
+    assert!(offers(&a, Action::Resume));
+}
+
+#[test]
 fn runout_first_frame_and_delayed_reply() {
     let mut a = runout();
     let first = labels(&a);

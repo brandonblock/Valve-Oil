@@ -621,6 +621,11 @@ fn runout_groups(slots: &[Slot], mode: RunoutMode) -> HashMap<usize, Vec<usize>>
     groups
 }
 
+/// Whether the external spool's load waits for filament to be pushed into the toolhead.
+pub fn waiting_for_filament(p: &Printer) -> bool {
+    task(p).is_some_and(|t| matches!(t.step.as_deref(), Some("EXT_BITE" | "EXT_LOAD"))) && toolhead(p) == Some(false)
+}
+
 /// The Box as the screens show it. A slot's filament can be edited once the filament library was read and lists
 /// filaments.
 pub fn derive(s: &State) -> BoxModel {
@@ -691,8 +696,6 @@ pub fn derive(s: &State) -> BoxModel {
         Some(_) => step_text(p, t, s.language(), None),
         None => task_text(p, t, s.language()),
     });
-    let waiting = t.as_ref().is_some_and(|t| matches!(t.step.as_deref(), Some("EXT_BITE" | "EXT_LOAD")))
-        && toolhead_filament == Some(false);
     let database_ok = s.filament_db.as_ref().is_some_and(|d| !d.is_empty());
     let numbers = |field: &str| -> Option<Vec<usize>> {
         let list = p.get("vo_box_spare_slots", field).as_array()?;
@@ -754,7 +757,7 @@ pub fn derive(s: &State) -> BoxModel {
         can_edit_filament: has_controller && database_ok,
         filament_database_invalid: has_controller && s.filament_db_error,
         flow_paused,
-        waiting_for_filament: waiting,
+        waiting_for_filament: waiting_for_filament(p),
         problems,
         spare_slots,
         spare_eject,

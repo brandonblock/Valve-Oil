@@ -265,6 +265,16 @@ class RunoutContinueTests(checks.FlowTestCase):
         self.assertEqual(printer.variables()["enable_box"], 0)
         self.assertEqual(printer.variables()["vo_box_on_for_runout"], 0)
 
+    def test_a_box_slot_isnt_loaded_while_the_external_spools_load_waits(self):
+        printer = self.external_runout("max4", variables=filaments(slot2=(PLA_BASIC, WHITE)))
+        printer.command("M604")
+        with self.assertRaisesRegex(printer.command_error, "still loading"):
+            printer.command("VO_RUNOUT_CONTINUE SLOT=2")
+        self.assertEqual(printer.variables()["enable_box"], 0)
+        printer.command("FLOW_STOP")
+        self.continue_from(printer, 2)
+        self.assertFalse(printer.status("pause_resume")["is_paused"])
+
     def test_an_external_runout_with_no_type_offers_every_loaded_slot(self):
         printer = self.external_runout("max4", variables=filaments(slot1=(PETG_BASIC, WHITE)))
         status = printer.status("vo_box_runout_continue")
