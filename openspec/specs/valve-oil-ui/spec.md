@@ -313,6 +313,11 @@ Valve Oil UI's Home SHALL list the sources a runout can continue from, as `VO_RU
 - **WHEN** the external spool runs out with a Box connected
 - **THEN** the runout screen lists the matching Box slots instead of the pause card
 
+#### Scenario: A tool with no Box slot
+- **WHEN** the print waits for a slot for T4
+- **THEN** Home says T4 has no Box slot, with the material and color the file has for it, and lists the slots offered
+- **AND** Resume doesn't show
+
 #### Scenario: Resume after a Box slot runout
 - **WHEN** a Box slot runs out
 - **THEN** the job card's Resume, which tries that slot again, shows only while the slot has filament at its inlet and isn't already offered as a new spool
@@ -446,6 +451,17 @@ While a tab is hidden, its title's print state and percentage SHALL keep followi
 #### Scenario: Title of a hidden tab
 - **WHEN** a print moves from 40% to 41% while the tab is hidden
 - **THEN** the tab's title shows 41%
+
+### Requirement: Motor driver temperatures
+Valve Oil UI's Home SHALL show, with the printer's other sensors and on the temperature chart, the temperature of each motor driver that measures one. Printers whose drivers don't measure it SHALL list none. A driver reports nothing while its motor is off, and SHALL then show no reading and leave a gap in its line.
+
+#### Scenario: Printing on a Plus 5
+- **WHEN** a print is running on a printer whose X and Y drivers measure their temperature
+- **THEN** Home's Temperatures card shows the X and Y motor drivers' live temperatures
+
+#### Scenario: Motors turned off
+- **WHEN** the motors turn off after a print
+- **THEN** each driver shows `—`, and its chart line ends where the motors turned off
 
 ### Requirement: Temperature history covers hidden time
 Valve Oil UI's temperature charts SHALL NOT draw readings it didn't take. When a tab is shown after it missed samples, it SHALL replace its temperature history with Moonraker's.

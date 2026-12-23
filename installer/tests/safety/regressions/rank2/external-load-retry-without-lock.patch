@@ -1,0 +1,28 @@
+# M604 or LOAD_FILAMENT_CONTROL SLOT=16 in a paused print: QIDI's external spool load sends FLOW_RETRY from a timer
+# that doesn't take the G-code lock, so a resume before the filament was in had the load move and purge in the middle
+# of it. The fix runs the retry under the lock and refuses the resume until the load ends.
+# Property: S2.1
+# Run: --printer max4 --flow pause_resume --start box
+diff --git a/installer/klipper/extras/box_flow_recovery.py b/installer/klipper/extras/box_flow_recovery.py
+index 18ccfef7..a44b18b7 100644
+--- a/installer/klipper/extras/box_flow_recovery.py
++++ b/installer/klipper/extras/box_flow_recovery.py
+@@ -919,9 +919,7 @@ class BoxFlowRecovery:
+         for name in GUARDED_COMMANDS:
+             self._guard_command(name)
+         for name, handler in (
+-                ("RESUME", self.cmd_RESUME),
+                 ("TRY_RESUME_PRINT", self.cmd_TRY_RESUME_PRINT),
+-                ("FLOW_RETRY", self.cmd_FLOW_RETRY),
+                 ("FLOW_STOP", self.cmd_FLOW_STOP),
+                 ("LOAD_FILAMENT_CONTROL", self.cmd_LOAD_FILAMENT_CONTROL),
+                 ("UNLOAD_FILAMENT_CONTROL", self.cmd_UNLOAD_FILAMENT_CONTROL),
+@@ -2217,7 +2215,7 @@ class BoxFlowRecovery:
+     def refuse_while_loading(self, gcmd):
+         """Fail GCMD, which would resume a paused print, while the external
+         spool's load waits for filament."""
+-        if self._print_paused() and self._waiting_for_filament():
++        if False:
+             logging.info("vo_box_flow_recovery: %s refused: the external "
+                          "spool is still loading", gcmd.get_command())
+             raise gcmd.error(STILL_LOADING)

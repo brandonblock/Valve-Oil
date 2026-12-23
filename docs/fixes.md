@@ -164,7 +164,7 @@ Loading the external spool ended with `Step EXT_WIPE failed. Pausing flow.` afte
 
 ## Klipper shutting down when a print starts on a tool with no Box slot
 
-A print that started on a tool with no slot on the connected USB Boxes, such as T4 with one Box, shut Klipper down with `Internal error on command:"BOX_PRINT_START"` and `Unknown config object 'box_stepper slot4'`. Such a print now uses the external spool with the Box off. See [Printing from the external spool by tool number](qidi-box.md#printing-from-the-external-spool-by-tool-number).
+A print that started on a tool with no slot on the connected USB Boxes, such as T4 with one Box, shut Klipper down with `Internal error on command:"BOX_PRINT_START"` and `Unknown config object 'box_stepper slot4'`. So did resuming a print that got to such a tool. A print on one such tool now uses the external spool with the Box off, and a print that uses several tools asks which slot to print it from. See [Printing from the external spool by tool number](qidi-box.md#printing-from-the-external-spool-by-tool-number) and [Tools with no Box slot](qidi-box.md#tools-with-no-box-slot).
 
 ## Multi-plate 3MF files
 

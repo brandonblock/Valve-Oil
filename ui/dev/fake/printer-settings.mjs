@@ -8,7 +8,7 @@ export function install(fake) {
   fake.status((status) => {
     status.vo_bed_mesh_fade ??= { fade_end: 10 }
     status.vo_bed_mesh_grid ??= { mesh_min: [15, 15], mesh_max: [375, 375], probe_count: [9, 9], probe_count_limits: [4, 11], min_span: 20 }
-    for (const name of ['vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_homing_guard', 'vo_step_loss_monitor', 'vo_box_humidity', 'vo_box_circulation', 'vo_resonance_sweep', 'vo_box_link_monitor', 'vo_load_alert', 'vo_finish_light']) {
+    for (const name of ['vo_pause_timeout', 'vo_bed_mesh_fade', 'vo_homing_guard', 'vo_step_loss_monitor', 'vo_box_humidity', 'vo_box_circulation', 'vo_resonance_sweep', 'vo_box_link_monitor', 'vo_load_alert', 'vo_finish_light', 'vo_measure_z_offset']) {
       status[name] ??= {}
     }
   })

@@ -12,6 +12,7 @@
       "level": "Mise à niveau",
       "home_z": "Origine Z",
       "mesh": "Maillage du plateau",
+      "measure_z": "Mesure de l’offset Z",
       "prime": "Chauffe et ligne d’amorce"
     },
     "stage_temp": "{{temp}}°",
@@ -43,9 +44,12 @@
     "title": "{{slot}} est vide",
     "title_external": "La bobine externe est vide",
     "title_tangled": "La Box n’a pas pu alimenter {{slot}}",
+    "title_no_slot": "T{{tool}} n’a pas d’emplacement dans la Box",
     "hint": "Continuez avec un emplacement {{family}} de n’importe quelle couleur, la bobine externe, ou une nouvelle bobine dans {{slot}}.",
     "hint_any": "Le filament de {{slot}} n’a pas de matière définie, donc tous les emplacements chargés sont proposés.",
     "hint_tangled": "Sa bobine est peut-être emmêlée ou bloquée. Continuez avec un emplacement {{family}} de n’importe quelle couleur.",
+    "hint_no_slot": "Le fichier prévoit {{family}} pour T{{tool}}. Choisissez l’emplacement à utiliser.",
+    "hint_no_slot_any": "Choisissez l’emplacement à utiliser.",
     "retry": "Reprendre réessaie {{slot}}.",
     "retry_tangled": "Libérez le filament de {{slot}}, puis Reprendre continue avec lui.",
     "resume_from": "Reprendre continue avec {{slot}}.",
@@ -82,6 +86,10 @@
     "step_loss": {
       "title": "Un moteur a sauté des pas",
       "body": "La tête n’est peut-être plus à sa position. Reprendre refait d’abord l’origine de X et Y."
+    },
+    "z_offset": {
+      "title": "L’offset Z n’a pas pu être mesuré",
+      "body": "La console dit pourquoi. Reprendre imprime avec l’offset Z enregistré, vérifiez-le d’abord. Pour mesurer à nouveau, annulez et relancez."
     },
     "paused_by_print": {
       "title": "L’impression s’est mise en pause",
@@ -238,6 +246,7 @@
     "humidity_note": "Humidité {{pct}} %",
     "box_heater_side": "Chauffage {{side}}",
     "chamber_protection": "Protection du caisson",
+    "motor_driver": "Pilote moteur {{axis}}",
     "trend_holding": "maintien",
     "trend_steady": "stable",
     "trend_rate": "{{rate}}°/min",

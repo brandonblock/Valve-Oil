@@ -168,6 +168,22 @@ Valve Oil's configuration SHALL provide a default-disabled print-start mode that
 - **THEN** that stage is skipped without waiting
 - **AND** the remaining requested stages retain bed-before-chamber-before-nozzle order
 
+### Requirement: The chamber keeps heating through homing
+Where QIDI's config sets `z_max_limit` on the chamber heater, as it does on the Q2, whose bed blocks the heater's outlet when it's lower, the chamber heater SHALL turn off while the bed is below that Z. The position Klipper makes up to start a Z home, past the end of Z's travel, SHALL NOT count as one. Print start SHALL NOT wait for a chamber whose heater the bed's height keeps off.
+
+#### Scenario: Chamber target set before homing
+- **WHEN** a Q2 print with a chamber target starts without staggered heating
+- **THEN** the chamber heats from before homing until the print, through every Z home, leveling, and the bed mesh
+
+#### Scenario: Start after a tall print
+- **WHEN** a Q2 print whose start G-code gives the start entrypoint a chamber target starts with the bed below Z 230
+- **THEN** without staggered heating, the chamber gets its target again once the printer has homed
+- **AND** with staggered heating, the printer homes before it heats the bed and chamber, and again after
+
+#### Scenario: Bed below the outlet
+- **WHEN** a Q2's bed is between Z 230 and the end of Z's travel
+- **THEN** a chamber target is set back to 0
+
 ### Requirement: Print start reports its stages
 Valve Oil's print start SHALL report, while it runs, every stage of that start in the order it runs them and the current one, as status any client can read, whichever UI started the print, with the start G-code Valve Oil has shipped and without new start G-code. A planned stage the start doesn't run SHALL leave the list. Reporting SHALL NOT wait, move, or copy another object's status. `openspec/contracts/gcode-paths/` holds where each start path reports its stages.
 
@@ -183,6 +199,11 @@ Valve Oil's print start SHALL report, while it runs, every stage of that start i
 #### Scenario: Printer without leveling
 - **WHEN** a print starts on a Smart 5
 - **THEN** the stages have no leveling or Z home
+
+#### Scenario: Start that measures the Z offset
+- **WHEN** a print starts with Z offset measurement on
+- **THEN** measuring the Z offset is a stage between the bed mesh and heating the nozzle with the prime line
+- **AND** a start that skips the measurement drops the stage
 
 ### Requirement: A failed Box load stops print start
 When the Box load at print start fails, print start SHALL stop, pause the print, and turn the nozzle off before it purges, waits for the bed or chamber, levels, or probes.

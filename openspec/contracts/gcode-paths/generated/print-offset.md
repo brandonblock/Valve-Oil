@@ -11,7 +11,7 @@ Contract: `openspec/contracts/gcode-paths/print-offset.path.json`
 
 Condition: `print start, before the nozzle is probed`
 
-Source: `installer/klipper/macros/offset.cfg:15-21`
+Source: `installer/klipper/macros/offset.cfg:23-30`
 
 Direct visible macro calls in branch slice:
 
@@ -23,6 +23,7 @@ Ordered invariants:
 - `SET_GCODE_VARIABLE MACRO=_km_apply_print_offset VARIABLE=captured_z_offset VALUE={z}`
 - `SET_GCODE_VARIABLE MACRO=_km_apply_print_offset VARIABLE=captured_z_offset_valid VALUE=1`
 - `SET_GCODE_VARIABLE MACRO=_km_apply_print_offset VARIABLE=print_offset_applied VALUE=0`
+- `SET_GCODE_VARIABLE MACRO=_km_apply_print_offset VARIABLE=offset_measured VALUE=0`
 - `SET_GCODE_OFFSET Z=0 MOVE=0`
 
 Forbidden patterns:
@@ -33,7 +34,7 @@ Forbidden patterns:
 
 Condition: `print start, after probing`
 
-Source: `installer/klipper/macros/offset.cfg:22-29`
+Source: `installer/klipper/macros/offset.cfg:31-38`
 
 Direct visible macro calls in branch slice:
 
@@ -51,9 +52,9 @@ Forbidden patterns:
 
 ### save_only_an_applied_offset
 
-Condition: `print end; a print that ended before the offset was applied saves nothing, and the print file's own adjustments are left out`
+Condition: `print end; a print that ended before the offset was applied saves nothing, the print file's own adjustments are left out, and a print with a measured offset saves only the operator's adjustment to it, apart from the saved offset`
 
-Source: `installer/klipper/macros/offset.cfg:30-42`
+Source: `installer/klipper/macros/offset.cfg:39-56`
 
 Direct visible macro calls in branch slice:
 
@@ -63,6 +64,8 @@ Ordered invariants:
 
 - `{% set z = printer.gcode_move.homing_origin.z - printer.vo_print_offset.file_z_adjust %}`
 - `{% if not print_offset_applied|int %}`
+- `{% elif offset_measured|int %}`
+- `SAVE_VARIABLE VARIABLE=vo_measured_z_offset_adjustment VALUE={(z - measured_z_offset|float)|round(6)}`
 - `{% elif z < 0.5 %}`
 - `SAVE_VARIABLE VARIABLE=z_offset VALUE={z}`
 

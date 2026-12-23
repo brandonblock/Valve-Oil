@@ -110,7 +110,8 @@ CALIBRATIONS = ("AXES_MAP_CALIBRATION", "AXES_SHAPER_CALIBRATION",
                 "PROBE_CALIBRATE", "SCREWS_TILT_CALCULATE",
                 "SHAPER_CALIBRATE", "TEST_RESONANCES", "VO_BED_SOAK",
                 "VO_CHOPPER_TUNING_CALIBRATE", "VO_CHOPPER_TUNING_VERIFY",
-                "VO_CORNER_BED_SCREW_CHECK", "VO_PHASE_CORRECTION_CALIBRATE",
+                "VO_CORNER_BED_SCREW_CHECK", "VO_MEASURE_Z_OFFSET",
+                "VO_PHASE_CORRECTION_CALIBRATE",
                 "VO_PHASE_CORRECTION_VERIFY", "VO_PROBE_ACCURACY_CENTER",
                 "Z_TILT_ADJUST")
 COMMANDS = PRINT_COMMANDS + ("BOX_START_DRYING", "ENABLE_BOX_DRY",
@@ -129,15 +130,18 @@ FIRMWARE_UPDATE_RECORD = ".vo_firmware_update_pending.json"
 # extrude where the toolhead is, and TRY_INTO_EXTRUDER sweeps it across the bed.
 # QIDI's TOOL_CHANGE_START marks the print file's filament change. For a change
 # between two tools on one Box slot it moves to the chute and drops every move
-# until the file's TOOL_CHANGE_END.
+# until the file's TOOL_CHANGE_END. With the motors off (M18, M84) the printer
+# loses its position, so the print's next move cancels it, or its next pause
+# homes Z onto the part.
 OPERATOR_MOVES = ("G28", "G29", "BED_MESH_CALIBRATE", "Z_TILT_ADJUST",
                   "M4029", "M4030", "M4031", "M4032", "M901", "PROBE",
                   "PROBE_ACCURACY", "OPTIMIZED_PRINT_START_HOME",
                   "PREPARE_FILAMENT_DRY", "RESTORE_FACTORY_SETTINGS",
                   "SCREWS_TILT_CALCULATE", "VO_PROBE_ACCURACY_CENTER",
-                  "VO_CORNER_BED_SCREW_CHECK", "VO_WIPE_AND_SCRAPE_NOZZLE",
+                  "VO_CORNER_BED_SCREW_CHECK", "VO_MEASURE_Z_OFFSET",
+                  "VO_WIPE_AND_SCRAPE_NOZZLE",
                   "TRY_INTO_EXTRUDER", "FILAMENT_IN_OUT_HOTEND",
-                  "TOOL_CHANGE_START")
+                  "TOOL_CHANGE_START", "M18", "M84")
 OPERATOR_MOVE_PREFIXES = ("MOVE_SCREW",)
 # Refused only while the print runs: they move the toolhead the print is
 # using, or change where its next moves go. Paused, the operator may park,
@@ -145,14 +149,19 @@ OPERATOR_MOVE_PREFIXES = ("MOVE_SCREW",)
 OPERATOR_RUNNING_MOVES = ("PARK", "G27", "CLEAR_NOZZLE", "CLEAR_NOZZLE_PLR",
                           "CUT_FILAMENT_1")
 OPERATOR_FRAME = ("G91", "G92")
-# Refused while a print runs or is paused: it ends the print without the cancel.
-OPERATOR_PRINT_END = ("SDCARD_RESET_FILE",)
+# Refused while a print runs or is paused: they end the print without the cancel.
+# PRINT_END also turns the motors off.
+OPERATOR_PRINT_END = ("SDCARD_RESET_FILE", "PRINT_END")
 OPERATOR_RESUME = "RESUME_PRINT"
 # Probing that travels to its points from wherever the toolhead is.
 LEAVE_CHUTE_FIRST = ("Z_TILT_ADJUST", "BED_MESH_CALIBRATE",
                      "SCREWS_TILT_CALCULATE")
 LEAVE_CHUTE = ("SAVE_GCODE_STATE NAME=vo_leave_chute\n_VO_KNOWN_FRAME\n"
                "_VO_LEAVE_CHUTE\nRESTORE_GCODE_STATE NAME=vo_leave_chute")
+# Pauses the print until the video is made, which the operator doesn't need.
+TIMELAPSE_RENDER = "TIMELAPSE_RENDER"
+RENDER_REFUSED = ("TIMELAPSE_RENDER can't run while a print is running or "
+                  "paused. Use Render on Valve Oil UI's Timelapse page.")
 USER_MACRO = ("%s is a macro you added, and it could move the toolhead the "
               "print is using. Run it after the print ends.")
 NO_FILAMENT = ("Load filament before resuming the print. The toolhead's "
@@ -243,6 +252,8 @@ class PrintGuard:
             if len(parts) < 3:
                 continue
             command = (parts[0] + parts[1] + parts[2]).strip()
+            if command == TIMELAPSE_RENDER:
+                return command, RENDER_REFUSED
             if command in OPERATOR_MOVES or command in OPERATOR_PRINT_END \
                     or command.startswith(OPERATOR_MOVE_PREFIXES):
                 return command, ("%s can't run while a print is running or "
@@ -250,7 +261,7 @@ class PrintGuard:
             if user_macros is not None and user_macros.is_user_macro(command):
                 return command, USER_MACRO % (command,)
             if command == OPERATOR_RESUME and not running \
-                    and self._resume_without_filament():
+                    and self.resume_without_filament():
                 return command, NO_FILAMENT
             if running and command in OPERATOR_RUNNING_MOVES:
                 return command, ("%s can't run while a print is running. "
@@ -273,7 +284,7 @@ class PrintGuard:
         status = sensor.get_status(self.printer.get_reactor().monotonic())
         return not status.get("filament_detected", True)
 
-    def _resume_without_filament(self):
+    def resume_without_filament(self):
         """Whether a resume would go back to the print with no filament at
         the toolhead, as Valve Oil's RESUME checks."""
         if not self._toolhead_empty():

@@ -125,8 +125,10 @@ class StartStages:
 
     def _main_status(self, old, new):
         if new == START:
-            # A new start; nothing from an earlier one carries over.
-            self._clear()
+            # A new start; nothing from an earlier one carries over. Valve
+            # Oil's resume of a paused start sets it again.
+            if old != PAUSING:
+                self._clear()
         elif old == START and new != PAUSING:
             self._clear()
 

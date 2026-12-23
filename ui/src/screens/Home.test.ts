@@ -19,7 +19,7 @@ vi.mock('../components/control/common', async (original) => ({ ...(await origina
 vi.mock('../dashboard/home/layout', async (original) => ({ ...(await original<typeof import('../dashboard/home/layout')>()), HomeLayout: () => null }))
 
 const { printer } = await import('../state/printer')
-const { HomeScreen, ReadyCard } = await import('./Home')
+const { HomeScreen, JobCard, ReadyCard } = await import('./Home')
 
 const editorOptions = (components: string[]) => {
   printer.set((s) => ({ ...s, server: { ...s.server, components } as NonNullable<typeof s.server> }))
@@ -76,5 +76,37 @@ describe("Home's scheduled print", () => {
     el = readyCard({ file: 'bracket.gcode', at: AT, notice: null }, { vo_bed_dry: { temperature: 70, end_time: AT } })
     expect(el.textContent).toContain('Scheduled print')
     expect(button(el, 'Cancel schedule')).toBeDefined()
+  })
+})
+
+describe("Home's Resume while the external spool's load waits for filament", () => {
+  const card = (step: string, filament: boolean, reason: string | null) => {
+    printer.set((s) => ({
+      ...s,
+      conn: 'open',
+      klippy: 'ready',
+      objects: ['toolhead', 'extruder', 'print_stats'],
+      status: {
+        print_stats: { state: 'paused', filename: 'part.gcode' },
+        gcode_move: { speed_factor: 1, extrude_factor: 1, homing_origin: [0, 0, 0, 0] },
+        'filament_switch_sensor filament_switch_sensor': { filament_detected: filament, enabled: true },
+        multi_color_controller: { task: { flow_id: 6, current_queue: step ? [step, 'EXT_WIPE'] : [], current_step: step, is_paused: !!step } },
+        vo_load_alert: { waiting: !!step, pause: reason ? { reason, step: '' } : null },
+      },
+    }))
+    return render(createElement(JobCard)).container
+  }
+
+  it.each([null, 'external_runout'])('hides it, and keeps Cancel, with the pause reason %s', (reason) => {
+    for (const step of ['EXT_BITE', 'EXT_LOAD']) {
+      const el = card(step, false, reason)
+      expect(button(el, 'Resume')).toBeUndefined()
+      expect(el.textContent).toContain('Cancel')
+    }
+  })
+
+  it.each([null, 'external_runout'])('shows it once the load has ended, with the pause reason %s', (reason) => {
+    expect(button(card('', true, reason), 'Resume')).toBeDefined()
+    expect(button(card('', false, reason), 'Resume')).toBeDefined()
   })
 })

@@ -248,6 +248,8 @@ check_homing(struct cs1237_adc *cs)
     if (!cs->homing || !can_measure(cs)
         || timer_is_before(cs->ready_clock, cs->homing_clock))
         return;
+    // Clocks compare right only within 29.8s, and a long move takes more
+    cs->homing_clock = cs->ready_clock;
     int32_t change = sign_extend(cs->sample) - sign_extend(cs->zero);
     if ((uint32_t)(change < 0 ? -change : change) < cs->threshold)
         return;

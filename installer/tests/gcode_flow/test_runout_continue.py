@@ -133,7 +133,7 @@ class RunoutContinueTests(checks.FlowTestCase):
         self.assertEqual(status, {"backup_orders": {}, "backup_candidates": {}, "backup_editable": False,
                                   "ordered_runout": False, "mode": "pause",
                                   "runout": True, "source": "box", "cause": "runout", "tangled": [],
-                                  "tool": 0, "runout_slot": 0, "family": "",
+                                  "tool": 0, "runout_slot": 0, "family": "", "color": "",
                                   "choices": [1, 2, 16], "suggested": -1, "continuing": -1, "error": ""})
 
     def test_the_pause_alert_names_a_runout_and_not_the_operators_pause(self):
@@ -265,6 +265,16 @@ class RunoutContinueTests(checks.FlowTestCase):
         self.assertEqual(printer.variables()["enable_box"], 0)
         self.assertEqual(printer.variables()["vo_box_on_for_runout"], 0)
 
+    def test_a_box_slot_isnt_loaded_while_the_external_spools_load_waits(self):
+        printer = self.external_runout("max4", variables=filaments(slot2=(PLA_BASIC, WHITE)))
+        printer.command("M604")
+        with self.assertRaisesRegex(printer.command_error, "still loading"):
+            printer.command("VO_RUNOUT_CONTINUE SLOT=2")
+        self.assertEqual(printer.variables()["enable_box"], 0)
+        printer.command("FLOW_STOP")
+        self.continue_from(printer, 2)
+        self.assertFalse(printer.status("pause_resume")["is_paused"])
+
     def test_an_external_runout_with_no_type_offers_every_loaded_slot(self):
         printer = self.external_runout("max4", variables=filaments(slot1=(PETG_BASIC, WHITE)))
         status = printer.status("vo_box_runout_continue")
@@ -321,6 +331,21 @@ class RunoutContinueTests(checks.FlowTestCase):
         self.assertEqual(printer.status("vo_box_runout_continue")["continuing"], -1)
         self.assertEqual(printer.variables()["enable_box"], 1)
         self.assertEqual(printer.variables()["vo_box_off_for_external_tool"], 0)
+
+    def test_resuming_before_the_external_load_is_done_leaves_the_print_to_resume_by_itself(self):
+        """QIDI's load ran in the middle of that resume, and on the Q2 its M109 shut Klipper down."""
+        for printer_id in (*FIRMWARE, "q2"):
+            with self.subTest(printer=printer_id):
+                printer, _ = self.runout(printer_id, after=END)
+                self.continue_from(printer, 16)
+                printer.set_filament_detected(True)
+                with self.assertRaisesRegex(printer.command_error, "still loading"):
+                    printer.command("RESUME")
+                self.assertTrue(printer.status("pause_resume")["is_paused"])
+                self.settle(printer, 150.)
+                self.assertFalse(printer.is_shutdown(), printer.shutdown_message)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertEqual(printer.variables()["enable_box"], 1)
 
     def test_an_external_load_that_is_stopped_turns_the_box_back_on(self):
         printer, _ = self.runout("max4")

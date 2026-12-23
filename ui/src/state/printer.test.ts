@@ -288,6 +288,28 @@ it('takes file changes per root, back-to-back ones at most once a second (issue 
   expect(printer.get().fileRevs.gcodes).toBe(2)
 })
 
+it("samples the motor drivers' temperatures, with a gap while a motor is off", async () => {
+  const { printer } = await load()
+  await answer('server.info', READY_INFO)
+  await answer('printer.objects.list', { objects: ['tmc2240 stepper_x', 'tmc2209 extruder', 'extruder'] })
+  const sub = take('printer.objects.subscribe')
+  expect(sub.params).toEqual({ objects: { 'tmc2240 stepper_x': ['temperature'], extruder: null } })
+  sub.resolve({ status: { 'tmc2240 stepper_x': { temperature: 58.3 }, extruder: { temperature: 220 } } })
+  await tick()
+  await answer('printer.objects.query', SETTINGS)
+  const store = take('server.temperature_store')
+  expect(store.params).toEqual({ include_monitors: true })
+  store.resolve({ 'tmc2240 stepper_x': { temperatures: [null, 57.9] }, extruder: { temperatures: [219, 220] } })
+  await tick()
+  await vi.advanceTimersByTimeAsync(1000)
+  await frame()
+  fake.handlers.get('notify_status_update')?.([{ 'tmc2240 stepper_x': { temperature: null } }])
+  await vi.advanceTimersByTimeAsync(1000)
+  await frame()
+  expect(printer.get().temps['tmc2240 stepper_x'].temperatures).toEqual([0, 57.9, 58.3, 0])
+  expect(printer.get().temps.extruder.temperatures).toEqual([219, 220, 220, 220])
+})
+
 it("subscribes box_extras without its boxes list when the Box controller carries them, and in full without it", async () => {
   const { partlySubscribed } = await load()
   await answer('server.info', READY_INFO)

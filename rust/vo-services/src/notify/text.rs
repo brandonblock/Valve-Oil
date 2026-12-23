@@ -134,11 +134,11 @@ impl Voice {
     }
 }
 
-/// Why the print waits and what to do, as Home's pause card says it. A runout, a tangle, and the start's spool
-/// question have a screen of their own there, so their words are from here.
+/// Why the print waits and what to do, as Home's pause card says it. A runout, a tangle, a tool with no slot, and the
+/// start's spool question have a screen of their own there, so their words are from here.
 fn pause(language: Language, reason: &str) -> (&str, &str) {
     match reason {
-        "spool_choice" => (say(language, SPOOL_CHOICE), say(language, SPOOL_CHOICE_BODY)),
+        "spool_choice" | "no_slot" => (say(language, SPOOL_CHOICE), say(language, SPOOL_CHOICE_BODY)),
         "tangled" => (say(language, TANGLED), say(language, TANGLED_BODY)),
         "box_runout" => (say(language, BOX_RUNOUT), say(language, BOX_RUNOUT_BODY)),
         "external_runout" => (
@@ -161,6 +161,13 @@ fn pause(language: Language, reason: &str) -> (&str, &str) {
             text(
                 language,
                 "The toolhead may be off position. Resume homes X and Y first.",
+            ),
+        ),
+        "z_offset" => (
+            text(language, "The Z offset couldn't be measured"),
+            text(
+                language,
+                "The console says why. Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over.",
             ),
         ),
         _ => (
@@ -376,12 +383,14 @@ mod tests {
         let source = include_str!("../../../../installer/klipper/extras/load_alert.py");
         let reasons = [
             "spool_choice",
+            "no_slot",
             "tangled",
             "box_runout",
             "external_runout",
             "reload_failed",
             "box_step",
             "step_loss",
+            "z_offset",
             "paused_by_print",
         ];
         for reason in reasons {

@@ -2,20 +2,24 @@
 // Oil's vo_box_runout_continue reports the pause and works out the choices, by the material family that ran out. Its
 // VO_RUNOUT_CONTINUE saves the chosen slot for the running tool and resumes, so QIDI's resume loads it, and refuses a
 // slot it didn't offer. Slot 16 is the external spool. A pause QIDI's Box causes when it can't feed a slot (a tangled
-// or stuck spool, QDE_004_013) counts as a runout of that slot, with cause 'tangled'.
+// or stuck spool, QDE_004_013) counts as a runout of that slot, with cause 'tangled'. A print whose file uses a tool with
+// no slot on the printer, such as T4 with one Box, waits for one the same way, with cause 'no_slot'.
 import { QIDI_BOX_EXTERNAL_SLOT } from '../qidi/qidi-box'
 import type { BoxState } from './box-model'
 
 export interface RunoutStatus {
   /** What ran out: a Box slot, or the external spool with a Box connected. */
   source: 'box' | 'external'
-  /** Why the print paused: the slot ran out, or the Box couldn't feed it, as from a tangled spool. */
-  cause: 'runout' | 'tangled'
-  /** The slot that ran out, 16 for the external spool. */
+  /** Why the print paused: the slot ran out, the Box couldn't feed it, as from a tangled spool, or the tool has none. */
+  cause: 'runout' | 'tangled' | 'no_slot'
+  /** The slot that ran out, 16 for the external spool, or the one no Box has for 'no_slot'. */
   slot: number
   tool: number
-  /** The material family that ran out, or '' when its filament has no type, so every loaded slot is offered. */
+  /** The material family that ran out, or '' when its filament has no type, so every loaded slot is offered. For
+   * 'no_slot' it's the file's for the tool. */
   family: string
+  /** The color the file has for the tool, for 'no_slot', or ''. */
+  color: string
   /** The slots VO_RUNOUT_CONTINUE takes, in order, 16 for the external spool. */
   choices: number[]
   /** The slot the runout setting (vo_box_runout) would pick, already first in choices, or null. */
@@ -32,12 +36,14 @@ const isSlot = (v: unknown): v is number => Number.isInteger(v) && (v as number)
 export function runoutStatus(r: Record<string, unknown> | undefined, printState: unknown): RunoutStatus | null {
   if (printState !== 'paused' || r?.runout !== true || !isSlot(r.runout_slot)) return null
   const slot = r.runout_slot
+  const cause = r.cause === 'tangled' || r.cause === 'no_slot' ? r.cause : 'runout'
   return {
-    source: r.source === 'external' || slot === QIDI_BOX_EXTERNAL_SLOT ? 'external' : 'box',
-    cause: r.cause === 'tangled' ? 'tangled' : 'runout',
+    source: cause !== 'no_slot' && (r.source === 'external' || slot === QIDI_BOX_EXTERNAL_SLOT) ? 'external' : 'box',
+    cause,
     slot,
     tool: Number(r.tool),
     family: typeof r.family === 'string' ? r.family : '',
+    color: typeof r.color === 'string' ? r.color : '',
     choices: Array.isArray(r.choices) ? r.choices.filter(isSlot) : [],
     suggested: isSlot(r.suggested) ? r.suggested : null,
     continuing: isSlot(r.continuing) ? r.continuing : null,
@@ -65,9 +71,10 @@ export type ResumeBox = Pick<BoxState, 'slots' | 'toolMap' | 'loadedSlot' | 'too
  * Whether the print's Resume can still help. After an external spool runout Resume is how the print carries on. After a
  * Box slot runout it reloads the tool's slot: when a Box load during the pause moved the tool to another slot, once that
  * slot is loaded at the toolhead, and otherwise when the slot that ran out has filament at its inlet and isn't already
- * offered as a new spool.
+ * offered as a new spool. A tool with no slot has nothing to resume from until the operator chooses one.
  */
 export function retryOffered(runout: RunoutStatus, box: ResumeBox) {
+  if (runout.cause === 'no_slot') return false
   if (runout.source === 'external') return true
   const from = resumeSlot(runout, box.toolMap)
   if (from !== runout.slot) return box.loadedSlot === from && box.toolheadFilament === true

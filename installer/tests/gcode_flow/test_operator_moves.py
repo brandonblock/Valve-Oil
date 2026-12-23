@@ -15,7 +15,7 @@ PRINTERS = (*FIRMWARE, "q2")
 MOVES = ("G28", "G28 X Y", "g28 z", "G29", "BED_MESH_CALIBRATE", "Z_TILT_ADJUST", "MOVE_SCREW1", "move_screw4",
          "M4029", "M4030", "M4031", "M4032", "N12 G28", "M901", "OPTIMIZED_PRINT_START_HOME", "PREPARE_FILAMENT_DRY",
          "RESTORE_FACTORY_SETTINGS", "VO_PROBE_ACCURACY_CENTER", "VO_WIPE_AND_SCRAPE_NOZZLE", "TRY_INTO_EXTRUDER",
-         "FILAMENT_IN_OUT_HOTEND T=1", "TOOL_CHANGE_START F=0 T=1")
+         "FILAMENT_IN_OUT_HOTEND T=1", "TOOL_CHANGE_START F=0 T=1", "M18", "M84", "PRINT_END", "TIMELAPSE_RENDER")
 # Refused while a print runs, and not while it is paused, where RESUME goes back to the print and puts its frame back.
 FRAME = ("G91", "G92", "G92 X0 Y0", "G92 Z5", "G91\nG1 X10 F6000\nG90", "PARK", "G27", "CLEAR_NOZZLE",
          "CUT_FILAMENT_1")

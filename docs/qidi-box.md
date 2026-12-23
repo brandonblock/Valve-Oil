@@ -18,6 +18,10 @@ While **Use QIDI Box** is off, the Box loads nothing. A Box slot's Load is hidde
 
 To load the external spool with a Box attached, select the external spool on the Box card in Valve Oil UI, on the VO screen's Box tab, or on Fluidd's Box card and press **Load**. It's there while the toolhead is empty, the Box hub is clear, and no print is running, with **Use QIDI Box** on or off. The nozzle heats, then the printer waits for you to push the filament into the toolhead until the extruder grips it, and purges it at the chute. **Stop** ends the wait.
 
+If you load the external spool while a print is paused, the print can't resume until the load finishes or you press **Stop**. Valve Oil UI and the VO screen show **Resume** again then. A resume sent from Fluidd or the console says `The external spool is still loading`. Cancelling the print ends the load and turns the nozzle off.
+
+`M604` and `LOAD_FILAMENT_CONTROL` are refused while a print is running, so pause the print first. `M604` is also refused in a paused print with **Use QIDI Box** on. After a Box slot runs out, choose the external spool on the runout card instead.
+
 ### Load alert
 
 When an external spool load is ready for filament, the printer plays a tune on its beeper, with or without a Box. The RGB light breathes amber on the Max 4, Plus 5, and Smart 5. When the filament reaches the toolhead, the printer answers with the tune's second half, the light shows green for a moment, and then the light goes back to how you had it. If you haven't pushed the filament in, the tune plays again after 20 seconds, then every 45 seconds for 5 minutes. The light keeps breathing until the load ends.
@@ -48,9 +52,19 @@ If filament from a Box slot is still at the hub, for example after a load that f
 
 ### Printing from the external spool by tool number
 
-A print that starts on a tool with no slot on your connected USB Boxes prints from the external spool. With one Box that's T4 and up, and a tool mapped to the external spool counts too. Print start turns **Use QIDI Box** off for that print. A normal print end turns it back on. After a cancelled or failed print, the next print that starts on a Box slot turns it back on, unless you set **Use QIDI Box** yourself in between. A tool change during a print to a tool with no Box slot still fails and pauses the print.
+A print on one tool that has no slot on your connected USB Boxes prints from the external spool. With one Box that's T4 and up, and a tool mapped to the external spool counts too. Print start turns **Use QIDI Box** off for that print. A normal print end turns it back on. After a cancelled or failed print, the next print that starts on a Box slot turns it back on, unless you set **Use QIDI Box** yourself in between. The same goes for a print whose tools are all mapped to the external spool. A print that uses several tools [asks for a slot](#tools-with-no-box-slot) instead.
 
 With no Box attached, USB or RS-485, print start turns **Use QIDI Box** off and prints from the external spool. Without this, QIDI's code paused the print with `QDE_004_029`, `Unable to recognize the loaded filament`. It stays off after the print. When you attach a Box, turn **Use QIDI Box** on again on the touchscreen, in Fluidd, or in Valve Oil UI.
+
+## Tools with no Box slot
+
+A file can use a tool that has no slot on your printer, such as T4 with one Box, or one mapped to the external spool beside tools on the Box. This happens when a slicer starts the print itself, as OrcaSlicer's upload and print does, since nothing then matches the file's filaments to your slots.
+
+The print pauses at its start, before anything loads. The print card on Valve Oil UI's Home and the VO screen name the tool, with the material and color the file has for it, and list the loaded slots of that material. Slots with no filament set are listed too, so check those before picking one. Pick the slot to print the tool from. With several such tools, the printer asks about each in turn. **Resume** from Fluidd or the console asks again and leaves the print paused.
+
+With slicer G-code other than Valve Oil's, the print pauses and asks when it gets to the tool.
+
+From the console, `VO_RUNOUT_CONTINUE SLOT=<n>` picks the slot, counted from 0 (1A is 0, 1D is 3). The tool uses that slot for the rest of the print.
 
 ## Tool changes outside a print
 
@@ -494,7 +508,7 @@ To carry on from the external spool, its tube and the Box's have to meet before 
 
 If the slot doesn't load, the print stays paused, the tool keeps the slot it had, and the card shows QIDI's reason, such as `QDE_004_006`. See [Failed Box loads and unloads](#failed-box-loads-and-unloads), then pick a slot again.
 
-From the console, `VO_RUNOUT_CONTINUE SLOT=<n>` does the same, with slots counted from 0 (1A is 0, 1D is 3, 2A is 4) and the external spool as 16. It's refused unless the print is paused because a spool ran out and the slot is in the list.
+From the console, `VO_RUNOUT_CONTINUE SLOT=<n>` does the same, with slots counted from 0 (1A is 0, 1D is 3, 2A is 4) and the external spool as 16. It's refused unless the slot is in the list.
 
 ### Choosing backups
 

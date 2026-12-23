@@ -28,7 +28,7 @@ QIDI's calibration is close on most printers but not tuned to yours, so run [inp
 
 ## Following the start
 
-While the start runs, the print card on Valve Oil UI's Home lists its stages in the order this start runs them, with the current one marked, whether the print came from Valve Oil UI, a slicer, Fluidd, or the touchscreen. Done stages are ticked. The heating stages show their targets, and **Loading filament** shows the Box slot. The list depends on the start. A Box print loads its slot first. With filament kept loaded, the bed heats before the nozzle is cleaned. [Staggered heating](#staggered-heating) heats the bed and chamber before homing. The Max 4 and Plus 5 level the bed and home Z again before the mesh.
+While the start runs, the print card on Valve Oil UI's Home lists its stages in the order this start runs them, with the current one marked, whether the print came from Valve Oil UI, a slicer, Fluidd, or the touchscreen. Done stages are ticked. The heating stages show their targets, and **Loading filament** shows the Box slot. The list depends on the start. A Box print loads its slot first. With filament kept loaded, the bed heats before the nozzle is cleaned. [Staggered heating](#staggered-heating) heats the bed and chamber before homing. The Max 4 and Plus 5 level the bed and home Z again before the mesh. With [Measure Z offset before each print](#measure-the-z-offset-before-each-print) on, **Measuring the Z offset** comes after the mesh.
 
 The last stage, **Heating and prime line**, covers heating the nozzle to the first layer's temperature and drawing the prime line. Files you've already sliced show the stages too.
 
@@ -244,6 +244,7 @@ Also refused while a print runs or is paused:
 - `M23`, `SDCARD_PRINT_FILE`, QIDI's power-loss resume `SDCARD_POWER_OFF_CONTINUES_PINT_FILE`, and `SDCARD_RESET_FILE`, from anything that sends them. Each would end a paused print without the cancel and leave the heaters on, and a print started over a paused one ignored its own pauses. A print start from a client is refused before it deletes the print's cached copy, which a power-loss resume prints from. Cancel the print first. **Done** after a print still clears it.
 - QIDI's `TRY_INTO_EXTRUDER` and `FILAMENT_IN_OUT_HOTEND`, which push filament out where the toolhead is, over the part.
 - QIDI's `TOOL_CHANGE_START`, which the print file sends to start a filament change. Sent from the console, the printer skipped the print's moves after it.
+- `M84`, `M18`, and `PRINT_END`, which turn the motors off. The print then lost its position, and its next pause could home Z onto the part.
 - A tool change to a tool whose slot is on no connected QIDI Box, such as `T4` with one Box. The console says `T4 not run: it uses 2A, which is on no connected QIDI Box.`
 - `RESUME_PRINT` while the toolhead's filament sensor sees no filament, as **Resume** does. The console says `Load filament before resuming the print. The toolhead's filament sensor sees none.`
 
@@ -262,6 +263,37 @@ QIDI's `CLEAR_NOZZLE` heats the nozzle, purges at the chute, and wipes it. Run o
 Your Z offset, including adjustments made on the touchscreen during a print, is kept through the start's homing, leveling, and mesh. Cancelling a print during its start no longer wipes the saved offset to `0`. The console shows `Z offset not saved` instead.
 
 At the end of a print, finished or cancelled, the printer saves your Z offset with the adjustments made during the print from the touchscreen, Valve Oil UI, Fluidd, or the console. Adjustments the print file makes itself, such as `SET_GCODE_OFFSET Z_ADJUST=` in a filament profile's start G-code, aren't saved. They apply to that print only, and a cancelled print no longer adds them to the saved offset each time. A filament profile that takes its adjustment back in its end G-code works as before.
+
+### Measure the Z offset before each print
+
+The printer can measure the Z offset itself at the start of each print. It prints an 80 mm test line in front of the prime line, lets the nozzle cool and wipes it, then measures the line's height with the nozzle's load cell. The print then uses the offset that puts the nozzle at the height your slicer asks for. It's off by default, because each start takes about 3 minutes longer.
+
+1. Set the slicer to the nozzle size that's fitted. The test line is different for 0.2, 0.4, 0.6, and 0.8 mm nozzles, and there is none for other sizes. Only the 0.4 mm one has been checked on a printer, so with the others watch the first layer and adjust it if you need to.
+2. Turn on **Measure Z offset before each print** in Settings → Printer in Valve Oil UI or on the VO screen, or run:
+
+```gcode
+SAVE_VARIABLE VARIABLE=vo_measure_z_offset VALUE=1
+```
+
+It works with Valve Oil's [start G-code](install.md#slicer-start-g-code), including in files you've already sliced. Files sliced with QIDI's aren't measured and don't pause. They use the saved Z offset.
+
+The console shows the offset the print uses.
+
+If the measurement fails, the print pauses before the prime line with the nozzle off, and the console says why. The line may not have stuck, there may be no room for it on the plate, or the result may be more than 0.1 mm from your saved Z offset, so set that by eye first. **Resume** prints with your saved Z offset, including any change you make to it during the pause. To measure again, cancel, clear the plate, and start the print again.
+
+To have the print go on with your saved Z offset instead of pausing, turn off **Pause if the Z offset can't be measured** under the setting, or run:
+
+```gcode
+SAVE_VARIABLE VARIABLE=vo_measure_z_offset_pause VALUE=0
+```
+
+If you'd like the first layer closer or higher, adjust the Z offset during a measured print as usual. That adjustment is added to every later measurement. Your saved Z offset doesn't change, and prints use it again when you turn the setting off.
+
+To measure without printing, load filament, clear the plate, and run this with your filament's first layer temperatures and your nozzle size. It homes, levels, prints a test line, and shows the offset without changing anything:
+
+```gcode
+VO_MEASURE_Z_OFFSET NOZZLETEMP=220 BEDTEMP=60 NOZZLE=0.4
+```
 
 ### The probe's Z offset
 

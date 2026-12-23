@@ -12,6 +12,7 @@
       "level": "Leveling",
       "home_z": "Homing Z",
       "mesh": "Bed mesh",
+      "measure_z": "Measuring the Z offset",
       "prime": "Heating and prime line"
     },
     "stage_temp": "{{temp}}°",
@@ -43,9 +44,12 @@
     "title": "{{slot}} ran out",
     "title_external": "The external spool ran out",
     "title_tangled": "The Box couldn't feed {{slot}}",
+    "title_no_slot": "T{{tool}} has no Box slot",
     "hint": "Continue from a {{family}} slot in any color, the external spool, or a new spool in {{slot}}.",
     "hint_any": "{{slot}}'s filament has no material set, so every loaded slot is offered.",
     "hint_tangled": "Its spool may be tangled or stuck. Continue from a {{family}} slot in any color.",
+    "hint_no_slot": "The file has {{family}} for T{{tool}}. Choose the slot to print it from.",
+    "hint_no_slot_any": "Choose the slot to print it from.",
     "retry": "Resume tries {{slot}} again.",
     "retry_tangled": "Free {{slot}}'s filament, then Resume carries on from it.",
     "resume_from": "Resume carries on from {{slot}}.",
@@ -82,6 +86,10 @@
     "step_loss": {
       "title": "A motor slipped",
       "body": "The toolhead may be off position. Resume homes X and Y first."
+    },
+    "z_offset": {
+      "title": "The Z offset couldn't be measured",
+      "body": "The console says why. Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over."
     },
     "paused_by_print": {
       "title": "The print paused itself",
@@ -238,6 +246,7 @@
     "humidity_note": "Humidity {{pct}}%",
     "box_heater_side": "Heater {{side}}",
     "chamber_protection": "Chamber protection",
+    "motor_driver": "{{axis}} motor driver",
     "trend_holding": "holding",
     "trend_steady": "steady",
     "trend_rate": "{{rate}}°/min",

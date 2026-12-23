@@ -114,11 +114,12 @@ impl Runout {
     /// a Box slot runout it needs filament at that slot's inlet, and it shows only when the slot isn't already offered
     /// as a new spool. After an external spool runout Resume is how the print carries on. It also shows when the
     /// running tool now prints from another slot that's loaded at the toolhead (`loaded`), as after a Box load during
-    /// the pause.
+    /// the pause. A tool with no slot has nothing to resume from until the operator chooses one.
     pub fn retry_offered(&self, present: bool, loaded: Option<usize>) -> bool {
-        self.external()
-            || (present && !self.choices.contains(&self.slot))
-            || (self.resume_slot != self.slot && loaded == Some(self.resume_slot))
+        self.no_slot.is_none()
+            && (self.external()
+                || (present && !self.choices.contains(&self.slot))
+                || (self.resume_slot != self.slot && loaded == Some(self.resume_slot)))
     }
 
     pub fn working(&self, p: &Printer) -> Option<usize> {
@@ -421,6 +422,15 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
         ("", t.ink)
     };
     let width = if pages > 1 { area.w - 146.0 } else { area.w };
+    // What the file has for a tool with no slot, whose name the bar says.
+    let file_filament = r.no_slot.filter(|_| !r.family.is_empty()).map(|tool| match s.language() {
+        Language::Hungarian => format!("A fájl szerint T{tool} anyaga: {}", r.family),
+        Language::English => format!("The file has {} for T{tool}", r.family),
+        Language::French => format!("Le fichier prévoit {} pour T{tool}", r.family),
+        Language::Russian => format!("В файле для T{tool} указан {}", r.family),
+        Language::Chinese => format!("文件中 T{tool} 使用 {}", r.family),
+        Language::Japanese => format!("ファイルでの T{tool} の材料は {} です", r.family),
+    });
     // A tangle's hint says what happened and how to go on, in as many lines as it takes.
     let tangle_hint = (r.tangled && !r.family.is_empty() && message.is_empty() && !slots.is_empty()).then(|| {
         let text = match s.language() {
@@ -509,6 +519,8 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
     }
     let hint = if hub {
         ui.tr("Feed through the Box hub")
+    } else if let Some(text) = &file_filament {
+        text
     } else if r.family.is_empty() {
         ui.tr("Check the material first")
     } else {
@@ -520,7 +532,13 @@ pub fn draw(ui: &mut Ui<Action>, s: &State, view: &PrintView, r: &Runout) {
             widgets::text(ui, header.x, header.y + 29.0 + i as f32 * 18.0, 18.0, line, style, t.ink_2);
         }
     } else if message.is_empty() {
-        widgets::text_fit(ui, header.x, header.y + 29.0, 22.0, hint, TextStyle::new(14.0, CONTROL), t.ink_2, width);
+        let color = r.color.filter(|_| r.no_slot.is_some());
+        let indent = color.map_or(0.0, |_| 12.0);
+        if let Some(color) = color {
+            widgets::swatch(ui, header.x, header.y + 31.0, color);
+        }
+        let style = TextStyle::new(14.0, CONTROL);
+        widgets::text_fit(ui, header.x + indent, header.y + 29.0, 22.0, hint, style, t.ink_2, width - indent);
     }
     let visible = &slots[page * PER_PAGE..];
     let w = if visible.len() == 1 { grid.w } else { (grid.w - 10.0) / 2.0 };

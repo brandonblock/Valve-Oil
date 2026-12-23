@@ -63,6 +63,21 @@ fn ordinary_external_pause_keeps_its_resume_button() {
 }
 
 #[test]
+fn resume_waits_for_the_external_spools_load() {
+    let mut a = app();
+    (a.state, a.view) = crate::fixture::load(Path::new("tests/fixtures/printing-paused-external.json")).unwrap();
+    let offers = |a: &App, action: Action| frame(a).hits.iter().any(|(_, act)| *act == action);
+    for step in ["EXT_BITE", "EXT_LOAD"] {
+        let task = json!({"flow_id":6,"current_queue":[step,"EXT_WIPE"],"current_step":step,"is_paused":true});
+        a.state.printer.merge(&json!({"multi_color_controller":{"task":task}}));
+        assert!(!offers(&a, Action::Resume) && offers(&a, Action::Tune) && offers(&a, Action::Cancel), "{step}");
+    }
+    let idle = json!({"flow_id":null,"current_queue":[],"current_step":"","is_paused":false});
+    a.state.printer.merge(&json!({"multi_color_controller":{"task":idle}}));
+    assert!(offers(&a, Action::Resume));
+}
+
+#[test]
 fn runout_first_frame_and_delayed_reply() {
     let mut a = runout();
     let first = labels(&a);
@@ -507,4 +522,26 @@ fn pressure_advance_steps_by_a_thousandth() {
     a.state.printer.merge(&json!({"extruder": {"pressure_advance": 0.0}}));
     a.view.print.pending.clear();
     assert_eq!(pf::next(&a.state, &a.view.print, &Knob::PressureAdvance, false), None, "not below 0");
+}
+
+#[test]
+fn a_tool_with_no_slot_offers_box_slots_and_never_resume() {
+    // Resuming one shut Klipper down (issue #903).
+    let mut a = app();
+    (a.state, a.view) = crate::fixture::load(Path::new("tests/fixtures/runout-no-slot.json")).unwrap();
+    a.after_status();
+    for slot in [4, 16] {
+        a.notify("notify_status_update", json!([{"vo_box_runout_continue": {"runout_slot": slot}}, 0]));
+        let card = labels(&a);
+        for text in ["Paused · T4 has no Box slot", "Choose a spool", "The file has PLA for T4", "1A", "1D"] {
+            assert!(card.contains(text), "{text}: {card}");
+        }
+        assert!(!card.contains("Resume") && !card.contains("again") && !card.contains("External spool"), "{card}");
+        assert!(!frame(&a).hits.iter().any(|(_, hit)| *hit == Action::Print(PrintAction::RetryRunout)));
+    }
+    a.state.system.prefs.language = Language::Russian;
+    let card = labels(&a);
+    assert!(card.contains("Пауза · Для T4 нет слота Box") && card.contains("В файле для T4 указан PLA"), "{card}");
+    tap(&mut a, PrintAction::Continue(3));
+    assert!(a.view.print.recovery.pending.is_some_and(|q| q.slot == 3 && q.load));
 }

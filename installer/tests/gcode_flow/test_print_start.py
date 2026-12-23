@@ -235,6 +235,57 @@ class PrintStartTests(checks.FlowTestCase):
                                 after = next(i for i in range(wait + 1, len(trace)) if trace[i].name not in helper)
                                 self.assertAlmostEqual(speeds[after], before, places=2)
 
+    def test_the_chamber_heats_from_the_start_to_the_print(self):
+        """The Q2's chamber heater turns off with the bed below Z 230, and each Z home read as such a bed, so the
+        chamber only heated once the bed was hot and was off again from leveling through the mesh (issue #898). It now
+        heats from its first target on, also after a print tall enough to leave the bed that low, where a start that
+        heats before homing waited for a chamber that wasn't heating."""
+        one_slot = dict(boxes=1, enable_box=1, tools={0: "slot0"}, loaded_slot="slot0", current_tool=0)
+        kept = {"vo_keep_loaded_between_prints": 1, "retained_tool_ready": 1, "retained_slot": "slot0",
+                "slot_sync": "slot0", "filament_slot0": "QFA94", "retained_filament_id": "QFA94",
+                "vendor_slot0": 1, "retained_vendor_id": 1}
+        boxes = (("external spool", BoxSetup(), {}), ("Box load", BoxSetup(**one_slot), {}),
+                 ("kept loaded", BoxSetup(**one_slot), kept))
+        for printer_id in (*FIRMWARE, "q2"):
+            if FlowPrinter(printer_id, box=BoxSetup()).lookup_object("heater_generic chamber", None) is None:
+                continue
+            for slicer_name, staggered, (name, box, variables), (bed, z, motors) in itertools.product(
+                    slicer.PACKS, (0, 1), boxes, (("near the nozzle", 20., "on"), ("low", 250., "on"),
+                                                  ("low", 250., "off"))):
+                with self.subTest(printer=printer_id, slicer=slicer_name, staggered=staggered, box=name, bed=bed,
+                                  motors=motors):
+                    printer = FlowPrinter(printer_id, box=box,
+                                          variables={**variables, "vo_staggered_start_heating": staggered})
+                    printer.idle(at=(150., 150., min(z, printer.status("toolhead")["axis_maximum"].z)),
+                                 homed=motors == "on")
+                    chamber = printer.lookup_object("heater_generic chamber")
+                    targets = []
+
+                    class ChamberTrace(list):
+                        def append(self, command):
+                            super().append(command)
+                            targets.append(chamber.target_temp)
+                    printer.trace = trace = ChamberTrace()
+                    printer.set_filament_detected(True)
+                    job = slicer.print_from_start(slicer_name, printer_id, filaments=[slicer.Filament()] * 2, tool=0,
+                                                  chamber=50)
+                    printer.print_file(job.text)
+                    checks.assert_no_errors(self, printer)
+                    self.assertEqual(printer.status("print_stats")["state"], "complete")
+                    names = [command.name for command in trace]
+                    # The filament prep follows the first home, and from there to the print the target holds.
+                    prep = names.index("OPTIMIZED_START_PRINT_FILAMENT_PREP")
+                    prime = names.index("_VO_PRIME_RETRACT")
+                    off = [trace[i].line for i in range(prep, prime) if targets[i] != 50.]
+                    self.assertEqual(off, [])
+                    homes = [i for i, command in enumerate(trace) if command.line == "G28"]
+                    waits = [i for i, command in enumerate(trace) if command.name == "TEMPERATURE_WAIT"
+                             and "heater_generic chamber" in command.line]
+                    self.assertTrue(all(targets[i] == 50. for i in waits), targets)
+                    # Only the Q2's chamber depends on the bed's height, so only it homes before it heats.
+                    early = staggered and bed == "low" and printer_id == "q2"
+                    self.assertEqual(len(homes), 2 if early else 1)
+
     def test_the_chamber_wait_leaves_the_auxiliary_fan_alone_when_it_has_nothing_to_do(self):
         """A fan already faster than the saved speed, as a preset that heats the chamber leaves it, stays as it is,
         and a chamber already warm has no wait to run the fan for."""

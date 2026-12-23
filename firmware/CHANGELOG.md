@@ -1,5 +1,9 @@
 # THR firmware changelog
 
+## open-valve-oil.5
+
+- Z homing stops on contact, and when the load cell stops giving usable readings, however long the move has run. From 29.8 s to 59.7 s into a move, `open-valve-oil.4` ignored both. The first touch on the Max 4 and Plus 5 takes that long from about 240 mm of travel, and the bed was driven into the nozzle.
+
 ## open-valve-oil.4
 
 - Each sample of an analog pin is the middle one of three conversions, because spikes shorter than 1 µs reach about 0.6% of conversions of the Smart 5's hotend thermistor. A reading takes 0.3 ms longer. The chip's own temperature, the only analog input the other printers use, is read as before.

@@ -12,6 +12,7 @@
       "level": "Nivelando",
       "home_z": "Haciendo home en Z",
       "mesh": "Malla de la cama",
+      "measure_z": "Midiendo el offset Z",
       "prime": "Calentando y línea de cebado"
     },
     "stage_temp": "{{temp}}°",
@@ -43,9 +44,12 @@
     "title": "{{slot}} se quedó sin filamento",
     "title_external": "La bobina externa se quedó sin filamento",
     "title_tangled": "El Box no pudo alimentar {{slot}}",
+    "title_no_slot": "T{{tool}} no tiene ranura en el Box",
     "hint": "Continúa desde una ranura de {{family}} de cualquier color, desde la bobina externa o desde una bobina nueva en {{slot}}.",
     "hint_any": "El filamento de {{slot}} no tiene material asignado, así que se ofrecen todas las ranuras cargadas.",
     "hint_tangled": "Puede que su bobina esté enredada o atascada. Continúa desde una ranura de {{family}} de cualquier color.",
+    "hint_no_slot": "El archivo indica {{family}} para T{{tool}}. Elige la ranura desde la que imprimirla.",
+    "hint_no_slot_any": "Elige la ranura desde la que imprimirla.",
     "retry": "Reanudar vuelve a intentar {{slot}}.",
     "retry_tangled": "Libera el filamento de {{slot}} y Reanudar continúa desde ella.",
     "resume_from": "Reanudar continúa desde {{slot}}.",
@@ -82,6 +86,10 @@
     "step_loss": {
       "title": "Un motor se saltó pasos",
       "body": "Puede que el cabezal no esté en su posición. Reanudar hace home en X e Y primero."
+    },
+    "z_offset": {
+      "title": "No se pudo medir el offset Z",
+      "body": "La consola dice por qué. Reanudar imprime con el offset Z guardado, así que revísalo antes. Para medir de nuevo, cancela y vuelve a empezar."
     },
     "paused_by_print": {
       "title": "La impresión se pausó sola",
@@ -238,6 +246,7 @@
     "humidity_note": "Humedad {{pct}}%",
     "box_heater_side": "Calentador {{side}}",
     "chamber_protection": "Protección de la cámara",
+    "motor_driver": "Driver del motor {{axis}}",
     "trend_holding": "estable",
     "trend_steady": "sin cambio",
     "trend_rate": "{{rate}}°/min",

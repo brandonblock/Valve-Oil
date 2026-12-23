@@ -170,7 +170,8 @@
         "M141 S{chamber_target}",
         "M104 S{probe_target}",
         "_VO_START_STAGE STAGE=homing",
-        "G28"
+        "G28",
+        "M141 S{chamber_target}"
       ],
       "must_not_include": [
         "VO_WAIT_BED",
@@ -290,7 +291,7 @@
         "_VO_ENSURE_TOOL_MAPPINGS",
         "SET_GCODE_VARIABLE MACRO=OPTIMIZED_END_NOZZLE_COOLDOWN_START VARIABLE=reset_tool_mappings VALUE=0",
         "SAVE_VARIABLE VARIABLE=retained_tool_ready VALUE=0",
-        "_VO_START_PLAN BED={bed_target} CHAMBER={chamber_target} NOZZLE={first_layer_temp} PREP={\"reuse\" if reuse_loaded else (\"load\" if box_enabled else \"clean\")}"
+        "_VO_START_PLAN BED={bed_target} CHAMBER={chamber_target} NOZZLE={first_layer_temp} PREP={\"reuse\" if reuse_loaded else (\"load\" if box_enabled else \"clean\")} MEASURE_Z={svv.vo_measure_z_offset|default(0)|int}"
       ],
       "must_not_include": [
         "BOX_PRINT_START",
@@ -300,7 +301,7 @@
     {
       "name": "start_tool_without_usb_box_slot",
       "source_macro": "OPTIMIZED_START_PRINT_FILAMENT_PREP",
-      "condition": "Box enabled and either no Box attached (prints from the external spool and leaves the Box off), the USB Box stack loaded with the start tool's slot on no connected USB Box, or filament at the toolhead with the Box hub clear (the external spool's; a print with no tool changes prints from it, others pause to ask before any Box motion, and RESUME prints every filament from it); a later start on a Box slot or normal end turns the Box back on",
+      "condition": "Box enabled and either no Box attached (prints from the external spool and leaves the Box off), the USB Box stack loaded with the start tool's slot on no connected USB Box, or filament at the toolhead with the Box hub clear (the external spool's; a print with no tool changes prints from it, others pause to ask before any Box motion, and RESUME prints every filament from it); a later start on a Box slot or normal end turns the Box back on. A file that uses several tools with one on no connected USB Box pauses before anything loads to ask for its slot, and goes on through _VO_START_LOAD_RETRY",
       "slice": {
         "start": "{% set usb_box_slots",
         "end": "_VO_ENSURE_TOOL_MAPPINGS"
@@ -308,18 +309,27 @@
       "must_include_order": [
         "if 'box_extras' in printer else -1",
         "{% set tool_on_box = usb_box_slots < 0 or (tool_slot_index >= 0 and tool_slot_index < usb_box_slots) %}",
+        "{% if usb_box_slots > 0 and toolchanges != 0 and print_tools|length > 1 and tool in print_tools %}",
+        "{% set off_box_tools = off_box.tools if off_box.external < print_tools|length else [] %}",
+        "{% set box_print = tool_on_box or off_box_tools|length > 0 %}",
         "{% set no_box = box_on and not box_available %}",
-        "{% set external_tool = box_on and box_available and not tool_on_box %}",
-        "{% set external_loaded = (box_on or restore_box) and box_available and usb_box_slots >= 0 and tool_on_box and filament_present and printer.vo_macro_status.hub_clear %}",
+        "{% set external_tool = box_on and box_available and not box_print %}",
+        "{% set external_loaded = (box_on or restore_box) and box_available and usb_box_slots >= 0 and box_print and filament_present and printer.vo_macro_status.hub_clear %}",
         "{% set ask_source = external_loaded and toolchanges != 0 and not chosen_external %}",
         "{% set use_external = box_available and (chosen_external or (external_loaded and toolchanges == 0)) %}",
+        "{% set ask_slots = (box_on or restore_box) and box_available and off_box_tools|length > 0 and not ask_source and not use_external %}",
         "{% set box_enabled = (box_on or restore_box) and box_available and tool_on_box and not use_external %}",
         "{% if ask_source %}",
         "SET_GCODE_VARIABLE MACRO=_VO_START_SPOOL_CHOICE VARIABLE=prep VALUE=\"{prep}\"",
         "SET_GCODE_VARIABLE MACRO=_VO_START_SPOOL_CHOICE VARIABLE=pending VALUE=1",
         "PAUSE E=0",
+        "{% elif ask_slots %}",
+        "SET_GCODE_VARIABLE MACRO=_VO_START_LOAD_RETRY VARIABLE=prep VALUE=\"{prep}\"",
+        "SET_GCODE_VARIABLE MACRO=_VO_START_LOAD_RETRY VARIABLE=pending VALUE=1",
+        "_VO_START_ASK_SLOTS TOOLS={off_box_tools|join(',')}",
+        "PAUSE E=0",
         "{% if retry_unloaded %}",
-        "{% if not ask_source and not retry_unloaded %}",
+        "{% if not ask_source and not ask_slots and not retry_unloaded %}",
         "{% if no_box %}",
         "M118 No QIDI Box is attached, so Use QIDI Box is now off and T{tool} prints from the external spool",
         "_VO_SAVE_VARIABLE_BASE VARIABLE=enable_box VALUE=0",
@@ -342,16 +352,14 @@
     {
       "name": "external_spool_start_choice_resume",
       "source_macro": "_VO_START_SPOOL_CHOICE",
-      "condition": "RESUME while print start waits on the external spool question: prep runs again from the external spool, then the print resumes from where prep left the toolhead",
+      "condition": "RESUME while print start waits on the external spool question: prep runs again from the external spool, then the print resumes unless prep stopped again",
       "slice": {
         "start": "{% set prep = printer[\"gcode_macro _VO_START_SPOOL_CHOICE\"].prep %}"
       },
       "must_include_order": [
         "SET_GCODE_VARIABLE MACRO=_VO_START_SPOOL_CHOICE VARIABLE=pending VALUE=0",
         "OPTIMIZED_START_PRINT_FILAMENT_PREP SOURCE=EXTERNAL",
-        "SAVE_GCODE_STATE NAME=PAUSE_STATE",
-        "_KM_RESUME_BASE",
-        "SET_PRINT_MAIN_STATUS MAIN_STATUS=print_start"
+        "_VO_START_LOAD_RETRY_RESUME"
       ],
       "must_not_include": [
         "RESUME_PRINT",
@@ -389,6 +397,7 @@
         "_VO_PREPARE_PRINT_MESH",
         "_VO_PRINT_POLAR_COOLER",
         "M1002 A1",
+        "_VO_MEASURE_START_Z_OFFSET TEMP={first_layer_temp}",
         "ENABLE_ALL_SENSOR"
       ],
       "must_not_include": [
@@ -481,6 +490,7 @@
         "_VO_PREPARE_PRINT_MESH",
         "_VO_PRINT_POLAR_COOLER",
         "M1002 A1",
+        "_VO_MEASURE_START_Z_OFFSET TEMP={first_layer_temp}",
         "ENABLE_ALL_SENSOR"
       ],
       "must_not_include": [
@@ -491,7 +501,7 @@
     {
       "name": "box_load_retry",
       "source_macro": "_VO_START_LOAD_RETRY",
-      "condition": "RESUME after a failed Box load: prep runs again from the load, and the print resumes only if it got through",
+      "condition": "RESUME after a failed Box load or once each tool with no Box slot has one: prep runs again from the load, and the print resumes only if it got through",
       "slice": {
         "start": "{% set prep = printer[\"gcode_macro _VO_START_LOAD_RETRY\"].prep %}"
       },
@@ -507,9 +517,9 @@
     {
       "name": "box_load_retry_resume",
       "source_macro": "_VO_START_LOAD_RETRY_RESUME",
-      "condition": "neither another failed load nor the external spool question is pending",
+      "condition": "no failed load, external spool question, or unmeasured Z offset is pending",
       "slice": {
-        "start": "{% if not printer[\"gcode_macro _VO_START_LOAD_RETRY\"].pending and not printer[\"gcode_macro _VO_START_SPOOL_CHOICE\"].pending %}"
+        "start": "{% if not printer[\"gcode_macro _VO_START_LOAD_RETRY\"].pending and not printer[\"gcode_macro _VO_START_SPOOL_CHOICE\"].pending and not printer[\"gcode_macro _VO_START_UNMEASURED\"].pending %}"
       },
       "must_include_order": [
         "SAVE_GCODE_STATE NAME=PAUSE_STATE",
@@ -518,6 +528,42 @@
       ],
       "must_not_include": [
         "RESUME_PRINT"
+      ]
+    },
+    {
+      "name": "z_offset_unmeasured",
+      "source_macro": "_VO_START_UNMEASURED_PAUSE",
+      "condition": "the Z offset measurement failed with vo_measure_z_offset_pause on; the prep is done, and the print file stops after its line",
+      "slice": {
+        "start": "{% if printer[\"gcode_macro _VO_START_UNMEASURED\"].pending %}"
+      },
+      "must_include_order": [
+        "PAUSE E=0",
+        "M104 S0",
+        "DISABLE_ALL_SENSOR"
+      ],
+      "must_not_include": [
+        "CANCEL_PRINT"
+      ]
+    },
+    {
+      "name": "z_offset_unmeasured_resume",
+      "source_macro": "_VO_START_UNMEASURED",
+      "condition": "RESUME after a failed Z offset measurement: the print goes on to the prime line with the saved offset",
+      "slice": {
+        "start": "{% if printer.toolhead.position.z < 10 %}"
+      },
+      "must_include_order": [
+        "G1 Z10 F600",
+        "_VO_LEAVE_CHUTE",
+        "G1 X{profile.prime_line_staging_x} Y{profile.prime_line_staging_y} F20000",
+        "ENABLE_ALL_SENSOR",
+        "SET_GCODE_VARIABLE MACRO=_VO_START_UNMEASURED VARIABLE=pending VALUE=0",
+        "_VO_START_LOAD_RETRY_RESUME"
+      ],
+      "must_not_include": [
+        "RESUME_PRINT",
+        "SET_GCODE_OFFSET"
       ]
     },
     {
@@ -546,8 +592,10 @@
         "_VO_PREPARE_PRINT_MESH",
         "_VO_PRINT_POLAR_COOLER",
         "M1002 A1",
+        "_VO_MEASURE_START_Z_OFFSET TEMP={first_layer_temp}",
         "ENABLE_ALL_SENSOR",
-        "_VO_START_STAGE STAGE=prime DETAIL={first_layer_temp}"
+        "_VO_START_STAGE STAGE=prime DETAIL={first_layer_temp}",
+        "_VO_START_UNMEASURED_PAUSE"
       ],
       "must_not_include": [
         "BOX_PRINT_START",

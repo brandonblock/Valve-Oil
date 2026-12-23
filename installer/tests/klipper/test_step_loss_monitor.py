@@ -393,6 +393,15 @@ class StepLossMonitorTest(unittest.TestCase):
         printer.reads({"x": -2048, "y": 0}, 8)
         self.assertEqual((printer.gcode.scripts, printer.gcode.console), ([], []))
 
+    def test_slip_while_paused_for_a_timelapses_picture_pauses_the_print(self) -> None:
+        for timelapse, scripts in ((True, ["PAUSE"]), (False, [])):
+            printer = Printer()
+            printer.print_stats.status["state"] = "paused"
+            printer.objects["vo_pause_timeout"] = types.SimpleNamespace(print_goes_on=lambda: timelapse)
+            printer.reads({"x": 0, "y": 0}, 4)
+            printer.reads({"x": 14 * 1024, "y": 0}, 4)
+            self.assertEqual(printer.gcode.scripts, scripts)
+
     def test_slip_outside_a_print_warns_without_pausing(self) -> None:
         printer = Printer()
         printer.print_stats.status["state"] = "standby"

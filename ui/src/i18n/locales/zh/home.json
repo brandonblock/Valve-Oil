@@ -12,6 +12,7 @@
       "level": "调平",
       "home_z": "Z 轴回零",
       "mesh": "热床网格",
+      "measure_z": "正在测量 Z 偏移",
       "prime": "加热并绘制引料线"
     },
     "stage_temp": "{{temp}}°",
@@ -43,9 +44,12 @@
     "title": "{{slot}} 已用尽",
     "title_external": "外部料盘已用尽",
     "title_tangled": "Box 未能送入 {{slot}}",
+    "title_no_slot": "T{{tool}} 没有对应的 Box 槽位",
     "hint": "可从任意颜色的 {{family}} 槽位、外部料盘或 {{slot}} 中的新料盘继续。",
     "hint_any": "{{slot}} 的耗材未设置材质，因此所有已加载的槽位都可选择。",
     "hint_tangled": "其料盘可能缠绕或卡住。可从任意颜色的 {{family}} 槽位继续。",
+    "hint_no_slot": "文件中 T{{tool}} 使用 {{family}}。请选择用于打印的槽位。",
+    "hint_no_slot_any": "请选择用于打印的槽位。",
     "retry": "继续时会再次尝试 {{slot}}。",
     "retry_tangled": "解开 {{slot}} 的耗材，然后继续即可从该槽位接续。",
     "resume_from": "继续时将从 {{slot}} 接续。",
@@ -82,6 +86,10 @@
     "step_loss": {
       "title": "电机打滑",
       "body": "工具头可能偏离位置。继续时会先回零 X 和 Y。"
+    },
+    "z_offset": {
+      "title": "无法测量 Z 偏移",
+      "body": "原因见控制台。继续将使用已保存的 Z 偏移打印，请先检查。要重新测量，请取消并重新开始打印。"
     },
     "paused_by_print": {
       "title": "打印自行暂停",
@@ -238,6 +246,7 @@
     "humidity_note": "湿度 {{pct}}%",
     "box_heater_side": "加热器 {{side}}",
     "chamber_protection": "腔室保护",
+    "motor_driver": "{{axis}} 电机驱动",
     "trend_holding": "保持中",
     "trend_steady": "稳定",
     "trend_rate": "{{rate}}°/min",

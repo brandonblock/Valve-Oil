@@ -23,6 +23,7 @@
         "SET_GCODE_VARIABLE MACRO=_km_apply_print_offset VARIABLE=captured_z_offset VALUE={z}",
         "SET_GCODE_VARIABLE MACRO=_km_apply_print_offset VARIABLE=captured_z_offset_valid VALUE=1",
         "SET_GCODE_VARIABLE MACRO=_km_apply_print_offset VARIABLE=print_offset_applied VALUE=0",
+        "SET_GCODE_VARIABLE MACRO=_km_apply_print_offset VARIABLE=offset_measured VALUE=0",
         "SET_GCODE_OFFSET Z=0 MOVE=0"
       ],
       "must_not_include": [
@@ -49,13 +50,15 @@
     {
       "name": "save_only_an_applied_offset",
       "source_macro": "_KM_APPLY_PRINT_OFFSET",
-      "condition": "print end; a print that ended before the offset was applied saves nothing, and the print file's own adjustments are left out",
+      "condition": "print end; a print that ended before the offset was applied saves nothing, the print file's own adjustments are left out, and a print with a measured offset saves only the operator's adjustment to it, apart from the saved offset",
       "slice": {
         "start": "{% elif params.SAVE|default(0)|int %}"
       },
       "must_include_order": [
         "{% set z = printer.gcode_move.homing_origin.z - printer.vo_print_offset.file_z_adjust %}",
         "{% if not print_offset_applied|int %}",
+        "{% elif offset_measured|int %}",
+        "SAVE_VARIABLE VARIABLE=vo_measured_z_offset_adjustment VALUE={(z - measured_z_offset|float)|round(6)}",
         "{% elif z < 0.5 %}",
         "SAVE_VARIABLE VARIABLE=z_offset VALUE={z}"
       ],

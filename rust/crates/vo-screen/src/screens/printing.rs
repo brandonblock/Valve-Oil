@@ -232,27 +232,21 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintVi
     // Pause or Resume, Tune, Cancel.
     let row = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
     let ready = s.printer.ready();
-    let pause = pause_control(ui, s, job, view);
-    widgets::button_row(
-        ui,
-        row,
-        GAP,
-        &[
-            pause,
-            (
-                ButtonKind::Plain,
-                Label::new(ui.tr("Tune"), 16.0).icon(Icon::SlidersHorizontal, 20.0),
-                Action::Tune,
-                ready,
-            ),
-            (
-                ButtonKind::Danger,
-                Label::new(crate::data::i18n::cancel_print(s.language()), 16.0).icon(Icon::X, 20.0),
-                Action::Cancel,
-                ready,
-            ),
-        ],
-    );
+    let mut buttons = Vec::with_capacity(3);
+    buttons.extend(pause_control(ui, s, job, view));
+    buttons.push((
+        ButtonKind::Plain,
+        Label::new(ui.tr("Tune"), 16.0).icon(Icon::SlidersHorizontal, 20.0),
+        Action::Tune,
+        ready,
+    ));
+    buttons.push((
+        ButtonKind::Danger,
+        Label::new(crate::data::i18n::cancel_print(s.language()), 16.0).icon(Icon::X, 20.0),
+        Action::Cancel,
+        ready,
+    ));
+    widgets::button_row(ui, row, GAP, &buttons);
 }
 
 /// The mockups' `ThumbFill` in `pic` (150 square): the slicer's picture faded, filled in from the bottom up to
@@ -285,25 +279,28 @@ pub fn thumb_fill(ui: &mut Ui<Action>, pic: Rect, s: &State, filename: &str, fra
     ui.push(Step::Box { r: Rect::new(pic.x + 8.0, edge_y, pic.w - 16.0, 2.0), radius: 1.0, fill: accent, ring: None });
 }
 
-/// Pause, or while paused Resume, or "Resuming…" from the tap until Klipper's resume ends (VO UI's job card).
+/// Pause, or while paused Resume, or "Resuming…" from the tap until Klipper's resume ends (VO UI's job card). None
+/// while the external spool's load waits for filament, when the printer refuses a resume.
 fn pause_control(
     ui: &Ui<Action>,
     s: &State,
     job: &Job,
     view: &PrintView,
-) -> (ButtonKind, Label<'static>, Action, bool) {
+) -> Option<(ButtonKind, Label<'static>, Action, bool)> {
     let ready = s.printer.ready();
     let paused = job.state == JobState::Paused;
     let resuming =
         paused && (s.printer.get("vo_pause_timeout", "resuming").as_bool() == Some(true) || view.resume_sent.is_some());
     let (label, action, kind) = if resuming {
         (Label::new(ui.tr("Resuming…"), 16.0).icon(Icon::LoaderCircle, 20.0), Action::Resume, ButtonKind::Primary)
+    } else if paused && box_model::waiting_for_filament(&s.printer) {
+        return None;
     } else if paused {
         (Label::new(ui.tr("Resume"), 16.0).icon(Icon::Play, 20.0), Action::Resume, ButtonKind::Primary)
     } else {
         (Label::new(ui.tr("Pause"), 16.0).icon(Icon::Pause, 20.0), Action::Pause, ButtonKind::Plain)
     };
-    (kind, label, action, ready && !resuming)
+    Some((kind, label, action, ready && !resuming))
 }
 
 /// Tune and Cancel side by side in `r`, 12 apart. Holding Cancel cancels at once; a tap asks first.
@@ -399,6 +396,14 @@ pub fn pause_reason(s: &State) -> Option<PauseReason> {
             crate::data::i18n::text(s.language(), "A motor slipped"),
             crate::data::i18n::text(s.language(), "The toolhead may be off position. Resume homes X and Y first.")
                 .into(),
+        ),
+        "z_offset" => (
+            crate::data::i18n::text(s.language(), "The Z offset couldn't be measured"),
+            crate::data::i18n::text(
+                s.language(),
+                "The console says why. Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over.",
+            )
+            .into(),
         ),
         "paused_by_print" => (
             crate::data::i18n::text(s.language(), "The print paused itself"),
@@ -597,12 +602,14 @@ mod tests {
         let mut s = State::default();
         s.printer.merge(&json!({"vo_load_alert": {"waiting": false, "pause": null}}));
         assert_eq!(pause_reason(&s), None, "the operator's own pause");
-        for screen in ["box_runout", "tangled", "spool_choice"] {
+        for screen in ["box_runout", "no_slot", "tangled", "spool_choice"] {
             s.printer.merge(&json!({"vo_load_alert": {"pause": {"reason": screen, "step": "", "since": 1.0}}}));
             assert_eq!(pause_reason(&s), None, "{screen} has a screen of its own");
         }
         s.printer.merge(&json!({"vo_load_alert": {"pause": {"reason": "external_runout", "step": "", "since": 1.0}}}));
         assert_eq!(pause_reason(&s).unwrap().title, "The external spool ran out");
+        s.printer.merge(&json!({"vo_load_alert": {"pause": {"reason": "z_offset", "step": "", "since": 1.0}}}));
+        assert_eq!(pause_reason(&s).unwrap().title, "The Z offset couldn't be measured");
         s.console = vec!["!! Code:QDE_004_006; Message:Extruder loading failure.".into()];
         s.printer.merge(&json!({"vo_load_alert": {"pause": {"reason": "box_step", "step": "EXT_CUT", "since": 1.0}}}));
         let r = pause_reason(&s).unwrap();

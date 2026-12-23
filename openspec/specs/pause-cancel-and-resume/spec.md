@@ -294,7 +294,7 @@ A pause from Klipper's `pause_resume/pause` endpoint, or from a console script t
 - **THEN** no tune plays and no reason is reported
 
 ### Requirement: Pause reason
-While a print is paused without the operator asking, `vo_load_alert` SHALL report the reason, read once the pause settles and kept until the print resumes or is cancelled: `spool_choice`, `tangled`, `external_runout`, `box_runout`, `reload_failed`, `box_step` with the Box step, `step_loss`, or `paused_by_print`.
+While a print is paused without the operator asking, `vo_load_alert` SHALL report the reason, read once the pause settles and kept until the print resumes or is cancelled: `spool_choice`, `no_slot`, `tangled`, `external_runout`, `box_runout`, `reload_failed`, `box_step` with the Box step, `step_loss`, `z_offset`, or `paused_by_print`.
 
 #### Scenario: A Box step fails
 - **WHEN** QIDI's Box code pauses the print with its task paused on `EXT_CUT`
@@ -304,9 +304,17 @@ While a print is paused without the operator asking, `vo_load_alert` SHALL repor
 - **WHEN** print start pauses because its Box load failed
 - **THEN** the reason is `box_step` and the step is `BOX_LOAD`
 
+#### Scenario: The Z offset can't be measured
+- **WHEN** print start pauses because its Z offset measurement failed, also after a retried Box load
+- **THEN** the reason is `z_offset`
+
 #### Scenario: A slicer pause
 - **WHEN** the print file's `M600` pauses the print
 - **THEN** the reason is `paused_by_print`
+
+#### Scenario: A tool with no Box slot
+- **WHEN** the print pauses to ask for a tool's slot
+- **THEN** the reason is `no_slot`
 
 ### Requirement: Continue after any runout
 A print paused by a Box slot runout or an external spool runout SHALL be able to continue, through `VO_RUNOUT_CONTINUE SLOT=<n>`, from a loaded Box slot of the same material family as the filament that ran out, in any color, or, after a Box slot runout, from the external spool (`SLOT=16`). When the filament that ran out has no type, every loaded slot SHALL be offered. `vo_box_runout_continue` SHALL report the choices, and any other slot SHALL be refused.
@@ -314,6 +322,109 @@ A print paused by a Box slot runout or an external spool runout SHALL be able to
 #### Scenario: Box runout to a slot of another color
 - **WHEN** slot 1A with red PLA Matte runs out and 2B holds blue PLA Silk
 - **THEN** 2B is offered, and continuing from it loads 2B and resumes at the print's temperature
+
+### Requirement: A tool with no Box slot asks for one
+A paused print that can't go on because a tool it uses is on no connected USB Box SHALL wait for a slot for it, from `VO_RUNOUT_CONTINUE SLOT=<n>`. `vo_box_runout_continue` SHALL report `cause` `no_slot`, the tool, the material family and color the file has for it, and the slots offered: the loaded slots of that family, or every loaded slot when the file doesn't say, then the loaded slots with no material set. The external spool SHALL NOT be offered.
+
+#### Scenario: Resume without a slot
+- **WHEN** `RESUME`, `RESUME_PRINT`, or `TRY_RESUME_PRINT` runs while a tool waits for a slot
+- **THEN** nothing heats or moves, the console asks for the slot again, and the print stays paused
+
+#### Scenario: Choosing the slot at print start
+- **WHEN** print start waits for slots for T4 and T6, and the operator chooses one for T4
+- **THEN** T4's slot is saved and the printer asks about T6
+- **AND** the print start goes on from its filament prep once T6 has a slot
+
+#### Scenario: Choosing the slot during a print
+- **WHEN** the print paused on its change to T4 and the operator chooses 1A
+- **THEN** T4's slot is saved as 1A, the resume loads it, and the print carries on
+- **AND** the toolhead was at the chute when the print paused, so the resume goes back there and the file's purge lands in the chute
+
+### Requirement: A resume waits for the external spool's load
+While QIDI's external spool load waits for filament, `RESUME`, `RESUME_PRINT`, `TRY_RESUME_PRINT`, and `VO_RUNOUT_CONTINUE` of a paused print SHALL fail and say that the external spool is still loading. A load that was stopped, or that ended with an error, SHALL NOT hold the resume.
+
+#### Scenario: Resume before the load is done
+- **WHEN** a print is paused, the external spool's load waits for filament, and the operator resumes, with or without a Box
+- **THEN** nothing moves, the print stays paused, and the load goes on once the toolhead sensor detects filament
+
+#### Scenario: Resume on the screens
+- **WHEN** a print is paused and the external spool's load waits for filament at the toolhead
+- **THEN** Valve Oil UI and the VO screen show no Resume, and show it again once the filament is in or the load is stopped
+
+#### Scenario: Continuing a Box runout from the external spool
+- **WHEN** the operator chose the external spool after a runout, pushes the filament in, and resumes before it has loaded
+- **THEN** the resume is refused, and the print resumes by itself once the load is done
+
+### Requirement: The external spool load's own retry can't harm a print
+The retry QIDI's external spool load sends from a timer SHALL wait for Klipper's G-code lock and SHALL run only while that load still waits for filament. An error in it SHALL NOT shut Klipper down.
+
+#### Scenario: Another command is running
+- **WHEN** QIDI's retry comes due while a command runs
+- **THEN** the load carries on after that command ends
+
+#### Scenario: The load failed or was replaced
+- **WHEN** a retry comes due after the load failed or was stopped
+- **THEN** nothing moves or heats
+
+#### Scenario: The print ends or another starts
+- **WHEN** the paused print the load was sent in is cancelled, or a print starts while the load waits
+- **THEN** the load is stopped, and the nozzle turns off unless a print is running
+
+### Requirement: No filament load starts while a print runs
+`LOAD_FILAMENT_CONTROL`, `M604`, and a `FLOW_RETRY` of a failed Box flow SHALL fail while a print is running, unless the print file sent them, and say to pause the print first. The external spool's load SHALL also fail in a paused print with a USB Box and Use QIDI Box on, except as the choice after a Box slot runout.
+
+#### Scenario: A load sent during a print
+- **WHEN** the operator sends `M604` while a print runs
+- **THEN** nothing moves or heats, and the print goes on
+
+#### Scenario: Retrying a failed load after resuming
+- **WHEN** the external spool's load failed, the operator resumed the print, and sends `FLOW_RETRY`
+- **THEN** it is refused, and the print goes on
+
+#### Scenario: The external spool with Use QIDI Box on
+- **WHEN** a print is paused with Use QIDI Box on and the operator sends `M604`
+- **THEN** nothing moves or heats, and the console says to continue from the external spool after a runout instead
+
+### Requirement: A timelapse resumes only the pause it made
+The delayed G-code of `TIMELAPSE_RENDER` and `TIMELAPSE_TAKE_FRAME` SHALL resume the print only while the pause that macro made lasts. While a print is paused, `TIMELAPSE_TAKE_FRAME` with Park Head on SHALL take no picture and move nothing.
+
+#### Scenario: A hyperlapse during a paused print
+- **WHEN** a print with a hyperlapse and Park Head on is paused past the hyperlapse's cycle
+- **THEN** the toolhead stays where it is, the print stays paused, and `RESUME` heats the nozzle and carries on
+
+#### Scenario: A cancelled print's video
+- **WHEN** a print waiting for `TIMELAPSE_RENDER` is cancelled, and the next print is paused when the video is done
+- **THEN** that print stays paused
+
+### Requirement: The operator can pause, resume, and cancel during a timelapse's pause
+While a print is paused only for a timelapse, `RESUME` SHALL go on from where the print stopped. `PAUSE`, a filament runout, and a motor slip SHALL pause the print as they do while it prints, and a cancel SHALL end it without an error. `RESUME` with the nozzle since turned off or cold, or with no filament where a resume checks for it, SHALL pause the print first and then resume as after any pause.
+
+#### Scenario: Resume before the video or the picture is done
+- **WHEN** a print waits for the timelapse and the operator resumes, whatever an earlier pause saved
+- **THEN** the print goes on from where it stopped, with no wipe, no purge, and no move below its height
+
+#### Scenario: Pause while a picture is taken
+- **WHEN** the operator pauses, or the filament runs out, while the toolhead is parked for a picture
+- **THEN** the toolhead goes to the chute with the nozzle off, and the print stays paused until the operator resumes
+
+#### Scenario: Pause while the video is made after the print
+- **WHEN** a print file sends `TIMELAPSE_RENDER` after `PRINT_END`, and the operator pauses or resumes before the video is done
+- **THEN** nothing homes, moves, or heats
+
+#### Scenario: Resume with the filament taken out
+- **WHEN** a print waits for the timelapse, the toolhead sensor detects no filament, and the operator resumes
+- **THEN** the print stays paused at the chute and asks for filament
+
+### Requirement: A resume never shuts Klipper down
+While a print is running or paused, an error QIDI's Box resume, load, unload, eject, or retry code raises SHALL end as a command error rather than an internal error that shuts Klipper down. A paused print SHALL stay paused with the nozzle off, so the operator can resume again or cancel. A resume with no print SHALL end the same way, with the nozzle off.
+
+#### Scenario: A resume sent as the print ends
+- **WHEN** `TRY_RESUME_PRINT` runs once the print has ended, with a tool saved that no connected Box has a slot for
+- **THEN** Klipper keeps running and the command fails
+
+#### Scenario: QIDI's resume looks up a slot that isn't there
+- **WHEN** the saved tool, slot, or loaded slot is one no connected Box has, and the operator resumes
+- **THEN** Klipper keeps running, the console shows the error, and the print is still paused
 
 ### Requirement: Material families for runouts
 A filament's family SHALL be its `type` in QIDI's filament list or Valve Oil's filament catalog, without a trailing `+`, a filler suffix (`-CF`, `-GF`, with or without a number), an `-AERO` variant, or a support `-S`, with PET counted as PETG and every nylon (PA, PA6, PA12, UltraPA, PAHT) as PA.
@@ -579,6 +690,14 @@ While a print runs or is paused, Valve Oil SHALL refuse the homing, probing, lev
 #### Scenario: Homing during a print
 - **WHEN** the operator sends `G28`, `BED_MESH_CALIBRATE`, or `Z_TILT_ADJUST` from the touchscreen, Fluidd, or the console while a print runs or is paused
 - **THEN** it's refused with `<command> can't run while a print is running or paused. Cancel the print first.`, and nothing moves
+
+#### Scenario: Motors off during a print
+- **WHEN** the operator sends `M84`, `M18`, or `PRINT_END` while a print runs or is paused
+- **THEN** it's refused, and the print keeps its position
+
+#### Scenario: Rendering a timelapse during a print
+- **WHEN** the operator sends `TIMELAPSE_RENDER` while a print runs or is paused
+- **THEN** it's refused, and Valve Oil UI's Render and a print file's own `TIMELAPSE_RENDER` still work
 
 #### Scenario: A change of coordinates during a print
 - **WHEN** the operator sends `G91`, or a `G92` that sets X, Y, or Z, while a print runs

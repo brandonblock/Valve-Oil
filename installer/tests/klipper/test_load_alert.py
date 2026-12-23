@@ -127,6 +127,7 @@ class Printer:
         self.step_loss = type("StepLossMonitor", (), {"action": None})()
         self.spool_choice = type("Macro", (), {"variables": {"pending": 0}})()
         self.load_retry = type("Macro", (), {"variables": {"pending": 0}})()
+        self.unmeasured = type("Macro", (), {"variables": {"pending": 0}})()
         self.webhooks = Webhooks(self.gcode)
         # What PAUSE does besides pausing, as the macro that paused would: a sub status, a Box step.
         self.on_pause = []
@@ -142,6 +143,7 @@ class Printer:
             alert.STEP_LOSS: self.step_loss,
             alert.SPOOL_CHOICE: self.spool_choice,
             alert.LOAD_RETRY: self.load_retry,
+            alert.UNMEASURED: self.unmeasured,
         }
         if controller:
             self.objects["multi_color_controller"] = Status({"task": self.task})
@@ -434,6 +436,7 @@ class PauseAlertTest(unittest.TestCase):
 
         cases = {
             "spool_choice": (spool_choice, ""),
+            "z_offset": (lambda p: (lambda: p.unmeasured.variables.update(pending=1)), ""),
             "external_runout": (lambda p: self.sub_status(p, "ext_filament_exhausted"), ""),
             "box_runout": (lambda p: self.sub_status(p, "box_filament_exhausted"), ""),
             "reload_failed": (lambda p: self.sub_status(p, "auto_reloading_failed"), ""),
