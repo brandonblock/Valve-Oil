@@ -1575,10 +1575,13 @@ class BoardControl:
 
 
 class Probe:
-    """The load-cell probe (QIDI's probe_air): PROBE and its relatives touch the bed at Z 0 where the toolhead is."""
+    """The load-cell probe (QIDI's probe_air): PROBE and its relatives touch the bed at Z 0 where the toolhead is, or
+    at the height a test's `surface` gives for that X and Y."""
 
     def __init__(self, printer, config):
         self.printer = printer
+        self.z_offset = config.getfloat("z_offset")
+        self.surface = lambda x, y: 0.
         self.lift_speed = config.getfloat("lift_speed", config.getfloat("speed", 5.))
         self.last_z_result = 0.
         self.gcode = gcode = printer.lookup_object("gcode")
@@ -1606,7 +1609,13 @@ class Probe:
         toolhead = self.printer.lookup_object("toolhead")
         if "z" not in toolhead.homed:
             raise gcmd.error("Must home before probe")
-        self.last_z_result = 0.
+        self.printer.lookup_object("homing").probing_move(self, toolhead.get_position(), 5.)
+        # As probe.py's: the toolhead's Z at the touch, which the probe's z_offset is still in.
+        x, y = toolhead.get_position()[:2]
+        self.last_z_result = self.surface(x, y) + self.z_offset
+
+    def get_offsets(self, gcmd=None):
+        return 0., 0., self.z_offset
 
     def get_status(self, eventtime):
         return {"last_z_result": self.last_z_result, "last_query": False, "name": "probe"}

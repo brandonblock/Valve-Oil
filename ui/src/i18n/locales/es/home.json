@@ -12,6 +12,7 @@
       "level": "Nivelando",
       "home_z": "Haciendo home en Z",
       "mesh": "Malla de la cama",
+      "measure_z": "Midiendo el offset Z",
       "prime": "Calentando y línea de cebado"
     },
     "stage_temp": "{{temp}}°",
@@ -82,6 +83,10 @@
     "step_loss": {
       "title": "Un motor se saltó pasos",
       "body": "Puede que el cabezal no esté en su posición. Reanudar hace home en X e Y primero."
+    },
+    "z_offset": {
+      "title": "No se pudo medir el offset Z",
+      "body": "La consola dice por qué. Reanudar imprime con el offset Z guardado, así que revísalo antes. Para medir de nuevo, cancela y vuelve a empezar."
     },
     "paused_by_print": {
       "title": "La impresión se pausó sola",

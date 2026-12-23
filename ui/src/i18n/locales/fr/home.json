@@ -12,6 +12,7 @@
       "level": "Mise à niveau",
       "home_z": "Origine Z",
       "mesh": "Maillage du plateau",
+      "measure_z": "Mesure de l’offset Z",
       "prime": "Chauffe et ligne d’amorce"
     },
     "stage_temp": "{{temp}}°",
@@ -82,6 +83,10 @@
     "step_loss": {
       "title": "Un moteur a sauté des pas",
       "body": "La tête n’est peut-être plus à sa position. Reprendre refait d’abord l’origine de X et Y."
+    },
+    "z_offset": {
+      "title": "L’offset Z n’a pas pu être mesuré",
+      "body": "La console dit pourquoi. Reprendre imprime avec l’offset Z enregistré, vérifiez-le d’abord. Pour mesurer à nouveau, annulez et relancez."
     },
     "paused_by_print": {
       "title": "L’impression s’est mise en pause",

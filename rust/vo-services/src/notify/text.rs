@@ -163,6 +163,13 @@ fn pause(language: Language, reason: &str) -> (&str, &str) {
                 "The toolhead may be off position. Resume homes X and Y first.",
             ),
         ),
+        "z_offset" => (
+            text(language, "The Z offset couldn't be measured"),
+            text(
+                language,
+                "The console says why. Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over.",
+            ),
+        ),
         _ => (
             text(language, "The print paused itself"),
             text(
@@ -382,6 +389,7 @@ mod tests {
             "reload_failed",
             "box_step",
             "step_loss",
+            "z_offset",
             "paused_by_print",
         ];
         for reason in reasons {

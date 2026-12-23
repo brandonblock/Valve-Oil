@@ -3,7 +3,7 @@ import { t, type MessageKey } from '../../i18n'
 import { qidiBoxSlotLabel } from '../../qidi/qidi-box'
 import type { StartStage } from '../../state/start-stages'
 
-const STAGES = ['heat_bed', 'heat_chamber', 'homing', 'load', 'clean_nozzle', 'level', 'home_z', 'mesh', 'prime']
+const STAGES = ['heat_bed', 'heat_chamber', 'homing', 'load', 'clean_nozzle', 'level', 'home_z', 'mesh', 'measure_z', 'prime']
 // A stage a newer Valve Oil reports shows by its name.
 const stageName = (name: string) => (STAGES.includes(name) ? t(`home.job.stage.${name}` as MessageKey) : name.replace(/_/g, ' '))
 

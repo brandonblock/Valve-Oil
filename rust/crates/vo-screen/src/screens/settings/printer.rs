@@ -104,6 +104,22 @@ fn finish_light_row(p: &Printer) -> bool {
     p.has("vo_finish_light") && p.has("neopixel RGB")
 }
 
+/// Whether prints measure their Z offset first: off unless saved on.
+pub fn measure_z_offset(p: &Printer) -> bool {
+    switch(p, MEASURE_Z_OFFSET, false)
+}
+
+/// Whether print start pauses when it can't measure the Z offset: on unless saved off.
+pub fn measure_z_offset_pause(p: &Printer) -> bool {
+    switch(p, "vo_measure_z_offset_pause", true)
+}
+
+/// Valve Oil's Z offset measurement, whose card shows only with it.
+const MEASURE_Z_OFFSET: &str = "vo_measure_z_offset";
+const MEASURE_Z_OFFSET_TITLE: &str = "Measure Z offset before each print";
+const MEASURE_Z_OFFSET_SUB: &str = "Needs Valve Oil's start G-code in your slicer.";
+const MEASURE_Z_OFFSET_PAUSE_TITLE: &str = "Pause if the Z offset can't be measured";
+
 const FINISH_LIGHT_TITLE: &str = "Breathe the RGB light when a print finishes";
 
 /// Valve Oil's quiet hours module, whose card shows only with it.
@@ -640,6 +656,9 @@ fn card_heights(ui: &Ui<Action>, s: &State, quiet: Option<[u32; 2]>) -> Vec<f32>
     if let Some(grid) = mesh_grid::read(&s.printer) {
         cards.push(mesh_card_height(ui, &grid));
     }
+    if s.printer.has(MEASURE_Z_OFFSET) {
+        cards.push(2.0 * ROW);
+    }
     if polar_cooler_row(&s.printer) {
         cards.push(ROW);
     }
@@ -699,6 +718,25 @@ fn draw_rows(ui: &mut Ui<Action>, s: &State, top: f32, quiet: Option<[u32; 2]>) 
 
     if let Some(grid) = mesh_grid::read(&s.printer) {
         y = mesh_card(ui, &grid, y, ready) + GAP;
+    }
+
+    if s.printer.has(MEASURE_Z_OFFSET) {
+        let on = measure_z_offset(&s.printer);
+        let card = Rect::new(c.x, y, c.w, 2.0 * ROW);
+        widgets::card(ui, card);
+        let at = Rect::new(c.x, y, c.w, ROW);
+        let r = row(ui, at, MEASURE_Z_OFFSET_TITLE, Some(ui.tr(MEASURE_Z_OFFSET_SUB)), true);
+        let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
+        toggle::toggle(ui, tx, ty, on, at, Action::Settings(Act::MeasureZOffset(!on)), ready);
+        let at = Rect::new(c.x, y + ROW, c.w, ROW);
+        let r = row(ui, at, MEASURE_Z_OFFSET_PAUSE_TITLE, None, false);
+        let pause = measure_z_offset_pause(&s.printer);
+        let (tx, ty) = (r.right() - toggle::WIDTH, r.center_y() - toggle::HEIGHT / 2.0);
+        toggle::toggle(ui, tx, ty, pause, at, Action::Settings(Act::MeasureZOffsetPause(!pause)), ready);
+        if !on {
+            dim_rows(ui, card, at.y);
+        }
+        y = card.bottom() + GAP;
     }
 
     if polar_cooler_row(&s.printer) {
@@ -944,6 +982,19 @@ mod tests {
         assert_eq!(quiet_hours_shown(&s, None), [23, 7]);
     }
 
+    /// The page from top to bottom, half a viewport at a time.
+    fn frames(language: Language) -> Vec<crate::ui::frame::Frame<Action>> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/settings-printer.json");
+        let (mut s, v) = crate::fixture::load(&path).unwrap();
+        s.system.prefs.language = language;
+        let look = crate::screens::Look::new(&s.identity);
+        let fonts = crate::gfx::text::Fonts::new();
+        let ui = Ui::new(&fonts, &look.theme, None).language(language);
+        let half = viewport().h / 2.0;
+        let steps = (max_scroll(&ui, &s, v.settings.quiet_hours) / half).ceil() as usize;
+        (0..=steps).map(|i| frame(language, i as f32 * half)).collect()
+    }
+
     #[test]
     fn printer_scroll_keeps_every_control_reachable_and_clipped() {
         use crate::data::i18n::Language;
@@ -955,7 +1006,7 @@ mod tests {
             Language::Japanese,
             Language::French,
         ] {
-            let (top, bottom) = (frame(language, 0.0), frame(language, f32::MAX));
+            let frames = frames(language);
             let mut expected: Vec<Action> =
                 MOTORS_OFF_CHOICES.iter().map(|m| Action::Settings(Act::MotorsOff(*m))).collect();
             expected.extend(CHAMBER_AUX_FAN_CHOICES.iter().map(|p| Action::Settings(Act::ChamberAuxFan(*p))));
@@ -963,6 +1014,8 @@ mod tests {
                 expected.extend([0, 1].map(|axis| Action::Settings(Act::MeshOpen(f, axis))));
             }
             expected.push(Action::Settings(Act::MeshReset(Field::Count)));
+            expected.push(Action::Settings(Act::MeasureZOffset(true)));
+            expected.push(Action::Settings(Act::MeasureZOffsetPause(false)));
             expected.push(Action::Settings(Act::PolarCoolerAttached(false)));
             expected.extend(RunoutMode::ALL.map(|m| Action::Settings(Act::BoxRunout(m))));
             expected.extend([
@@ -974,11 +1027,11 @@ mod tests {
             ]);
             for action in expected {
                 assert!(
-                    [top.hits.as_slice(), bottom.hits.as_slice()].into_iter().flatten().any(|(_, a)| *a == action),
+                    frames.iter().flat_map(|f| &f.hits).any(|(_, a)| *a == action),
                     "{language:?}: {action:?} is unreachable"
                 );
             }
-            for frame in [&top, &bottom] {
+            for frame in &frames {
                 assert!(frame.hits.iter().all(|(r, _)| {
                     r.x >= viewport().x
                         && r.right() <= viewport().right()

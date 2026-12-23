@@ -142,6 +142,7 @@ PRINT_STATES = ("printing", "paused")
 SPOOL_CHOICE = "gcode_macro _VO_START_SPOOL_CHOICE"
 LOAD_RETRY = "gcode_macro _VO_START_LOAD_RETRY"
 RETRY_COMMAND = "_VO_START_LOAD_RETRY"
+UNMEASURED = "gcode_macro _VO_START_UNMEASURED"
 STEP_LOSS = "vo_step_loss_monitor"
 STEP_LOSS_ACTIONS = ("pause", "recover")
 # QIDI's sub statuses that say why a print paused.
@@ -203,12 +204,17 @@ class LoadAlert:
         self.printer.register_event_handler("virtual_sdcard:reset_file",
                                             self._forget_retry)
 
+    def _pending(self, name):
+        macro = self.printer.lookup_object(name, None)
+        return _truthy(getattr(macro, "variables", {}).get("pending"))
+
     def _forget_retry(self):
         # The print it belongs to is gone. A later print's resume would home
         # and probe over its part.
-        retry = self.printer.lookup_object(LOAD_RETRY, None)
-        if retry is not None:
-            retry.variables = dict(retry.variables, pending=0)
+        for name in (LOAD_RETRY, UNMEASURED):
+            macro = self.printer.lookup_object(name, None)
+            if macro is not None:
+                macro.variables = dict(macro.variables, pending=0)
 
     def _ready(self):
         beeper = self.printer.lookup_object(BEEPER, None)
@@ -460,7 +466,9 @@ class LoadAlert:
         try:
             self.vendor_pause(gcmd)
         finally:
-            if self._paused() and not was_paused:
+            # A load retry can end in a pause of its own, for the Z offset.
+            if self._paused() and (not was_paused
+                                   or self._pending(UNMEASURED)):
                 self._paused_now(operator, step_loss)
 
     def _paused_now(self, operator, step_loss):
@@ -524,14 +532,14 @@ class LoadAlert:
 
     def _reason(self, eventtime, wait):
         """Why the print paused, and the Box step for box_step."""
-        choice = self.printer.lookup_object(SPOOL_CHOICE, None)
-        if _truthy(getattr(choice, "variables", {}).get("pending")):
+        if self._pending(SPOOL_CHOICE):
             return "spool_choice", ""
+        if self._pending(UNMEASURED):
+            return "z_offset", ""
         runout = self._status("vo_box_runout_continue", eventtime)
         if runout.get("cause") == "tangled":
             return "tangled", ""
-        retry = self.printer.lookup_object(LOAD_RETRY, None)
-        if _truthy(getattr(retry, "variables", {}).get("pending")):
+        if self._pending(LOAD_RETRY):
             return "box_step", "BOX_LOAD"
         sub = self._status("print_stats_manager", eventtime).get("sub_status")
         if sub in SUB_STATUS_REASONS:

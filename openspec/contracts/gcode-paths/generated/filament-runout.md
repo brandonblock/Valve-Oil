@@ -57,9 +57,9 @@ Forbidden patterns:
 
 ### resume_by_filament_source
 
-Condition: `the print is paused; a print start waiting on the external spool question resumes through _VO_START_SPOOL_CHOICE first, and one whose Box load failed through _VO_START_LOAD_RETRY`
+Condition: `the print is paused; a print start waiting on the external spool question resumes through _VO_START_SPOOL_CHOICE first, and one whose Box load failed through _VO_START_LOAD_RETRY, and one whose Z offset couldn't be measured through _VO_START_UNMEASURED`
 
-Source: `installer/klipper/macros/filament.cfg:681-716`
+Source: `installer/klipper/macros/filament.cfg:723-760`
 
 Direct visible macro calls in branch slice:
 
@@ -67,6 +67,7 @@ Direct visible macro calls in branch slice:
 - `g28`
 - `_VO_START_SPOOL_CHOICE`
 - `_VO_START_LOAD_RETRY`
+- `_VO_START_UNMEASURED`
 - `OPTIMIZED_MOVE_TO_TRASH`
 - `m109`
 - `RESUME_PRINT`
@@ -78,6 +79,8 @@ Ordered invariants:
 - `_VO_START_SPOOL_CHOICE`
 - `{% elif printer["gcode_macro _VO_START_LOAD_RETRY"].pending %}`
 - `_VO_START_LOAD_RETRY`
+- `{% elif printer["gcode_macro _VO_START_UNMEASURED"].pending %}`
+- `_VO_START_UNMEASURED`
 - `{% elif box_enabled %}`
 - `{% set resume_temp = rp.saved_extruder_temp|default(rp.etemp|default(0))|float %}`
 - `OPTIMIZED_MOVE_TO_TRASH`

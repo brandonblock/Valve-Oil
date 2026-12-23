@@ -291,7 +291,7 @@
         "_VO_ENSURE_TOOL_MAPPINGS",
         "SET_GCODE_VARIABLE MACRO=OPTIMIZED_END_NOZZLE_COOLDOWN_START VARIABLE=reset_tool_mappings VALUE=0",
         "SAVE_VARIABLE VARIABLE=retained_tool_ready VALUE=0",
-        "_VO_START_PLAN BED={bed_target} CHAMBER={chamber_target} NOZZLE={first_layer_temp} PREP={\"reuse\" if reuse_loaded else (\"load\" if box_enabled else \"clean\")}"
+        "_VO_START_PLAN BED={bed_target} CHAMBER={chamber_target} NOZZLE={first_layer_temp} PREP={\"reuse\" if reuse_loaded else (\"load\" if box_enabled else \"clean\")} MEASURE_Z={svv.vo_measure_z_offset|default(0)|int}"
       ],
       "must_not_include": [
         "BOX_PRINT_START",
@@ -343,16 +343,14 @@
     {
       "name": "external_spool_start_choice_resume",
       "source_macro": "_VO_START_SPOOL_CHOICE",
-      "condition": "RESUME while print start waits on the external spool question: prep runs again from the external spool, then the print resumes from where prep left the toolhead",
+      "condition": "RESUME while print start waits on the external spool question: prep runs again from the external spool, then the print resumes unless prep stopped again",
       "slice": {
         "start": "{% set prep = printer[\"gcode_macro _VO_START_SPOOL_CHOICE\"].prep %}"
       },
       "must_include_order": [
         "SET_GCODE_VARIABLE MACRO=_VO_START_SPOOL_CHOICE VARIABLE=pending VALUE=0",
         "OPTIMIZED_START_PRINT_FILAMENT_PREP SOURCE=EXTERNAL",
-        "SAVE_GCODE_STATE NAME=PAUSE_STATE",
-        "_KM_RESUME_BASE",
-        "SET_PRINT_MAIN_STATUS MAIN_STATUS=print_start"
+        "_VO_START_LOAD_RETRY_RESUME"
       ],
       "must_not_include": [
         "RESUME_PRINT",
@@ -390,6 +388,7 @@
         "_VO_PREPARE_PRINT_MESH",
         "_VO_PRINT_POLAR_COOLER",
         "M1002 A1",
+        "_VO_MEASURE_START_Z_OFFSET TEMP={first_layer_temp}",
         "ENABLE_ALL_SENSOR"
       ],
       "must_not_include": [
@@ -482,6 +481,7 @@
         "_VO_PREPARE_PRINT_MESH",
         "_VO_PRINT_POLAR_COOLER",
         "M1002 A1",
+        "_VO_MEASURE_START_Z_OFFSET TEMP={first_layer_temp}",
         "ENABLE_ALL_SENSOR"
       ],
       "must_not_include": [
@@ -508,9 +508,9 @@
     {
       "name": "box_load_retry_resume",
       "source_macro": "_VO_START_LOAD_RETRY_RESUME",
-      "condition": "neither another failed load nor the external spool question is pending",
+      "condition": "no failed load, external spool question, or unmeasured Z offset is pending",
       "slice": {
-        "start": "{% if not printer[\"gcode_macro _VO_START_LOAD_RETRY\"].pending and not printer[\"gcode_macro _VO_START_SPOOL_CHOICE\"].pending %}"
+        "start": "{% if not printer[\"gcode_macro _VO_START_LOAD_RETRY\"].pending and not printer[\"gcode_macro _VO_START_SPOOL_CHOICE\"].pending and not printer[\"gcode_macro _VO_START_UNMEASURED\"].pending %}"
       },
       "must_include_order": [
         "SAVE_GCODE_STATE NAME=PAUSE_STATE",
@@ -519,6 +519,42 @@
       ],
       "must_not_include": [
         "RESUME_PRINT"
+      ]
+    },
+    {
+      "name": "z_offset_unmeasured",
+      "source_macro": "_VO_START_UNMEASURED_PAUSE",
+      "condition": "the Z offset measurement failed with vo_measure_z_offset_pause on; the prep is done, and the print file stops after its line",
+      "slice": {
+        "start": "{% if printer[\"gcode_macro _VO_START_UNMEASURED\"].pending %}"
+      },
+      "must_include_order": [
+        "PAUSE E=0",
+        "M104 S0",
+        "DISABLE_ALL_SENSOR"
+      ],
+      "must_not_include": [
+        "CANCEL_PRINT"
+      ]
+    },
+    {
+      "name": "z_offset_unmeasured_resume",
+      "source_macro": "_VO_START_UNMEASURED",
+      "condition": "RESUME after a failed Z offset measurement: the print goes on to the prime line with the saved offset",
+      "slice": {
+        "start": "{% if printer.toolhead.position.z < 10 %}"
+      },
+      "must_include_order": [
+        "G1 Z10 F600",
+        "_VO_LEAVE_CHUTE",
+        "G1 X{profile.prime_line_staging_x} Y{profile.prime_line_staging_y} F20000",
+        "ENABLE_ALL_SENSOR",
+        "SET_GCODE_VARIABLE MACRO=_VO_START_UNMEASURED VARIABLE=pending VALUE=0",
+        "_VO_START_LOAD_RETRY_RESUME"
+      ],
+      "must_not_include": [
+        "RESUME_PRINT",
+        "SET_GCODE_OFFSET"
       ]
     },
     {
@@ -547,8 +583,10 @@
         "_VO_PREPARE_PRINT_MESH",
         "_VO_PRINT_POLAR_COOLER",
         "M1002 A1",
+        "_VO_MEASURE_START_Z_OFFSET TEMP={first_layer_temp}",
         "ENABLE_ALL_SENSOR",
-        "_VO_START_STAGE STAGE=prime DETAIL={first_layer_temp}"
+        "_VO_START_STAGE STAGE=prime DETAIL={first_layer_temp}",
+        "_VO_START_UNMEASURED_PAUSE"
       ],
       "must_not_include": [
         "BOX_PRINT_START",

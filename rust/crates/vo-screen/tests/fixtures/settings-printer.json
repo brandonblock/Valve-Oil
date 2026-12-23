@@ -12,6 +12,7 @@
     "output_pin polar_cooler",
     "vo_motors_off",
     "vo_bed_mesh_grid",
+    "vo_measure_z_offset",
     "vo_box_runout_continue",
     "vo_load_alert",
     "vo_finish_light",

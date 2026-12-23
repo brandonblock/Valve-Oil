@@ -12,6 +12,7 @@
       "level": "Leveling",
       "home_z": "Homing Z",
       "mesh": "Bed mesh",
+      "measure_z": "Measuring the Z offset",
       "prime": "Heating and prime line"
     },
     "stage_temp": "{{temp}}°",
@@ -82,6 +83,10 @@
     "step_loss": {
       "title": "A motor slipped",
       "body": "The toolhead may be off position. Resume homes X and Y first."
+    },
+    "z_offset": {
+      "title": "The Z offset couldn't be measured",
+      "body": "The console says why. Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over."
     },
     "paused_by_print": {
       "title": "The print paused itself",

@@ -400,6 +400,14 @@ pub fn pause_reason(s: &State) -> Option<PauseReason> {
             crate::data::i18n::text(s.language(), "The toolhead may be off position. Resume homes X and Y first.")
                 .into(),
         ),
+        "z_offset" => (
+            crate::data::i18n::text(s.language(), "The Z offset couldn't be measured"),
+            crate::data::i18n::text(
+                s.language(),
+                "The console says why. Resume prints with your saved Z offset, so check it first. To measure again, cancel and start over.",
+            )
+            .into(),
+        ),
         "paused_by_print" => (
             crate::data::i18n::text(s.language(), "The print paused itself"),
             crate::data::i18n::text(
@@ -603,6 +611,8 @@ mod tests {
         }
         s.printer.merge(&json!({"vo_load_alert": {"pause": {"reason": "external_runout", "step": "", "since": 1.0}}}));
         assert_eq!(pause_reason(&s).unwrap().title, "The external spool ran out");
+        s.printer.merge(&json!({"vo_load_alert": {"pause": {"reason": "z_offset", "step": "", "since": 1.0}}}));
+        assert_eq!(pause_reason(&s).unwrap().title, "The Z offset couldn't be measured");
         s.console = vec!["!! Code:QDE_004_006; Message:Extruder loading failure.".into()];
         s.printer.merge(&json!({"vo_load_alert": {"pause": {"reason": "box_step", "step": "EXT_CUT", "since": 1.0}}}));
         let r = pause_reason(&s).unwrap();

@@ -67,6 +67,7 @@ pub fn label(name: &str, language: crate::data::i18n::Language) -> String {
         "level" => crate::data::i18n::text(language, "Leveling").into(),
         "home_z" => crate::data::i18n::text(language, "Homing Z").into(),
         "mesh" => crate::data::i18n::text(language, "Bed mesh").into(),
+        "measure_z" => crate::data::i18n::text(language, "Measuring the Z offset").into(),
         "prime" => crate::data::i18n::text(language, "Heating and prime line").into(),
         other => other.replace('_', " "),
     }
