@@ -213,3 +213,83 @@ class TimelapsePauseTests(checks.FlowTestCase):
                 self.settle(printer, 5.)
                 self.assertEqual(printer.status("print_stats")["state"], "cancelled")
                 checks.assert_no_errors(self, printer)
+
+    def test_a_pause_or_resume_sent_before_the_picture_macro_ends(self):
+        """The macro waits for its park move with the G-code lock held, and the print loop still runs once it ends."""
+        def test(printer):
+            for command in ("PAUSE", "RESUME"):
+                printer.command(PARK)
+                sent, errors = [], []
+
+                def send(eventtime):
+                    try:
+                        printer.gcode.run_script(command)
+                    except printer.command_error as e:
+                        errors.append(str(e))
+
+                def queue_it(gcmd):
+                    if not sent:
+                        sent.append(command)
+                        printer.reactor.register_callback(send)
+                printer.gcode.register_command("TEST_QUEUE", None)
+                printer.gcode.register_command("TEST_QUEUE", queue_it)
+                first = len(printer.toolhead.moves)
+                printer.start_print(job("TEST_QUEUE\nTIMELAPSE_TAKE_FRAME"), nozzle=220.)
+                self.settle(printer, 30.)
+                self.assertEqual(errors, [])
+                if command == "PAUSE":
+                    self.assert_stays_paused(printer)
+                    self.assert_resumes(printer, first)
+                else:
+                    printer.gcode.run_script(FRAME_TAKEN)
+                    self.settle(printer, 60.)
+                    self.assertEqual(printer.status("print_stats")["state"], "complete")
+        self.on_every_printer(test)
+
+    def test_the_video_made_after_print_end_moves_nothing(self):
+        """The motors are off by then, and QIDI's PAUSE homes Z, onto the finished part."""
+        def test(printer):
+            for command in ("PAUSE", "RESUME"):
+                printer.start_print(job("M400") + "\nPRINT_END\nTIMELAPSE_RENDER\nM400\n", nozzle=220.)
+                self.assertTrue(self.paused(printer))
+                moves = len(printer.toolhead.moves)
+                printer.command(command)
+                self.settle(printer, 5.)
+                self.assertEqual(self.paused(printer), command == "PAUSE")
+                printer.gcode.run_script(RENDERED)
+                self.settle(printer, 10.)
+                self.assertFalse(self.paused(printer))
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                self.assertEqual([move for move in printer.toolhead.moves[moves:] if move.start != move.end], [])
+                self.assertEqual(printer.status("extruder")["target"], 0)
+        self.on_every_printer(test)
+
+    def test_a_timelapse_that_cant_resume_leaves_the_print_where_it_is_and_cancels(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id, {})
+                first = self.in_timelapse_pause(printer)
+                sdcard = printer.lookup_object("virtual_sdcard")
+                resume = sdcard.do_resume
+
+                def busy():
+                    raise printer.command_error("SD busy")
+                sdcard.do_resume = busy
+                with self.assertRaisesRegex(printer.command_error, "SD busy"):
+                    printer.command("RESUME")
+                sdcard.do_resume = resume
+                self.assertTrue(self.paused(printer))
+                self.assertEqual([move for move in printer.toolhead.moves[first:] if move.start != move.end], [])
+                printer.command("CANCEL_PRINT")
+                self.settle(printer, 5.)
+                self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+
+    def test_a_runout_during_a_picture_starts_the_pause_alert(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id, {})
+                self.in_timelapse_pause(printer, "TIMELAPSE_TAKE_FRAME")
+                printer.set_filament_detected(False)
+                printer.gcode.run_script("VO_FILAMENT_SENSOR_RUNOUT")
+                self.settle(printer, 30.)
+                self.assertEqual(printer.status("vo_load_alert")["pause"]["reason"], "external_runout")

@@ -397,7 +397,7 @@ class StepLossMonitorTest(unittest.TestCase):
         for timelapse, scripts in ((True, ["PAUSE"]), (False, [])):
             printer = Printer()
             printer.print_stats.status["state"] = "paused"
-            printer.objects["vo_pause_timeout"] = types.SimpleNamespace(timelapse_paused=lambda: timelapse)
+            printer.objects["vo_pause_timeout"] = types.SimpleNamespace(print_goes_on=lambda: timelapse)
             printer.reads({"x": 0, "y": 0}, 4)
             printer.reads({"x": 14 * 1024, "y": 0}, 4)
             self.assertEqual(printer.gcode.scripts, scripts)

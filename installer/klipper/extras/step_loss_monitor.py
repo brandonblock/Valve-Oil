@@ -363,7 +363,7 @@ class StepLossMonitor:
             return True
         # Paused for a timelapse's picture, the print goes on by itself.
         pauses = self.printer.lookup_object("vo_pause_timeout", None)
-        return pauses is not None and pauses.timelapse_paused()
+        return pauses is not None and pauses.print_goes_on()
 
     def _print_starting(self, eventtime):
         if self.status_manager is None:

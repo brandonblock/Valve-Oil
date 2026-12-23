@@ -407,6 +407,10 @@ While a print is paused only for a timelapse, `RESUME` SHALL go on from where th
 - **WHEN** the operator pauses, or the filament runs out, while the toolhead is parked for a picture
 - **THEN** the toolhead goes to the chute with the nozzle off, and the print stays paused until the operator resumes
 
+#### Scenario: Pause while the video is made after the print
+- **WHEN** a print file sends `TIMELAPSE_RENDER` after `PRINT_END`, and the operator pauses or resumes before the video is done
+- **THEN** nothing homes, moves, or heats
+
 #### Scenario: Resume with the filament taken out
 - **WHEN** a print waits for the timelapse, the toolhead sensor detects no filament, and the operator resumes
 - **THEN** the print stays paused at the chute and asks for filament
