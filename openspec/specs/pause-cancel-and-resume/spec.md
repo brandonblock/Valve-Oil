@@ -385,6 +385,36 @@ The retry QIDI's external spool load sends from a timer SHALL wait for Klipper's
 - **WHEN** a print is paused with Use QIDI Box on and the operator sends `M604`
 - **THEN** nothing moves or heats, and the console says to continue from the external spool after a runout instead
 
+### Requirement: A timelapse resumes only the pause it made
+The delayed G-code of `TIMELAPSE_RENDER` and `TIMELAPSE_TAKE_FRAME` SHALL resume the print only while the pause that macro made lasts. While a print is paused, `TIMELAPSE_TAKE_FRAME` with Park Head on SHALL take no picture and move nothing.
+
+#### Scenario: A hyperlapse during a paused print
+- **WHEN** a print with a hyperlapse and Park Head on is paused past the hyperlapse's cycle
+- **THEN** the toolhead stays where it is, the print stays paused, and `RESUME` heats the nozzle and carries on
+
+#### Scenario: A cancelled print's video
+- **WHEN** a print waiting for `TIMELAPSE_RENDER` is cancelled, and the next print is paused when the video is done
+- **THEN** that print stays paused
+
+### Requirement: The operator can pause, resume, and cancel during a timelapse's pause
+While a print is paused only for a timelapse, `RESUME` SHALL go on from where the print stopped. `PAUSE`, a filament runout, and a motor slip SHALL pause the print as they do while it prints, and a cancel SHALL end it without an error. `RESUME` with the nozzle since turned off or cold, or with no filament where a resume checks for it, SHALL pause the print first and then resume as after any pause.
+
+#### Scenario: Resume before the video or the picture is done
+- **WHEN** a print waits for the timelapse and the operator resumes, whatever an earlier pause saved
+- **THEN** the print goes on from where it stopped, with no wipe, no purge, and no move below its height
+
+#### Scenario: Pause while a picture is taken
+- **WHEN** the operator pauses, or the filament runs out, while the toolhead is parked for a picture
+- **THEN** the toolhead goes to the chute with the nozzle off, and the print stays paused until the operator resumes
+
+#### Scenario: Pause while the video is made after the print
+- **WHEN** a print file sends `TIMELAPSE_RENDER` after `PRINT_END`, and the operator pauses or resumes before the video is done
+- **THEN** nothing homes, moves, or heats
+
+#### Scenario: Resume with the filament taken out
+- **WHEN** a print waits for the timelapse, the toolhead sensor detects no filament, and the operator resumes
+- **THEN** the print stays paused at the chute and asks for filament
+
 ### Requirement: A resume never shuts Klipper down
 While a print is running or paused, an error QIDI's Box resume, load, unload, eject, or retry code raises SHALL end as a command error rather than an internal error that shuts Klipper down. A paused print SHALL stay paused with the nozzle off, so the operator can resume again or cancel. A resume with no print SHALL end the same way, with the nozzle off.
 
@@ -664,6 +694,10 @@ While a print runs or is paused, Valve Oil SHALL refuse the homing, probing, lev
 #### Scenario: Motors off during a print
 - **WHEN** the operator sends `M84`, `M18`, or `PRINT_END` while a print runs or is paused
 - **THEN** it's refused, and the print keeps its position
+
+#### Scenario: Rendering a timelapse during a print
+- **WHEN** the operator sends `TIMELAPSE_RENDER` while a print runs or is paused
+- **THEN** it's refused, and Valve Oil UI's Render and a print file's own `TIMELAPSE_RENDER` still work
 
 #### Scenario: A change of coordinates during a print
 - **WHEN** the operator sends `G91`, or a `G92` that sets X, Y, or Z, while a print runs

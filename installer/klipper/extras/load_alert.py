@@ -459,7 +459,10 @@ class LoadAlert:
     # ----------------------------------------------------------------- pause
     def cmd_PAUSE(self, gcmd):
         self.pauses += 1
-        was_paused = self._paused()
+        # PAUSE pauses a print that is paused only for its timelapse.
+        pauses = self.printer.lookup_object("vo_pause_timeout", None)
+        was_paused = self._paused() and not (
+            pauses is not None and pauses.print_goes_on())
         operator = self.operator > 0
         step_loss = getattr(self.printer.lookup_object(STEP_LOSS, None),
                             "action", None) in STEP_LOSS_ACTIONS
