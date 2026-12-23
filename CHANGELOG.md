@@ -1,5 +1,9 @@
 # Changelog
 
+## 26.12.22.4
+- On the QIDI Q2, the chamber now heats from the beginning of a print's start until the print. Before, every Z home turned the chamber heater off, so the chamber only started heating once the bed was hot, and it was off again during leveling and the bed mesh. See [issue #898](https://github.com/thelegendtubaguy/valve-oil/issues/898).
+- On the QIDI Q2, a print with a heated chamber and **Staggered heating** on no longer waits forever for the chamber when the last print left the bed low, as a print taller than about 227 mm does.
+
 ## 26.12.22.3
 - An install or update no longer stops with `Cannot continue while Klipper is running a command, such as a calibration.` when nothing is running. Reading a board's firmware restarts Klipper, and the installer took Klipper's own start-up commands for a calibration, so every try failed the same way. A QIDI firmware update could be left waiting for the same reason. The installer now waits up to 4 minutes for a running command to finish. See [issue #891](https://github.com/thelegendtubaguy/valve-oil/issues/891).
 
