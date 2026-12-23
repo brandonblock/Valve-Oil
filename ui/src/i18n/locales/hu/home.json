@@ -243,6 +243,7 @@
     "humidity_note": "Páratartalom {{pct}}%",
     "box_heater_side": "Fűtőelem {{side}}",
     "chamber_protection": "Kamravédelem",
+    "motor_driver": "{{axis}} motorvezérlő",
     "trend_holding": "hőntartás",
     "trend_steady": "állandó",
     "trend_rate": "{{rate}}°/perc",

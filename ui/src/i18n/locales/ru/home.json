@@ -243,6 +243,7 @@
     "humidity_note": "Влажность {{pct}}%",
     "box_heater_side": "Нагреватель {{side}}",
     "chamber_protection": "Защита камеры",
+    "motor_driver": "Драйвер двигателя {{axis}}",
     "trend_holding": "держит",
     "trend_steady": "стабильно",
     "trend_rate": "{{rate}}°/мин",

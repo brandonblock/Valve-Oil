@@ -130,8 +130,8 @@ const EMPTY = Object.freeze({}) as Record<string, never>
 
 // Objects subscribed in full. Prefix entries end with a space and match every object of that type. Each one costs
 // Klipper a status call every pass and Moonraker an encode per tab, so objects nothing here reads (webhooks,
-// pause_resume, probe, the TMC drivers, closed_loop, box_heater_fan, smart_output_pin) aren't subscribed; the state
-// explorer and diagnostics charts query what isn't.
+// pause_resume, probe, the TMC drivers without a thermometer, closed_loop, box_heater_fan, smart_output_pin) aren't
+// subscribed; the state explorer and diagnostics charts query what isn't.
 const SUBSCRIBE = [
   'print_stats',
   'virtual_sdcard',
@@ -183,6 +183,8 @@ const SUBSCRIBE = [
   START_SPOOL_CHOICE_OBJECT,
 ]
 const extraMatchers: ((name: string) => boolean)[] = []
+/** The motor drivers that measure their own temperature: X and Y on the Plus 5, Q2, and Q2C. It's null while the motor is off. */
+export const isDriverTemp = (name: string) => name.startsWith('tmc2240 ')
 // Objects subscribed to only some fields: configfile's settings are large and queried once instead.
 const FIELDS: Record<string, string[]> = { configfile: ['save_config_pending', 'save_config_pending_items', 'warnings'] }
 // box_extras' boxes list is resent whole whenever a Box's humidity or temperature moves. multi_color_controller.box
@@ -205,7 +207,7 @@ function wanted(name: string) {
   return extraMatchers.some((m) => m(name))
 }
 
-const TEMP_TYPES = ['extruder', 'heater_bed', 'heater_generic ', 'temperature_sensor ', 'temperature_fan ']
+const TEMP_TYPES = ['extruder', 'heater_bed', 'heater_generic ', 'temperature_sensor ', 'temperature_fan ', 'tmc2240 ']
 export function isTempObject(name: string) {
   return TEMP_TYPES.some((t) => name === t || (t.endsWith(' ') && name.startsWith(t)))
 }
@@ -313,13 +315,15 @@ function sampleTemps(s: PrinterState): Record<string, TempSeries> | null {
   let changed = false
   for (const [name, series] of Object.entries(s.temps)) {
     const st = s.status[name]
-    if (!st || typeof st.temperature !== 'number') {
+    // A driver whose motor is off has no reading, which is a gap in its line, as 0 is to the charts.
+    const temperature = isDriverTemp(name) ? (st?.temperature ?? 0) : st?.temperature
+    if (!st || typeof temperature !== 'number') {
       temps[name] = series
       continue
     }
     changed = true
     temps[name] = {
-      temperatures: appended(series.temperatures, st.temperature),
+      temperatures: appended(series.temperatures, temperature),
       targets: series.targets && typeof st.target === 'number' ? appended(series.targets, st.target) : series.targets,
       powers: series.powers && typeof st.power === 'number' ? appended(series.powers, st.power) : series.powers,
       end: (series.end ?? series.temperatures.length) + 1,
@@ -342,7 +346,7 @@ setInterval(() => {
 /** Reads Moonraker's temperature store in place of the series this page holds, unless `stale` says it's too late. */
 function loadTempStore(stale: () => boolean) {
   void client
-    .call<Record<string, TempSeries>>('server.temperature_store', { include_monitors: false })
+    .call<Record<string, TempSeries>>('server.temperature_store', { include_monitors: true })
     .then((store) => {
       if (stale()) return
       tempsMissed = false
@@ -351,7 +355,7 @@ function loadTempStore(stale: () => boolean) {
       // being joined to them.
       printer.set((s) => {
         const temps = { ...s.temps }
-        for (const [name, history] of Object.entries(store)) if (isTempObject(name)) temps[name] = history
+        for (const [name, history] of Object.entries(store)) if (isTempObject(name)) temps[name] = isDriverTemp(name) ? { ...history, temperatures: history.temperatures.map((v) => v ?? 0) } : history
         return { ...s, temps }
       })
     })
@@ -453,6 +457,7 @@ async function initKlippy() {
     const sub: Record<string, string[] | null> = {}
     for (const o of objects) if (FIELDS[o]) sub[o] = FIELDS[o]
     else if (o === 'box_extras' && objects.includes('multi_color_controller')) sub[o] = BOX_EXTRAS_FIELDS
+    else if (isDriverTemp(o)) sub[o] = ['temperature']
     else if (wanted(o)) sub[o] = null
     partial = new Set(Object.keys(sub).filter((o) => sub[o] != null))
     fullSubscription = sub

@@ -65,6 +65,9 @@ export function install(fake) {
       'neopixel RGB': { color_data: Array.from({ length: 25 }, () => [0, 0, 0, 0]) },
       'temperature_sensor Chamber_Thermal_Protection_Sensor': { temperature: 31.4, measured_min_temp: 24.1, measured_max_temp: 47.9 },
       'temperature_sensor Toolhead_MCU': { temperature: 44.2, measured_min_temp: 30.5, measured_max_temp: 51.2 },
+      // A driver has no reading while its motor is off.
+      'tmc2240 stepper_x': { temperature: scenario === 'printing' ? 58.3 : null, drv_status: null },
+      'tmc2240 stepper_y': { temperature: scenario === 'printing' ? 61.7 : null, drv_status: null },
       manual_probe: { is_active: false, z_position: null, z_position_lower: null, z_position_upper: null },
       bed_screws: { is_active: false, state: null, current_screw: 0, accepted_screws: 0 },
       stepper_enable: { steppers: { stepper_x: false, stepper_y: false, stepper_z: false, stepper_z1: false, extruder: false } },

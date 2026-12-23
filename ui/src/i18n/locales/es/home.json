@@ -243,6 +243,7 @@
     "humidity_note": "Humedad {{pct}}%",
     "box_heater_side": "Calentador {{side}}",
     "chamber_protection": "Protección de la cámara",
+    "motor_driver": "Driver del motor {{axis}}",
     "trend_holding": "estable",
     "trend_steady": "sin cambio",
     "trend_rate": "{{rate}}°/min",

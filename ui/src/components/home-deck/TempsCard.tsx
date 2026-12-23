@@ -8,7 +8,7 @@ import { advertisedMax, boxHeaterNumber, heaterGcode, heaterLabel, targetError, 
 import { heaterObjects } from '../TempChart'
 import { bucketPoints, linePath } from '../temp-chart-points'
 import { toast } from '../toast'
-import { useKlippyReady, usePrinter } from '../../state/printer'
+import { isDriverTemp, useKlippyReady, usePrinter } from '../../state/printer'
 import { boxHeaterMax } from '../../state/box'
 import { useBoxSelect } from '../box/use-box-select'
 import { prettyName } from '../../lib/format'
@@ -27,15 +27,16 @@ const SPARK_SECONDS = 600
 
 type Sensor = { obj: string; label: string; group: string; color: string }
 
-/** The card's sensors, in groups: each Box's (QIDI names them with the Box number), then the printer's. */
+/** The card's sensors, in groups: each Box's (QIDI names them with the Box number), then the printer's, motor drivers last. */
 function useSensorGroups() {
-  const objs = usePrinter((s) => s.objects.filter((o) => (o.startsWith('temperature_sensor ') || o.startsWith('temperature_fan ')) && !o.split(' ')[1].startsWith('_')))
+  const sensors = usePrinter((s) => s.objects.filter((o) => (o.startsWith('temperature_sensor ') || o.startsWith('temperature_fan ')) && !o.split(' ')[1].startsWith('_')))
+  const drivers = usePrinter((s) => s.objects.filter(isDriverTemp))
   // Each Box's humidity, as [box, humidity or -1, ...], so the card re-renders only when one changes.
   const humidities = useBoxSelect((b) => b.climates.flatMap((c) => [c.box, c.humidity ?? -1]))
   const climates: { box: number; humidity: number | null }[] = []
   for (let i = 0; i < humidities.length; i += 2) climates.push({ box: humidities[i], humidity: humidities[i + 1] < 0 ? null : humidities[i + 1] })
   const byBox = new Map<number | null, Sensor[]>()
-  objs.forEach((obj, i) => {
+  ;[...sensors, ...drivers].forEach((obj, i) => {
     const name = obj.slice(obj.indexOf(' ') + 1)
     const place = sensorPlace(name)
     const label = place.side
@@ -44,7 +45,9 @@ function useSensorGroups() {
         ? prettyName(`temperature_sensor ${place.rest}`)
         : name === 'Chamber_Thermal_Protection_Sensor'
           ? t('home.temps.chamber_protection')
-          : prettyName(obj)
+          : isDriverTemp(obj)
+            ? t('home.temps.motor_driver', { axis: name.replace(/^stepper_/, '').toUpperCase() })
+            : prettyName(obj)
     const group = place.box != null ? t('app.heaters.box', { n: place.box }) : t('home.temps.printer')
     const list = byBox.get(place.box) ?? []
     list.push({ obj, label, group, color: `var(--series-${HEATER_COLORS + 1 + (i % SENSOR_COLORS)})` })
