@@ -385,6 +385,17 @@ The retry QIDI's external spool load sends from a timer SHALL wait for Klipper's
 - **WHEN** a print is paused with Use QIDI Box on and the operator sends `M604`
 - **THEN** nothing moves or heats, and the console says to continue from the external spool after a runout instead
 
+### Requirement: A timelapse's pause and the operator's don't mix
+A `RESUME` during a pause that `TIMELAPSE_RENDER`, or `TIMELAPSE_TAKE_FRAME` with Park Head on, made SHALL end the timelapse's wait, so its own resume takes the print back to where it stopped. While a print is paused, `TIMELAPSE_TAKE_FRAME` with Park Head on SHALL take no picture and move nothing.
+
+#### Scenario: Resume before the video or the picture is done
+- **WHEN** a print waits for the timelapse and the operator resumes, whatever an earlier pause saved
+- **THEN** the print goes on from where it stopped, with no wipe, no purge, and no move below its height
+
+#### Scenario: A hyperlapse during a paused print
+- **WHEN** a print with a hyperlapse and Park Head on is paused past the hyperlapse's cycle
+- **THEN** the toolhead stays where it is, the print stays paused, and `RESUME` heats the nozzle and carries on
+
 ### Requirement: A resume never shuts Klipper down
 While a print is running or paused, an error QIDI's Box resume, load, unload, eject, or retry code raises SHALL end as a command error rather than an internal error that shuts Klipper down. A paused print SHALL stay paused with the nozzle off, so the operator can resume again or cancel. A resume with no print SHALL end the same way, with the nozzle off.
 
@@ -664,6 +675,10 @@ While a print runs or is paused, Valve Oil SHALL refuse the homing, probing, lev
 #### Scenario: Motors off during a print
 - **WHEN** the operator sends `M84`, `M18`, or `PRINT_END` while a print runs or is paused
 - **THEN** it's refused, and the print keeps its position
+
+#### Scenario: Rendering a timelapse during a print
+- **WHEN** the operator sends `TIMELAPSE_RENDER` while a print runs or is paused
+- **THEN** it's refused, and Valve Oil UI's Render and a print file's own `TIMELAPSE_RENDER` still work
 
 #### Scenario: A change of coordinates during a print
 - **WHEN** the operator sends `G91`, or a `G92` that sets X, Y, or Z, while a print runs

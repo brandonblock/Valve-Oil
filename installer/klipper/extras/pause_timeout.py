@@ -14,6 +14,16 @@
 # the nozzle, purges, and wipes, which can take minutes. This module also
 # reports `resuming` while RESUME runs, so Valve Oil UI can show it.
 #
+# QIDI's timelapse macros pause with Klipper's own PAUSE and resume with its
+# own RESUME: TIMELAPSE_RENDER until the video is made, and
+# TIMELAPSE_TAKE_FRAME, with Park Head on, for each picture. The RESUME macro
+# goes back to what QIDI's PAUSE macro saved, so in such a pause it moved to an
+# earlier pause's height or to 0, and wiped behind the Smart 5's bed. RESUME now
+# ends the timelapse's wait instead, and its own delayed G-code resumes the
+# print. A hyperlapse takes pictures from a timer, also while the print is
+# paused, and with Park Head on that delayed G-code then resumed the paused
+# print with the nozzle off. A paused print now takes no parked picture.
+#
 # printer.cfg's idle G-code starts with `M118 Pause Timeout: Turn off heaters`
 # whether a print is paused or the printer has simply sat idle for 12 hours,
 # which read as if a print had been paused. That line now says how long
@@ -25,6 +35,13 @@ import logging
 HOURS_VARIABLE = "vo_pause_timeout_hours"
 DEFAULT_HOURS = 72.
 QIDI_IDLE_MESSAGE = "M118 Pause Timeout: Turn off heaters"
+TAKE_FRAME = "TIMELAPSE_TAKE_FRAME"
+# The timelapse macros that pause: the variable that keeps each one waiting,
+# and the delayed G-code that resumes the print once it's False.
+TIMELAPSE_PAUSES = {
+    TAKE_FRAME: ("takingframe", "_WAIT_TIMELAPSE_TAKE_FRAME"),
+    "TIMELAPSE_RENDER": ("render", "_WAIT_TIMELAPSE_RENDER"),
+}
 IDLE_MESSAGE = ("Nothing has run for %g hours, so the heaters and the part"
                 " fan are off.")
 
@@ -62,6 +79,8 @@ class PauseTimeout:
         self.pause_resume = self.sdcard = self.idle_timeout = None
         self.variables = self.vendor_pause = self.vendor_resume = None
         self.resuming = False
+        # The timelapse macro that made the last pause, or None for PAUSE's.
+        self.timelapse = None
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("idle_timeout:idle", self._idle)
 
@@ -93,6 +112,28 @@ class PauseTimeout:
         self.vendor_pause = pause
         self.gcode.register_command(
             "PAUSE", self.cmd_PAUSE, desc=self.gcode.gcode_help.get("PAUSE"))
+        for name in TIMELAPSE_PAUSES:
+            original = self.gcode.register_command(name, None)
+            if original is not None:
+                self.gcode.register_command(
+                    name, self._timelapse_macro(name, original),
+                    desc=self.gcode.gcode_help.get(name))
+
+    def _timelapse_macro(self, name, original):
+        def run(gcmd):
+            was_paused = self.pause_resume.is_paused
+            if was_paused and name == TAKE_FRAME and self._parks_for_frame():
+                return
+            try:
+                original(gcmd)
+            finally:
+                if self.pause_resume.is_paused and not was_paused:
+                    self.timelapse = name
+        return run
+
+    def _parks_for_frame(self):
+        macro = self.printer.lookup_object("gcode_macro " + TAKE_FRAME)
+        return bool(macro.variables["park"]["enable"])
 
     def _hours(self):
         variables = getattr(self.variables, "allVariables", None) or {}
@@ -116,11 +157,21 @@ class PauseTimeout:
             # Also after a PAUSE that stopped with an error once paused, which
             # skipped QIDI's 72 hours and left printer.cfg's 12.
             if self.pause_resume.is_paused and not was_paused:
+                self.timelapse = None
                 self.gcode.run_script_from_command(
                     "SET_IDLE_TIMEOUT TIMEOUT=%.0f"
                     % max(1., self._hours() * 3600.))
 
     def cmd_RESUME(self, gcmd):
+        if self.timelapse is not None and self.pause_resume.is_paused:
+            variable, wait = TIMELAPSE_PAUSES[self.timelapse]
+            logging.info("vo_pause_timeout: resuming from %s's pause",
+                         self.timelapse)
+            self.gcode.run_script_from_command(
+                "SET_GCODE_VARIABLE MACRO=%s VARIABLE=%s VALUE=False\n"
+                "UPDATE_DELAYED_GCODE ID=%s DURATION=0.1"
+                % (self.timelapse, variable, wait))
+            return
         # Cleared however RESUME ends, so a resume that stops with an error
         # doesn't stay shown as resuming.
         self.resuming = True

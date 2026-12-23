@@ -21,6 +21,9 @@
 - Cancelling a paused print while the external spool's load waits for filament now ends the load and turns the nozzle off. Before, the printer kept heating the nozzle until you pushed filament in or stopped the load.
 - `M604`, `LOAD_FILAMENT_CONTROL`, and retrying a failed load are now refused while a print is running. Pause the print first.
 - `M604` is now refused in a paused print with **Use QIDI Box** on, since resuming would load a Box slot onto the external spool's filament. After a Box slot runs out, choose the external spool to continue from instead.
+- Pausing a print no longer ends with it resuming by itself when the timelapse is in hyperlapse mode with **Park Head** on. The next picture resumed the print with the nozzle off. The hyperlapse now skips its pictures while the print is paused.
+- Resuming while the timelapse takes a picture with **Park Head** on, or makes its video from `TIMELAPSE_RENDER` in the print file, now goes straight back to where the print stopped. Before, the nozzle could drop to the height of an earlier pause, or the Smart 5 could wipe it behind the bed away from the chute.
+- `TIMELAPSE_RENDER` sent from Fluidd, the console, or Valve Oil UI's macros is now refused while a print runs or is paused, since the print resumed with the nozzle off once the video was made. **Render** in Valve Oil UI still works.
 - Valve Oil UI's Home now shows the X and Y motor drivers' temperatures on the **Temperatures** card and its chart, on the Plus 5, Q2, and Q2C. They read `—` while the motors are off. The Max 4's and Smart 5's X and Y drivers don't report a temperature.
 
 ## 26.12.22.4
