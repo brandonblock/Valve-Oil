@@ -47,6 +47,10 @@ from dataclasses import dataclass, field
 
 import greenlet
 
+from installer.tests.klipper_fakes import load_heaters
+
+klipper_heaters, _ = load_heaters("vo_test_gcode_flow_heaters")
+
 NEVER = 9999999999999999.
 # How fast the stand-in heaters heat and cool, in degrees per second, and the room they cool to.
 HEAT_RATE = {"extruder": 4., "heater_bed": 1., "chamber": .2, "box": .1}
@@ -657,6 +661,7 @@ class Heater:
         self.max_temp = config.getfloat("max_temp", 300.)
         self.target_max_temp = config.getfloat("target_max_temp", 999.)
         self.min_extrude_temp = config.getfloat("min_extrude_temp", 170.) if kind == "extruder" else 0.
+        self.z_max_limit = config.getfloat("z_max_limit", 999.)
         self.target_temp = 0.
         # Every target set, in order, however it was set.
         self.targets: list[float] = []
@@ -681,8 +686,12 @@ class Heater:
         return {"temperature": round(self.smoothed_temp, 2), "target": self.target_temp,
                 "power": self.last_pwm_value}
 
+    # Klipper's own rule, which each of a heater's readings applies.
+    apply_z_limit = klipper_heaters.Heater.apply_z_limit
+
     def update(self, start, end):
         dt = end - start
+        self.apply_z_limit()
         goal = self.target_temp if self.target_temp > 0 else AMBIENT
         if self.smoothed_temp < goal:
             self.smoothed_temp = min(goal, self.smoothed_temp + HEAT_RATE[self.kind] * dt)
@@ -752,6 +761,11 @@ class Heaters:
 
     def cmd_M105(self, gcmd):
         gcmd.ack("ok")
+
+    def apply_z_limit(self):
+        """A reading of every heater, which comes about every 0.3 s whatever the printer does."""
+        for heater in self.heaters.values():
+            heater.apply_z_limit()
 
     def set_temperature(self, heater, temp):
         heater.set_temp(temp)
@@ -920,6 +934,7 @@ class Kinematics:
         for axis in "xyz":
             section = config.getsection("stepper_" + axis)
             self.ranges.append((section.getfloat("position_min", 0.), section.getfloat("position_max")))
+        self.axes_max = [r[1] for r in self.ranges]
         self.endstops = []
         for axis in "xyz":
             section = config.getsection("stepper_" + axis)
@@ -1182,7 +1197,13 @@ class Homing:
         pos = toolhead.get_position()
         for i in axes:
             endstop = toolhead.kin.endstops[i]
-            pos[i] = endstop if endstop is not None else toolhead.kin.ranges[i][0]
+            home = endstop if endstop is not None else toolhead.kin.ranges[i][0]
+            if i == 2:
+                # Klipper starts a Z home as if the bed were this far down, and the heaters are read all the while.
+                pos[i] = home + 1.5 * (toolhead.kin.ranges[i][1] - home)
+                toolhead.set_position(pos)
+                self.printer.lookup_object("heaters").apply_z_limit()
+            pos[i] = home
         toolhead.set_position(pos, homing_axes=axes)
         # gcode_move takes the homed axes' G92 offsets back to its homing position, as after Klipper's G28.
         self.printer.send_event("homing:home_axes", types.SimpleNamespace(get_axes=lambda: axes))
@@ -1248,6 +1269,8 @@ class ForceMove:
         """force_move's: X, Y, and Z all count as homed afterwards unless SET_HOMED names fewer (QIDI's always
         sets all three), and CLEAR_HOMED unhomes."""
         toolhead = self.printer.lookup_object("toolhead")
+        # The heaters can be read just before, while the old position still counts.
+        self.printer.lookup_object("heaters").apply_z_limit()
         pos = toolhead.get_position()
         for i, axis in enumerate("XYZ"):
             pos[i] = gcmd.get_float(axis, pos[i])

@@ -173,7 +173,8 @@
         "M140 S{bed_target}",
         "M141 S{chamber_target}",
         "M104 S{probe_target}",
-        "G28"
+        "G28",
+        "M141 S{chamber_target}"
       ],
       "must_not_include": [
         "VO_WAIT_BED",
