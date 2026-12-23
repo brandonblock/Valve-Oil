@@ -359,7 +359,11 @@ class StepLossMonitor:
         return self.print_stats.state
 
     def _printing(self, eventtime):
-        return self._print_state(eventtime) == "printing"
+        if self._print_state(eventtime) == "printing":
+            return True
+        # Paused for a timelapse's picture, the print goes on by itself.
+        pauses = self.printer.lookup_object("vo_pause_timeout", None)
+        return pauses is not None and pauses.timelapse_paused()
 
     def _print_starting(self, eventtime):
         if self.status_manager is None:
@@ -654,7 +658,8 @@ class StepLossMonitor:
                 action = "pause"
             self.action = action
             # vo-actor: a confirmed slip while printing; pauses, cancels, or
-            # recovers only while print_stats still says printing.
+            # recovers only while the print still prints, or is paused only for
+            # a timelapse.
             self.reactor.register_callback(
                 lambda e: self._run_action(action, started, cancellation))
         if action == "cancel":

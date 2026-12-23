@@ -1,6 +1,7 @@
 """The pauses QIDI's timelapse macros make with Klipper's own PAUSE: TIMELAPSE_RENDER, and TIMELAPSE_TAKE_FRAME with
-Park Head on. Valve Oil's RESUME took them for QIDI's PAUSE and went to an earlier pause's position or to 0, and a
-hyperlapse's frame resumed a paused print with the nozzle off."""
+Park Head on. Valve Oil's RESUME took them for QIDI's PAUSE and went to an earlier pause's position or to 0, a PAUSE
+during one was lost, and a hyperlapse's frame or a cancelled print's render resumed a paused print with the nozzle
+off."""
 from __future__ import annotations
 
 import itertools
@@ -112,3 +113,103 @@ class TimelapsePauseTests(checks.FlowTestCase):
             self.assertEqual(printer.status("extruder")["target"], 220.)
             checks.assert_no_errors(self, printer)
         self.on_every_printer(test)
+
+    def in_timelapse_pause(self, printer, line="TIMELAPSE_RENDER"):
+        printer.command(PARK)
+        printer.start_print(job(line), nozzle=220.)
+        self.assertTrue(self.paused(printer))
+        return len(printer.toolhead.moves)
+
+    def assert_stays_paused(self, printer):
+        """The picture and the video are done, and the print waits at the chute for the operator."""
+        for _ in range(3):
+            self.settle(printer, 10.)
+            printer.gcode.run_script(FRAME_TAKEN + "\n" + RENDERED)
+        self.settle(printer, 10.)
+        self.assertTrue(self.paused(printer))
+        self.assertEqual(printer.status("print_stats")["state"], "paused")
+        self.assertEqual(printer.status("extruder")["target"], 0)
+
+    def assert_resumes(self, printer, first):
+        printer.command("RESUME")
+        self.settle(printer, 60.)
+        self.assertEqual(printer.status("print_stats")["state"], "complete")
+        self.assertEqual(printer.status("extruder")["target"], 220.)
+        self.assertGreaterEqual(min(move.end[2] for move in printer.toolhead.moves[first:]), HEIGHT)
+        checks.assert_no_errors(self, printer)
+
+    def test_a_pause_during_a_timelapses_pause_keeps_the_print_paused(self):
+        def test(printer):
+            for line, off in itertools.product(("TIMELAPSE_TAKE_FRAME", "TIMELAPSE_RENDER"), (False, True)):
+                first = self.in_timelapse_pause(printer, line)
+                if off:
+                    printer.command("M104 S0")
+                printer.command("PAUSE")
+                self.assert_stays_paused(printer)
+                self.assert_resumes(printer, first)
+        self.on_every_printer(test)
+
+    def test_a_picture_whose_timer_waits_behind_the_pause_doesnt_resume_the_print(self):
+        """The timer fires while PAUSE holds the G-code lock, after the picture is taken."""
+        def test(printer):
+            first = self.in_timelapse_pause(printer, "TIMELAPSE_TAKE_FRAME")
+            printer.command(FRAME_TAKEN + "\nG4 P3000\nPAUSE")
+            self.assert_stays_paused(printer)
+            self.assert_resumes(printer, first)
+        self.on_every_printer(test)
+
+    def test_a_runout_during_a_timelapses_pause_keeps_the_print_paused(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = self.printer(printer_id, {})
+                first = self.in_timelapse_pause(printer, "TIMELAPSE_TAKE_FRAME")
+                printer.set_filament_detected(False)
+                printer.gcode.run_script("VO_FILAMENT_SENSOR_RUNOUT")
+                self.assert_stays_paused(printer)
+                printer.set_filament_detected(True)
+                self.assert_resumes(printer, first)
+
+    def test_resuming_with_no_filament_or_a_cold_nozzle_doesnt_print_like_that(self):
+        for printer_id in PRINTERS:
+            with self.subTest("no filament", printer=printer_id):
+                printer = self.printer(printer_id, {})
+                first = self.in_timelapse_pause(printer)
+                printer.set_filament_detected(False)
+                printer.command("RESUME")
+                self.assertIn("load filament", "\n".join(printer.responses.lines))
+                self.assert_stays_paused(printer)
+                printer.set_filament_detected(True)
+                self.assert_resumes(printer, first)
+            with self.subTest("nozzle off", printer=printer_id):
+                printer = self.printer(printer_id, {})
+                first = self.in_timelapse_pause(printer)
+                printer.command("M104 S0")
+                self.settle(printer, 5.)
+                self.assert_resumes(printer, first)
+
+    def test_a_cancelled_prints_timelapse_doesnt_resume_the_next_print(self):
+        def test(printer):
+            for line in ("TIMELAPSE_TAKE_FRAME", "TIMELAPSE_RENDER"):
+                self.in_timelapse_pause(printer, line)
+                printer.command("CANCEL_PRINT")
+                self.settle(printer, 5.)
+                self.assertFalse(self.paused(printer))
+                self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+                self.assertEqual(printer.status("extruder")["target"], 0)
+                checks.assert_no_errors(self, printer)
+                printer.start_print(job("PAUSE"), nozzle=220.)
+                first = len(printer.toolhead.moves)
+                self.assert_stays_paused(printer)
+                self.assert_resumes(printer, first)
+        self.on_every_printer(test)
+
+    def test_cancelling_in_the_first_pause_since_klipper_started(self):
+        for printer_id in PRINTERS:
+            with self.subTest(printer=printer_id):
+                printer = FlowPrinter(printer_id, box=BoxSetup(), filament_detected=True)
+                printer.idle()
+                self.in_timelapse_pause(printer)
+                printer.command("CANCEL_PRINT")
+                self.settle(printer, 5.)
+                self.assertEqual(printer.status("print_stats")["state"], "cancelled")
+                checks.assert_no_errors(self, printer)

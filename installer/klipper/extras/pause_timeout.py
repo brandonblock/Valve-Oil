@@ -16,13 +16,20 @@
 #
 # QIDI's timelapse macros pause with Klipper's own PAUSE and resume with its
 # own RESUME: TIMELAPSE_RENDER until the video is made, and
-# TIMELAPSE_TAKE_FRAME, with Park Head on, for each picture. The RESUME macro
-# goes back to what QIDI's PAUSE macro saved, so in such a pause it moved to an
-# earlier pause's height or to 0, and wiped behind the Smart 5's bed. RESUME now
-# ends the timelapse's wait instead, and its own delayed G-code resumes the
-# print. A hyperlapse takes pictures from a timer, also while the print is
-# paused, and with Park Head on that delayed G-code then resumed the paused
-# print with the nozzle off. A paused print now takes no parked picture.
+# TIMELAPSE_TAKE_FRAME, with Park Head on, for each picture. Their delayed
+# G-code waits for Moonraker, then resumes whatever is paused. The RESUME macro
+# goes back to what QIDI's PAUSE macro saved, so in a timelapse's pause it moved
+# to an earlier pause's height or to 0, and wiped behind the Smart 5's bed. A
+# PAUSE or a runout then did nothing, as the print was already paused, and the
+# timelapse resumed the print. A hyperlapse, which takes pictures from a timer,
+# and a wait left by a cancelled print resumed a print QIDI's PAUSE had paused,
+# with the nozzle off.
+#
+# The delayed G-code now acts only while the timelapse's own pause lasts, and a
+# paused print takes no parked picture. RESUME in a timelapse's pause resumes as
+# the timelapse does. PAUSE does that and then pauses, and so does RESUME when
+# the print can't go on as it is, with no filament or a cold nozzle, so that
+# QIDI's resume heats and purges.
 #
 # printer.cfg's idle G-code starts with `M118 Pause Timeout: Turn off heaters`
 # whether a print is paused or the printer has simply sat idle for 12 hours,
@@ -44,6 +51,18 @@ TIMELAPSE_PAUSES = {
 }
 IDLE_MESSAGE = ("Nothing has run for %g hours, so the heaters and the part"
                 " fan are off.")
+TIMELAPSE_WAIT = "_VO_TIMELAPSE_WAIT"
+
+
+class TimelapseWait:
+    """A timelapse's delayed G-code. Klipper renders it when its timer fires,
+    before it has the G-code lock, so it runs a command that looks again."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def render(self, context=None):
+        return "%s MACRO=%s" % (TIMELAPSE_WAIT, self.name)
 
 
 class IdleGcode:
@@ -79,8 +98,11 @@ class PauseTimeout:
         self.pause_resume = self.sdcard = self.idle_timeout = None
         self.variables = self.vendor_pause = self.vendor_resume = None
         self.resuming = False
-        # The timelapse macro that made the last pause, or None for PAUSE's.
+        # The timelapse macro whose pause the print is in, unless it has ended
+        # since, and the nozzle's target when it paused.
         self.timelapse = None
+        self.timelapse_target = 0.
+        self.waits = {}
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("idle_timeout:idle", self._idle)
 
@@ -113,27 +135,65 @@ class PauseTimeout:
         self.gcode.register_command(
             "PAUSE", self.cmd_PAUSE, desc=self.gcode.gcode_help.get("PAUSE"))
         for name in TIMELAPSE_PAUSES:
+            wait = lookup("delayed_gcode " + TIMELAPSE_PAUSES[name][1], None)
             original = self.gcode.register_command(name, None)
-            if original is not None:
-                self.gcode.register_command(
-                    name, self._timelapse_macro(name, original),
-                    desc=self.gcode.gcode_help.get(name))
+            if original is None:
+                continue
+            if wait is None:
+                self.gcode.register_command(name, original)
+                continue
+            self.waits[name] = wait.timer_gcode
+            wait.timer_gcode = TimelapseWait(name)
+            self.gcode.register_command(
+                name, self._timelapse_macro(name, original),
+                desc=self.gcode.gcode_help.get(name))
+        if self.waits:
+            self.gcode.register_command(TIMELAPSE_WAIT, self.cmd_TIMELAPSE_WAIT)
 
+    # -------------------------------------------------------- timelapse pauses
     def _timelapse_macro(self, name, original):
         def run(gcmd):
-            was_paused = self.pause_resume.is_paused
-            if was_paused and name == TAKE_FRAME and self._parks_for_frame():
-                return
-            try:
-                original(gcmd)
-            finally:
-                if self.pause_resume.is_paused and not was_paused:
-                    self.timelapse = name
+            if self.pause_resume.is_paused:
+                if name == TAKE_FRAME and self._macro(name)["park"]["enable"]:
+                    return
+            else:
+                self.timelapse = name
+                self.timelapse_target = self._extruder().get_heater().target_temp
+            original(gcmd)
         return run
 
-    def _parks_for_frame(self):
-        macro = self.printer.lookup_object("gcode_macro " + TAKE_FRAME)
-        return bool(macro.variables["park"]["enable"])
+    def _macro(self, name):
+        return self.printer.lookup_object("gcode_macro " + name).variables
+
+    def _extruder(self):
+        return self.printer.lookup_object("toolhead").get_extruder()
+
+    def timelapse_paused(self):
+        """Whether the print is paused only for the timelapse."""
+        return self.timelapse is not None and self.pause_resume.is_paused
+
+    def cmd_TIMELAPSE_WAIT(self, gcmd):
+        name = gcmd.get("MACRO")
+        if not self.timelapse_paused() or self.timelapse != name:
+            return
+        if self._macro(name)[TIMELAPSE_PAUSES[name][0]]:
+            self.gcode.run_script_from_command(self.waits[name].render())
+        else:
+            self._end_timelapse_pause()
+
+    def _end_timelapse_pause(self):
+        """Resume the print as the timelapse does."""
+        name, self.timelapse = self.timelapse, None
+        self.gcode.run_script_from_command(
+            "SET_GCODE_VARIABLE MACRO=%s VARIABLE=%s VALUE=False"
+            % (name, TIMELAPSE_PAUSES[name][0]))
+        self.gcode.run_script_from_command(self.waits[name].render())
+
+    def _can_print_on(self):
+        heater = self._extruder().get_heater()
+        guard = self.printer.lookup_object("vo_print_guard", None)
+        return heater.target_temp > 0. and heater.can_extrude \
+            and not (guard is not None and guard.resume_without_filament())
 
     def _hours(self):
         variables = getattr(self.variables, "allVariables", None) or {}
@@ -150,6 +210,13 @@ class PauseTimeout:
         return hours
 
     def cmd_PAUSE(self, gcmd):
+        if self.timelapse_paused():
+            if not self._extruder().get_heater().target_temp:
+                # The target QIDI's PAUSE saves for the resume.
+                self.gcode.run_script_from_command(
+                    "M104 S%.0f" % (self.timelapse_target,))
+            self._end_timelapse_pause()
+        self.timelapse = None
         was_paused = self.pause_resume.is_paused
         try:
             self.vendor_pause(gcmd)
@@ -157,21 +224,17 @@ class PauseTimeout:
             # Also after a PAUSE that stopped with an error once paused, which
             # skipped QIDI's 72 hours and left printer.cfg's 12.
             if self.pause_resume.is_paused and not was_paused:
-                self.timelapse = None
                 self.gcode.run_script_from_command(
                     "SET_IDLE_TIMEOUT TIMEOUT=%.0f"
                     % max(1., self._hours() * 3600.))
 
     def cmd_RESUME(self, gcmd):
-        if self.timelapse is not None and self.pause_resume.is_paused:
-            variable, wait = TIMELAPSE_PAUSES[self.timelapse]
-            logging.info("vo_pause_timeout: resuming from %s's pause",
-                         self.timelapse)
-            self.gcode.run_script_from_command(
-                "SET_GCODE_VARIABLE MACRO=%s VARIABLE=%s VALUE=False\n"
-                "UPDATE_DELAYED_GCODE ID=%s DURATION=0.1"
-                % (self.timelapse, variable, wait))
-            return
+        if self.timelapse_paused():
+            if self._can_print_on():
+                self._end_timelapse_pause()
+                return
+            self.cmd_PAUSE(self.gcode.create_gcode_command(
+                "PAUSE", "PAUSE", {}))
         # Cleared however RESUME ends, so a resume that stops with an error
         # doesn't stay shown as resuming.
         self.resuming = True
@@ -181,7 +244,8 @@ class PauseTimeout:
             self.resuming = False
 
     def get_status(self, eventtime):
-        return {"resuming": self.resuming}
+        return {"resuming": self.resuming,
+                "timelapse": self.timelapse_paused()}
 
     def _idle(self, print_time):
         if self.pause_resume is not None and self.pause_resume.is_paused:
