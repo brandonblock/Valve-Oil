@@ -10,10 +10,16 @@
     "size": 35056,
     "stock_version": "02.02.01.08",
     "stock_sha256": "1d34b4b0142f2a2047f08c2fae59d827bcee0adbd1563b4bd1de311dff8b2d62",
-    "patched_version": "open-valve-oil.4",
+    "patched_version": "open-valve-oil.5",
     "patched_size": 30848,
-    "patched_sha256": "68a9666b9f023f9c48ddaf1076ea4f8b1962fd050d2dc43a7a65fbef2ed4dd96",
+    "patched_sha256": "39a0d71b217bcd84c11181b2a45dabaf6f91a946f6298d326d8913d043ed9e9e",
     "superseded": [
+      {
+        "patch_id": "open-valve-oil.4",
+        "version": "open-valve-oil.4",
+        "size": 30848,
+        "sha256": "68a9666b9f023f9c48ddaf1076ea4f8b1962fd050d2dc43a7a65fbef2ed4dd96"
+      },
       {
         "patch_id": "open-valve-oil.2",
         "version": "open-valve-oil.2",

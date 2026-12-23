@@ -471,11 +471,15 @@ The open THR firmware SHALL leave a spike that reaches only one conversion of an
 - **THEN** Klipper shuts down with `ADC out of range` as soon as it would with QIDI's image
 
 ### Requirement: Z homing stops when the load cell stops measuring
-While the load cell is armed for homing, the open THR firmware SHALL stop the move with the host's error reason when it has had no usable reading for 10 ms, when a reading is at the chip's limit, when the chip didn't keep the configuration it was sent, or when no zero was taken. A reading that was not taken cleanly SHALL be dropped rather than compared.
+While the load cell is armed for homing, the open THR firmware SHALL stop the move with the host's error reason when it has had no usable reading for 10 ms, when a reading is at the chip's limit, when the chip didn't keep the configuration it was sent, or when no zero was taken. A reading that was not taken cleanly SHALL be dropped rather than compared. This and the stop on contact SHALL hold however long the move takes.
 
 #### Scenario: Load cell dies during homing
 - **WHEN** the load cell stops answering while the nozzle moves toward the bed
 - **THEN** the move stops within 15 ms and Klipper reports a load cell error instead of a homed axis
+
+#### Scenario: Contact late in a long move
+- **WHEN** the nozzle touches the bed, or the load cell stops answering, after a homing move has run for more than 29.8 s
+- **THEN** the move stops as it does early in a move
 
 #### Scenario: One spoiled reading
 - **WHEN** one reading is garbled while the nozzle is clear of the bed
