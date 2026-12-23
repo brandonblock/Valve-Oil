@@ -452,6 +452,17 @@ While a tab is hidden, its title's print state and percentage SHALL keep followi
 - **WHEN** a print moves from 40% to 41% while the tab is hidden
 - **THEN** the tab's title shows 41%
 
+### Requirement: Motor driver temperatures
+Valve Oil UI's Home SHALL show, with the printer's other sensors and on the temperature chart, the temperature of each motor driver that measures one. Printers whose drivers don't measure it SHALL list none. A driver reports nothing while its motor is off, and SHALL then show no reading and leave a gap in its line.
+
+#### Scenario: Printing on a Plus 5
+- **WHEN** a print is running on a printer whose X and Y drivers measure their temperature
+- **THEN** Home's Temperatures card shows the X and Y motor drivers' live temperatures
+
+#### Scenario: Motors turned off
+- **WHEN** the motors turn off after a print
+- **THEN** each driver shows `—`, and its chart line ends where the motors turned off
+
 ### Requirement: Temperature history covers hidden time
 Valve Oil UI's temperature charts SHALL NOT draw readings it didn't take. When a tab is shown after it missed samples, it SHALL replace its temperature history with Moonraker's.
 

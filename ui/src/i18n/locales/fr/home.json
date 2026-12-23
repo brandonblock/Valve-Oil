@@ -246,6 +246,7 @@
     "humidity_note": "Humidité {{pct}} %",
     "box_heater_side": "Chauffage {{side}}",
     "chamber_protection": "Protection du caisson",
+    "motor_driver": "Pilote moteur {{axis}}",
     "trend_holding": "maintien",
     "trend_steady": "stable",
     "trend_rate": "{{rate}}°/min",

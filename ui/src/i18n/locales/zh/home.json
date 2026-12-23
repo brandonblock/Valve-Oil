@@ -246,6 +246,7 @@
     "humidity_note": "湿度 {{pct}}%",
     "box_heater_side": "加热器 {{side}}",
     "chamber_protection": "腔室保护",
+    "motor_driver": "{{axis}} 电机驱动",
     "trend_holding": "保持中",
     "trend_steady": "稳定",
     "trend_rate": "{{rate}}°/min",

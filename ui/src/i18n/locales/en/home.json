@@ -246,6 +246,7 @@
     "humidity_note": "Humidity {{pct}}%",
     "box_heater_side": "Heater {{side}}",
     "chamber_protection": "Chamber protection",
+    "motor_driver": "{{axis}} motor driver",
     "trend_holding": "holding",
     "trend_steady": "steady",
     "trend_rate": "{{rate}}°/min",
