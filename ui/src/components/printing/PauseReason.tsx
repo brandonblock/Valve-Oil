@@ -6,7 +6,8 @@ import { PlayIcon, PrintAlert } from './PrintAlert'
 
 /**
  * On a print that paused without the operator asking: why, what to do, and the print card's Resume. A failed Box step
- * names the step and shows the Box's last error.
+ * names the step and shows the Box's last error. The printer refuses a resume while the external spool's load waits for
+ * filament, so there's no Resume then.
  */
 export function PauseReason({ pause, resuming, onResume }: { pause: Reason; resuming: boolean; onResume: () => void }) {
   const box = useBox()
@@ -18,9 +19,11 @@ export function PauseReason({ pause, resuming, onResume }: { pause: Reason; resu
       body={t(`home.pause_reason.${pause.reason}.body` as MessageKey, { step })}
       error={pause.reason === 'box_step' ? box.problems[0] : undefined}
     >
-      <button className="btn btn-primary h-auto min-h-9 py-1.5" disabled={resuming || !ready} onClick={onResume}>
-        <PlayIcon busy={resuming} /> {t('home.job.resume')}
-      </button>
+      {!box.waitingForFilament && (
+        <button className="btn btn-primary h-auto min-h-9 py-1.5" disabled={resuming || !ready} onClick={onResume}>
+          <PlayIcon busy={resuming} /> {t('home.job.resume')}
+        </button>
+      )}
     </PrintAlert>
   )
 }

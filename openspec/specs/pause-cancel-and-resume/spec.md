@@ -340,6 +340,51 @@ A paused print that can't go on because a tool it uses is on no connected USB Bo
 - **THEN** T4's slot is saved as 1A, the resume loads it, and the print carries on
 - **AND** the toolhead was at the chute when the print paused, so the resume goes back there and the file's purge lands in the chute
 
+### Requirement: A resume waits for the external spool's load
+While QIDI's external spool load waits for filament, `RESUME`, `RESUME_PRINT`, `TRY_RESUME_PRINT`, and `VO_RUNOUT_CONTINUE` of a paused print SHALL fail and say that the external spool is still loading. A load that was stopped, or that ended with an error, SHALL NOT hold the resume.
+
+#### Scenario: Resume before the load is done
+- **WHEN** a print is paused, the external spool's load waits for filament, and the operator resumes, with or without a Box
+- **THEN** nothing moves, the print stays paused, and the load goes on once the toolhead sensor detects filament
+
+#### Scenario: Resume on the screens
+- **WHEN** a print is paused and the external spool's load waits for filament at the toolhead
+- **THEN** Valve Oil UI and the VO screen show no Resume, and show it again once the filament is in or the load is stopped
+
+#### Scenario: Continuing a Box runout from the external spool
+- **WHEN** the operator chose the external spool after a runout, pushes the filament in, and resumes before it has loaded
+- **THEN** the resume is refused, and the print resumes by itself once the load is done
+
+### Requirement: The external spool load's own retry can't harm a print
+The retry QIDI's external spool load sends from a timer SHALL wait for Klipper's G-code lock and SHALL run only while that load still waits for filament. An error in it SHALL NOT shut Klipper down.
+
+#### Scenario: Another command is running
+- **WHEN** QIDI's retry comes due while a command runs
+- **THEN** the load carries on after that command ends
+
+#### Scenario: The load failed or was replaced
+- **WHEN** a retry comes due after the load failed or was stopped
+- **THEN** nothing moves or heats
+
+#### Scenario: The print ends or another starts
+- **WHEN** the paused print the load was sent in is cancelled, or a print starts while the load waits
+- **THEN** the load is stopped, and the nozzle turns off unless a print is running
+
+### Requirement: No filament load starts while a print runs
+`LOAD_FILAMENT_CONTROL`, `M604`, and a `FLOW_RETRY` of a failed Box flow SHALL fail while a print is running, unless the print file sent them, and say to pause the print first. The external spool's load SHALL also fail in a paused print with a USB Box and Use QIDI Box on, except as the choice after a Box slot runout.
+
+#### Scenario: A load sent during a print
+- **WHEN** the operator sends `M604` while a print runs
+- **THEN** nothing moves or heats, and the print goes on
+
+#### Scenario: Retrying a failed load after resuming
+- **WHEN** the external spool's load failed, the operator resumed the print, and sends `FLOW_RETRY`
+- **THEN** it is refused, and the print goes on
+
+#### Scenario: The external spool with Use QIDI Box on
+- **WHEN** a print is paused with Use QIDI Box on and the operator sends `M604`
+- **THEN** nothing moves or heats, and the console says to continue from the external spool after a runout instead
+
 ### Requirement: A resume never shuts Klipper down
 While a print is running or paused, an error QIDI's Box resume, load, unload, eject, or retry code raises SHALL end as a command error rather than an internal error that shuts Klipper down. A paused print SHALL stay paused with the nozzle off, so the operator can resume again or cancel. A resume with no print SHALL end the same way, with the nozzle off.
 

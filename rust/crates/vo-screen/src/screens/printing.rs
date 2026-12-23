@@ -232,27 +232,21 @@ fn print_card(ui: &mut Ui<Action>, r: Rect, s: &State, job: &Job, view: &PrintVi
     // Pause or Resume, Tune, Cancel.
     let row = Rect::new(inner.x, inner.bottom() - 52.0, inner.w, 52.0);
     let ready = s.printer.ready();
-    let pause = pause_control(ui, s, job, view);
-    widgets::button_row(
-        ui,
-        row,
-        GAP,
-        &[
-            pause,
-            (
-                ButtonKind::Plain,
-                Label::new(ui.tr("Tune"), 16.0).icon(Icon::SlidersHorizontal, 20.0),
-                Action::Tune,
-                ready,
-            ),
-            (
-                ButtonKind::Danger,
-                Label::new(crate::data::i18n::cancel_print(s.language()), 16.0).icon(Icon::X, 20.0),
-                Action::Cancel,
-                ready,
-            ),
-        ],
-    );
+    let mut buttons = Vec::with_capacity(3);
+    buttons.extend(pause_control(ui, s, job, view));
+    buttons.push((
+        ButtonKind::Plain,
+        Label::new(ui.tr("Tune"), 16.0).icon(Icon::SlidersHorizontal, 20.0),
+        Action::Tune,
+        ready,
+    ));
+    buttons.push((
+        ButtonKind::Danger,
+        Label::new(crate::data::i18n::cancel_print(s.language()), 16.0).icon(Icon::X, 20.0),
+        Action::Cancel,
+        ready,
+    ));
+    widgets::button_row(ui, row, GAP, &buttons);
 }
 
 /// The mockups' `ThumbFill` in `pic` (150 square): the slicer's picture faded, filled in from the bottom up to
@@ -285,25 +279,28 @@ pub fn thumb_fill(ui: &mut Ui<Action>, pic: Rect, s: &State, filename: &str, fra
     ui.push(Step::Box { r: Rect::new(pic.x + 8.0, edge_y, pic.w - 16.0, 2.0), radius: 1.0, fill: accent, ring: None });
 }
 
-/// Pause, or while paused Resume, or "Resuming…" from the tap until Klipper's resume ends (VO UI's job card).
+/// Pause, or while paused Resume, or "Resuming…" from the tap until Klipper's resume ends (VO UI's job card). None
+/// while the external spool's load waits for filament, when the printer refuses a resume.
 fn pause_control(
     ui: &Ui<Action>,
     s: &State,
     job: &Job,
     view: &PrintView,
-) -> (ButtonKind, Label<'static>, Action, bool) {
+) -> Option<(ButtonKind, Label<'static>, Action, bool)> {
     let ready = s.printer.ready();
     let paused = job.state == JobState::Paused;
     let resuming =
         paused && (s.printer.get("vo_pause_timeout", "resuming").as_bool() == Some(true) || view.resume_sent.is_some());
     let (label, action, kind) = if resuming {
         (Label::new(ui.tr("Resuming…"), 16.0).icon(Icon::LoaderCircle, 20.0), Action::Resume, ButtonKind::Primary)
+    } else if paused && box_model::waiting_for_filament(&s.printer) {
+        return None;
     } else if paused {
         (Label::new(ui.tr("Resume"), 16.0).icon(Icon::Play, 20.0), Action::Resume, ButtonKind::Primary)
     } else {
         (Label::new(ui.tr("Pause"), 16.0).icon(Icon::Pause, 20.0), Action::Pause, ButtonKind::Plain)
     };
-    (kind, label, action, ready && !resuming)
+    Some((kind, label, action, ready && !resuming))
 }
 
 /// Tune and Cancel side by side in `r`, 12 apart. Holding Cancel cancels at once; a tap asks first.

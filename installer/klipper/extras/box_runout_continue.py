@@ -963,6 +963,7 @@ class BoxRunoutContinue:
         if self.continuing is not None:
             raise gcmd.error("VO_RUNOUT_CONTINUE: already continuing from %s."
                              % (slot_label(self.continuing),))
+        self._refuse_while_loading(gcmd)
         source = self.runout_source()
         if source is None:
             raise gcmd.error("VO_RUNOUT_CONTINUE: the print isn't paused"
@@ -1100,7 +1101,13 @@ class BoxRunoutContinue:
         logging.info("vo_box_runout_continue: %s", self.error)
         gcmd.respond_info(self.error)
 
+    def _refuse_while_loading(self, gcmd):
+        flows = self.printer.lookup_object("vo_box_flow_recovery", None)
+        if hasattr(flows, "refuse_while_loading"):
+            flows.refuse_while_loading(gcmd)
+
     def cmd_RESUME_PRINT(self, gcmd):
+        self._refuse_while_loading(gcmd)
         if self._start_retry_pending():
             # Print start stopped at a failed Box load. Carrying on from here
             # would print without its purge, leveling, and mesh, and leave

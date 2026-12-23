@@ -192,8 +192,9 @@ export function JobCard() {
               <button className="btn btn-primary btn-lg px-2!" disabled>
                 <Loader2 size={14} className="spin" /> {t('home.job.resuming_button')}
               </button>
-            ) : spoolChoice || pause || !retry ? null : job.state === 'paused' ? (
-              // The start's spool question and the pause card above have their own resume.
+            ) : spoolChoice || pause || !retry || (job.state === 'paused' && box.waitingForFilament) ? null : job.state === 'paused' ? (
+              // The start's spool question and the pause card above have their own resume, and the printer refuses one
+              // while the external spool's load waits for filament.
               <button className="btn btn-primary btn-lg px-2!" disabled={!ready} onClick={resume}>
                 <Play size={14} /> {t('home.job.resume')}
               </button>
