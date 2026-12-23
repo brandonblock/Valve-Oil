@@ -556,7 +556,7 @@ Valve Oil's configuration SHALL refuse `LOAD_FILAMENT_CONTROL` of a Box slot, fr
 - **THEN** the vendor load runs unchanged
 
 ### Requirement: QIDI Box tool change only during a print
-Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused, and otherwise SHALL move nothing and say how to load a slot instead. During a print, a change to a tool on no connected Box SHALL be refused from the operator, and SHALL pause to ask for a slot from the print file. A vendor tool-change step that raises an error SHALL pause the flow on that step and the print, as a failed step does, unless Klipper has shut down.
+Valve Oil's configuration SHALL run the vendor tool change, `T_MANAGER` as called by `T0`–`T15`, only while a print is running or paused, and otherwise move nothing and say how to load a slot. During a print, a change to a tool on no connected Box SHALL be refused from the operator, and SHALL pause to ask for a slot from the print file. A vendor tool-change step that raises an error SHALL pause the flow on that step and the print, as a failed step does, unless Klipper has shut down.
 
 #### Scenario: Tool change outside a print
 - **WHEN** `T<n>` or `T_MANAGER T=<n>` runs with no print running or paused
