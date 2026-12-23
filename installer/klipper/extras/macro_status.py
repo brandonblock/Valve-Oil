@@ -17,6 +17,8 @@
 #   hub_clear      a USB Box's hub sensor reads no filament; False with
 #                  filament, with no USB Box, or with no reading
 #   max_accel      [printer] max_accel from printer.cfg
+#   chamber_z_limit  the chamber heater's z_max_limit, below which Klipper
+#                  turns it off, or heaters.py's 999 without one
 #   input_shaper   loaded: [input_shaper] exists, so SET_INPUT_SHAPER works
 #                  unshaped_axes: axes whose live shaper has no frequency, so
 #                  calibration and SET_INPUT_SHAPER count without a restart
@@ -34,6 +36,11 @@ class MacroStatus:
         self.printer = config.get_printer()
         self.gcode = self.printer.lookup_object("gcode")
         self.max_accel = config.getsection("printer").getfloat("max_accel")
+        self.chamber_z_limit = 999.
+        if config.has_section("heater_generic chamber"):
+            self.chamber_z_limit = config.getsection(
+                "heater_generic chamber").getfloat(
+                    "z_max_limit", 999., note_valid=False)
         self.startup_shaper_freq = {}
         if config.has_section("input_shaper"):
             section = config.getsection("input_shaper")
@@ -143,6 +150,7 @@ class MacroStatus:
             "loaded_slot": self.loaded_slot(eventtime),
             "hub_clear": self.hub_clear(),
             "max_accel": self.max_accel,
+            "chamber_z_limit": self.chamber_z_limit,
             "input_shaper": self.input_shaper(),
         }
 

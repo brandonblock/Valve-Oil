@@ -140,18 +140,25 @@ class Heater:
             self.smoothed_temp += temp_diff * adj_time
             self.can_extrude = (self.smoothed_temp >= self.min_extrude_temp)
 
+        self.apply_z_limit()
+    def apply_z_limit(self):
+        # QIDI: a bed lower than z_max_limit blocks the chamber heater's
+        # outlet, so the chamber heater is turned off
         toolhead = self.printer.lookup_object("toolhead")
         position_z = toolhead.get_position()[2]
+        if not position_z > self.z_max_limit:
+            return
         try:
+            # Valve Oil: past the end of the axis the position is made up. A
+            # Z home starts from one, wherever the bed is.
+            if position_z > toolhead.get_kinematics().axes_max[2]:
+                return
             heaters = self.printer.lookup_object("heaters")
-            heater = heaters.lookup_heater("chamber")  
-            if position_z > self.z_max_limit:
-                if heater.target_temp > 0.:
-                    heaters.set_temperature(heater, 0.)
+            heater = heaters.lookup_heater("chamber")
+            if heater.target_temp > 0.:
+                heaters.set_temperature(heater, 0.)
         except:
             pass
-
-#        logging.debug("temp11: %.3f %f = %f", position_z, temp)
     def _handle_shutdown(self):
         self.verify_mainthread_time = -999.
     # External commands

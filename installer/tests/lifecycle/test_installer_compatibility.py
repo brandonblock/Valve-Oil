@@ -733,6 +733,14 @@ class InstalledStateFileTests(unittest.TestCase):
                 printed = subprocess.run([sys.executable, "-I", "-c", block], env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
                                          capture_output=True, text=True, timeout=60).stdout
                 self.assertEqual(printed.splitlines()[0], f"Valve Oil: {expected}")
+        # QIDI's older mks account on the Q2 can't read the state file, which the block took for no install (issue #898).
+        record = temp_path("vo-printer-details-") / "printer_data/config/vo_state.yaml"
+        record.parent.mkdir(parents=True)
+        record.write_bytes(current)
+        record.chmod(0)
+        printed = subprocess.run([sys.executable, "-I", "-c", block], capture_output=True, text=True, timeout=60,
+                                 env={"HOME": str(record.parents[2]), "PATH": "/usr/bin:/bin"}).stdout
+        self.assertIn("log in as qidi", printed.splitlines()[0])
         # Without Klipper's answer the boards' firmware is unknown; with it, a board on Valve Oil's build says so, which
         # the manifest's QIDI versions don't.
         self.assertIn("Boards running: unknown", board_firmware.printer_details(paths).splitlines())

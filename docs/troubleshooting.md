@@ -321,6 +321,8 @@ try:
     except ValueError:
         print("Valve Oil:", re.search(r"^  version: *'?([0-9.]+)", text, re.M).group(1),
               "installed", re.search(r"^installed_at: *'?([^'\n]+)", text, re.M).group(1))
+except PermissionError:
+    print("Valve Oil: only the qidi account can read it, so log in as qidi and run this again")
 except Exception:
     print("Valve Oil: not installed")
 try:
