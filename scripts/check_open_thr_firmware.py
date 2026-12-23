@@ -397,13 +397,14 @@ class Board:
         return struct.unpack("<i", self.ask("query_cs1237_zero oid=0", "query_cs1237_zero_read")["data"])[0]
 
     def home(self, threshold: int = 80, lead: int = 20 * MS, expire: int = 2000 * MS, gap: int = MS,
-             report_ticks: int = 10 * MS) -> int:
-        """Start homing as QIDI's host module does, and return the clock it counts from."""
+             report_ticks: int = 10 * MS, age: int = 0) -> int:
+        """Start homing as QIDI's host module does, and return the clock it counts from. The board gets that clock `age`
+        ticks older."""
         start = self.clock + lead
         self.send(f"trsync_start oid=1 report_clock={start & 0xFFFFFFFF} report_ticks={report_ticks}"
                   f" expire_reason={REASON_TIMEOUT}",
                   f"trsync_set_timeout oid=1 clock={(start + expire) & 0xFFFFFFFF}", "query_cs1237 oid=0 rest_ticks=3600",
-                  f"cs1237_setup_home oid=0 clock={start & 0xFFFFFFFF} threshold={threshold} trsync_oid=1"
+                  f"cs1237_setup_home oid=0 clock={(start - age) & 0xFFFFFFFF} threshold={threshold} trsync_oid=1"
                   f" trigger_reason={REASON_HIT} error_reason={REASON_ERROR} filter=90", gap=gap)
         return start
 
@@ -665,6 +666,28 @@ class Checks:
         board.end_homing()
         finish(board)
         return "readings before the start clock and 0.8 microvolts under the threshold don't trigger"
+
+    def check_9_long_homing(self) -> str:
+        """A first touch from a low bed moves for longer than the 29.8 s that two 32-bit clocks compare right for. A
+        homing clock sent 29.6 s old is what the board has that far into the move."""
+        age, notes = 29_600 * MS, []
+        for name, image, reason in (("contact", self.stock, REASON_HIT), ("contact", self.image, REASON_HIT),
+                                    ("a dead chip", self.image, REASON_ERROR)):
+            chip = Chip()
+            board = ready_board(image, chip)
+            at = board.home(age=age) + 500 * MS
+            if reason == REASON_HIT:
+                chip.counts = step_at(at)
+            else:
+                chip.dies_at = at
+            result = board.homing_result(800 * MS)
+            require(result is not None and result[0] == reason, f"{name} 30.1 s into a move: the trsync got {result}")
+            took = (result[1] - at) / MS
+            require(took < 15, f"{name} 30.1 s into a move stopped it after {took:.0f} ms")
+            board.end_homing()
+            finish(board, image is self.image)
+            notes.append(f"{name} {took:.0f} ms" + " on QIDI's image" * (image is self.stock))
+        return "30.1 s into a move, it stops on " + ", ".join(notes)
 
     def failure(self, chip: Chip, fail, image: bytes) -> float | None:
         """Milliseconds from a failure 100 ms into homing until the trsync triggers with the error reason."""
