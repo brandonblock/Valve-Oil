@@ -130,7 +130,9 @@ FIRMWARE_UPDATE_RECORD = ".vo_firmware_update_pending.json"
 # extrude where the toolhead is, and TRY_INTO_EXTRUDER sweeps it across the bed.
 # QIDI's TOOL_CHANGE_START marks the print file's filament change. For a change
 # between two tools on one Box slot it moves to the chute and drops every move
-# until the file's TOOL_CHANGE_END.
+# until the file's TOOL_CHANGE_END. With the motors off (M18, M84) the printer
+# loses its position, so the print's next move cancels it, or its next pause
+# homes Z onto the part.
 OPERATOR_MOVES = ("G28", "G29", "BED_MESH_CALIBRATE", "Z_TILT_ADJUST",
                   "M4029", "M4030", "M4031", "M4032", "M901", "PROBE",
                   "PROBE_ACCURACY", "OPTIMIZED_PRINT_START_HOME",
@@ -139,7 +141,7 @@ OPERATOR_MOVES = ("G28", "G29", "BED_MESH_CALIBRATE", "Z_TILT_ADJUST",
                   "VO_CORNER_BED_SCREW_CHECK", "VO_MEASURE_Z_OFFSET",
                   "VO_WIPE_AND_SCRAPE_NOZZLE",
                   "TRY_INTO_EXTRUDER", "FILAMENT_IN_OUT_HOTEND",
-                  "TOOL_CHANGE_START")
+                  "TOOL_CHANGE_START", "M18", "M84")
 OPERATOR_MOVE_PREFIXES = ("MOVE_SCREW",)
 # Refused only while the print runs: they move the toolhead the print is
 # using, or change where its next moves go. Paused, the operator may park,
@@ -147,8 +149,9 @@ OPERATOR_MOVE_PREFIXES = ("MOVE_SCREW",)
 OPERATOR_RUNNING_MOVES = ("PARK", "G27", "CLEAR_NOZZLE", "CLEAR_NOZZLE_PLR",
                           "CUT_FILAMENT_1")
 OPERATOR_FRAME = ("G91", "G92")
-# Refused while a print runs or is paused: it ends the print without the cancel.
-OPERATOR_PRINT_END = ("SDCARD_RESET_FILE",)
+# Refused while a print runs or is paused: they end the print without the cancel.
+# PRINT_END also turns the motors off.
+OPERATOR_PRINT_END = ("SDCARD_RESET_FILE", "PRINT_END")
 OPERATOR_RESUME = "RESUME_PRINT"
 # Probing that travels to its points from wherever the toolhead is.
 LEAVE_CHUTE_FIRST = ("Z_TILT_ADJUST", "BED_MESH_CALIBRATE",

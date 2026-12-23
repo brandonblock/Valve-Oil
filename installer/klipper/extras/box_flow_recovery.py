@@ -61,10 +61,22 @@
 # it says to load the slot instead.
 #
 # A tool change to a tool whose slot is on no connected Box, such as T4 with
-# one Box, saves the tool and pauses with QDE_004_027, and the resume's
-# TRY_RESUME_PRINT then looks the slot up and shuts Klipper down. Sent by the
-# operator, or anything but the print file, during a print, it's refused
-# before QIDI's code saves the tool.
+# one Box: QIDI's code saved the tool and paused with QDE_004_027, and the
+# resume's TRY_RESUME_PRINT then looked the slot up and shut Klipper down
+# (issue #903). QIDI's code never gets such a tool now. Sent by the operator,
+# or anything but the print file, during a print, it's refused. From the print
+# file, the tool is saved as QIDI's code saves it and the print pauses, and
+# vo_box_runout_continue asks which slot to print it from. A resume before
+# that asks again and leaves the print paused.
+#
+# Errors in QIDI's Box commands during a print: an error QIDI's code doesn't
+# expect, such as a slot or filament it can't look up, is an internal error to
+# Klipper, which shuts down and ends the print. While a print is running or
+# paused, the commands in GUARDED_COMMANDS now end in an ordinary command error
+# instead. A paused print stays paused, with the nozzle off, so the operator
+# can try again or cancel. A print start's Box load that fails this way pauses
+# as QIDI's failed load does. A resume ends the same way with no print, as when
+# it's sent just as the print ends. Klipper's own shutdowns aren't touched.
 #
 # Box loads with Use QIDI Box off: QIDI's LOAD_FILAMENT_CONTROL of a Box
 # slot ignores enable_box, so with the Box's tube taken off for the external
@@ -382,6 +394,15 @@ UNLOAD_BED_DROP = 10.
 BED_DROP_SPEED = 8.
 # QIDI's chute wipes in its Box flows, run with the part fan at full speed.
 CHUTE_WIPES = ("DROP_TRASH", "WIPE_NOZZLE_DROP")
+# QIDI's Box commands that Valve Oil, its screens, and slicer G-code run during
+# a print, whose unexpected errors must not shut Klipper down. T_MANAGER has its
+# own handling (cmd_T_MANAGER).
+PRINT_START_LOAD = "BOX_PRINT_START"
+RESUME_LOAD = "TRY_RESUME_PRINT"
+GUARDED_COMMANDS = (RESUME_LOAD, PRINT_START_LOAD,
+                    "LOAD_FILAMENT_CONTROL", "UNLOAD_FILAMENT_CONTROL",
+                    "EJECT_FILAMENT_CONTROL", "FLOW_RETRY", "FLOW_STOP",
+                    "EXTRUSION_AND_FLUSH", "CLEAR_TOOLCHANGE_STATE")
 # The wipe that starts with a move to the chute when the toolhead isn't
 # there, how far from _km_globals' park position still counts as there, mm,
 # and the move.
@@ -863,7 +884,11 @@ class BoxFlowRecovery:
                 setattr(manager, name,
                         self._wrap_flow_runner(getattr(manager, name), name))
         self._fix_external_wipe()
+        # Before the wraps below, so those see an ordinary command error.
+        for name in GUARDED_COMMANDS:
+            self._guard_command(name)
         for name, handler in (
+                ("TRY_RESUME_PRINT", self.cmd_TRY_RESUME_PRINT),
                 ("FLOW_STOP", self.cmd_FLOW_STOP),
                 ("LOAD_FILAMENT_CONTROL", self.cmd_LOAD_FILAMENT_CONTROL),
                 ("UNLOAD_FILAMENT_CONTROL", self.cmd_UNLOAD_FILAMENT_CONTROL),
@@ -890,6 +915,47 @@ class BoxFlowRecovery:
         self.gcode.register_command(name, handler,
                                     desc=self.gcode.gcode_help.get(name))
         return True
+
+    def _guard_command(self, name):
+        original = self.gcode.register_command(name, None)
+        if original is None:
+            return
+
+        def guarded(gcmd):
+            try:
+                return original(gcmd)
+            except self.printer.command_error:
+                raise
+            except Exception as e:
+                if self.printer.is_shutdown() or (
+                        name != RESUME_LOAD and self._print_state()
+                        not in ("printing", "paused")):
+                    raise
+                self._after_internal_error(gcmd, name, e)
+        self.gcode.register_command(name, guarded,
+                                    desc=self.gcode.gcode_help.get(name))
+
+    def _after_internal_error(self, gcmd, name, error):
+        """End QIDI's command NAME, which raised an error Klipper would shut
+        down for, as a command that failed."""
+        logging.exception("vo_box_flow_recovery: QIDI's %s raised an error",
+                          name)
+        cause = "%s failed on an error in QIDI's Box code: %s." % (
+            name, str(error).rstrip("."))
+        pause_resume = self.printer.lookup_object("pause_resume", None)
+        if getattr(pause_resume, "is_paused", False):
+            # As QIDI's resume does when a load fails.
+            self.gcode.run_script_from_command(HEATER_OFF)
+            raise gcmd.error(cause + " The print is still paused. Resume to "
+                             "try again, or cancel the print.")
+        if name == PRINT_START_LOAD:
+            self.gcode.respond_raw("!! " + cause)
+            self.gcode.run_script_from_command("PAUSE")
+            return
+        if self._print_state() != "printing":
+            # A resume with no print may have heated the nozzle for its load.
+            self.gcode.run_script_from_command(HEATER_OFF)
+        raise gcmd.error(cause)
 
     # ------------------------------------------------------------------ state
     def get_status(self, eventtime=None):
@@ -2030,13 +2096,17 @@ class BoxFlowRecovery:
     # ------------------------------------------------------------ tool change
     def cmd_T_MANAGER(self, gcmd):
         if self._print_state() in ("printing", "paused"):
-            refused = self._tool_on_no_box(gcmd)
-            if refused is not None:
+            tool = gcmd.get_int("T")
+            missing = self.tool_off_box(tool)
+            if missing is not None and not self._from_print_file():
+                refused = self._off_box_refusal(tool, missing)
                 logging.info("vo_box_flow_recovery: %s", refused)
                 raise gcmd.error(refused)
             try:
                 self._start_moving("_tool_change")
                 with self._fan_scope():
+                    if missing is not None:
+                        return self._pause_for_a_slot(tool)
                     return self.originals["T_MANAGER"](gcmd)
             except Exception as e:
                 if not self._pause_print_after_error(gcmd, e):
@@ -2052,9 +2122,11 @@ class BoxFlowRecovery:
         gcmd.respond_info(message)
         return None
 
-    def _tool_on_no_box(self, gcmd):
-        """The refusal of a tool change to a tool whose slot is on no
-        connected Box, unless the print file sent it; else None."""
+    def tool_off_box(self, tool):
+        """The slot TOOL is mapped to when Use QIDI Box is on and the slot is
+        on no connected USB Box, such as slot4 with one Box or slot16, the
+        external spool; else None. QIDI's tool change and resume look such a
+        slot up and fail."""
         adapter = getattr(self.controller, "box_adapter", None)
         tracker = self._tracker()
         if type(adapter).__name__ != "BoxAdapterV1" or tracker is None:
@@ -2062,19 +2134,44 @@ class BoxFlowRecovery:
         variables = tracker.variables()
         if str(variables.get("enable_box", 0)) != "1":
             return None
+        slot = str(variables.get("value_t%d" % (tool,)) or "slot%d" % (tool,))
+        return None if slot in tracker.slots else slot
+
+    def _from_print_file(self):
         sdcard = self.printer.lookup_object("virtual_sdcard", None)
         from_file = getattr(sdcard, "is_cmd_from_sd", None)
-        if callable(from_file) and from_file():
-            return None
-        tool = gcmd.get_int("T")
-        slot = str(variables.get("value_t%d" % (tool,)) or "slot%d" % (tool,))
-        if slot in tracker.slots:
-            return None
+        return callable(from_file) and bool(from_file())
+
+    def _off_box_refusal(self, tool, slot):
         if slot == EXTERNAL_SLOT:
             return ("T%d not run: it uses the external spool, which QIDI's "
                     "tool change can't load." % (tool,))
         return ("T%d not run: it uses %s, which is on no connected QIDI Box."
                 % (tool, slot_label(slot)))
+
+    def _pause_for_a_slot(self, tool):
+        """The print file's change to a tool with no Box slot: go to the
+        chute and save the tool for the resume, as QIDI's T_MANAGER does
+        before it pauses, and pause the print to ask for a slot. The resume
+        goes back to where the pause was, and the file purges from there."""
+        self.gcode.run_script_from_command("_VO_MOVE_TO_TRASH_MOTION")
+        self.gcode.run_script_from_command(
+            "SAVE_VARIABLE VARIABLE=extrude_state VALUE=%d" % (tool,))
+        self._ask_for_a_slot()
+        if self._print_state() == "printing":
+            self.gcode.run_script_from_command("PAUSE")
+
+    def _ask_for_a_slot(self):
+        self.gcode.run_script_from_command("_VO_ASK_TOOL_SLOT")
+
+    # ----------------------------------------------------------------- resume
+    def cmd_TRY_RESUME_PRINT(self, gcmd):
+        runout = self.printer.lookup_object("vo_box_runout_continue", None)
+        if hasattr(runout, "tool_without_slot") \
+                and runout.tool_without_slot() is not None:
+            self._ask_for_a_slot()
+            return None
+        return self.originals["TRY_RESUME_PRINT"](gcmd)
 
     # ------------------------------------------------------------ chute wipes
     @contextlib.contextmanager

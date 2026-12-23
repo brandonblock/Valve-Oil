@@ -508,3 +508,25 @@ fn pressure_advance_steps_by_a_thousandth() {
     a.view.print.pending.clear();
     assert_eq!(pf::next(&a.state, &a.view.print, &Knob::PressureAdvance, false), None, "not below 0");
 }
+
+#[test]
+fn a_tool_with_no_slot_offers_box_slots_and_never_resume() {
+    // Resuming one shut Klipper down (issue #903).
+    let mut a = app();
+    (a.state, a.view) = crate::fixture::load(Path::new("tests/fixtures/runout-no-slot.json")).unwrap();
+    a.after_status();
+    for slot in [4, 16] {
+        a.notify("notify_status_update", json!([{"vo_box_runout_continue": {"runout_slot": slot}}, 0]));
+        let card = labels(&a);
+        for text in ["Paused · T4 has no Box slot", "Choose a spool", "The file has PLA for T4", "1A", "1D"] {
+            assert!(card.contains(text), "{text}: {card}");
+        }
+        assert!(!card.contains("Resume") && !card.contains("again") && !card.contains("External spool"), "{card}");
+        assert!(!frame(&a).hits.iter().any(|(_, hit)| *hit == Action::Print(PrintAction::RetryRunout)));
+    }
+    a.state.system.prefs.language = Language::Russian;
+    let card = labels(&a);
+    assert!(card.contains("Пауза · Для T4 нет слота Box") && card.contains("В файле для T4 указан PLA"), "{card}");
+    tap(&mut a, PrintAction::Continue(3));
+    assert!(a.view.print.recovery.pending.is_some_and(|q| q.slot == 3 && q.load));
+}

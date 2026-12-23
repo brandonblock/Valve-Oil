@@ -42,8 +42,29 @@
 # turns it back on, as for the print start's choice, and
 # vo_box_on_for_runout turns it back off.
 #
-# A paused print continues only from a runout. While a continue runs,
-# `continuing` names its slot.
+# A tool with no Box slot: a file sliced with more filaments than the Box has
+# slots names tools whose slot is on no connected Box, such as T4 with one
+# Box, and so does a tool set to the external spool beside tools on the Box.
+# QIDI's tool change can't load it, and its resume shut Klipper down (issue
+# #903). The print pauses to ask which slot to print the tool from, with
+# `cause` "no_slot", and VO_RUNOUT_CONTINUE answers for one tool:
+#
+# - At print start, _VO_START_ASK_SLOTS TOOLS=<n,n> names every such tool the
+#   file uses, before anything loads. They are asked about one at a time, and
+#   after the last one the print start goes on (_VO_START_LOAD_RETRY).
+# - When a print's tool change gets to one, or the saved tool of a paused
+#   print has no slot by the time it resumes, VO_RUNOUT_CONTINUE loads the
+#   chosen slot and resumes, as after a runout.
+#
+# The slots offered hold the family of the filament the file has for the tool,
+# or every loaded slot when the file doesn't say, and then the loaded slots
+# with no material set, since the operator can see the spool. The external
+# spool isn't offered: it can't take over from a Box slot during a print, and
+# with its filament at the toolhead print start asks its own question first.
+# RESUME and QIDI's resume commands ask again and leave the print paused.
+#
+# A paused print continues only from a runout or such a tool. While a continue
+# runs, `continuing` names its slot.
 #
 # What happens when a Box slot runs out is one setting, the saved variable
 # vo_box_runout: "pause", "type" (another loaded slot with the same filament
@@ -144,10 +165,12 @@ TANGLE_PAUSE_WITHIN = 60.
 # The sub status of a plain Box runout, the one an automatic continue follows.
 BOX_RUNOUT = "box_filament_exhausted"
 WATCH_TIME = 1.0
+LOAD_RETRY = "gcode_macro _VO_START_LOAD_RETRY"
+SPOOL_CHOICE = "gcode_macro _VO_START_SPOOL_CHOICE"
+UNMEASURED = "gcode_macro _VO_START_UNMEASURED"
 # Print starts that RESUME continues: a failed Box load, and a Z offset that
 # couldn't be measured.
-START_PAUSES = ("gcode_macro _VO_START_LOAD_RETRY",
-                "gcode_macro _VO_START_UNMEASURED")
+START_PAUSES = (LOAD_RETRY, UNMEASURED)
 # The external spool's load steps that wait for filament.
 WAIT_STEPS = ("EXT_BITE", "EXT_LOAD")
 NYLONS = ("PA", "PA6", "PA11", "PA12", "ULTRAPA", "PAHT")
@@ -230,6 +253,8 @@ class BoxRunoutContinue:
         self.ran_slot = None
         self.tangled_tool = None
         self.continuing = self.load_tool = None
+        # The tools print start asked a slot for, while its pause lasts.
+        self.start_tools = []
         self.error = ""
         self.qidi_errors = []
         # The external spool's load, while it waits to resume the print.
@@ -260,6 +285,12 @@ class BoxRunoutContinue:
             "VO_RUNOUT_CONTINUE", self.cmd_VO_RUNOUT_CONTINUE,
             desc="Continue a print paused by a runout from Box slot SLOT=<n>,"
                  " or the external spool with SLOT=16")
+        self.gcode.register_command(
+            "_VO_ASK_TOOL_SLOT", self.cmd__VO_ASK_TOOL_SLOT,
+            desc="Say which tool has no Box slot and how to choose one")
+        self.gcode.register_command(
+            "_VO_START_ASK_SLOTS", self.cmd__VO_START_ASK_SLOTS,
+            desc="Ask for a Box slot for each of the print's TOOLS=<n,n>")
         self.gcode.register_command(
             "_VO_RUNOUT_AUTO_CONTINUE", self.cmd__VO_RUNOUT_AUTO_CONTINUE,
             desc="Continue a print paused by a Box slot runout from the slot"
@@ -373,6 +404,7 @@ class BoxRunoutContinue:
         self.pause_id += 1
         self.runout_seen = self.auto_due = self.cause = None
         self.ran_slot = None
+        self.start_tools = []
 
     def _main_status(self, old, new):
         if new in ("print_start", "cancelling", "print_completing"):
@@ -650,6 +682,8 @@ class BoxRunoutContinue:
             self.runout_seen = None
         if not self._paused():
             return None
+        if self.tool_without_slot() is not None:
+            return "box"
         sub = getattr(self.status_manager, "current_sub_status", None)
         source = self.runout_seen or (
             "box" if sub in BOX_RUNOUTS else
@@ -669,6 +703,52 @@ class BoxRunoutContinue:
         variables = self.variables()
         number = _slot_number(variables.get("value_t%d" % (tool,)))
         return tool if number is None else number
+
+    def _off_box(self, tool):
+        """The slot TOOL is mapped to when it's on no connected Box and Use
+        QIDI Box is on, else None."""
+        recovery = self.printer.lookup_object("vo_box_flow_recovery", None)
+        check = getattr(recovery, "tool_off_box", None)
+        return check(tool) if callable(check) else None
+
+    def _pending(self, macro):
+        return _truthy(getattr(self.printer.lookup_object(macro, None),
+                               "variables", {}).get("pending"))
+
+    def _start_tool(self):
+        """The first tool print start waits on a slot for, or None. Use QIDI
+        Box may still be off here, until the prep turns it on."""
+        variables = self.variables()
+        if not self.start_tools or not self._paused() \
+                or not self._pending(LOAD_RETRY) \
+                or "1" not in (_text(variables.get("enable_box")),
+                               _text(variables.get(BOX_OFF_FOR_EXTERNAL))):
+            return None
+        for tool in self.start_tools:
+            slot = self.tool_slot(tool)
+            if slot >= self.box_count() * 4 or self.printer.lookup_object(
+                    "box_stepper slot%d" % (slot,), None) is None:
+                return tool
+        return None
+
+    def tool_without_slot(self):
+        """The tool a paused print needs a Box slot for before it can go on,
+        or None."""
+        if not self._paused() or self._pending(SPOOL_CHOICE) \
+                or self._pending(UNMEASURED):
+            return None
+        if self._pending(LOAD_RETRY):
+            return self._start_tool()
+        tool = self.tool()
+        return tool if tool is not None and self._off_box(tool) is not None \
+            else None
+
+    def _file_filament(self, tool):
+        """(type, "", "", color) the print's file has for TOOL."""
+        spare = self.printer.lookup_object("vo_box_spare_slots", None)
+        kind, color = spare.tool_filament(tool) \
+            if hasattr(spare, "tool_filament") else ("", "")
+        return kind, "", "", color
 
     def runout_slot(self, source):
         if source == "external":
@@ -808,19 +888,25 @@ class BoxRunoutContinue:
         """(slots offered in order, the one the runout setting or the order
         would pick or None, the family that ran out)."""
         resolved = self._resolved(eventtime)
-        ran_slot = self.runout_slot(source)
-        ran_out = ("", "", "", "") if ran_slot is None \
+        no_slot = self.tool_without_slot()
+        ran_slot = None if no_slot is not None else self.runout_slot(source)
+        ran_out = self._file_filament(no_slot) if no_slot is not None \
+            else ("", "", "", "") if ran_slot is None \
             else self.filament(ran_slot, eventtime, resolved)
         wanted = family(ran_out[0])
         tangled = self.tangled()
-        offered = []
+        offered, unset = [], []
         for number in range(self.box_count() * 4):
             if number in tangled or not self.inlet_filament(number):
                 continue
             filament = self.filament(number, eventtime, resolved)
+            if no_slot is not None and not family(filament[0]):
+                unset.append(number)
+                continue
             if wanted and family(filament[0]) != wanted:
                 continue
             offered.append(number)
+        offered += unset
         suggested = None
         if source == "box" and ran_slot is not None:
             suggested = self.pick(ran_slot, self.tool(), eventtime)[0]
@@ -829,7 +915,7 @@ class BoxRunoutContinue:
         if suggested is not None:
             offered.remove(suggested)
             offered.insert(0, suggested)
-        if source == "box" and self.cause != "tangled":
+        if source == "box" and self.cause != "tangled" and no_slot is None:
             # The tangled slot's filament is still in the toolhead, which the
             # external spool's load needs clear.
             offered.append(EXTERNAL_SLOT)
@@ -839,8 +925,11 @@ class BoxRunoutContinue:
         source = self.runout_source()
         if source is None and self.continuing is None:
             self.error = ""
-        tool = self.tool() if source else None
-        slot = self.runout_slot(source) if source else None
+        no_slot = self.tool_without_slot() if source else None
+        tool = no_slot if no_slot is not None \
+            else self.tool() if source else None
+        slot = self.tool_slot(no_slot) if no_slot is not None \
+            else self.runout_slot(source) if source else None
         choices, suggested, wanted = (self.choices(source, eventtime)
                                       if source else ([], None, ""))
         editable = self.backup_editable(eventtime)
@@ -853,11 +942,15 @@ class BoxRunoutContinue:
             "mode": self.mode(),
             "runout": source is not None,
             "source": source or "",
-            "cause": "" if source is None else self.cause or "runout",
+            "cause": "" if source is None
+            else "no_slot" if no_slot is not None
+            else self.cause or "runout",
             "tangled": sorted(self.tangled()),
             "tool": -1 if tool is None else tool,
             "runout_slot": -1 if slot is None else slot,
             "family": wanted,
+            "color": "" if no_slot is None
+            else self._file_filament(no_slot)[3],
             "choices": choices,
             "suggested": -1 if suggested is None else suggested,
             "continuing": -1 if self.continuing is None else self.continuing,
@@ -873,10 +966,15 @@ class BoxRunoutContinue:
         source = self.runout_source()
         if source is None:
             raise gcmd.error("VO_RUNOUT_CONTINUE: the print isn't paused"
-                             " for a spool that ran out.")
+                             " for a spool that ran out or a tool with no Box"
+                             " slot.")
         eventtime = self._now()
         label = slot_label(number)
+        no_slot = self.tool_without_slot()
         if number == EXTERNAL_SLOT:
+            if no_slot is not None:
+                raise gcmd.error("VO_RUNOUT_CONTINUE: choose a Box slot for"
+                                 " T%d." % (no_slot,))
             if source != "box":
                 raise gcmd.error("VO_RUNOUT_CONTINUE: the external spool ran"
                                  " out. Load it and resume, or choose a Box"
@@ -901,14 +999,55 @@ class BoxRunoutContinue:
             kind = self.filament(number, eventtime)[0]
             raise gcmd.error(
                 "VO_RUNOUT_CONTINUE: %s holds %s, not %s like the filament"
-                " that ran out." % (label, kind or "a filament with no type",
-                                    wanted))
+                " %s." % (label, kind or "a filament with no type", wanted,
+                          "that ran out" if no_slot is None
+                          else "the file has for T%d" % (no_slot,)))
+        if no_slot is not None and self._start_tool() is not None:
+            self._start_slot(gcmd, no_slot, number)
+            return
         tool = self.tool()
         if tool is None:
             raise gcmd.error("VO_RUNOUT_CONTINUE: QIDI hasn't recorded which"
                              " tool is printing, so the print can't continue"
                              " from another slot.")
         self._continue_slot(gcmd, source, tool, number)
+
+    def cmd__VO_START_ASK_SLOTS(self, gcmd):
+        tools = [int(part) for part in gcmd.get("TOOLS").split(",")
+                 if part.strip().isdigit()]
+        self.start_tools = tools
+        logging.info("vo_box_runout_continue: print start asks for a slot"
+                     " for %s", ", ".join("T%d" % (t,) for t in tools))
+        self._ask(gcmd, tools[0] if tools else None)
+
+    def cmd__VO_ASK_TOOL_SLOT(self, gcmd):
+        tool = self.tool_without_slot()
+        # A tool change asks before it pauses the print.
+        self._ask(gcmd, self.tool() if tool is None else tool)
+
+    def _ask(self, gcmd, tool):
+        if tool is None:
+            return
+        kind = self._file_filament(tool)[0]
+        gcmd.respond_info(
+            "T%d%s has no QIDI Box slot on this printer, so the print is"
+            " paused. Choose the slot to print it from in Valve Oil UI or on"
+            " the printer's screen, or send VO_RUNOUT_CONTINUE SLOT=<n>,"
+            " where 1A is 0 and 1D is 3."
+            % (tool, " (%s)" % (kind,) if kind else ""))
+
+    def _start_slot(self, gcmd, tool, number):
+        """Print start's tool TOOL prints from Box slot NUMBER. The print
+        start goes on once every tool it asked about has a slot."""
+        self._save("value_t%d" % (tool,), "slot%d" % (number,))
+        logging.info("vo_box_runout_continue: T%d prints from slot%d", tool,
+                     number)
+        gcmd.respond_info("T%d prints from %s." % (tool, slot_label(number)))
+        following = self._start_tool()
+        if following is not None:
+            self._ask(gcmd, following)
+            return
+        self.gcode.run_script_from_command("RESUME")
 
     def cmd__VO_RUNOUT_AUTO_CONTINUE(self, gcmd):
         if gcmd.get_int("PAUSE_ID", -1) != self.pause_id:
@@ -972,6 +1111,11 @@ class BoxRunoutContinue:
                          " start is paused; running RESUME")
             self.gcode.run_script_from_command("RESUME")
             return None
+        if self.tool_without_slot() is not None:
+            # The file's tool never loaded, so going on would print it with
+            # the last tool's filament.
+            self.gcode.run_script_from_command("_VO_ASK_TOOL_SLOT")
+            return None
         # TRY_RESUME_PRINT loads first, then calls this macro to return to
         # the part. Checking after RESUME returns would be too late.
         number = self.continuing
@@ -1001,9 +1145,7 @@ class BoxRunoutContinue:
     def _start_retry_pending(self):
         resume = self.printer.lookup_object("gcode_macro RESUME", None)
         return (self._paused() and not getattr(resume, "in_script", False)
-                and any(_truthy(getattr(
-                    self.printer.lookup_object(name, None),
-                    "variables", {}).get("pending")) for name in START_PAUSES))
+                and any(self._pending(name) for name in START_PAUSES))
 
     def cmd_VO_BOX_TANGLE_CLEAR(self, gcmd):
         number = gcmd.get_int("SLOT", minval=0, maxval=EXTERNAL_SLOT - 1)
@@ -1025,7 +1167,9 @@ class BoxRunoutContinue:
                              " clear Tangled before loading it."
                              % slot_label(number))
         tool = self.tool()
+        # While print start asks, the saved tool is still an earlier print's.
         follow = (box_slot and tool is not None and self.continuing is None
+                  and self._start_tool() is None
                   and self._paused() and self._status(
                       "print_stats", self._now()).get("state") == "paused")
         result = self.load_filament(gcmd)
@@ -1060,14 +1204,16 @@ class BoxRunoutContinue:
         previous = variables.get("value_t%d" % (tool,))
         target = "slot%d" % (number,)
         box_was_off = _text(variables.get("enable_box", 0)) != "1"
-        order = self.order_for(tool, self.tool_slot(tool), self.orders())
+        # A tool with no slot had no spool to back up.
+        order = None if self.tool_without_slot() is not None \
+            else self.order_for(tool, self.tool_slot(tool), self.orders())
         self.error = ""
         self.qidi_errors = []
         self.auto_due = None
         self.continuing = number
         self.load_tool = tool
-        logging.info("vo_box_runout_continue: T%d continues from %s (was %r)"
-                     " after a %s runout", tool, target, previous, source)
+        logging.info("vo_box_runout_continue: T%d continues from %s (was %r,"
+                     " source %s)", tool, target, previous, source)
         gcmd.respond_info("Continuing the print from %s." % (label,))
         loaded = _slot_number(variables.get("last_load_slot"))
         if self.cause == "tangled" and loaded != number and (

@@ -133,7 +133,7 @@ class RunoutContinueTests(checks.FlowTestCase):
         self.assertEqual(status, {"backup_orders": {}, "backup_candidates": {}, "backup_editable": False,
                                   "ordered_runout": False, "mode": "pause",
                                   "runout": True, "source": "box", "cause": "runout", "tangled": [],
-                                  "tool": 0, "runout_slot": 0, "family": "",
+                                  "tool": 0, "runout_slot": 0, "family": "", "color": "",
                                   "choices": [1, 2, 16], "suggested": -1, "continuing": -1, "error": ""})
 
     def test_the_pause_alert_names_a_runout_and_not_the_operators_pause(self):

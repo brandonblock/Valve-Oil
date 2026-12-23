@@ -244,6 +244,7 @@ Also refused while a print runs or is paused:
 - `M23`, `SDCARD_PRINT_FILE`, QIDI's power-loss resume `SDCARD_POWER_OFF_CONTINUES_PINT_FILE`, and `SDCARD_RESET_FILE`, from anything that sends them. Each would end a paused print without the cancel and leave the heaters on, and a print started over a paused one ignored its own pauses. A print start from a client is refused before it deletes the print's cached copy, which a power-loss resume prints from. Cancel the print first. **Done** after a print still clears it.
 - QIDI's `TRY_INTO_EXTRUDER` and `FILAMENT_IN_OUT_HOTEND`, which push filament out where the toolhead is, over the part.
 - QIDI's `TOOL_CHANGE_START`, which the print file sends to start a filament change. Sent from the console, the printer skipped the print's moves after it.
+- `M84`, `M18`, and `PRINT_END`, which turn the motors off. The print then lost its position, and its next pause could home Z onto the part.
 - A tool change to a tool whose slot is on no connected QIDI Box, such as `T4` with one Box. The console says `T4 not run: it uses 2A, which is on no connected QIDI Box.`
 - `RESUME_PRINT` while the toolhead's filament sensor sees no filament, as **Resume** does. The console says `Load filament before resuming the print. The toolhead's filament sensor sees none.`
 

@@ -13,7 +13,8 @@ import { useKlippyReady } from '../../state/printer'
  * that ran out, with the one the runout setting would pick first, and offers the external spool after a Box slot runout. A
  * new spool in the slot that ran out shows up as a choice too. After the Box couldn't feed a slot (a tangled spool) the
  * external spool isn't offered, and continuing unloads that slot first. The print's Resume carries on from the tool's
- * slot: what ran out, or the slot a Box load during the pause moved the tool to.
+ * slot: what ran out, or the slot a Box load during the pause moved the tool to. A tool the file uses that has no slot
+ * on the printer gets one here, at print start or when the print gets to it.
  */
 export function RunoutContinue({ runout, resuming }: { runout: RunoutStatus; resuming: boolean }) {
   const box = useBox()
@@ -24,6 +25,7 @@ export function RunoutContinue({ runout, resuming }: { runout: RunoutStatus; res
   const ready = useKlippyReady()
   const external = runout.source === 'external'
   const tangled = runout.cause === 'tangled'
+  const noSlot = runout.cause === 'no_slot'
   const family = runout.family
   const label = (index: number) => slotByIndex(box, index)?.label ?? qidiBoxSlotLabel(index)
   const slot = label(runout.slot)
@@ -76,7 +78,11 @@ export function RunoutContinue({ runout, resuming }: { runout: RunoutStatus; res
         : tangled
           ? t('home.runout.retry_tangled', { slot })
           : t('home.runout.retry', { slot })
-  const why = tangled
+  const why = noSlot
+    ? family
+      ? t('home.runout.hint_no_slot', { family, tool: runout.tool })
+      : t('home.runout.hint_no_slot_any')
+    : tangled
     ? family
       ? t('home.runout.hint_tangled', { family })
       : t('home.runout.hint_any', { slot })
@@ -97,10 +103,27 @@ export function RunoutContinue({ runout, resuming }: { runout: RunoutStatus; res
       ? t('home.runout.none_family', { family })
       : t('home.runout.none_loaded')
 
+  const title = noSlot
+    ? t('home.runout.title_no_slot', { tool: runout.tool })
+    : external
+      ? t('home.runout.title_external')
+      : tangled
+        ? t('home.runout.title_tangled', { slot })
+        : t('home.runout.title', { slot })
+
   return (
     <PrintAlert
-      title={external ? t('home.runout.title_external') : tangled ? t('home.runout.title_tangled', { slot }) : t('home.runout.title', { slot })}
-      body={hint}
+      title={title}
+      body={
+        noSlot && runout.color ? (
+          <>
+            <span className="swatch mr-1.5 inline-block align-[-1px]" style={{ background: runout.color }} />
+            {hint}
+          </>
+        ) : (
+          hint
+        )
+      }
       note={external && runout.choices.some((c) => c !== QIDI_BOX_EXTERNAL_SLOT) && t('home.runout.hub_note')}
       error={loading == null && runout.error}
     >

@@ -84,3 +84,23 @@ describe('the runout card after a slot ran out', () => {
     expect(shown).not.toContain('Resume tries')
   })
 })
+
+describe('the runout card for a tool the file uses that has no Box slot', () => {
+  const NO_SLOT = { ...RUNOUT, cause: 'no_slot', tool: 9, runout_slot: 9, family: 'PLA', color: '#FAFAFA', choices: [5, 7], suggested: -1 }
+
+  it('names the tool and its material, and offers only Box slots, with no Resume', () => {
+    const shown = render(NO_SLOT, box({}))
+    expect(shown).toContain('T9 has no Box slot')
+    expect(shown).toContain('The file has PLA for T9. Choose the slot to print it from.')
+    expect(shown).toContain('2B')
+    expect(shown).toContain('2D')
+    expect(shown).not.toContain('Resume')
+    expect(shown).not.toContain('External spool')
+  })
+
+  it('says the same for a tool set to the external spool, and for a file without materials', () => {
+    const shown = render({ ...NO_SLOT, runout_slot: 16, family: '', color: '' }, box({}))
+    expect(shown).toContain('T9 has no Box slot Choose the slot to print it from.')
+    expect(shown).not.toContain('external spool ran out')
+  })
+})

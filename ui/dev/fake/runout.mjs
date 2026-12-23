@@ -16,10 +16,13 @@
 // VO_RUNOUT_CONTINUE continues from 2D as after a runout. Resume carries on from 1C, as when its filament was freed,
 // and clears its mark. `VO_BOX_TANGLE_CLEAR SLOT=<n>` clears a slot's mark, and Load of a Tangled slot is refused.
 //
+// `--scenario no-slot` pauses the same print at its start because its file prints with T8, which has no slot on two
+// Boxes. The printer offers the slots with the file's PLA, and VO_RUNOUT_CONTINUE gives T8 the chosen one and prints.
+//
 // `VO_PAUSE_REASON REASON=<reason> [STEP=<QIDI Box step>]` pauses the print as one that paused on its own, with
 // vo_load_alert's reason (external_runout, reload_failed, box_step, step_loss, z_offset, paused_by_print), for Home's pause
 // card. Resume and cancel clear it.
-const RUNOUT = { runout: false, source: '', cause: '', tool: -1, runout_slot: -1, family: '', choices: [], suggested: -1, continuing: -1, error: '' }
+const RUNOUT = { runout: false, source: '', cause: '', tool: -1, runout_slot: -1, family: '', color: '', choices: [], suggested: -1, continuing: -1, error: '' }
 const TOOL = 2
 const SLOT = 2
 const EXTERNAL = 16
@@ -35,7 +38,7 @@ export function install(fake) {
     st.vo_box_runout_continue = { ...RUNOUT, mode: 'type_color', tangled: [] }
     st.vo_load_alert = { waiting: false, pause: null }
     st.print_stats_manager = { main_status: 'ready', sub_status: '' }
-    if (scenario !== 'runout' && scenario !== 'tangled') return
+    if (!['runout', 'tangled', 'no-slot'].includes(scenario)) return
     Object.assign(st.print_stats, { filename: 'planter_ribbed.gcode.3mf', state: 'paused', print_duration: 4440, total_duration: 4850, filament_used: 7400, info: { current_layer: 149, total_layer: 240 } })
     Object.assign(st.virtual_sdcard, { progress: 0.62, is_active: false })
     Object.assign(st.display_status, { progress: 0.62 })
@@ -51,6 +54,15 @@ export function install(fake) {
     st.multi_color_controller.box = { ...st.multi_color_controller.box, b_endstop_state: 1, last_load_slot: `slot${SLOT}` }
     st.vo_box_runout_continue = { ...RUNOUT, mode: 'type_color', runout: true, source: 'box', tool: TOOL, runout_slot: SLOT, family: 'PETG', choices: [7, EXTERNAL], suggested: 7 }
     state.console.push({ message: 'Filament run out', time: fake.now(), type: 'response' })
+    if (scenario === 'no-slot') {
+      Object.assign(st.print_stats, { print_duration: 0, total_duration: 310, filament_used: 0, info: { current_layer: null, total_layer: null } })
+      st.virtual_sdcard.progress = st.display_status.progress = 0.01
+      st.print_stats_manager = { main_status: 'pausing', sub_status: '' }
+      st[`box_stepper slot${SLOT}`].runout_button = 0
+      Object.assign(st.vo_box_runout_continue, { cause: 'no_slot', tool: 8, runout_slot: 8, family: 'PLA', color: '#E46FA8', choices: [0, 1, 5], suggested: -1 })
+      state.console.pop()
+      return
+    }
     if (scenario !== 'tangled') return
     st.print_stats_manager = { main_status: 'pausing', sub_status: '' }
     st[`box_stepper slot${SLOT}`].runout_button = 0

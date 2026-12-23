@@ -273,7 +273,7 @@
     {
       "name": "start_tool_without_usb_box_slot",
       "source_macro": "OPTIMIZED_START_PRINT_FILAMENT_PREP",
-      "condition": "Box enabled and either no Box attached (prints from the external spool and leaves the Box off), the USB Box stack loaded with the start tool's slot on no connected USB Box, or filament at the toolhead with the Box hub clear (the external spool's; a print with no tool changes prints from it, others pause to ask before any Box motion, and RESUME prints every filament from it); a later start on a Box slot or normal end turns the Box back on",
+      "condition": "Box enabled and either no Box attached (prints from the external spool and leaves the Box off), the USB Box stack loaded with the start tool's slot on no connected USB Box, or filament at the toolhead with the Box hub clear (the external spool's; a print with no tool changes prints from it, others pause to ask before any Box motion, and RESUME prints every filament from it); a later start on a Box slot or normal end turns the Box back on. A file that uses several tools with one on no connected USB Box pauses before anything loads to ask for its slot, and goes on through _VO_START_LOAD_RETRY",
       "slice": {
         "start": "{% set usb_box_slots",
         "end": "_VO_ENSURE_TOOL_MAPPINGS"
@@ -281,18 +281,27 @@
       "must_include_order": [
         "if 'box_extras' in printer else -1",
         "{% set tool_on_box = usb_box_slots < 0 or (tool_slot_index >= 0 and tool_slot_index < usb_box_slots) %}",
+        "{% if usb_box_slots > 0 and toolchanges != 0 and print_tools|length > 1 and tool in print_tools %}",
+        "{% set off_box_tools = off_box.tools if off_box.external < print_tools|length else [] %}",
+        "{% set box_print = tool_on_box or off_box_tools|length > 0 %}",
         "{% set no_box = box_on and not box_available %}",
-        "{% set external_tool = box_on and box_available and not tool_on_box %}",
-        "{% set external_loaded = (box_on or restore_box) and box_available and usb_box_slots >= 0 and tool_on_box and filament_present and printer.vo_macro_status.hub_clear %}",
+        "{% set external_tool = box_on and box_available and not box_print %}",
+        "{% set external_loaded = (box_on or restore_box) and box_available and usb_box_slots >= 0 and box_print and filament_present and printer.vo_macro_status.hub_clear %}",
         "{% set ask_source = external_loaded and toolchanges != 0 and not chosen_external %}",
         "{% set use_external = box_available and (chosen_external or (external_loaded and toolchanges == 0)) %}",
+        "{% set ask_slots = (box_on or restore_box) and box_available and off_box_tools|length > 0 and not ask_source and not use_external %}",
         "{% set box_enabled = (box_on or restore_box) and box_available and tool_on_box and not use_external %}",
         "{% if ask_source %}",
         "SET_GCODE_VARIABLE MACRO=_VO_START_SPOOL_CHOICE VARIABLE=prep VALUE=\"{prep}\"",
         "SET_GCODE_VARIABLE MACRO=_VO_START_SPOOL_CHOICE VARIABLE=pending VALUE=1",
         "PAUSE E=0",
+        "{% elif ask_slots %}",
+        "SET_GCODE_VARIABLE MACRO=_VO_START_LOAD_RETRY VARIABLE=prep VALUE=\"{prep}\"",
+        "SET_GCODE_VARIABLE MACRO=_VO_START_LOAD_RETRY VARIABLE=pending VALUE=1",
+        "_VO_START_ASK_SLOTS TOOLS={off_box_tools|join(',')}",
+        "PAUSE E=0",
         "{% if retry_unloaded %}",
-        "{% if not ask_source and not retry_unloaded %}",
+        "{% if not ask_source and not ask_slots and not retry_unloaded %}",
         "{% if no_box %}",
         "M118 No QIDI Box is attached, so Use QIDI Box is now off and T{tool} prints from the external spool",
         "_VO_SAVE_VARIABLE_BASE VARIABLE=enable_box VALUE=0",
@@ -431,7 +440,7 @@
     {
       "name": "box_load_retry",
       "source_macro": "_VO_START_LOAD_RETRY",
-      "condition": "RESUME after a failed Box load: prep runs again from the load, and the print resumes only if it got through",
+      "condition": "RESUME after a failed Box load or once each tool with no Box slot has one: prep runs again from the load, and the print resumes only if it got through",
       "slice": {
         "start": "{% set prep = printer[\"gcode_macro _VO_START_LOAD_RETRY\"].prep %}"
       },
