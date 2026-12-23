@@ -131,7 +131,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating && BEDTEMP or CHAMBER is provided`
 
-Source: `installer/klipper/macros/start_end.cfg:90-91`
+Source: `installer/klipper/macros/start_end.cfg:97-98`
 
 Direct visible macro calls in branch slice:
 
@@ -149,7 +149,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating && prior no-argument slicer invocation`
 
-Source: `installer/klipper/macros/start_end.cfg:93-93`
+Source: `installer/klipper/macros/start_end.cfg:100-100`
 
 Direct visible macro calls in branch slice:
 
@@ -167,7 +167,7 @@ Forbidden patterns:
 
 Condition: `staggered_start_heating is disabled`
 
-Source: `installer/klipper/macros/start_end.cfg:96-106`
+Source: `installer/klipper/macros/start_end.cfg:103-117`
 
 Direct visible macro calls in branch slice:
 
@@ -183,6 +183,7 @@ Ordered invariants:
 - `M104 S{probe_target}`
 - `_VO_START_STAGE STAGE=homing`
 - `G28`
+- `M141 S{chamber_target}`
 
 Forbidden patterns:
 

@@ -53,6 +53,7 @@ class MacroStatusTest(unittest.TestCase):
         status.printer = Printer()
         status.gcode = _Status(status_commands={name: {} for name in commands})
         status.max_accel = 20000.
+        status.chamber_z_limit = 999.
         status.startup_shaper_freq = startup or {}
         status.status_failed = set()
         return status.get_status(1.)

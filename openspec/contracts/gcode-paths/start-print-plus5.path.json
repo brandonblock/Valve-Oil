@@ -165,7 +165,8 @@
         "M141 S{chamber_target}",
         "M104 S{probe_target}",
         "_VO_START_STAGE STAGE=homing",
-        "G28"
+        "G28",
+        "M141 S{chamber_target}"
       ],
       "must_not_include": [
         "VO_WAIT_BED",
