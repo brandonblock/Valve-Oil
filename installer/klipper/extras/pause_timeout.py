@@ -45,11 +45,12 @@ HOURS_VARIABLE = "vo_pause_timeout_hours"
 DEFAULT_HOURS = 72.
 QIDI_IDLE_MESSAGE = "M118 Pause Timeout: Turn off heaters"
 TAKE_FRAME = "TIMELAPSE_TAKE_FRAME"
+RENDER = "TIMELAPSE_RENDER"
 # The timelapse macros that pause: the variable that keeps each one waiting,
 # and the delayed G-code that resumes the print once it's False.
 TIMELAPSE_PAUSES = {
     TAKE_FRAME: ("takingframe", "_WAIT_TIMELAPSE_TAKE_FRAME"),
-    "TIMELAPSE_RENDER": ("render", "_WAIT_TIMELAPSE_RENDER"),
+    RENDER: ("render", "_WAIT_TIMELAPSE_RENDER"),
 }
 IDLE_MESSAGE = ("Nothing has run for %g hours, so the heaters and the part"
                 " fan are off.")
@@ -104,6 +105,8 @@ class PauseTimeout:
         # since, and the nozzle's target when it paused.
         self.timelapse = None
         self.timelapse_target = 0.
+        # That pause came after the end of the print.
+        self.timelapse_after_print = False
         self.waits = {}
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("idle_timeout:idle", self._idle)
@@ -161,6 +164,7 @@ class PauseTimeout:
             else:
                 self.timelapse = name
                 self.timelapse_target = self._extruder().get_heater().target_temp
+                self.timelapse_after_print = self._print_over(name)
             original(gcmd)
         return run
 
@@ -177,7 +181,26 @@ class PauseTimeout:
     def print_goes_on(self):
         """Whether the print is paused only for the timelapse and has more to
         print, rather than waiting for its video after PRINT_END."""
-        return self.timelapse_paused() and self.timelapse_target > 0.
+        return self.timelapse_paused() and not self.timelapse_after_print
+
+    def _print_over(self, name):
+        """Whether the print has ended as the timelapse pauses: the nozzle is
+        off for the video, or the motors are off, except in a print's start,
+        which hasn't homed or heated yet."""
+        now = self.reactor.monotonic()
+        homed = self.printer.lookup_object("toolhead").get_status(
+            now)["homed_axes"]
+        manager = self.printer.lookup_object("print_stats_manager", None)
+        if manager is not None \
+                and manager.get_status(now).get("main_status") == "print_start":
+            return False
+        return not set("xyz") <= set(homed) \
+            or name == RENDER and not self.timelapse_target
+
+    def _from_print_file(self):
+        """Whether the line of the print file that made the timelapse's pause
+        still runs, so the print can't be resumed yet."""
+        return self.sdcard is not None and self.sdcard.is_cmd_from_sd()
 
     def cmd_TIMELAPSE_WAIT(self, gcmd):
         name = gcmd.get("MACRO")
@@ -210,7 +233,9 @@ class PauseTimeout:
     def _can_print_on(self):
         heater = self._extruder().get_heater()
         guard = self.printer.lookup_object("vo_print_guard", None)
-        return heater.target_temp > 0. and heater.can_extrude \
+        # A print's start can take a picture before it heats the nozzle.
+        hot = heater.target_temp > 0. and heater.can_extrude
+        return (hot or not self.timelapse_target) \
             and not (guard is not None and guard.resume_without_filament())
 
     def _hours(self):
@@ -233,6 +258,11 @@ class PauseTimeout:
                 gcmd.respond_info("The print has finished and waits only for"
                                   " its timelapse video.")
                 return
+            if self._from_print_file():
+                gcmd.respond_info("PAUSE did nothing, because the same line of"
+                                  " the print file paused the print for the"
+                                  " timelapse.")
+                return
             if not self._extruder().get_heater().target_temp:
                 # The target QIDI's PAUSE saves for the resume.
                 self.gcode.run_script_from_command(
@@ -252,6 +282,8 @@ class PauseTimeout:
 
     def cmd_RESUME(self, gcmd):
         if self.timelapse_paused():
+            if self._from_print_file():
+                return
             if not self.print_goes_on() or self._can_print_on():
                 self._end_timelapse_pause()
                 return

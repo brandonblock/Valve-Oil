@@ -397,7 +397,7 @@ The delayed G-code of `TIMELAPSE_RENDER` and `TIMELAPSE_TAKE_FRAME` SHALL resume
 - **THEN** that print stays paused
 
 ### Requirement: The operator can pause, resume, and cancel during a timelapse's pause
-While a print is paused only for a timelapse, `RESUME` SHALL go on from where the print stopped. `PAUSE`, a filament runout, and a motor slip SHALL pause the print as they do while it prints, and a cancel SHALL end it without an error. `RESUME` with the nozzle off or cold, or with no filament where a resume checks for it, SHALL pause the print first and then resume as after any pause.
+While a print is paused only for a timelapse, `RESUME` SHALL go on from where the print stopped. `PAUSE`, a filament runout, and a motor slip SHALL pause the print as they do while it prints, and a cancel SHALL end it without an error. `RESUME` with the nozzle since turned off or cold, or with no filament where a resume checks for it, SHALL pause the print first and then resume as after any pause.
 
 #### Scenario: Resume before the video or the picture is done
 - **WHEN** a print waits for the timelapse and the operator resumes, whatever an earlier pause saved

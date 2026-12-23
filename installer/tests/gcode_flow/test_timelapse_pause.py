@@ -247,10 +247,11 @@ class TimelapsePauseTests(checks.FlowTestCase):
         self.on_every_printer(test)
 
     def test_the_video_made_after_print_end_moves_nothing(self):
-        """The motors are off by then, and QIDI's PAUSE homes Z, onto the finished part."""
+        """The motors are off by then, and QIDI's PAUSE homes Z, onto the finished part. An end G-code of the
+        operator's own can turn the motors off with the nozzle still on."""
         def test(printer):
-            for command in ("PAUSE", "RESUME"):
-                printer.start_print(job("M400") + "\nPRINT_END\nTIMELAPSE_RENDER\nM400\n", nozzle=220.)
+            for end, command in itertools.product(("PRINT_END", "M84"), ("PAUSE", "RESUME")):
+                printer.start_print(job("M400") + f"\n{end}\nTIMELAPSE_RENDER\nM104 S0\n", nozzle=220.)
                 self.assertTrue(self.paused(printer))
                 moves = len(printer.toolhead.moves)
                 printer.command(command)
@@ -263,6 +264,39 @@ class TimelapsePauseTests(checks.FlowTestCase):
                 self.assertEqual([move for move in printer.toolhead.moves[moves:] if move.start != move.end], [])
                 self.assertEqual(printer.status("extruder")["target"], 0)
         self.on_every_printer(test)
+
+    def test_the_operator_can_pause_and_resume_a_picture_before_the_nozzle_heats(self):
+        """A hyperlapse takes its first picture as the print starts."""
+        start = "SET_PRINT_MAIN_STATUS MAIN_STATUS=print_start\nTIMELAPSE_TAKE_FRAME\nM109 S220\n" + job("M400")
+
+        def test(printer):
+            printer.command(PARK)
+            printer.start_print(start, nozzle=0.)
+            self.assertTrue(self.paused(printer))
+            printer.command("RESUME")
+            self.assertFalse(self.paused(printer))
+            self.settle(printer, 60.)
+            self.assertEqual(printer.status("print_stats")["state"], "complete")
+            checks.assert_no_errors(self, printer)
+            printer.start_print(start, nozzle=0.)
+            self.assertTrue(self.paused(printer))
+            printer.command("PAUSE")
+            self.assert_stays_paused(printer)
+        self.on_every_printer(test)
+
+    def test_a_print_file_line_that_takes_a_picture_and_pauses_goes_on(self):
+        for printer_id, command in itertools.product(PRINTERS, ("PAUSE", "RESUME")):
+            with self.subTest(printer=printer_id, command=command):
+                printer = self.printer(printer_id, {})
+                printer.command(PARK)
+                printer.gcode.register_command("TEST_PICTURE", lambda gcmd: printer.gcode.run_script_from_command(
+                    "TIMELAPSE_TAKE_FRAME\n" + command))
+                printer.start_print(job("TEST_PICTURE"), nozzle=220.)
+                self.settle(printer, 3.)
+                printer.gcode.run_script(FRAME_TAKEN)
+                self.settle(printer, 60.)
+                self.assertEqual(printer.status("print_stats")["state"], "complete")
+                checks.assert_no_errors(self, printer)
 
     def test_a_timelapse_that_cant_resume_leaves_the_print_where_it_is_and_cancels(self):
         for printer_id in PRINTERS:
